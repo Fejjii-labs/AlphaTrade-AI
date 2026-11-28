@@ -19,7 +19,7 @@ MAX_MULTIPART_BYTES = MAX_FILE_BYTES + 64 * 1024
 class KnowledgeFileRoute(APIRoute):
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         original = super().get_route_handler()
-        if not self.path.endswith(("/files/preview", "/files/import")):
+        if not self.path.endswith(("/files/preview", "/files/import", "/agent/attachments")):
             return original
 
         async def bounded(request: Request) -> Response:

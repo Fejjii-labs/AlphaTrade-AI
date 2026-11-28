@@ -1099,6 +1099,82 @@
         "title": "ActorType",
         "type": "string"
       },
+      "AgentAttachment": {
+        "additionalProperties": false,
+        "description": "One uploaded chat attachment. Document text stays in this conversation.",
+        "properties": {
+          "attachment_id": {
+            "format": "uuid",
+            "title": "Attachment Id",
+            "type": "string"
+          },
+          "content_type": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Content Type",
+            "type": "string"
+          },
+          "extracted_characters": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extracted Characters"
+          },
+          "filename": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "image",
+              "document"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "size_bytes": {
+            "minimum": 0.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "text_preview": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text Preview"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "attachment_id",
+          "kind",
+          "filename",
+          "content_type",
+          "size_bytes"
+        ],
+        "title": "AgentAttachment",
+        "type": "object"
+      },
       "AgentCapability": {
         "description": "User-facing capabilities. One primary capability is chosen per turn.",
         "enum": [
@@ -1503,6 +1579,15 @@
               }
             ]
           },
+          "attachment_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Attachment Ids",
+            "type": "array"
+          },
           "conversation_id": {
             "anyOf": [
               {
@@ -1514,6 +1599,18 @@
               }
             ],
             "title": "Conversation Id"
+          },
+          "journal_trade_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Journal Trade Id"
           },
           "message": {
             "maxLength": 8000,
@@ -6836,6 +6933,20 @@
           "source_type"
         ],
         "title": "Body_preview_knowledge_file_knowledge_files_preview_post",
+        "type": "object"
+      },
+      "Body_upload_agent_attachment_agent_attachments_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_agent_attachment_agent_attachments_post",
         "type": "object"
       },
       "Body_upload_journal_trade_attachment_journal_trades__journal_trade_id__attachments_post": {
@@ -61021,6 +61132,94 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/agent/attachments": {
+      "post": {
+        "description": "Store one PNG/JPEG/WebP image or PDF/DOCX/MD/TXT document for the next message.\n\nDocuments are read with the Knowledge extractor but are not saved to Knowledge.",
+        "operationId": "upload_agent_attachment_agent_attachments_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_agent_attachment_agent_attachments_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAttachment"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Attach an image or document to an agent chat message",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/agent/attachments/{attachment_id}/content": {
+      "get": {
+        "operationId": "download_agent_attachment_agent_attachments__attachment_id__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download one of your agent chat attachments",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
     "/agent/capabilities": {
       "get": {
         "operationId": "agent_capabilities_agent_capabilities_get",

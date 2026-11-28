@@ -27,7 +27,7 @@ from app.interactive_agent.contracts import (
 )
 from app.interactive_agent.presentation import readable_number
 from app.providers.factory import resolve_providers
-from app.providers.llm import LLMMessage, LLMProvider, OpenAILLMProvider
+from app.providers.llm import LLMImage, LLMMessage, LLMProvider, OpenAILLMProvider
 from app.schemas.model_routing import (
     ModelCallerScope,
     ModelContextScope,
@@ -72,6 +72,8 @@ class ConversationalResponder(Protocol):
         message: str,
         factual_context: str,
         history: tuple[LLMMessage, ...] = (),
+        attachment_text: str = "",
+        images: tuple[LLMImage, ...] = (),
     ) -> str: ...
 
 
@@ -99,7 +101,11 @@ class ModelConversationalResponder:
         message: str,
         factual_context: str,
         history: tuple[LLMMessage, ...] = (),
+        attachment_text: str = "",
+        images: tuple[LLMImage, ...] = (),
     ) -> str:
+        model = agent_model_for(self._settings, has_images=bool(images))
+        attached = f"\n\n{attachment_text.strip()}" if attachment_text.strip() else ""
         try:
             llm = self._llm_provider or resolve_providers(self._settings).llm
             if self._session is not None and isinstance(llm, OpenAILLMProvider):
@@ -109,8 +115,8 @@ class ModelConversationalResponder:
                 llm,
                 self._settings.model_copy(
                     update={
-                        "llm_tier_a_model": self._settings.agent_reasoning_model,
-                        "llm_tier_b_model": self._settings.agent_reasoning_model,
+                        "llm_tier_a_model": model,
+                        "llm_tier_b_model": model,
                         "model_router_fail_closed": True,
                     }
                 ),
@@ -145,11 +151,12 @@ class ModelConversationalResponder:
                     LLMMessage(
                         role="user",
                         content=(
-                            f"User message:\n{message.strip()}\n\n"
+                            f"User message:\n{message.strip()}{attached}\n\n"
                             "Stored facts. Repeat unavailable or stale exactly. "
                             "Do not invent prices. Do not claim a record was confirmed.\n"
                             f"{factual_context[:RECORDED_EVIDENCE_LIMIT]}"
                         ),
+                        images=images,
                     ),
                 ],
             )
@@ -180,6 +187,12 @@ class ModelConversationalResponder:
         if not text:
             return MODEL_REPLY_UNAVAILABLE
         return text
+
+
+def agent_model_for(settings: Settings, *, has_images: bool) -> str:
+    """Agent reply model. Image turns use AGENT_VISION_MODEL when it is set."""
+    vision = settings.agent_vision_model.strip()
+    return vision if has_images and vision else settings.agent_reasoning_model
 
 
 @dataclass(frozen=True)

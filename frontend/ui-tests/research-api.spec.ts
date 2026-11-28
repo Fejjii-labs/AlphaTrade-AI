@@ -23,13 +23,12 @@ test("author a document through Agent, persist a bounded draft and retain an amb
   page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/knowledge/files/import")) imports++; if (req.method() === "POST" && req.url().endsWith("/agent/turns")) agentRequests++; });
   await page.goto("/agent");
   await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Attach document", exact: true }).click();
-  await page.getByLabel("Attach document", { exact: true }).setInputFiles({ name: "synthetic-trendpulse.md", mimeType: "text/markdown", buffer: Buffer.from(`Synthetic authored research reference. This is not approval.\n\n\`\`\`json\n${JSON.stringify(auth.research_spec)}\n\`\`\``) });
-  await page.getByRole("button", { name: "Preview attachment" }).click();
-  await expect(page.getByLabel("Attachment preview")).toBeVisible();
+  await page.getByLabel("Attach files", { exact: true }).setInputFiles({ name: "synthetic-trendpulse.md", mimeType: "text/markdown", buffer: Buffer.from(`Synthetic authored research reference. This is not approval.\n\n\`\`\`json\n${JSON.stringify(auth.research_spec)}\n\`\`\``) });
+  await expect(page.getByTestId("agent-pending-attachments")).toContainText("synthetic-trendpulse.md");
+  await expect(page.getByTestId("agent-pending-attachments")).not.toContainText("Uploading");
   await page.getByLabel("Message", { exact: true }).fill("x".repeat(8001));
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page.getByText(/Invalid API request/)).toBeVisible(); expect(agentRequests).toBe(0); expect(imports).toBe(1);
+  await expect(page.getByText(/Invalid API request/)).toBeVisible(); expect(agentRequests).toBe(0); expect(imports).toBe(0);
   await page.getByLabel("Message", { exact: true }).fill("Review this captured strategy for a bounded research draft.");
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
   await page.getByText("Strategy options", { exact: true }).click();
@@ -37,7 +36,7 @@ test("author a document through Agent, persist a bounded draft and retain an amb
   await page.getByRole("button", { name: "Review strategy draft", exact: true }).click();
   const save = page.getByRole("button", { name: "Confirm and save strategy version" });
   await expect(save).toBeEnabled();
-  expect(imports).toBe(1);
+  expect(imports).toBe(0);
   await save.click();
   const saved = page.getByRole("link", { name: "Open saved strategy" });
   await expect(saved).toBeVisible();

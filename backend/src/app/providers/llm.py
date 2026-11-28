@@ -32,9 +32,22 @@ _GENERATION_PROBE_MAX_RETRIES = 0
 
 
 @dataclass(frozen=True)
+class LLMImage:
+    """One inline image for a user message (PNG/JPEG/WebP bytes, base64 encoded)."""
+
+    media_type: str
+    data_base64: str
+
+    def data_url(self) -> str:
+        return f"data:{self.media_type};base64,{self.data_base64}"
+
+
+@dataclass(frozen=True)
 class LLMMessage:
     role: str
     content: str
+    # Image input for a user message; text-only callers leave it empty.
+    images: tuple[LLMImage, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -411,7 +424,7 @@ class OpenAILLMProvider:
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "model": model,
-            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            "messages": [_chat_message(m) for m in request.messages],
             "temperature": request.temperature,
             "max_tokens": request.max_tokens,
         }
@@ -699,12 +712,23 @@ def responses_instructions(messages: list[LLMMessage]) -> str | None:
     return _split_messages_for_responses(messages)[0]
 
 
+def _chat_message(message: LLMMessage) -> dict[str, Any]:
+    """Chat Completions message; images become ``image_url`` content parts."""
+    if not message.images:
+        return {"role": message.role, "content": message.content}
+    parts: list[dict[str, Any]] = [{"type": "text", "text": message.content}]
+    parts.extend(
+        {"type": "image_url", "image_url": {"url": image.data_url()}} for image in message.images
+    )
+    return {"role": message.role, "content": parts}
+
+
 def _split_messages_for_responses(
     messages: list[LLMMessage],
-) -> tuple[str | None, list[dict[str, str]]]:
+) -> tuple[str | None, list[dict[str, Any]]]:
     """Map chat messages to Responses ``instructions`` + ``input`` items."""
     instructions_parts: list[str] = []
-    input_items: list[dict[str, str]] = []
+    input_items: list[dict[str, Any]] = []
     for message in messages:
         role = message.role.strip().lower()
         content = message.content
@@ -712,6 +736,13 @@ def _split_messages_for_responses(
             instructions_parts.append(content)
             continue
         mapped_role = "assistant" if role == "assistant" else "user"
+        if message.images and mapped_role == "user":
+            parts: list[dict[str, str]] = [{"type": "input_text", "text": content}]
+            parts.extend(
+                {"type": "input_image", "image_url": image.data_url()} for image in message.images
+            )
+            input_items.append({"role": mapped_role, "content": parts})
+            continue
         input_items.append({"role": mapped_role, "content": content})
     if not input_items:
         input_items = [{"role": "user", "content": " "}]

@@ -1504,6 +1504,18 @@ export interface PaginatedRagChunks {
 
 export type IngestDocumentResponse = import("./generated/types").components["schemas"]["IngestDocumentResponse"];
 
+/** One agent chat attachment (POST /agent/attachments). */
+export interface AgentAttachment {
+  attachment_id: string;
+  kind: "image" | "document";
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  extracted_characters?: number | null;
+  text_preview?: string | null;
+  warnings?: string[];
+}
+
 export interface FileImportPreview {
   filename: string;
   title: string;

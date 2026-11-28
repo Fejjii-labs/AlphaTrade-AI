@@ -3138,6 +3138,33 @@ class JournalTradeAttachment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     caption: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class AgentChatAttachment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Image or document a user attached to an agent chat message.
+
+    Bytes follow the journal attachment approach (``storage_backend='db'``).
+    Documents keep their bounded extracted text so later turns need no re-parse.
+    The row binds to its conversation on first use; it is never Knowledge.
+    """
+
+    __tablename__ = "agent_chat_attachments"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    storage_backend: Mapped[str] = mapped_column(String(20), nullable=False, default="db")
+    content: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class JournalLifecycleEvent(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Append-only journal lifecycle event. Candidate/reject/skip never create trades."""
 

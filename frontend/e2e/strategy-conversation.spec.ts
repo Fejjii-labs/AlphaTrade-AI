@@ -125,12 +125,11 @@ test.describe("Strategy Lab conversation", () => {
     // Clicking the summary would close it and hide "Strategy setup type".
     await expect(page.getByTestId("agent-strategy-options")).toHaveJSProperty("open", true);
     await page.getByLabel("Strategy setup type").selectOption("liquidity_sweep_reversal");
-    await page.getByRole("button", { name: "Attach document" }).click();
-    await page.getByLabel("Attach document", { exact: true }).setInputFiles({
+    await page.getByLabel("Attach files", { exact: true }).setInputFiles({
       name: "sweep-rules.txt", mimeType: "text/plain", buffer: Buffer.from(FIRST_SLICE_PREVIEW),
     });
-    await page.getByRole("button", { name: "Preview attachment" }).click();
-    await expect(page.getByLabel("Attachment preview")).toHaveValue(FIRST_SLICE_PREVIEW);
+    await expect(page.getByTestId("agent-pending-attachments")).toContainText("sweep-rules.txt");
+    await expect(page.getByTestId("agent-pending-attachments")).not.toContainText("Uploading");
     await page.getByLabel("Message", { exact: true }).fill("Review these imported strategy rules.");
     await page.getByRole("button", { name: "Review strategy draft" }).click();
     const review = page.getByTestId("agent-strategy-draft");

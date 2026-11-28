@@ -1,19 +1,23 @@
 """Interactive agent API. Turns propose. Confirm is a separate request.
 
-Screenshot and voice routes return the unimplemented contract. They do not
-accept image or audio bytes.
+Images and documents are uploaded through ``/agent/attachments`` and read by a
+turn that names them. The legacy screenshot and voice contract routes still
+accept no image or audio bytes.
 """
 
 from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Header, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request, Response, UploadFile
+from starlette.concurrency import run_in_threadpool
 
+from app.api.knowledge_file_route import KnowledgeFileRoute
 from app.core.dependencies import AuditServiceDep, SessionDep, SettingsDep
 from app.evidence_pipeline.service import CanonicalEvidenceService
 from app.interactive_agent.canonical_market import CanonicalPerpetualQuoteReader
 from app.interactive_agent.contracts import (
+    AgentAttachment,
     AgentCapabilityCatalog,
     AgentTurnRequest,
     AgentTurnResult,
@@ -36,6 +40,13 @@ from app.services.agent_paper_execution import AgentPaperExecutionService
 from app.services.turn_policy import TURN_DEPENDENCIES
 
 router = APIRouter(prefix="/agent", tags=["agent"])
+# Multipart uploads are byte- and time-bounded before Starlette spools them.
+attachments_router = APIRouter(prefix="/agent", tags=["agent"], route_class=KnowledgeFileRoute)
+_attachment_upload_rate_limit = Depends(
+    tenant_rate_limit_dependency(
+        "agent:attachment-upload", limit=60, window_seconds=3600, ip_limit=120, user_limit=60
+    )
+)
 _knowledge_application_rate_limit = tenant_rate_limit_dependency(
     "knowledge:ingest", limit=20, window_seconds=3600, ip_limit=40, user_limit=20
 )
@@ -270,3 +281,84 @@ async def speak_voice(
     )
     session.commit()
     return result
+
+
+@attachments_router.post(
+    "/attachments",
+    response_model=AgentAttachment,
+    dependencies=[_attachment_upload_rate_limit],
+    summary="Attach an image or document to an agent chat message",
+)
+async def upload_agent_attachment(
+    file: UploadFile,
+    tenant: TraderDep,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> AgentAttachment:
+    """Store one PNG/JPEG/WebP image or PDF/DOCX/MD/TXT document for the next message.
+
+    Documents are read with the Knowledge extractor but are not saved to Knowledge.
+    """
+    from app.interactive_agent.attachments import create_attachment
+    from app.rag.file_import_worker import MAX_FILE_BYTES
+
+    try:
+        content = await file.read(MAX_FILE_BYTES + 1)
+    finally:
+        await file.close()
+    if not content or len(content) > MAX_FILE_BYTES:
+        from app.core.errors import ValidationAppError
+
+        raise ValidationAppError("Choose a nonempty file no larger than 5 MiB.")
+    row, warnings = await run_in_threadpool(
+        create_attachment,
+        session,
+        settings,
+        content=content,
+        filename=file.filename or "",
+        media_type=file.content_type,
+        organization_id=tenant.organization_id,
+        user_id=tenant.user_id,
+    )
+    session.commit()
+    return AgentAttachment(
+        attachment_id=row.id,
+        kind="image" if row.kind == "image" else "document",
+        filename=row.filename,
+        content_type=row.content_type,
+        size_bytes=row.size_bytes,
+        extracted_characters=len(row.extracted_text) if row.extracted_text else None,
+        text_preview=row.extracted_text[:4000] if row.extracted_text else None,
+        warnings=warnings,
+    )
+
+
+@router.get(
+    "/attachments/{attachment_id}/content",
+    response_class=Response,
+    summary="Download one of your agent chat attachments",
+)
+def download_agent_attachment(
+    attachment_id: uuid.UUID,
+    tenant: TraderDep,
+    session: SessionDep,
+) -> Response:
+    from app.interactive_agent.attachments import attachment_content, owned_attachment
+
+    row = owned_attachment(
+        session, attachment_id, organization_id=tenant.organization_id, user_id=tenant.user_id
+    )
+    safe_name = (
+        "".join(char for char in row.filename if 32 <= ord(char) < 127 and char not in '"\\')
+        or "attachment"
+    )
+    disposition = "inline" if row.kind == "image" else "attachment"
+    return Response(
+        content=attachment_content(row),
+        media_type=row.content_type,
+        headers={
+            "Content-Disposition": f'{disposition}; filename="{safe_name}"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=3600",
+        },
+    )

@@ -2,8 +2,9 @@ import { validatedFetch } from "./validated-fetch";
 import * as validators from "./generated/validators";
 import * as generatedApi from "./generated/client";
 import type { BrainDraftBinding, BrainFamily, BrainOverview, BrainSetup, SfpDraft } from "./brain-types";
-import { apiFetch } from "@/lib/api/client";
+import { apiFetch, apiFetchBlob } from "@/lib/api/client";
 import type {
+  AgentAttachment,
   ApprovalRequest,
   AuditRecord,
   AuthResponse,
@@ -430,6 +431,13 @@ export const api = {
     confirmProposal: generatedApi.confirmProposal,
     rejectProposal: generatedApi.rejectProposal,
     voiceConfig: (options?: { signal?: AbortSignal }) => generatedApi.agentVoiceConfig(options),
+    uploadAttachment: (file: File, options?: { signal?: AbortSignal }) => {
+      const body = new FormData();
+      body.append("file", file);
+      return apiFetch<AgentAttachment>("/agent/attachments", { method: "POST", body, signal: options?.signal });
+    },
+    attachmentContent: (attachmentId: string, options?: { signal?: AbortSignal }) =>
+      apiFetchBlob(`/agent/attachments/${encodeURIComponent(attachmentId)}/content`, options),
   },
   conversations: {
     list: (params?: { strategy_id?: string; limit?: number; offset?: number }) =>

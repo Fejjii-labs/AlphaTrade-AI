@@ -278,6 +278,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         health.router,
         agent_voice.router,
         interactive_agent.router,
+        interactive_agent.attachments_router,
         saved_entry_routes.router,
         metrics.router,
         providers.router,

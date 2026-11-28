@@ -21,6 +21,7 @@ from app.interactive_agent.contracts import (
     RECORDED_EVIDENCE_LIMIT,
     AgentTurnRequest,
     AgentTurnResult,
+    ArtifactKind,
     KnowledgeHit,
     MarketQuoteView,
     TurnOperation,
@@ -163,6 +164,50 @@ def capture_in_phases(
     return (*result, model.last_usage)
 
 
+def _journal_trade_ids(body: AgentTurnRequest, result: AgentTurnResult) -> list[UUID]:
+    """The journal trade the user opened, plus journal trades this turn read."""
+    ids = [body.journal_trade_id] if body.journal_trade_id else []
+    for ref in result.connections:
+        if ref.artifact_kind is not ArtifactKind.JOURNAL_ENTRY:
+            continue
+        try:
+            trade_id = UUID(ref.record_id)
+        except ValueError:
+            continue
+        if trade_id not in ids:
+            ids.append(trade_id)
+    return ids
+
+
+def attach_turn_inputs(
+    session: Session,
+    settings: Settings,
+    reservation: TurnReservation,
+    body: AgentTurnRequest,
+    result: AgentTurnResult,
+    inputs: dict[str, Any],
+) -> None:
+    """Add attachment text and images to the deferred model inputs (tenant-scoped)."""
+    from app.interactive_agent.attachments import turn_model_inputs
+
+    trade_ids = _journal_trade_ids(body, result)
+    if not body.attachment_ids and not trade_ids:
+        return
+    prepared = turn_model_inputs(
+        session,
+        body.attachment_ids,
+        journal_trade_ids=trade_ids,
+        organization_id=reservation.organization_id,
+        user_id=reservation.user_id,
+        settings=settings,
+    )
+    if prepared.text:
+        inputs["attachment_text"] = prepared.text
+    if prepared.images:
+        inputs["images"] = prepared.images
+    result.limitations.extend(note for note in prepared.notes if note not in result.limitations)
+
+
 def run_interactive(
     coordinator: TurnCoordinator,
     settings: Settings,
@@ -280,6 +325,8 @@ def run_interactive(
         )
         warnings = service.pending_reply_warnings
         references = service.supplied_references
+        if deferred.inputs is not None:
+            attach_turn_inputs(session, settings, reservation, body, result, deferred.inputs)
         if deferred.inputs is None:
             row = session.get(ConversationMessage, reservation.turn_id)
             assert row is not None

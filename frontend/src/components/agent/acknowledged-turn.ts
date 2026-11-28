@@ -1,4 +1,4 @@
-import type { AgentStructuredProposal, AgentTurnResult, ConversationMessageRecord } from "@/lib/api/types";
+import type { AgentAttachment, AgentStructuredProposal, AgentTurnResult, ConversationMessageRecord } from "@/lib/api/types";
 import { confirmProposalResponse } from "@/lib/api/generated/validators";
 
 function metadata(value: unknown): Record<string, unknown> {
@@ -92,7 +92,7 @@ export function reconcileMessages(
 }
 
 export function acknowledgedMessages(
-  text: string, result: AgentTurnResult, sourceDocumentId?: string,
+  text: string, result: AgentTurnResult, sourceDocumentId?: string, attachments: AgentAttachment[] = [],
 ): ConversationMessageRecord[] {
   const common = {
     conversation_id: result.conversation_id,
@@ -100,7 +100,10 @@ export function acknowledgedMessages(
   };
   return [
     { ...common, id: result.user_message_id, role: "user", content: text,
-      ...(sourceDocumentId ? { payload: { interactive_agent: { source_document_id: sourceDocumentId } } } : {}) },
+      ...(sourceDocumentId || attachments.length ? { payload: { interactive_agent: {
+        ...(sourceDocumentId ? { source_document_id: sourceDocumentId } : {}),
+        ...(attachments.length ? { attachments } : {}),
+      } } } : {}) },
     { ...common, id: result.assistant_message_id, role: "assistant", content: result.reply,
       payload: { interactive_agent: {
         recorded_evidence: result.recorded_evidence ?? result.reply.split("\n\nRecorded facts (not a confirmation):\n")[1],
