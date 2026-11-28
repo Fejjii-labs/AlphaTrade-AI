@@ -10,7 +10,6 @@ import uuid
 
 import structlog
 from fastapi import APIRouter, Depends, Query, Response, status
-from starlette.concurrency import run_in_threadpool
 
 from app.core.dependencies import SessionDep, SettingsDep
 from app.interactive_agent.memory import (
@@ -44,7 +43,7 @@ PROPOSALS_UNAVAILABLE = "Memory suggestions are unavailable right now; try again
 
 
 @router.get("", response_model=MemoryNoteList, summary="List memory notes")
-async def list_memory_notes(
+def list_memory_notes(
     tenant: TraderDep,
     session: SessionDep,
     status_filter: MemoryNoteStatus | None = Query(default=None, alias="status"),
@@ -63,7 +62,7 @@ async def list_memory_notes(
     status_code=status.HTTP_201_CREATED,
     summary="Write a confirmed memory note",
 )
-async def create_memory_note(
+def create_memory_note(
     body: MemoryNoteCreate, tenant: TraderDep, session: SessionDep
 ) -> MemoryNote:
     note = AgentMemoryService(session).create_confirmed(
@@ -83,7 +82,7 @@ async def create_memory_note(
     summary="Propose up to 3 pending memory notes from a conversation",
     dependencies=[Depends(_proposal_rate_limit)],
 )
-async def propose_memory_notes(
+def propose_memory_notes(
     body: MemoryProposalRequest, tenant: TraderDep, session: SessionDep, settings: SettingsDep
 ) -> MemoryProposalResult:
     org, user = tenant.organization_id, tenant.user_id
@@ -94,11 +93,10 @@ async def propose_memory_notes(
         return MemoryProposalResult(proposed=[])
     service = AgentMemoryService(session)
     payload = transcript_payload(turns, service.list_notes(organization_id=org, user_id=user))
-    # No transaction stays open while the model runs.
+    # Sync handler (threadpool): no transaction stays open while the model runs.
     session.commit()
     try:
-        plan = await run_in_threadpool(
-            MemoryProposer(settings).propose,
+        plan = MemoryProposer(settings).propose(
             organization_id=org,
             user_id=user,
             conversation_id=conversation.id,
@@ -115,7 +113,7 @@ async def propose_memory_notes(
 
 
 @router.patch("/{note_id}", response_model=MemoryNote, summary="Edit a memory note")
-async def update_memory_note(
+def update_memory_note(
     note_id: uuid.UUID, body: MemoryNoteUpdate, tenant: TraderDep, session: SessionDep
 ) -> MemoryNote:
     note = AgentMemoryService(session).update(
@@ -130,7 +128,7 @@ async def update_memory_note(
 
 
 @router.post("/{note_id}/confirm", response_model=MemoryNote, summary="Confirm a memory note")
-async def confirm_memory_note(
+def confirm_memory_note(
     note_id: uuid.UUID, body: MemoryNoteConfirm, tenant: TraderDep, session: SessionDep
 ) -> MemoryNote:
     note = AgentMemoryService(session).confirm(
@@ -141,9 +139,7 @@ async def confirm_memory_note(
 
 
 @router.post("/{note_id}/reject", response_model=MemoryNote, summary="Reject a proposed note")
-async def reject_memory_note(
-    note_id: uuid.UUID, tenant: TraderDep, session: SessionDep
-) -> MemoryNote:
+def reject_memory_note(note_id: uuid.UUID, tenant: TraderDep, session: SessionDep) -> MemoryNote:
     note = AgentMemoryService(session).reject(
         note_id, organization_id=tenant.organization_id, user_id=tenant.user_id
     )
@@ -152,9 +148,7 @@ async def reject_memory_note(
 
 
 @router.delete("/{note_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a memory note")
-async def delete_memory_note(
-    note_id: uuid.UUID, tenant: TraderDep, session: SessionDep
-) -> Response:
+def delete_memory_note(note_id: uuid.UUID, tenant: TraderDep, session: SessionDep) -> Response:
     AgentMemoryService(session).delete(
         note_id, organization_id=tenant.organization_id, user_id=tenant.user_id
     )
