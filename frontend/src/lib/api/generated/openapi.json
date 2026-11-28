@@ -71652,6 +71652,25 @@
             }
           },
           {
+            "description": "blofin_demo: only trades with recorded BloFin demo venue evidence.",
+            "in": "query",
+            "name": "venue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "blofin_demo",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "blofin_demo: only trades with recorded BloFin demo venue evidence.",
+              "title": "Venue"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,

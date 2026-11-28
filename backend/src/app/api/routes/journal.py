@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
+from typing import Literal
 
 from fastapi import APIRouter, Form, Query, Response, UploadFile
 
@@ -326,6 +327,10 @@ def list_journal_trades(
     symbol: str | None = Query(default=None, max_length=30),
     user_strategy_id: uuid.UUID | None = Query(default=None),
     setup_id: uuid.UUID | None = Query(default=None),
+    venue: Literal["blofin_demo"] | None = Query(
+        default=None,
+        description="blofin_demo: only trades with recorded BloFin demo venue evidence.",
+    ),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> PaginatedJournalTrades:
@@ -337,6 +342,7 @@ def list_journal_trades(
         symbol=symbol,
         user_strategy_id=user_strategy_id,
         setup_id=setup_id,
+        blofin_demo_only=venue == "blofin_demo",
         limit=limit,
         offset=offset,
     )
