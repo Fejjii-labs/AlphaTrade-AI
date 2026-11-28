@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from pydantic import Field, computed_field
@@ -106,6 +107,36 @@ class JournalTradeAnnotation(StrictModel):
     user_strategy_id: UUID | None = None
     grade: str | None = Field(default=None, max_length=2)
     notes: str | None = Field(default=None, max_length=8000)
+
+
+SfpLevelType = Literal[
+    "daily_high", "daily_low", "weekly_high", "weekly_low", "poc", "vah", "val", "vwap"
+]
+SfpTrigger = Literal["reclaim_close", "ltf_bos", "volume_spike", "retest"]
+
+
+class JournalSfpDetails(StrictModel):
+    """Optional "SFP details" the owner records on a Journal trade tagged ``sfp``.
+
+    Every field is optional. ``screenshot`` is a one-line description: the
+    in-app agent reads text, not images. Times are Africa/Tunis local.
+    """
+
+    level_type: SfpLevelType | None = None
+    level_timeframe: str | None = Field(default=None, max_length=12)
+    level_age_days: Decimal | None = Field(default=None, ge=0, le=3650)
+    level_tests: int | None = Field(default=None, ge=0, le=100)
+    htf_bias: Literal["bullish", "bearish", "neutral"] | None = None
+    session: Literal["asia", "london", "new_york", "other"] | None = None
+    time_tunis: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    triggers: list[SfpTrigger] = Field(default_factory=list, max_length=4)
+    entry_timeframe: str | None = Field(default=None, max_length=12)
+    order_type: Literal["market", "limit", "stop"] | None = None
+    stop_reason: str | None = Field(default=None, max_length=300)
+    target_reason: str | None = Field(default=None, max_length=300)
+    planned_r: Decimal | None = Field(default=None, ge=0, le=100)
+    management_notes: str | None = Field(default=None, max_length=2000)
+    screenshot: str | None = Field(default=None, max_length=300)
 
 
 class JournalTradeUpdate(StrictModel):
@@ -211,6 +242,7 @@ class JournalTradeRead(ORMModel):
     notes: str | None = None
     grade: str | None = None
     tags: list[str] = Field(default_factory=list)
+    sfp_details: JournalSfpDetails | None = None
     linked_position_id: UUID | None = None
     linked_paper_trade_id: UUID | None = None
     linked_proposal_id: UUID | None = None

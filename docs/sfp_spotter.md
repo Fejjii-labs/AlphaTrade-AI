@@ -66,3 +66,18 @@ The governed demo refusal applies when the worker's autonomous mode is
 it can simulate an SFP fill in the internal paper ledger (no venue call). Mode
 `off` continues nothing. Scopes projected onto other markets
 (`WATCHER_APPLY_STRATEGIES_TO_WATCHLIST`) are observation-only in every mode.
+
+## Journal "SFP details"
+
+On the Journal trade page, a trade tagged `sfp` (a tag `sfp`, or a strategy tag
+naming SFP / Swing Failure Pattern) shows an optional **SFP details** section:
+level type (daily/weekly high or low, POC, VAH/VAL, VWAP) with its timeframe,
+age and number of tests; higher-timeframe bias; session and time (Tunis);
+trigger (reclaim close, LTF break of structure, volume spike, retest); entry
+timeframe; order type; why the stop and the target sit where they do; planned
+R; management notes; and a one-line screenshot description (the in-app agent
+reads text, not images). It is stored as JSON in `journal_trades.sfp_details`
+(migration `a36journalsfpdetails001`), saved with
+`PUT /journal/trades/{id}/sfp-details` (owner only; an empty form clears it), and
+appended as owner notes when the in-app agent reads the trade
+(`interactive_agent/recorded_trade.py`). It changes no venue fact and no order.

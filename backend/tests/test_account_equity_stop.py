@@ -494,7 +494,8 @@ def test_equity_stop_migration_is_the_single_head_after_demo_leverage() -> None:
     from tests.support.alembic_heads import alembic_script_directory, single_alembic_head
 
     script = alembic_script_directory()
-    assert single_alembic_head(script) == "a35sfpspotter001"
+    assert single_alembic_head(script) == "a36journalsfpdetails001"
+    assert script.get_revision("a36journalsfpdetails001").down_revision == "a35sfpspotter001"
     assert script.get_revision("a35sfpspotter001").down_revision == "a34twofactorauth001"
     assert script.get_revision("a34twofactorauth001").down_revision == "a33auditlogresourceidx001"
     a33 = script.get_revision("a33auditlogresourceidx001")
