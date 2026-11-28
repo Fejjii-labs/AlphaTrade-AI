@@ -21,6 +21,7 @@ from app.core.config import Settings, TelegramInboundMode
 from app.paper_interaction.durable_context import build_durable_discussion_context
 from app.runtime.canonical import ProductionCanonicalRuntime, build_production_canonical_runtime
 from app.services.notifications.preferences_service import build_telegram_policy_loader
+from app.services.sfp_spotter import SfpSpotterInbound
 from app.signal_fusion.candidate import Candidate
 from app.signal_fusion.memory import UtcClock
 from app.telegram_activation.controller import TelegramPaperActivation
@@ -148,6 +149,7 @@ def build_controlled_scan_hook(
         update_source=source,
         cursor_store=PostgresActivationCursorStore(session_factory),
         candidate_loader=lambda organization_id: _latest_candidate(canonical, organization_id),
+        sfp_spotter=SfpSpotterInbound(settings, session_factory),
     )
     controller.arm()
     return ControlledProjection(

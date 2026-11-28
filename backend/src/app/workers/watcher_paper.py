@@ -1357,6 +1357,8 @@ class WatcherPaperRuntime:
                 )
             )
             approach = () if session is None else self._sfp_approach_alerts(target, evidence, now)
+            if session is not None and self._settings is not None:
+                self._queue_sfp_spotter(session, target, now)
             alerts = sweep + approach
             if target.market_projection:
                 source = target.projection_source or "authored market"
@@ -1387,6 +1389,29 @@ class WatcherPaperRuntime:
             paper_only=True,
         )
         return report
+
+    def _queue_sfp_spotter(self, session: Session, target: PaperScanTarget, now: datetime) -> None:
+        """Ask the owner Take/Skip on each newly confirmed SFP setup. Never trades.
+
+        Runs in a savepoint and never raises, so a spotter fault cannot fail the scan.
+        """
+
+        from app.services.sfp_spotter import queue_spotter_alerts
+
+        assert self._settings is not None
+        try:
+            with session.begin_nested():
+                queue_spotter_alerts(
+                    session,
+                    self._settings,
+                    organization_id=target.organization_id,
+                    strategy_version_id=target.strategy_version_id,
+                    symbol=target.symbol,
+                    timeframe=target.timeframe,
+                    now=now,
+                )
+        except Exception:
+            logger.warning("sfp_spotter_queue_failed", symbol=target.symbol, exc_info=True)
 
     def _sfp_approach_alerts(
         self,
@@ -2288,15 +2313,7 @@ def _review_closed_demo_trades(
 
         from app.services.trade_review import review_closed_demo_trades
 
-        client = loop._get_provider()._client  # type: ignore[attr-defined]
-
-        def fetch(symbol: str, bar: str, limit: int) -> object:
-            return client.request(
-                "GET",
-                "/api/v1/market/candles",
-                params={"instId": symbol, "bar": bar, "limit": str(min(max(limit, 1), 1440))},
-            )
-
+        fetch = _public_candle_fetcher(loop)
         with session_factory() as session:
             reviewed = review_closed_demo_trades(
                 session,
@@ -2309,6 +2326,43 @@ def _review_closed_demo_trades(
             logger.info("demo_trade_reviews_written", count=reviewed)
     except Exception:
         logger.warning("demo_trade_review_failed", exc_info=True)
+    _review_sfp_spotter_outcomes(session_factory, loop, now)
+
+
+def _public_candle_fetcher(loop: object) -> Callable[[str, str, int], object]:
+    """Public BloFin ``/market/candles`` reads through the demo loop's client (no order call)."""
+
+    client = loop._get_provider()._client  # type: ignore[attr-defined]
+
+    def fetch(symbol: str, bar: str, limit: int) -> object:
+        return client.request(
+            "GET",
+            "/api/v1/market/candles",
+            params={"instId": symbol, "bar": bar, "limit": str(min(max(limit, 1), 1440))},
+        )
+
+    return fetch
+
+
+def _review_sfp_spotter_outcomes(
+    session_factory: sessionmaker[Session], loop: object, now: datetime
+) -> None:
+    """Simulate the planned trade of due SFP spotter setups; never raises, never orders.
+
+    Called right after the trade review, so it shares its 10-minute cadence.
+    """
+
+    try:
+        from app.services.sfp_spotter_outcome import review_spotter_outcomes
+
+        fetch = _public_candle_fetcher(loop)
+        with session_factory() as session:
+            reviewed = review_spotter_outcomes(session, fetch_rows=fetch, now=now)
+            session.commit()
+        if reviewed:
+            logger.info("sfp_spotter_outcomes_written", count=reviewed)
+    except Exception:
+        logger.warning("sfp_spotter_outcome_failed", exc_info=True)
 
 
 def reconcile_governed_demo_once(

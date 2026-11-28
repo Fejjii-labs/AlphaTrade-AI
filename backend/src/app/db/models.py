@@ -119,6 +119,7 @@ from app.db.risk_policy import (  # noqa: F401
 )
 from app.db.runtime_status import ControlledRuntimeStatusRow  # noqa: F401
 from app.db.setup_lifetime import SetupLifetimePin  # noqa: F401
+from app.db.sfp_spotter import SfpSpotterDecisionRow  # noqa: F401
 from app.db.strategy_brain import BrainSetupEventRow, BrainSetupRow  # noqa: F401
 from app.db.strategy_immutability import (
     register_strategy_immutability as _register_strategy_immutability,

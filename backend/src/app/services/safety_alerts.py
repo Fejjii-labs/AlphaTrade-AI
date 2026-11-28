@@ -141,6 +141,8 @@ TELEGRAM_SAFETY_DEFAULT_CODES: frozenset[str] = frozenset(
         "blofin_demo_mirror_page_cap",
         "database_storage_high",
         "worker_component_failing",
+        # The owner's Take/Skip question on a confirmed SFP setup (the bot never trades SFP).
+        "sfp_spotter_setup",
         "stop_hit",
         "tp_hit",
         "kill_switch_deactivated",
@@ -358,6 +360,7 @@ def deliver_safety_alert(
         dedup_key=key[:200],
         # The text above is already the whole message.
         use_message_verbatim=True,
+        reply_markup=alert.telegram_reply_markup,
     )
     result = TelegramAlertDeliveryProvider(settings).deliver(payload, bypass_enable_check=True)
     if not result.success:
