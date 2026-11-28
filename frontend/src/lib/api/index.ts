@@ -14,6 +14,10 @@ import type {
   TwoFactorRecoveryCodes,
   TwoFactorSetup,
   TwoFactorStatus,
+  MemoryNote,
+  MemoryNoteCategory,
+  MemoryNoteList,
+  MemoryProposalResult,
   HealthResponse,
   IngestDocumentResponse,
   FileImportPreview,
@@ -430,6 +434,27 @@ export const api = {
     confirmProposal: generatedApi.confirmProposal,
     rejectProposal: generatedApi.rejectProposal,
     voiceConfig: (options?: { signal?: AbortSignal }) => generatedApi.agentVoiceConfig(options),
+    memory: {
+      list: () => apiFetch<MemoryNoteList>("/agent/memory", { auth: true }),
+      create: (body: { text: string; category?: MemoryNoteCategory }) =>
+        apiFetch<MemoryNote>("/agent/memory", { method: "POST", body: JSON.stringify(body), auth: true }),
+      propose: (conversationId: string) =>
+        apiFetch<MemoryProposalResult>("/agent/memory/propose", {
+          method: "POST",
+          body: JSON.stringify({ conversation_id: conversationId }),
+          auth: true,
+        }),
+      update: (id: string, body: { text?: string; category?: MemoryNoteCategory }) =>
+        apiFetch<MemoryNote>(`/agent/memory/${id}`, { method: "PATCH", body: JSON.stringify(body), auth: true }),
+      confirm: (id: string, text?: string) =>
+        apiFetch<MemoryNote>(`/agent/memory/${id}/confirm`, {
+          method: "POST",
+          body: JSON.stringify(text ? { text } : {}),
+          auth: true,
+        }),
+      reject: (id: string) => apiFetch<MemoryNote>(`/agent/memory/${id}/reject`, { method: "POST", auth: true }),
+      remove: (id: string) => apiFetch<void>(`/agent/memory/${id}`, { method: "DELETE", auth: true }),
+    },
   },
   conversations: {
     list: (params?: { strategy_id?: string; limit?: number; offset?: number }) =>

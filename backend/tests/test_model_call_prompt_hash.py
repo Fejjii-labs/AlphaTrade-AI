@@ -38,9 +38,9 @@ from app.services.model_router import ModelRouter
 ORG = uuid.UUID("00000000-0000-0000-0000-00000000d001")
 USER = uuid.UUID("00000000-0000-0000-0000-00000000d002")
 MODEL = "gpt-6-luna"
-# interactive_agent_system v3 body (v2 + Trading profile sentence); v2 was d3435fa4...,
-# v1 was 26d09c9b...
-INTERACTIVE_V3_SHA256 = "3c843a20d681a7b4d135a002ffa6c3964229b869c39ef20562654394d35b3535"
+# interactive_agent_system v4 body (v3 + trading profile paragraph); v3 was f69b4bda...,
+# v2 d3435fa4..., v1 26d09c9b...
+INTERACTIVE_V4_SHA256 = "078a8cf4b6d77e19607e652e0c445dbf5db53b339d069852223771d9b11fdebf"
 
 
 def _sha(text: str) -> str:
@@ -134,11 +134,11 @@ def test_hash_matches_system_text_passed_to_provider_and_is_persisted(session: S
     assert sent == [prompt.text]
     attempt = result.attempts[0]
     assert attempt.system_prompt_sha256 == _sha(sent[0]) == prompt.sha256
-    assert attempt.system_prompt_sha256 == INTERACTIVE_V3_SHA256
-    assert (attempt.prompt_id, attempt.prompt_version) == ("interactive_agent_system", 3)
+    assert attempt.system_prompt_sha256 == INTERACTIVE_V4_SHA256
+    assert (attempt.prompt_id, attempt.prompt_version) == ("interactive_agent_system", 4)
     row = session.scalars(select(ModelCallAttemptRow)).one()
     assert row.system_prompt_sha256 == _sha(sent[0])
-    assert (row.prompt_id, row.prompt_version) == ("interactive_agent_system", 3)
+    assert (row.prompt_id, row.prompt_version) == ("interactive_agent_system", 4)
 
 
 def test_no_system_prompt_records_none(session: Session) -> None:
@@ -205,7 +205,7 @@ def test_conversation_and_capture_callers_send_their_prompt_ids() -> None:
                 organization_id=ORG, user_id=USER, conversation_id=uuid.uuid4(), content={}
             )
     assert [(r.prompt_id, r.prompt_version) for r in seen] == [
-        ("interactive_agent_system", 3),
+        ("interactive_agent_system", 4),
         ("agent_capture_system", 1),
     ]
     prompt_ids = ("interactive_agent_system", "agent_capture_system")

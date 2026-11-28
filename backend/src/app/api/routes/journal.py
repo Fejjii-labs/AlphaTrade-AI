@@ -69,6 +69,7 @@ from app.schemas.journal_statistics import (
     TradeRuleCompliance,
 )
 from app.schemas.journal_trades import (
+    JournalSfpDetails,
     JournalTradeAnnotation,
     JournalTradeCreate,
     JournalTradeDetail,
@@ -836,6 +837,25 @@ def annotate_journal_trade(
         body,
         organization_id=tenant.organization_id,
     )
+    session.commit()
+    return result
+
+
+@router.put(
+    "/trades/{journal_trade_id}/sfp-details",
+    response_model=JournalTradeRead,
+    summary="Record optional SFP details on a Journal trade tagged sfp",
+)
+def set_journal_trade_sfp_details(
+    journal_trade_id: uuid.UUID,
+    body: JournalSfpDetails,
+    tenant: TraderDep,
+    service: JournalTradeServiceDep,
+    session: SessionDep,
+) -> JournalTradeRead:
+    trade = service.get(journal_trade_id, organization_id=tenant.organization_id)
+    _require_journal_trade_owner(trade, tenant)
+    result = service.set_sfp_details(journal_trade_id, body, organization_id=tenant.organization_id)
     session.commit()
     return result
 

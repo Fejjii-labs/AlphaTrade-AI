@@ -1,6 +1,6 @@
 {
-  "openapi_sha256": "a868de3efd55d7e091a75034af195efe9671e634a14c0f00f54729078da91d7f",
-  "pilot_sha256": "873f0d00e23fa7a2cbc8810394abc1ab9e5583ca2e04a6f7235b2bfd2733fae8",
+  "openapi_sha256": "5e83ba056af3ac5553dbfa07c25962a8ae132069c9e2a549534287ce13f7bd5e",
+  "pilot_sha256": "e806e6c6e34870ce2818196d7adb4f483b7c3037e1339da5bd3d5d532eeebff3",
   "schemas": {
     "AccountMode": "0d7a38d0433240925513df0814ac36c497880945d49b5e563ad77ee16c3be2f1",
     "ActionRequest": "3f1f59fc3e48b3482b6d6ab4166719d64a93ec682a89555b139463942fba145a",
@@ -11,7 +11,7 @@
     "AgentMessageResponse": "a97dd43466983d5bfd3d0d9a5b633ae9574fb422901b6c2bc5cf451a23c48fa5",
     "AgentPaperResult": "44e39667634c68b184bd2f056378ab9076a69ac76873e0f7fd1a15d4754300ae",
     "AgentTurnRequest": "ec63a12f0c22cc30928f1e61ea064762331035acc5dd8c1ea1e46ae4bfef1b10",
-    "AgentTurnResult": "7b27e11ce3b09ea5bce5afdd4a19f7354b5d99b89373d7cdb5df5431ab2cde29",
+    "AgentTurnResult": "6a0b07a9e514dc4c0d4934c02f703c0cf5a1f601668b02b33a0e421c1eb12a07",
     "ArtifactKind": "25a50b4372c51a51edd5ad759f7583f0a48912f54b800e58a6188166ffd63729",
     "AttentionCategory": "6b963c351aa9bee11b5d6fc3c0e2d5259b1538d26bcb158145a09b8d660f1103",
     "AttentionItem": "b4b812acdc11fb8113d2fe4164595afa7c63d74b5a68daff5fa4def71911d38a",
@@ -96,6 +96,10 @@
     "MarketEvidenceContext": "0277e3c7a445d0b8858c20a48e44311574f831ccf58a6ad55cd74af52a227353",
     "MarketQuoteView": "155909305d80346f39bbf159dac997cb00d98de2b8238c4181c85bb440d328fa",
     "MarketRegime": "c6a83a845c7a9c0a3a45e91771362de063941c7cb6491a18659f1e20aced1305",
+    "MemoryNote": "567c0e75773ef0b3114f9ec5657b7799ea18df12ef26a3ba528d21edba1a0b10",
+    "MemoryNoteCategory": "35108bbf6655cc051169d3be56715c1637171d3924a3e317f8741d85292f576a",
+    "MemoryNoteSource": "5ec8b05ce2dbb03ff52b6dbde7083cb9485e2e58c66686807a0cfee5cf41608f",
+    "MemoryNoteStatus": "90ba20507f35735c1a6a2e12b0c17555ac5cefa4b63afff5b9ae8f41f6b6ab8a",
     "NarrativeMetadata": "205c2b6d262bae04fa0871cf3cf523969dba9005ab23aae91e9d4869d2adb8ad",
     "NativeExperimentSourceProof": "cf6a0da559720fe0151e61b9d4bcbb3ce11786d65f8de77af16f669d6d379edd",
     "NativeFactProvenance": "cb284a17758644c795c3ece4859a4a63514d6523c969d56343078b8f17bdb97c",

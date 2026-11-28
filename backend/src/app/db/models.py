@@ -52,6 +52,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.db.agent_memory import AgentMemoryNoteRow  # noqa: F401
 from app.db.autonomous_paper_switch import AutonomousPaperSwitchRow  # noqa: F401
 from app.db.autonomous_trading_settings import AutonomousTradingSettingsRow  # noqa: F401
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -2979,6 +2980,8 @@ class JournalTrade(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Reflection
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Optional owner-entered "SFP details" (schemas.journal_trades.JournalSfpDetails).
+    sfp_details: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
 
     @property
     def grade(self) -> str | None:

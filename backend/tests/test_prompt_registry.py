@@ -63,30 +63,53 @@ _V2_CITATION = (
 )
 
 
-# v2 -> v3 (trading profile, 28 Nov 2026): one paragraph appended at the end.
-_V3_PROFILE = (
-    " When a Trading profile is supplied, use it to challenge the user's decision with "
-    'evidence: quote its figures with their sample size (for example "setups you rated '
-    'Skip averaged -0.6R over 12"), never compute or invent a figure it does '
-    "not state, and when it says too few to judge, say the sample is too small instead of "
-    "drawing a conclusion. Simulated SFP outcomes are not real fills. The profile describes "
-    "past decisions; it does not authorize a trade or change a rule."
+# interactive_agent_system v2 -> v3 (agent memory): one exception sentence after the
+# no-save-claims rule and one closing paragraph on confirmed memory notes.
+_NO_SAVE_CLAIMS = (
+    "Do not say a journal entry, strategy, rule, lesson, or order was saved or confirmed."
+)
+_V3_MEMORY_EXCEPTION = (
+    " The one exception: a memory note the facts list as saved at the user's request this "
+    "turn may be acknowledged as saved to Memory."
+)
+_V3_MEMORY_PARAGRAPH = (
+    " When User memory notes are supplied, they are the user's own confirmed preferences, "
+    "rules and habits: use them to tailor the answer, refer to one in plain words when it "
+    'matters (for example "You noted you skip SFPs against the trend; this one is against '
+    'the 4h trend"), and point out when the request or the stored facts conflict with a '
+    "note. Memory notes are not verified facts, settings or approvals, never override stored "
+    "facts, and are not cited with bracketed labels."
 )
 
 
-def test_interactive_prompt_v3_is_v1_plus_the_citation_edit_and_the_profile_paragraph() -> None:
+# v3 -> v4 (trading profile, 28 Nov 2026): one paragraph appended at the end.
+_V4_PROFILE = (
+    " When a Trading profile is supplied, use it to challenge the user's decision with "
+    'evidence: quote its figures with their sample size (for example "setups you rated '
+    'Skip averaged -0.6R over 12"), never compute or invent a figure it does not state, '
+    "and when it says too few to judge, say the sample is too small instead of drawing a "
+    "conclusion. Simulated SFP outcomes are not real fills. The profile describes past "
+    "decisions; it does not authorize a trade or change a rule."
+)
+
+
+def test_interactive_prompt_v4_is_v3_memory_edits_plus_the_profile_paragraph() -> None:
     record = load_prompt_record("interactive_agent_system")
     v1 = _legacy("interactive_agent_system")
-    assert record.version == 3
+    assert record.version == 4
     assert v1.count(_V1_CITATION) == 1
     v2 = v1.replace(_V1_CITATION, _V2_CITATION)
     assert hashlib.sha256(v2.encode("utf-8")).hexdigest() == (
         "d3435fa4d1eef3e770700c4182f03117aa1c274dd357be48e0735626123f4112"
     )
-    assert record.text == v2 + _V3_PROFILE
-    assert record.sha256 == "3c843a20d681a7b4d135a002ffa6c3964229b869c39ef20562654394d35b3535"
+    assert v2.count(_NO_SAVE_CLAIMS) == 1
+    v3 = v2.replace(_NO_SAVE_CLAIMS, _NO_SAVE_CLAIMS + _V3_MEMORY_EXCEPTION) + _V3_MEMORY_PARAGRAPH
+    assert hashlib.sha256(v3.encode("utf-8")).hexdigest() == (
+        "f69b4bdab92a8a110ca1f6c6d473476f533a9a16156c0de2875566ff0992e5c8"
+    )
+    assert record.text == v3 + _V4_PROFILE
+    assert record.sha256 == "078a8cf4b6d77e19607e652e0c445dbf5db53b339d069852223771d9b11fdebf"
     assert "[K1]" in record.text and "never invent labels" in record.text
-    assert "detailed chunk references stay in Stored evidence" not in record.text
 
 
 def test_only_the_interactive_prompt_was_bumped() -> None:
@@ -98,9 +121,14 @@ def test_only_the_interactive_prompt_was_bumped() -> None:
     assert bumped == {"interactive_agent_system"}
 
 
+# Prompts added after the move to files; they have no inline legacy snapshot.
+_ADDED_AFTER_MOVE = {"agent_memory_proposal"}
+
+
 def test_every_prompt_file_has_a_valid_header() -> None:
     names = sorted(path.stem for path in PROMPTS_DIR.glob("*.txt"))
-    assert names == sorted(p.name.removesuffix(".v1.txt") for p in LEGACY.iterdir())
+    legacy = {p.name.removesuffix(".v1.txt") for p in LEGACY.iterdir()}
+    assert names == sorted(legacy | _ADDED_AFTER_MOVE)
     for name in names:
         record = load_prompt_record(name)
         assert record.id == name
