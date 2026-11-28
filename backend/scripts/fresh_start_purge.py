@@ -156,6 +156,7 @@ KEEP_TABLES: dict[str, str] = {
     "two_factor_recovery_codes": "2FA recovery codes (hashed)",
     "two_factor_trusted_devices": "2FA remembered devices",
     "two_factor_used_pending_tokens": "2FA single-use sign-in tokens",
+    "sfp_spotter_decisions": "owner Take/Skip labels on SFP setups (research data)",
     "telegram_security_bindings": "Telegram account binding",
     "telegram_security_enrollment_challenges": "Telegram enrollment",
     "telegram_security_action_nonces": "Telegram replay protection",

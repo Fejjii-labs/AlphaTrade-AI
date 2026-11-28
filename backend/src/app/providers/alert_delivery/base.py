@@ -27,6 +27,8 @@ class AlertDeliveryPayload:
     is_test: bool = False
     # When true, ``message`` is sent without the generic safety-alert wrapper.
     use_message_verbatim: bool = False
+    # Optional Telegram ``reply_markup`` (inline keyboard), sent with the message.
+    reply_markup: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)

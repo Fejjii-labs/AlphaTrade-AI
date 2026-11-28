@@ -64,6 +64,7 @@ class Bar:
     start: datetime
     high: Decimal
     low: Decimal
+    close: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,7 +152,7 @@ def bars_from_blofin(rows: Any) -> list[Bar]:
     for row in rows if isinstance(rows, list) else []:
         try:
             start = datetime.fromtimestamp(int(row[0]) / 1000, tz=UTC)
-            out.append(Bar(start, Decimal(str(row[2])), Decimal(str(row[3]))))
+            out.append(Bar(start, Decimal(str(row[2])), Decimal(str(row[3])), Decimal(str(row[4]))))
         except (IndexError, TypeError, ValueError, ArithmeticError):
             continue
     return sorted(out, key=lambda b: b.start)

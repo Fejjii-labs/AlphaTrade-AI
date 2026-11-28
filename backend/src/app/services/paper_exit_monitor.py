@@ -191,6 +191,8 @@ class ExitMonitorAlert:
     telegram_verbatim: bool = False
     # Sent on a background thread after commit, so the caller never waits on Telegram.
     background: bool = False
+    # Optional Telegram inline keyboard (``{"inline_keyboard": [...]}``), sent as-is.
+    telegram_reply_markup: dict[str, object] | None = None
 
     def as_log(self) -> dict[str, str]:
         payload = {"code": self.code, "severity": self.severity, "message": self.message}
