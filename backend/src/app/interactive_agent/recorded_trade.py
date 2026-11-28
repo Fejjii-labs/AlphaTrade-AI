@@ -225,7 +225,21 @@ def read_recorded_trade(
         selected = _select_trade(session, inputs, organization_id=organization_id, user_id=user_id)
         if isinstance(selected, RecordedTradeRead):
             return selected
-        return _read_lineage(session, selected)
+        return _with_sfp_details(_read_lineage(session, selected), selected)
+
+
+def _with_sfp_details(read: RecordedTradeRead, trade: JournalTrade) -> RecordedTradeRead:
+    """Append the owner's SFP details (Journal form) as recorded, owner-entered notes."""
+
+    from app.services.journal_sfp_details import sfp_details_text
+
+    text = sfp_details_text(trade.sfp_details)
+    if text is None:
+        return read
+    line = f"[SFP details, entered by the owner] {text}"
+    read.reply = f"{read.reply}\n\nSFP details (owner notes): {text}."
+    read.recorded_evidence = f"{read.recorded_evidence}\n{line}"
+    return read
 
 
 def _select_trade(

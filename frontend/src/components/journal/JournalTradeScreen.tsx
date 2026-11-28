@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { TechnicalDetails } from "@/components/ui/technical-details";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { journalTradeApi, type JournalTradeExitEvent } from "@/lib/api/journal-trade";
+import { isSfpTrade, SfpDetailsForm } from "@/components/journal/SfpDetailsForm";
 import {
   blofinHistoryId,
   isBlofinReconciledJournalTrade,
@@ -201,6 +202,9 @@ export function JournalTradeScreen({ tradeId }: { tradeId: string }) {
           </form>
         </CardContent>
       </Card>
+    ) : null}
+    {isSfpTrade(trade) ? (
+      <SfpDetailsForm tradeId={tradeId} details={trade.sfp_details} onSaved={reload} />
     ) : null}
     <Card>
       <CardHeader><CardTitle>Personal reflection</CardTitle></CardHeader>
