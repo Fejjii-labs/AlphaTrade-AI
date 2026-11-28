@@ -1,21 +1,25 @@
-"""SFP spotter: ask the owner "would you take it?" on each confirmed SFP setup.
+"""SFP spotter: the owner rates each confirmed SFP setup the bot trades on demo.
 
 Approved by Sofien on 28 Nov 2026. Three research rounds found no edge in the
-coded SFP rules, so the bot never trades SFP (``GOVERNED_DEMO_SFP_ENABLED`` stays
-false). The edge is likely in which setups a human takes, so each confirmed SFP
-setup with a structural plan gets one row in ``sfp_spotter_decisions`` and one
-plain Telegram message with **Take** / **Skip** buttons; after Skip the owner can
-tick reasons and reply with a note. The outcome of every alerted setup, taken or
-skipped, is simulated later from public candles (``sfp_spotter_outcome.py``).
+coded SFP rules; the edge is likely in which setups a human takes. Since the SFP
+forward test (same day) the bot trades every confirmed SFP setup it can on the
+BloFin DEMO account at a reduced risk (``GOVERNED_DEMO_SFP_RISK_PERCENT``), and
+each setup gets one row in ``sfp_spotter_decisions`` and one plain Telegram
+message saying what the bot did, with **Take** / **Skip** buttons: a one-tap
+rating ("Would you have taken it?"). The rating never changes the bot's trade.
+The outcome of every alerted setup is also simulated from public candles
+(``sfp_spotter_outcome.py``). Skip reasons and note replies are no longer
+collected; rows that have them still show them.
 
-Nothing here places, changes or cancels an order. The message is queued like
-the demo trade pages (``safety_alerts.queue_safety_alert``, sent after commit on
-the background thread) and uses the existing bot token and chat id; the user's
-``telegram_policy`` (set-up alerts muted) is not read or changed. Button presses
-arrive through the existing paper Telegram inbound path, which already accepts
-only the bound owner chat; the row's organization must match that binding.
-Callbacks are idempotent: a press sets state (decision, or adds a reason), so a
-replay leaves the row unchanged.
+Nothing here places, changes or cancels an order; the trade itself goes through
+the governed demo loop, which pages its own opened/closed messages. The message
+is queued like the demo trade pages (``safety_alerts.queue_safety_alert``, sent
+after commit on the background thread) and uses the existing bot token and chat
+id; the user's ``telegram_policy`` (set-up alerts muted) is not read or changed.
+Button presses arrive through the existing paper Telegram inbound path, which
+already accepts only the bound owner chat; the row's organization must match
+that binding. Callbacks are idempotent: a press sets the rating, so a replay
+leaves the row unchanged.
 """
 
 from __future__ import annotations
@@ -36,7 +40,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.config import Settings
 from app.db.sfp_spotter import SfpSpotterDecisionRow
 from app.db.strategy_brain import BrainSetupEventRow, BrainSetupRow
-from app.guardrails.redaction import redact_text
 from app.market_contracts.identity import interval_timedelta
 from app.providers.alert_delivery.telegram import telegram_http_send_timeout_seconds
 from app.schemas.common import Timeframe
@@ -53,16 +56,38 @@ logger = structlog.get_logger(__name__)
 
 SFP_SPOTTER_CODE = "sfp_spotter_setup"
 CALLBACK_PREFIX = "sfp1:"
-NOTE_LIMIT = 500
-REASONS: dict[str, tuple[str, str]] = {
-    # callback code: (stored reason, button label)
-    "rt": ("against_trend", "Against trend"),
-    "rv": ("no_volume", "No volume"),
-    "rl": ("level_weak", "Level too old/weak"),
-    "rr": ("bad_rr", "Bad R:R"),
-    "ro": ("other", "Other"),
+# Skip reasons stored on rows from before the SFP forward test (shown, no longer asked).
+_REASON_LABELS = {
+    "against_trend": "Against trend",
+    "no_volume": "No volume",
+    "level_weak": "Level too old/weak",
+    "bad_rr": "Bad R:R",
+    "other": "Other",
 }
-_REASON_LABELS = dict(REASONS.values())
+BOT_TAKING = "taking"
+BOT_NOT_TAKING = "not_taking"
+# Refusal codes in plain words; anything else reads as a generic safety check.
+_BOT_REASON_WORDS = {
+    "sfp_forward_test_stopped": "the SFP forward test has stopped",
+    "sfp_forward_test_start_missing": "the SFP forward test has no start date set",
+    "sfp_execution_plan_not_authorized": "SFP trading is off",
+    "kill_switch_active": "the kill switch is on",
+    "daily_loss_limit": "the daily loss limit is reached",
+    "insufficient_daily_loss_allocation": "the daily loss limit is reached",
+    "demo_risk_grade_blocked": "the setup's risk grade is blocked",
+    "autonomous_strategy_mismatch": "this SFP strategy is not in the bot's trading list",
+    "autonomous_strategy_disabled": "this SFP strategy is disabled",
+    "autonomous_strategy_not_approved": "this SFP strategy is not approved",
+    "autonomous_max_trades_per_day": "the daily trade limit is reached",
+    "autonomous_mode_off": "autonomous trading is off",
+    "autonomous_mode_unverified": "autonomous trading is off",
+    "demo_prior_entry_requires_reconciliation": "a trade on this coin is still open",
+    "market_projection_observation_only": "this market is watched only, not traded",
+    "not_run": "no demo order was tried for this setup",
+    "internal_paper": "it trades on internal paper only, not on the demo",
+}
+_TAKEN_STAGES = frozenset({"filled", "dispatched"})
+_REFUSED_STAGES = frozenset({"blocked", "skipped"})
 _LEVEL_WORDS = {
     "swing_high": "swing high",
     "swing_low": "swing low",
@@ -129,8 +154,27 @@ def level_line(level: dict[str, Any], confirmed_at: datetime) -> str | None:
     return f"Swept: {words} {format_price(price)}{suffix}"
 
 
+def _percent(value: Decimal) -> str:
+    text = format(value.normalize(), "f")
+    return text
+
+
+def bot_line(row: SfpSpotterDecisionRow) -> str | None:
+    """What the bot did, in plain words; ``None`` on rows from before the forward test."""
+
+    if row.bot_action == BOT_TAKING:
+        risk = f" ({_percent(row.bot_risk_percent)}% risk)" if row.bot_risk_percent else ""
+        return f"Bot is taking it{risk}."
+    if row.bot_action == BOT_NOT_TAKING:
+        words = _BOT_REASON_WORDS.get(
+            str(row.bot_reason or ""), "a risk or safety check refused it"
+        )
+        return f"Bot is not taking it: {words}."
+    return None
+
+
 def format_spotter_text(row: SfpSpotterDecisionRow) -> str:
-    """The plain question. No ids, hashes or strategy names."""
+    """The setup and what the bot did. No ids, hashes, codes or strategy names."""
 
     plan = (
         f"Plan: entry {format_price(row.entry_price)} · stop {format_price(row.stop_price)}"
@@ -139,30 +183,34 @@ def format_spotter_text(row: SfpSpotterDecisionRow) -> str:
     if row.planned_r is not None:
         plan += f" ({row.planned_r.quantize(Decimal('0.1'))}R)"
     swept = level_line(row.level or {}, aware(row.confirmed_at))
+    bot = bot_line(row)
     lines = [
         f"🔎 SFP setup · {_coin(row.symbol)} {row.direction} · {row.timeframe}",
         *([swept] if swept else []),
         plan,
+        *([bot] if bot else []),
     ]
     return "\n".join(lines)
 
 
 def format_with_choice(row: SfpSpotterDecisionRow) -> str:
-    """The question text plus the recorded answer (used when editing the message)."""
+    """The message text plus the recorded rating (used when editing the message)."""
 
     base = format_spotter_text(row)
     if row.decision == "none":
-        return base + "\nWould you take it?"
+        return base + "\nWould you have taken it?"
     lines = [base, ""]
     lines.append("Your call: ✅ Take" if row.decision == "take" else "Your call: ❌ Skip")
+    # Rows from before the forward test may carry skip reasons and a note.
     reasons = [_REASON_LABELS.get(str(r), str(r)) for r in row.reasons or []]
     if reasons:
         lines.append("Why: " + ", ".join(reasons))
     if row.note:
         lines.append("Note: " + row.note)
+    if row.bot_action is not None:
+        lines.append("Your rating does not change the bot's trade.")
     else:
-        lines.append("Reply to this message to add a note (optional).")
-    lines.append("Paper research only. No order is placed.")
+        lines.append("Paper research only. No order is placed.")
     return "\n".join(lines)
 
 
@@ -171,19 +219,20 @@ def _button(text: str, row_id: UUID, code: str) -> dict[str, str]:
 
 
 def spotter_keyboard(row: SfpSpotterDecisionRow) -> dict[str, object]:
-    """Take · Skip, and after Skip the reason buttons (a tick marks chosen ones)."""
+    """Take · Skip (a tick marks the recorded rating). No reason buttons."""
 
     take = ("✓ " if row.decision == "take" else "") + "Take"
     skip = ("✓ " if row.decision == "skip" else "") + "Skip"
-    rows: list[list[dict[str, str]]] = [[_button(take, row.id, "t"), _button(skip, row.id, "s")]]
-    if row.decision == "skip":
-        chosen = set(row.reasons or [])
-        buttons = [
-            _button(("✓ " if stored in chosen else "") + label, row.id, code)
-            for code, (stored, label) in REASONS.items()
-        ]
-        rows += [buttons[:2], buttons[2:4], buttons[4:]]
-    return {"inline_keyboard": rows}
+    return {"inline_keyboard": [[_button(take, row.id, "t"), _button(skip, row.id, "s")]]}
+
+
+@dataclass(frozen=True, slots=True)
+class BotOutcome:
+    """What the governed demo loop did with a confirmed setup in this scan."""
+
+    action: str  # BOT_TAKING or BOT_NOT_TAKING
+    reason: str | None = None
+    risk_percent: Decimal | None = None
 
 
 # ------------------------------------------------------------------ alert (worker)
@@ -303,11 +352,14 @@ def queue_spotter_alerts(
     symbol: str,
     timeframe: str,
     now: datetime,
+    bot_outcome: Callable[[SpotterSetup], BotOutcome | None] | None = None,
 ) -> int:
-    """Record each new confirmed SFP setup and queue its one Telegram question.
+    """Record each new confirmed SFP setup and queue its one Telegram message.
 
-    The row is written even when Telegram is off, so its outcome is still
-    simulated. The send happens after the caller commits. Returns rows written.
+    ``bot_outcome`` says what the bot did with a setup (taking it, or why not);
+    ``None`` keeps the message without a bot line. The row is written even when
+    Telegram is off, so its outcome is still simulated. The send happens after
+    the caller commits. Returns rows written.
     """
 
     setups = confirmed_sfp_setups(
@@ -323,6 +375,7 @@ def queue_spotter_alerts(
     ) and telegram_safety_configured(settings)
     written = 0
     for found in setups:
+        bot = None if bot_outcome is None else bot_outcome(found)
         row = SfpSpotterDecisionRow(
             organization_id=organization_id,
             strategy_version_id=found.strategy_version_id,
@@ -341,6 +394,9 @@ def queue_spotter_alerts(
             telegram_queued=can_send,
             decision="none",
             reasons=[],
+            bot_action=None if bot is None else bot.action,
+            bot_reason=None if bot is None or bot.reason is None else bot.reason[:80],
+            bot_risk_percent=None if bot is None else bot.risk_percent,
         )
         try:
             with session.begin_nested():
@@ -368,6 +424,48 @@ def queue_spotter_alerts(
     return written
 
 
+def sfp_message_risk_percent(session: Session, settings: Settings) -> Decimal:
+    """The SFP risk per trade the message shows: GOVERNED_DEMO_SFP_RISK_PERCENT,
+    or the normal risk per trade when that is smaller (risk model v2)."""
+
+    percent = settings.governed_demo_sfp_risk_percent
+    if settings.risk_model_v2_enabled:
+        from app.db.models import BotRiskSettings
+
+        config = session.get(BotRiskSettings, 1)
+        if config is not None and config.risk_per_trade_pct is not None:
+            percent = min(percent, Decimal(config.risk_per_trade_pct))
+    return percent
+
+
+def bot_outcome_from_scan(
+    *,
+    stage: str,
+    reason: str,
+    candidate_ids: tuple[UUID, ...],
+    demo_sfp_enabled: bool,
+    risk_percent: Decimal,
+) -> Callable[[SpotterSetup], BotOutcome]:
+    """Map this scan's paper-loop result onto each newly confirmed setup.
+
+    Only a setup whose candidate this scan continued gets the scan's result; any
+    other setup had no demo order tried for it.
+    """
+
+    def outcome(setup: SpotterSetup) -> BotOutcome:
+        if setup.candidate_id is None or setup.candidate_id not in candidate_ids:
+            return BotOutcome(BOT_NOT_TAKING, "not_run")
+        if stage in _TAKEN_STAGES:
+            if not demo_sfp_enabled:
+                return BotOutcome(BOT_NOT_TAKING, "internal_paper")
+            return BotOutcome(BOT_TAKING, risk_percent=risk_percent)
+        if stage in _REFUSED_STAGES and reason:
+            return BotOutcome(BOT_NOT_TAKING, reason)
+        return BotOutcome(BOT_NOT_TAKING, "not_run")
+
+    return outcome
+
+
 # ----------------------------------------------------------------- inbound (owner)
 
 
@@ -388,8 +486,8 @@ def parse_callback(data: str) -> tuple[UUID, str] | None:
         row_id = UUID(hex=row_hex)
     except ValueError:
         return None
-    if code not in {"t", "s", *REASONS}:
-        return None
+    if code not in {"t", "s"}:
+        return None  # includes the retired skip-reason buttons
     return row_id, code
 
 
@@ -402,7 +500,7 @@ def apply_callback(
     data: str,
     now: datetime,
 ) -> SpotterReply:
-    """Record one press. Idempotent: the same press twice leaves the same row."""
+    """Record one rating. Idempotent: the same press twice leaves the same row."""
 
     parsed = parse_callback(data)
     if parsed is None:
@@ -422,53 +520,18 @@ def apply_callback(
     if row.decision != decision:
         row.decision = decision
         row.decided_at = now
-        if decision == "take":
-            row.reasons = []
-    if code in REASONS:
-        stored = REASONS[code][0]
-        if stored not in (row.reasons or []):
-            row.reasons = [*(row.reasons or []), stored]
     row.telegram_chat_id = chat_id
     if message_id:
         row.telegram_message_id = message_id
     toast = "Recorded: Take" if decision == "take" else "Recorded: Skip"
-    if code in REASONS:
-        toast = f"Reason added: {REASONS[code][1]}"
     return SpotterReply(toast=toast, text=format_with_choice(row), keyboard=spotter_keyboard(row))
-
-
-def apply_note(
-    session: Session,
-    *,
-    organization_id: UUID,
-    chat_id: str,
-    reply_to_message_id: str,
-    text: str,
-) -> SfpSpotterDecisionRow | None:
-    """Store a reply to a spotter message as its note. None when it is not one."""
-
-    row = session.scalar(
-        select(SfpSpotterDecisionRow)
-        .where(
-            SfpSpotterDecisionRow.organization_id == organization_id,
-            SfpSpotterDecisionRow.telegram_chat_id == chat_id,
-            SfpSpotterDecisionRow.telegram_message_id == reply_to_message_id,
-        )
-        .with_for_update()
-    )
-    if row is None:
-        return None
-    note = redact_text(" ".join(text.split()))[:NOTE_LIMIT]
-    if note:
-        row.note = note
-    return row
 
 
 HttpPost = Callable[..., httpx.Response]
 
 
 class SfpSpotterInbound:
-    """Handles spotter presses and note replies from the bound owner chat.
+    """Handles Take/Skip presses from the bound owner chat.
 
     The caller (``TelegramPaperActivation``) has already checked that the update
     comes from the bound recipient chat; rows must also belong to its organization.
@@ -518,28 +581,6 @@ class SfpSpotterInbound:
         if reply.text is not None and message_id:
             self._edit(chat_id, message_id, reply.text, reply.keyboard)
         return reply
-
-    def handle_note(
-        self, *, organization_id: UUID, chat_id: str, reply_to_message_id: str | None, text: str
-    ) -> bool:
-        """True when the message was a note on a spotter message (and was consumed)."""
-
-        if not reply_to_message_id or not text.strip():
-            return False
-        with self._session_factory() as session:
-            row = apply_note(
-                session,
-                organization_id=organization_id,
-                chat_id=chat_id,
-                reply_to_message_id=reply_to_message_id,
-                text=text,
-            )
-            if row is None:
-                return False
-            body, keyboard = format_with_choice(row), spotter_keyboard(row)
-            session.commit()
-        self._edit(chat_id, reply_to_message_id, body, keyboard)
-        return True
 
     def _edit(
         self, chat_id: str, message_id: str, text: str, keyboard: dict[str, object] | None

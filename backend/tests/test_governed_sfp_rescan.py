@@ -1,6 +1,6 @@
 """Two same-candle scans and a restart retain one canonical demo intent."""
 
-from datetime import UTC, timedelta
+from datetime import UTC, date, timedelta
 from decimal import Decimal
 
 import httpx
@@ -67,6 +67,7 @@ def test_governed_sfp_same_candle_rescan_and_restart_never_double_fires(
     settings = demo_settings(
         str(account.id),
         governed_demo_sfp_enabled=True,
+        governed_demo_sfp_forward_test_start=date(2026, 1, 1),
         governed_demo_auto_leverage_write_enabled=False,
         governed_blofin_demo_organization_id=str(org),
         governed_blofin_demo_user_id=str(user),
