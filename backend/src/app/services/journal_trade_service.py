@@ -61,6 +61,7 @@ from app.schemas.common import (
     TradeResult,
 )
 from app.schemas.journal_trades import (
+    JournalSfpDetails,
     JournalTradeAnnotation,
     JournalTradeCreate,
     JournalTradeDetail,
@@ -82,6 +83,7 @@ from app.services.blofin_demo_manual_mirror import (
     grade_tag,
 )
 from app.services.canonical_serialization import canonical_sha256
+from app.services.journal_sfp_details import is_sfp_trade
 from app.services.risk.mirror_economics import (
     HISTORY_REF_PREFIX,
     client_mirror_ref,
@@ -626,6 +628,33 @@ class JournalTradeService:
             row.tags = grade_tag(list(row.tags or []), _clean_grade(updates["grade"]))
         self._trades.add(row)
         self._record_audit(row, AuditEventType.JOURNAL_TRADE_UPDATED, action="annotate")
+        return JournalTradeRead.model_validate(row)
+
+    def set_sfp_details(
+        self,
+        trade_id: uuid.UUID,
+        data: JournalSfpDetails,
+        *,
+        organization_id: uuid.UUID,
+    ) -> JournalTradeRead:
+        """Store the optional SFP details on a trade tagged ``sfp``. Venue facts stay untouched.
+
+        An all-empty form clears the details.
+        """
+        row = self._get_row(trade_id, organization_id=organization_id)
+        if not is_sfp_trade(row):
+            raise ValidationAppError(
+                "SFP details can be added only to a trade tagged sfp.",
+                details={"reason": "not_sfp_trade"},
+            )
+        stored = {
+            key: value
+            for key, value in data.model_dump(mode="json").items()
+            if value not in (None, "", [])
+        }
+        row.sfp_details = stored or None
+        self._trades.add(row)
+        self._record_audit(row, AuditEventType.JOURNAL_TRADE_UPDATED, action="sfp_details")
         return JournalTradeRead.model_validate(row)
 
     def correct_venue_facts(
