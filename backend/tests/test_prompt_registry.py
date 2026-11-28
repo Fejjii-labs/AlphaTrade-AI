@@ -66,8 +66,8 @@ _V2_CITATION = (
 # v2 -> v3 (trading profile, 28 Nov 2026): one paragraph appended at the end.
 _V3_PROFILE = (
     " When a Trading profile is supplied, use it to challenge the user's decision with "
-    'evidence: quote its figures with their sample size (for example "your skipped '
-    'no-volume setups averaged -0.6R over 12"), never compute or invent a figure it does '
+    'evidence: quote its figures with their sample size (for example "setups you rated '
+    'Skip averaged -0.6R over 12"), never compute or invent a figure it does '
     "not state, and when it says too few to judge, say the sample is too small instead of "
     "drawing a conclusion. Simulated SFP outcomes are not real fills. The profile describes "
     "past decisions; it does not authorize a trade or change a rule."
@@ -84,7 +84,7 @@ def test_interactive_prompt_v3_is_v1_plus_the_citation_edit_and_the_profile_para
         "d3435fa4d1eef3e770700c4182f03117aa1c274dd357be48e0735626123f4112"
     )
     assert record.text == v2 + _V3_PROFILE
-    assert record.sha256 == "91e5392605dacd887741f8fda759e3ea8477d9df79e606ab63b7a4f4cdaf1ce7"
+    assert record.sha256 == "3c843a20d681a7b4d135a002ffa6c3964229b869c39ef20562654394d35b3535"
     assert "[K1]" in record.text and "never invent labels" in record.text
     assert "detailed chunk references stay in Stored evidence" not in record.text
 

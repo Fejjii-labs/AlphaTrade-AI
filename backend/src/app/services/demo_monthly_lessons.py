@@ -213,15 +213,15 @@ def profile_change_lines(
     lines: list[str] = []
     if now.sfp.alerted or before.sfp.alerted:
         lines.append(
-            "\U0001f9ed Profile: SFP calls "
+            "\U0001f9ed Profile: SFP ratings "
             + _change(
-                f"{now.sfp.taken} taken, {now.sfp.skipped} skipped",
-                f"{before.sfp.taken} taken, {before.sfp.skipped} skipped",
+                f"{now.sfp.taken} Take, {now.sfp.skipped} Skip",
+                f"{before.sfp.taken} Take, {before.sfp.skipped} Skip",
             )
         )
         lines.append(
-            f"\U0001f9ed Taken: {stat_words(now.sfp.taken_outcome)}; "
-            f"skipped: {stat_words(now.sfp.skipped_outcome)}"
+            f"\U0001f9ed Rated Take: {stat_words(now.sfp.taken_outcome)}; "
+            f"rated Skip: {stat_words(now.sfp.skipped_outcome)}"
         )
     if now.hand.closed or before.hand.closed:
         lines.append(

@@ -7,7 +7,7 @@ import { useAsyncData } from "@/hooks/useAsyncData";
 import { tradingProfileApi } from "@/lib/api/trading-profile";
 import { formatDate } from "@/lib/format";
 
-const SFP_PREFIXES = ["SFP", "Taken", "Skipped", "Coins", "Direction", "Level"];
+const SFP_PREFIXES = ["SFP", "Rated", "Older"];
 
 /** The figures the agent uses to challenge decisions, in plain words. Read-only. */
 export function TradingProfilePanel() {
@@ -21,10 +21,11 @@ export function TradingProfilePanel() {
     <div className="space-y-4" data-testid="trading-profile">
       <p className="text-sm text-text-muted">
         Computed from your recorded calls and trades on {formatDate(data.generated_at)}. Every figure
-        shows its sample size; below {data.min_sample} it says too few to judge. SFP outcomes are
-        simulated from candles, not real fills. Nothing here changes a strategy or places an order.
+        shows its sample size; below {data.min_sample} it says too few to judge. SFP outcomes come
+        from the bot&apos;s demo trade when there is one, otherwise from a candle simulation. Nothing
+        here changes a strategy or places an order.
       </p>
-      <ProfileCard title="SFP spotter: Take / Skip" lines={sfp} />
+      <ProfileCard title="SFP: would you have taken it?" lines={sfp} />
       <ProfileCard title="Trades and reviews" lines={trades} />
       {data.lessons.length ? (
         <ProfileCard title="Accepted lessons" lines={data.lessons} />

@@ -10,9 +10,14 @@ order and changes no strategy, rule or setting. No model call produces a figure.
 
 `services/trading_profile.py` (`load_profile`), newest 2,000 rows of each:
 
-- SFP spotter calls (`sfp_spotter_decisions`, organization): Take/Skip, skip
-  reasons, whether a note was left, and the simulated `result_r`
-  (`docs/sfp_spotter.md`). Note text is not shown to the model.
+- SFP ratings (`sfp_spotter_decisions`, organization): Sofien's one-tap "would
+  you have taken it?" (Take / Skip). Under the SFP forward test (parallel PR,
+  `claude/sfp-forward-test`) the bot trades every SFP setup on demo, so the
+  outcome is the R of the closed demo trade with the same `candidate_id`
+  (entry, exit, planned stop) when there is one, and the simulated `result_r`
+  otherwise (`docs/sfp_spotter.md`). Skip reasons and notes are older optional
+  data: shown when recorded, nothing is built around them. Note text is not
+  shown to the model.
 - Closed hand Journal trades (user): sources `manual`, `blofin_demo_manual`,
   `manual_demo_test`, `imported`. R is computed from entry, exit and the planned
   stop; a trade without a stop has no R. A trade is SFP when a tag is `sfp` or
@@ -29,12 +34,13 @@ Computed on every read, so it is current after each new decision or trade (no
 table, no migration). The minimum sample is `MIN_SAMPLE = 10`: below it, an
 average or a rate is null and the text says "too few to judge (need 10)".
 
-- SFP: setups alerted, taken, skipped, unanswered, with a note; the outcome of
-  taken and of skipped setups in R (average and share above 0R, with n); taken
-  minus skipped when both have enough; per skip reason, the outcome and a plain
-  verdict (at or below -0.1R "that filter helps", at or above +0.1R "that filter
-  may cost you", otherwise break-even); Take/Skip counts per coin, direction
-  and level type.
+- SFP: setups alerted, rated Take, rated Skip, not rated, and how many outcomes
+  are real demo trades; the outcome of Take-rated and of Skip-rated setups in R
+  (average and share above 0R, with n); Take minus Skip when both have enough;
+  Take ratings per coin, direction and level type. Older data, when present:
+  per skip reason, the outcome and a plain verdict (at or below -0.1R "that
+  filter helps", at or above +0.1R "that filter may cost you", otherwise
+  break-even), and the number of notes.
 - Hand trades: closed count, win rate, average R, review codes, SFP trades and
   their level types.
 - Bot demo trade reviews: counts per review code.
@@ -51,5 +57,5 @@ average or a rate is null and the text says "too few to judge (need 10)".
 - **Agent → Trading profile tab** (`/agent?tab=profile`): the same lines,
   grouped, from `GET /api/v1/agent/trading-profile`.
 - **Month in review.** The first-of-month daily summary appends up to three
-  lines: SFP calls and taken/skipped outcomes this month, and hand trades
+  lines: SFP ratings and Take/Skip outcomes this month, and hand trades
   against last month (`demo_monthly_lessons.profile_change_lines`).

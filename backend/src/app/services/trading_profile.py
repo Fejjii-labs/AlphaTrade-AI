@@ -3,8 +3,11 @@
 Computed in code from recorded data on every read, so it is current after each new
 decision or trade; no model call produces a number. Sources:
 
-- SFP spotter calls (``sfp_spotter_decisions``): Take/Skip, skip reasons, notes and
-  the simulated outcome ``result_r``;
+- SFP spotter ratings (``sfp_spotter_decisions``): the owner's one-tap "would you
+  have taken it?" (Take / Skip). The bot forward-tests every SFP setup on demo, so
+  the outcome is the real demo trade's R (closed Journal trade with the same
+  ``candidate_id``) when there is one, else the simulated ``result_r``. Skip
+  reasons and notes are older optional data, shown only when recorded;
 - closed hand Journal trades (manual, BloFin demo manual, manual demo test,
   imported), with the optional ``sfp_details`` when that column exists;
 - closed bot demo trades with the automatic review tag ``review:<code>``;
@@ -88,10 +91,11 @@ _SFP_LABEL = re.compile(r"\bsfp\b|swing\s+failure", re.IGNORECASE)
 
 @dataclass(frozen=True, slots=True)
 class SfpCall:
-    decision: str
-    reasons: tuple[str, ...]
+    decision: str  # rating: take, skip or none
+    reasons: tuple[str, ...]  # legacy, optional
     has_note: bool
     result_r: Decimal | None
+    real: bool  # result_r is a real demo trade result, not the simulation
     coin: str
     direction: str
     level_kind: str
@@ -144,6 +148,7 @@ def sfp_profile(calls: Sequence[SfpCall]) -> SfpProfile:
         taken=len(taken),
         skipped=len(skipped),
         unanswered=len(calls) - len(decided),
+        real_outcomes=sum(c.real and c.result_r is not None for c in decided),
         notes=sum(c.has_note for c in calls),
         taken_outcome=r_stat(c.result_r for c in taken),
         skipped_outcome=r_stat(c.result_r for c in skipped),
@@ -203,7 +208,7 @@ def stat_words(stat: RStat) -> str:
 
 
 def _reason_line(item: ReasonOutcome) -> str:
-    line = f"Skipped for '{item.label}' ({item.skipped}×): {stat_words(item.outcome)}"  # noqa: RUF001
+    line = f"Older data, Skip reason '{item.label}' ({item.skipped}×): {stat_words(item.outcome)}"  # noqa: RUF001
     average = item.outcome.average_r
     if average is None:
         return line + "."
@@ -215,7 +220,7 @@ def _reason_line(item: ReasonOutcome) -> str:
 
 
 def _bucket_line(title: str, buckets: list[Bucket], decided: int) -> str:
-    parts = [f"{b.label} taken {b.taken} of {b.taken + b.skipped}" for b in buckets]
+    parts = [f"{b.label} {b.taken} of {b.taken + b.skipped}" for b in buckets]
     note = "" if decided >= MIN_SAMPLE else " (too few calls to judge a preference)"
     return f"{title}: " + ", ".join(parts) + note + "."
 
@@ -223,24 +228,30 @@ def _bucket_line(title: str, buckets: list[Bucket], decided: int) -> str:
 def sfp_lines(sfp: SfpProfile) -> list[str]:
     if not sfp.alerted:
         return ["SFP spotter: no setups recorded yet."]
+    measured = sfp.taken_outcome.count + sfp.skipped_outcome.count
     lines = [
-        f"SFP spotter: {sfp.alerted} setups alerted; you took {sfp.taken}, skipped "
-        f"{sfp.skipped}, left {sfp.unanswered} unanswered; {sfp.notes} with a note.",
-        f"Taken SFP setups: {stat_words(sfp.taken_outcome)}.",
-        f"Skipped SFP setups: {stat_words(sfp.skipped_outcome)}.",
+        f"SFP setups: {sfp.alerted} alerted; you rated {sfp.taken} Take, {sfp.skipped} Skip, "
+        f"{sfp.unanswered} not rated. Outcomes: {sfp.real_outcomes} of {measured} from real "
+        "demo trades, the rest simulated.",
+        f"Rated Take: {stat_words(sfp.taken_outcome)}.",
+        f"Rated Skip: {stat_words(sfp.skipped_outcome)}.",
     ]
     taken, skipped = sfp.taken_outcome.average_r, sfp.skipped_outcome.average_r
     if taken is not None and skipped is not None:
         verdict = "adds value" if taken > skipped else "does not add value yet"
         lines.append(
-            f"Taken minus skipped: {_r(taken - skipped)} per setup, so your choice {verdict}."
+            f"Rated Take minus rated Skip: {_r(taken - skipped)} per setup, so your rating "
+            f"{verdict}."
         )
+    # Older data: skip reasons and notes were asked before the forward test.
     lines += [_reason_line(item) for item in sfp.skip_reasons]
+    if sfp.notes:
+        lines.append(f"Older SFP notes recorded: {sfp.notes}.")
     decided = sfp.taken + sfp.skipped
     for title, buckets in (
-        ("Coins", sfp.coins),
-        ("Direction", sfp.directions),
-        ("Level swept", sfp.levels),
+        ("Rated Take by coin", sfp.coins),
+        ("Rated Take by direction", sfp.directions),
+        ("Rated Take by level swept", sfp.levels),
     ):
         if buckets:
             lines.append(_bucket_line(title, buckets, decided))
@@ -361,13 +372,16 @@ def closed_trade(trade: JournalTrade) -> ClosedTrade:
     )
 
 
-def sfp_call(row: SfpSpotterDecisionRow) -> SfpCall:
+def sfp_call(row: SfpSpotterDecisionRow, real_r: Decimal | None = None) -> SfpCall:
+    """One rating; ``real_r`` (the demo trade's R) wins over the simulated outcome."""
+
     level = row.level if isinstance(row.level, dict) else {}
     return SfpCall(
         decision=row.decision,
         reasons=tuple(str(r) for r in row.reasons or []),
         has_note=bool(row.note),
-        result_r=row.result_r,
+        result_r=real_r if real_r is not None else row.result_r,
+        real=real_r is not None,
         coin=_coin(row.symbol),
         direction=row.direction,
         level_kind=str(level.get("kind") or ""),
@@ -417,12 +431,36 @@ def load_profile(
     trades = session.scalars(
         trades_query.order_by(JournalTrade.exit_time.desc()).limit(MAX_ROWS)
     ).all()
+    real = _demo_results(session, organization_id, [c.candidate_id for c in calls])
     lessons = session.scalars(
         lessons_query.order_by(LessonCandidate.reviewed_at.desc().nulls_last()).limit(MAX_ROWS)
     ).all()
     return build_profile(
-        [sfp_call(row) for row in calls],
+        [sfp_call(row, real.get(row.candidate_id) if row.candidate_id else None) for row in calls],
         [closed_trade(trade) for trade in trades],
         list(lessons),
         now=now,
     )
+
+
+def _demo_results(
+    session: Session, organization_id: UUID, candidate_ids: Iterable[UUID | None]
+) -> dict[UUID, Decimal]:
+    """R of closed bot demo trades opened from these SFP candidates (forward test)."""
+
+    wanted = {cid for cid in candidate_ids if cid is not None}
+    if not wanted:
+        return {}
+    out: dict[UUID, Decimal] = {}
+    for trade in session.scalars(
+        select(JournalTrade).where(
+            JournalTrade.organization_id == organization_id,
+            JournalTrade.source == JournalTradeSource.PAPER_EXECUTION,
+            JournalTrade.status == JournalTradeStatus.CLOSED,
+            JournalTrade.candidate_id.in_(wanted),
+        )
+    ):
+        r = closed_trade(trade).r
+        if r is not None and trade.candidate_id is not None:
+            out.setdefault(trade.candidate_id, r)
+    return out

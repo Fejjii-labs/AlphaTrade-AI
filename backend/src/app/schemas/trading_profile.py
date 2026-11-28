@@ -39,10 +39,13 @@ class CodeCount(BaseModel):
 
 
 class SfpProfile(BaseModel):
+    """The owner's "would you have taken it?" ratings; skip reasons and notes are legacy."""
+
     alerted: int
-    taken: int
-    skipped: int
+    taken: int = Field(description="Setups rated Take.")
+    skipped: int = Field(description="Setups rated Skip.")
     unanswered: int
+    real_outcomes: int = Field(description="Rated setups whose outcome is a real demo trade.")
     notes: int
     taken_outcome: RStat
     skipped_outcome: RStat

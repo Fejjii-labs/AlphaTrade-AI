@@ -29,6 +29,7 @@ def _call(decision: str, r: str | None, *, reasons: tuple[str, ...] = (), **kw: 
         reasons=reasons,
         has_note=False,
         result_r=D(r) if r is not None else None,
+        real=bool(kw.get("real")),
         coin=kw.get("coin", "BTC"),
         direction=kw.get("direction", "long"),
         level_kind=kw.get("level", "swing_low"),
@@ -36,7 +37,9 @@ def _call(decision: str, r: str | None, *, reasons: tuple[str, ...] = (), **kw: 
 
 
 def _calls() -> list[tp.SfpCall]:
-    taken = [_call("take", "1.5" if i % 2 else "-0.5") for i in range(12)]  # avg +0.50R
+    taken = [  # avg +0.50R; four are real demo trade results
+        _call("take", "1.5" if i % 2 else "-0.5", real="y" if i < 4 else "") for i in range(12)
+    ]
     trend = [
         _call("skip", "-0.6", reasons=("against_trend",), direction="short") for _ in range(11)
     ]
@@ -47,6 +50,7 @@ def _calls() -> list[tp.SfpCall]:
 def test_sfp_figures_carry_their_sample_and_hide_small_ones() -> None:
     sfp = tp.sfp_profile(_calls())
     assert (sfp.alerted, sfp.taken, sfp.skipped, sfp.unanswered) == (27, 12, 14, 1)
+    assert sfp.real_outcomes == 4
     assert sfp.taken_outcome.model_dump() == {
         "count": 12,
         "enough": True,
@@ -67,18 +71,21 @@ def test_sfp_figures_carry_their_sample_and_hide_small_ones() -> None:
 def test_lines_challenge_with_evidence_and_say_too_few() -> None:
     lines = tp.sfp_lines(tp.sfp_profile(_calls()))
     text = "\n".join(lines)
-    assert lines[0].startswith("SFP spotter: 27 setups alerted; you took 12, skipped 14")
-    assert "Taken SFP setups: +0.50R average, 50% above 0R (n=12)." in text
+    assert lines[0] == (
+        "SFP setups: 27 alerted; you rated 12 Take, 14 Skip, 1 not rated. "
+        "Outcomes: 4 of 26 from real demo trades, the rest simulated."
+    )
+    assert "Rated Take: +0.50R average, 50% above 0R (n=12)." in text
+    assert "Rated Take minus rated Skip: +0.76R per setup, so your rating adds value." in text
     assert (
-        "Skipped for 'Against trend' (11×): -0.60R average, 0% above 0R (n=11), "  # noqa: RUF001
+        "Older data, Skip reason 'Against trend' (11×): -0.60R average, 0% above 0R (n=11), "  # noqa: RUF001
         "so that filter helps (those setups would have lost)." in text
     )
-    assert "Skipped for 'No volume' (3×): 3 with an outcome, too few to judge (need 10)." in text  # noqa: RUF001
-    assert "Taken minus skipped: +0.76R per setup, so your choice adds value." in text
-    assert "Direction: long taken 12 of 15, short taken 0 of 11." in text
+    assert "Skip reason 'No volume' (3×): 3 with an outcome, too few to judge (need 10)." in text  # noqa: RUF001
+    assert "Rated Take by direction: long 12 of 15, short 0 of 11." in text
     assert tp.sfp_lines(tp.sfp_profile([])) == ["SFP spotter: no setups recorded yet."]
     few = tp.sfp_lines(tp.sfp_profile([_call("take", "1"), _call("skip", "-1")]))
-    assert "Coins: BTC taken 1 of 2 (too few calls to judge a preference)." in few
+    assert "Rated Take by coin: BTC 1 of 2 (too few calls to judge a preference)." in few
 
 
 def _trade(**values: object) -> models.JournalTrade:
@@ -183,7 +190,9 @@ def world() -> Iterator[SimpleNamespace]:
     drop_clone(engine)
 
 
-def _decision(w: SimpleNamespace, at: datetime, decision: str, r: str, **kw: object) -> object:
+def _decision(
+    w: SimpleNamespace, at: datetime, decision: str, r: str, **kw: object
+) -> SfpSpotterDecisionRow:
     return SfpSpotterDecisionRow(
         organization_id=w.org, setup_id=uuid4(), symbol="BTC-USDT", direction="long",
         timeframe="1h", level={"kind": "swing_low", "price": "100"}, entry_price=D("100"),
@@ -204,12 +213,12 @@ def _journal(w: SimpleNamespace, at: datetime, **kw: object) -> models.JournalTr
 
 
 def test_load_profile_reads_the_tenant_window_and_accepted_lessons(world: SimpleNamespace) -> None:
-    other = uuid4()
+    other, candidate = uuid4(), uuid4()
     with world.factory() as session:
         session.add(models.Organization(id=other, name="Other org"))
         session.add_all(
             [
-                _decision(world, T0, "take", "2", note="clean sweep"),
+                _decision(world, T0, "take", "2", note="clean sweep", candidate_id=candidate),
                 _decision(world, T0, "skip", "-1", reasons=["no_volume"]),
                 _decision(world, T0 - timedelta(days=40), "take", "1"),
                 _journal(world, T0),
@@ -219,6 +228,8 @@ def test_load_profile_reads_the_tenant_window_and_accepted_lessons(world: Simple
                     T0,
                     source=common.JournalTradeSource.PAPER_EXECUTION,
                     tags=["review:level_broke"],
+                    candidate_id=candidate,
+                    exit_price=D("90"),
                 ),
             ]
         )
@@ -237,6 +248,9 @@ def test_load_profile_reads_the_tenant_window_and_accepted_lessons(world: Simple
         session.commit()
         profile = tp.load_profile(session, organization_id=world.org, user_id=world.user, now=T0)
         assert (profile.sfp.alerted, profile.sfp.taken, profile.sfp.notes) == (3, 2, 1)
+        # The forward-test demo trade (-2R) replaces the simulated +2R for that rating.
+        assert profile.sfp.real_outcomes == 1
+        assert profile.sfp.taken_outcome.count == 2
         assert profile.sfp.skip_reasons[0].label == "No volume"
         assert profile.sfp.coins[0].label == "BTC"
         assert (profile.hand.closed, profile.bot_reviewed) == (1, 1)
@@ -252,9 +266,9 @@ def test_load_profile_reads_the_tenant_window_and_accepted_lessons(world: Simple
             previous_start=T0 - timedelta(days=50),
         )  # fmt: skip
     assert lines == [
-        "\U0001f9ed Profile: SFP calls 1 taken, 1 skipped (last month: 1 taken, 0 skipped)",
-        "\U0001f9ed Taken: 1 with an outcome, too few to judge (need 10); "
-        "skipped: 1 with an outcome, too few to judge (need 10)",
+        "\U0001f9ed Profile: SFP ratings 1 Take, 1 Skip (last month: 1 Take, 0 Skip)",
+        "\U0001f9ed Rated Take: 1 with an outcome, too few to judge (need 10); "
+        "rated Skip: 1 with an outcome, too few to judge (need 10)",
         "\U0001f9ed Hand trades: 1 closed, win rate too few (n=1) "
         "(last month: 0 closed, win rate too few (n=0))",
     ]
@@ -269,4 +283,4 @@ def test_chat_context_includes_the_profile_for_trading_questions(world: SimpleNa
             user_id=world.user,
         )  # fmt: skip
     assert text.startswith("facts\n\nTrading profile (computed")
-    assert "Skipped for 'Against trend' (1×): 1 with an outcome, too few to judge" in text  # noqa: RUF001
+    assert "Rated Skip: 1 with an outcome, too few to judge (need 10)." in text

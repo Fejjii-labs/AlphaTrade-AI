@@ -40,7 +40,7 @@ USER = uuid.UUID("00000000-0000-0000-0000-00000000d002")
 MODEL = "gpt-6-luna"
 # interactive_agent_system v3 body (v2 + Trading profile sentence); v2 was d3435fa4...,
 # v1 was 26d09c9b...
-INTERACTIVE_V3_SHA256 = "91e5392605dacd887741f8fda759e3ea8477d9df79e606ab63b7a4f4cdaf1ce7"
+INTERACTIVE_V3_SHA256 = "3c843a20d681a7b4d135a002ffa6c3964229b869c39ef20562654394d35b3535"
 
 
 def _sha(text: str) -> str:

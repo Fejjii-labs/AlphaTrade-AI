@@ -13,6 +13,8 @@ export type TradingProfile = {
     taken: number;
     skipped: number;
     unanswered: number;
+    /** Rated setups whose outcome is a real demo trade (otherwise simulated). */
+    real_outcomes: number;
     notes: number;
     taken_outcome: RStat;
     skipped_outcome: RStat;

@@ -48348,6 +48348,7 @@
         "type": "object"
       },
       "SfpProfile": {
+        "description": "The owner's \"would you have taken it?\" ratings; skip reasons and notes are legacy.",
         "properties": {
           "alerted": {
             "title": "Alerted",
@@ -48378,6 +48379,11 @@
             "title": "Notes",
             "type": "integer"
           },
+          "real_outcomes": {
+            "description": "Rated setups whose outcome is a real demo trade.",
+            "title": "Real Outcomes",
+            "type": "integer"
+          },
           "skip_reasons": {
             "items": {
               "$ref": "#/components/schemas/ReasonOutcome"
@@ -48386,6 +48392,7 @@
             "type": "array"
           },
           "skipped": {
+            "description": "Setups rated Skip.",
             "title": "Skipped",
             "type": "integer"
           },
@@ -48393,6 +48400,7 @@
             "$ref": "#/components/schemas/RStat"
           },
           "taken": {
+            "description": "Setups rated Take.",
             "title": "Taken",
             "type": "integer"
           },
@@ -48409,6 +48417,7 @@
           "taken",
           "skipped",
           "unanswered",
+          "real_outcomes",
           "notes",
           "taken_outcome",
           "skipped_outcome",
