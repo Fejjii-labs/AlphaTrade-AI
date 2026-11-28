@@ -20,6 +20,24 @@ export type JournalTradeExitEvent = {
   new_stop: string | null;
   occurred_at: string;
 };
+/** Optional owner-entered "SFP details" on a trade tagged sfp (all fields optional). */
+export type JournalSfpDetails = {
+  level_type?: "daily_high" | "daily_low" | "weekly_high" | "weekly_low" | "poc" | "vah" | "val" | "vwap" | null;
+  level_timeframe?: string | null;
+  level_age_days?: string | null;
+  level_tests?: number | null;
+  htf_bias?: "bullish" | "bearish" | "neutral" | null;
+  session?: "asia" | "london" | "new_york" | "other" | null;
+  time_tunis?: string | null;
+  triggers?: Array<"reclaim_close" | "ltf_bos" | "volume_spike" | "retest">;
+  entry_timeframe?: string | null;
+  order_type?: "market" | "limit" | "stop" | null;
+  stop_reason?: string | null;
+  target_reason?: string | null;
+  planned_r?: string | null;
+  management_notes?: string | null;
+  screenshot?: string | null;
+};
 export type JournalTradeDetail = {
   trade: CanonicalJournalTradeListItem & {
     size: string | null;
@@ -34,6 +52,7 @@ export type JournalTradeDetail = {
     planned_stop_price?: string | null;
     exit_reason?: string | null;
     tags?: string[] | null;
+    sfp_details?: JournalSfpDetails | null;
   };
   manual_demo?: ManualDemoAttempt | null;
   evidence: Array<{ id: string; kind: string; caption: string | null; ref: string | null }>;
@@ -56,5 +75,9 @@ export const journalTradeApi = {
   ) => apiFetch<JournalTradeDetail["trade"]>(
     `/journal/trades/${encodeURIComponent(id)}/annotation`,
     { auth: true, method: "PATCH", body: JSON.stringify(body) },
+  ),
+  setSfpDetails: (id: string, body: JournalSfpDetails) => apiFetch<JournalTradeDetail["trade"]>(
+    `/journal/trades/${encodeURIComponent(id)}/sfp-details`,
+    { auth: true, method: "PUT", body: JSON.stringify(body) },
   ),
 };

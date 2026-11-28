@@ -969,3 +969,105 @@ def _stable_error_body(response: object) -> dict[str, object]:
     for key in ("request_id", "trace_id"):
         error.pop(key, None)
     return error
+
+
+def test_sfp_details_only_on_sfp_trades_and_scoped_to_the_owner(
+    client: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    """28 Nov 2026: optional "SFP details" on trades tagged sfp, stored as JSON."""
+
+    test_client, _factory = client
+    headers_owner = _auth(test_client, "journal-a@test.example")
+    headers_other_org = _auth(test_client, "journal-b@test.example")
+    sfp = test_client.post(
+        "/journal/trades", json=_manual_trade_body(tags=["SFP"]), headers=headers_owner
+    )
+    plain = test_client.post("/journal/trades", json=_manual_trade_body(), headers=headers_owner)
+    assert sfp.status_code == 201 and plain.status_code == 201, (sfp.text, plain.text)
+    sfp_id, plain_id = sfp.json()["id"], plain.json()["id"]
+    body = {
+        "level_type": "weekly_low",
+        "level_timeframe": "1W",
+        "level_age_days": "6",
+        "level_tests": 2,
+        "htf_bias": "bullish",
+        "session": "london",
+        "time_tunis": "09:30",
+        "triggers": ["reclaim_close", "volume_spike"],
+        "entry_timeframe": "15m",
+        "order_type": "limit",
+        "stop_reason": "below the sweep wick",
+        "target_reason": "range high",
+        "planned_r": "2.9",
+        "management_notes": "moved stop to BE after 1R",
+        "screenshot": "1h chart, wick through weekly low, strong reclaim candle",
+    }
+    saved = test_client.put(
+        f"/journal/trades/{sfp_id}/sfp-details", json=body, headers=headers_owner
+    )
+    assert saved.status_code == 200, saved.text
+    details = saved.json()["sfp_details"]
+    assert details["level_type"] == "weekly_low" and details["triggers"] == body["triggers"]
+    detail = test_client.get(f"/journal/trades/{sfp_id}", headers=headers_owner)
+    assert detail.json()["trade"]["sfp_details"]["time_tunis"] == "09:30"
+
+    refused = test_client.put(
+        f"/journal/trades/{plain_id}/sfp-details", json=body, headers=headers_owner
+    )
+    assert refused.status_code == 422 and "tagged sfp" in refused.text
+    other = test_client.put(
+        f"/journal/trades/{sfp_id}/sfp-details", json=body, headers=headers_other_org
+    )
+    assert other.status_code == 404
+    invalid = test_client.put(
+        f"/journal/trades/{sfp_id}/sfp-details",
+        json={"time_tunis": "25:00", "level_type": "monthly_low"},
+        headers=headers_owner,
+    )
+    assert invalid.status_code == 422
+    cleared = test_client.put(
+        f"/journal/trades/{sfp_id}/sfp-details", json={}, headers=headers_owner
+    )
+    assert cleared.status_code == 200 and cleared.json()["sfp_details"] is None
+
+
+def test_sfp_tag_rules_and_agent_text() -> None:
+    from app.services.journal_sfp_details import is_sfp_trade, sfp_details_text
+
+    def trade(tags: list[str], label: str | None = None) -> JournalTrade:
+        return JournalTrade(tags=tags, strategy_label=label)
+
+    assert is_sfp_trade(trade(["sfp"])) and is_sfp_trade(trade([], "SFP 1h"))
+    assert is_sfp_trade(trade([], "Swing Failure Pattern"))
+    assert not is_sfp_trade(trade(["sfpx"], "Breakout"))
+    text = sfp_details_text(
+        {
+            "level_type": "weekly_low",
+            "level_timeframe": "1W",
+            "level_tests": 2,
+            "session": "london",
+            "time_tunis": "09:30",
+            "triggers": ["ltf_bos"],
+            "screenshot": "wick through the low",
+        }
+    )
+    assert text == (
+        "level weekly low (1W, tested 2 times); session London 09:30 Tunis; "
+        "trigger LTF break of structure; screenshot: wick through the low"
+    )
+    assert sfp_details_text(None) is None and sfp_details_text({}) is None
+
+
+def test_in_app_agent_reads_the_sfp_details() -> None:
+    from app.interactive_agent.recorded_trade import RecordedTradeRead, _with_sfp_details
+
+    trade = JournalTrade(sfp_details={"htf_bias": "bearish", "order_type": "market"})
+    read = _with_sfp_details(RecordedTradeRead("BTC long", "facts"), trade)
+    assert read.reply.endswith(
+        "SFP details (owner notes): higher-timeframe bias bearish; order type: market."
+    )
+    assert read.recorded_evidence.endswith(
+        "[SFP details, entered by the owner] higher-timeframe bias bearish; order type: market"
+    )
+    unchanged = _with_sfp_details(RecordedTradeRead("r", "e"), JournalTrade(sfp_details=None))
+    assert (unchanged.reply, unchanged.recorded_evidence) == ("r", "e")

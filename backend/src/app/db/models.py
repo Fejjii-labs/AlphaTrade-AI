@@ -2980,6 +2980,8 @@ class JournalTrade(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Reflection
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Optional owner-entered "SFP details" (schemas.journal_trades.JournalSfpDetails).
+    sfp_details: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
 
     @property
     def grade(self) -> str | None:

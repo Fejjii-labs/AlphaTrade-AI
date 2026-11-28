@@ -2,8 +2,8 @@
 
 One new table; no existing table changes.
 
-Revision ID: a36agentmemory001
-Revises: a35sfpspotter001
+Revision ID: a37agentmemory001
+Revises: a36journalsfpdetails001
 Create Date: 2026-11-28 12:00:00
 """
 
@@ -14,8 +14,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "a36agentmemory001"
-down_revision: str | None = "a35sfpspotter001"
+revision: str = "a37agentmemory001"
+down_revision: str | None = "a36journalsfpdetails001"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

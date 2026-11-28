@@ -21829,6 +21829,442 @@
         "title": "JournalProjectionResult",
         "type": "object"
       },
+      "JournalSfpDetails-Input": {
+        "additionalProperties": false,
+        "description": "Optional \"SFP details\" the owner records on a Journal trade tagged ``sfp``.\n\nEvery field is optional. ``screenshot`` is a one-line description: the\nin-app agent reads text, not images. Times are Africa/Tunis local.",
+        "properties": {
+          "entry_timeframe": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Timeframe"
+          },
+          "htf_bias": {
+            "anyOf": [
+              {
+                "enum": [
+                  "bullish",
+                  "bearish",
+                  "neutral"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Htf Bias"
+          },
+          "level_age_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Age Days"
+          },
+          "level_tests": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Tests"
+          },
+          "level_timeframe": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Timeframe"
+          },
+          "level_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "daily_high",
+                  "daily_low",
+                  "weekly_high",
+                  "weekly_low",
+                  "poc",
+                  "vah",
+                  "val",
+                  "vwap"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Type"
+          },
+          "management_notes": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Management Notes"
+          },
+          "order_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "market",
+                  "limit",
+                  "stop"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Type"
+          },
+          "planned_r": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned R"
+          },
+          "screenshot": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screenshot"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "enum": [
+                  "asia",
+                  "london",
+                  "new_york",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "target_reason": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Reason"
+          },
+          "time_tunis": {
+            "anyOf": [
+              {
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Tunis"
+          },
+          "triggers": {
+            "items": {
+              "enum": [
+                "reclaim_close",
+                "ltf_bos",
+                "volume_spike",
+                "retest"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Triggers",
+            "type": "array"
+          }
+        },
+        "title": "JournalSfpDetails",
+        "type": "object"
+      },
+      "JournalSfpDetails-Output": {
+        "additionalProperties": false,
+        "description": "Optional \"SFP details\" the owner records on a Journal trade tagged ``sfp``.\n\nEvery field is optional. ``screenshot`` is a one-line description: the\nin-app agent reads text, not images. Times are Africa/Tunis local.",
+        "properties": {
+          "entry_timeframe": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Timeframe"
+          },
+          "htf_bias": {
+            "anyOf": [
+              {
+                "enum": [
+                  "bullish",
+                  "bearish",
+                  "neutral"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Htf Bias"
+          },
+          "level_age_days": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Age Days"
+          },
+          "level_tests": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Tests"
+          },
+          "level_timeframe": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Timeframe"
+          },
+          "level_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "daily_high",
+                  "daily_low",
+                  "weekly_high",
+                  "weekly_low",
+                  "poc",
+                  "vah",
+                  "val",
+                  "vwap"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Type"
+          },
+          "management_notes": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Management Notes"
+          },
+          "order_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "market",
+                  "limit",
+                  "stop"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Type"
+          },
+          "planned_r": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned R"
+          },
+          "screenshot": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screenshot"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "enum": [
+                  "asia",
+                  "london",
+                  "new_york",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "target_reason": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Reason"
+          },
+          "time_tunis": {
+            "anyOf": [
+              {
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Tunis"
+          },
+          "triggers": {
+            "items": {
+              "enum": [
+                "reclaim_close",
+                "ltf_bos",
+                "volume_spike",
+                "retest"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Triggers",
+            "type": "array"
+          }
+        },
+        "title": "JournalSfpDetails",
+        "type": "object"
+      },
       "JournalStatsBucket": {
         "additionalProperties": false,
         "description": "Metrics for one group (e.g. one setup version, one symbol).",
@@ -24021,6 +24457,16 @@
               }
             ],
             "title": "Setup Id"
+          },
+          "sfp_details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JournalSfpDetails-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "size": {
             "anyOf": [
@@ -72030,6 +72476,64 @@
           }
         ],
         "summary": "Record a rule-compliance check for a journal trade",
+        "tags": [
+          "journal"
+        ]
+      }
+    },
+    "/journal/trades/{journal_trade_id}/sfp-details": {
+      "put": {
+        "operationId": "set_journal_trade_sfp_details_journal_trades__journal_trade_id__sfp_details_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "journal_trade_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Journal Trade Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JournalSfpDetails-Input"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalTradeRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Record optional SFP details on a Journal trade tagged sfp",
         "tags": [
           "journal"
         ]
