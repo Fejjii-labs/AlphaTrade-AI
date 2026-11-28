@@ -8,7 +8,7 @@ from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import NotFoundError
-from app.db.models import JournalTrade, UserStrategy
+from app.db.models import JournalTrade, UserStrategy, UserStrategyVersion
 from app.db.strategy_brain import BrainSetupEventRow, BrainSetupRow
 from app.repositories.watcher_watchlist import WatcherWatchlistRepository
 from app.schemas.common import JournalTradeStatus, StrategyId, StrategyLifecycleState
@@ -19,7 +19,7 @@ from app.schemas.nested_continuation import (
 )
 from app.schemas.strategy_library import StrategyCard, UserStrategyCreate
 from app.services.canonical_serialization import canonical_sha256
-from app.services.display_names import display_name, family_label
+from app.services.display_names import strategy_label
 from app.services.strategy_library_service import StrategyLibraryService
 from app.services.strategy_versioning import StrategyVersioningService
 from app.strategy_brain.dline.contracts import DLINE_KIND, DlineSpec
@@ -30,9 +30,11 @@ from app.strategy_brain.sfp.contracts import SFP_KIND, SfpSpec
 BrainFamily = Literal["nested_continuation", "sfp", "d_line"]
 
 
-def template_name(spec: NestedContinuationSpec | SfpSpec | DlineSpec | DlineLiveSpec) -> str:
-    """Shared identity for a preview and explicit idempotent template creation."""
-    signature = canonical_sha256(spec.model_dump(mode="json"))[:12]
+TemplateSpec = NestedContinuationSpec | SfpSpec | DlineSpec | DlineLiveSpec
+
+
+def template_name(spec: TemplateSpec) -> str:
+    """Clean library name for a template: "D-line BTCUSDT short 30m" (no hash)."""
     family_name = (
         "D-line"
         if isinstance(spec, (DlineSpec, DlineLiveSpec))
@@ -40,10 +42,53 @@ def template_name(spec: NestedContinuationSpec | SfpSpec | DlineSpec | DlineLive
         if isinstance(spec, SfpSpec)
         else "Nested"
     )
-    return (
-        f"{family_name} {spec.symbol} {spec.direction.value} "
-        f"{spec.trigger_timeframe.value} {signature}"
+    return f"{family_name} {spec.symbol} {spec.direction.value} {spec.trigger_timeframe.value}"
+
+
+def legacy_template_name(spec: TemplateSpec) -> str:
+    """Name rows created before 28 Nov 2026 carry: the clean name plus a spec hash."""
+    signature = canonical_sha256(spec.model_dump(mode="json"))[:12]
+    return f"{template_name(spec)} {signature}"
+
+
+def find_template(
+    session: Session, *, organization_id: UUID, user_id: UUID, spec: TemplateSpec
+) -> tuple[str, UserStrategy | None, UserStrategyVersion | None]:
+    """Resolve the library row for ``spec`` without renaming anything.
+
+    Returns ``(name, strategy, version)``: the row whose selected version equals the
+    spec (``version`` set), else the first same-name row that differs (``version`` None,
+    a conflict) and the free name a new template would get. Identity is the stored spec,
+    so the name needs no hash; a second variant gets a plain counter, "... (2)".
+    """
+    base = template_name(spec)
+    payload = spec.model_dump(mode="json")
+    rows = list(
+        session.scalars(
+            select(UserStrategy)
+            .where(
+                UserStrategy.organization_id == organization_id,
+                UserStrategy.user_id == user_id,
+                or_(
+                    UserStrategy.name.in_((base, legacy_template_name(spec))),
+                    UserStrategy.name.like(f"{base} (%)"),
+                ),
+            )
+            .order_by(UserStrategy.created_at, UserStrategy.id)
+        )
     )
+    versioning = StrategyVersioningService(session)
+    for row in rows:
+        version = versioning.selected_version(row)
+        if version is not None and version.pattern_spec == payload:
+            return row.name, row, version
+    taken = {row.name for row in rows}
+    name = next(
+        candidate
+        for candidate in (base, *(f"{base} ({n})" for n in range(2, len(taken) + 3)))
+        if candidate not in taken
+    )
+    return name, (rows[0] if rows else None), None
 
 
 def create_template(
@@ -51,33 +96,24 @@ def create_template(
     *,
     organization_id: UUID,
     user_id: UUID,
-    spec: NestedContinuationSpec | SfpSpec | DlineSpec | DlineLiveSpec,
+    spec: TemplateSpec,
 ) -> dict[str, Any]:
-    name = template_name(spec)
-    sfp = isinstance(spec, SfpSpec)
-    existing = session.scalar(
-        select(UserStrategy).where(
-            UserStrategy.organization_id == organization_id,
-            UserStrategy.user_id == user_id,
-            UserStrategy.name == name,
-        )
+    name, existing, version = find_template(
+        session, organization_id=organization_id, user_id=user_id, spec=spec
     )
-    if existing is not None:
-        version = StrategyVersioningService(session).selected_version(existing)
-        if version is not None and version.pattern_spec == spec.model_dump(mode="json"):
-            latest = StrategyVersioningService(session).latest_lifecycle_event_for_version(
-                version.id
-            )
-            return {
-                "strategy_id": existing.id,
-                "version_id": version.id,
-                "version": version.version,
-                "lifecycle": latest.new_state.value if latest else "draft",
-                "execution_permission": "none"
-                if isinstance(spec, DlineSpec)
-                else "existing_paper_gates_only",
-                "parameters": spec.parameters.model_dump(mode="json"),
-            }
+    sfp = isinstance(spec, SfpSpec)
+    if existing is not None and version is not None:
+        latest = StrategyVersioningService(session).latest_lifecycle_event_for_version(version.id)
+        return {
+            "strategy_id": existing.id,
+            "version_id": version.id,
+            "version": version.version,
+            "lifecycle": latest.new_state.value if latest else "draft",
+            "execution_permission": "none"
+            if isinstance(spec, DlineSpec)
+            else "existing_paper_gates_only",
+            "parameters": spec.parameters.model_dump(mode="json"),
+        }
     card = StrategyCard(
         strategy_name=name,
         asset_universe=[spec.symbol],
@@ -251,8 +287,11 @@ def setup_view(session: Session, row: BrainSetupRow, *, now: datetime) -> dict[s
         **payload,
         "setup_id": str(row.id),
         "symbol": row.symbol,
-        "display_name": display_name(
-            family_label(payload["family"]), row.symbol, payload.get("direction"), timeframe
+        "display_name": strategy_label(
+            family=payload["family"],
+            symbol=row.symbol,
+            direction=payload.get("direction"),
+            timeframe=timeframe,
         ),
         "state": "EXPIRED"
         if expired and row.state not in {"COMPLETED", "INVALIDATED"}
@@ -375,7 +414,7 @@ def overview(
                 "strategy_id": str(strategy.id),
                 "version_id": str(version.id),
                 "version": version.version,
-                "name": strategy.name,
+                "name": strategy_label(strategy.name),
                 "spec": version.pattern_spec,
                 "rules": {
                     key: version.card.get(key, [])

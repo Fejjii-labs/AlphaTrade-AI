@@ -122,9 +122,11 @@ describe("formatAmount", () => {
 describe("strategy display labels", () => {
   it("cleans generated names and shows each timeframe once", () => {
     expect(formatStrategyLabel("Nested BTCUSDT long 15m 49ae657c4173", 2, ["15m"]))
-      .toBe("Nested · BTCUSDT · Long · 15m (v2)");
+      .toBe("Nested · BTC long · 15m (v2)");
     expect(formatStrategyLabel("SFP ETHUSDT short 1h 49ae657c4173", 1, ["15m", "1h"]))
-      .toBe("SFP · ETHUSDT · Short · 1h / 15m (v1)");
+      .toBe("SFP · ETH short · 1h / 15m (v1)");
+    expect(formatStrategyLabel("D-line BTCUSDT short 30m c0b13a09802b")).toBe("D-line · BTC short · 30m");
+    expect(formatStrategyLabel("Nested TAOUSDT short 15m (2)")).toBe("Nested · TAO short · 15m (2)");
     expect(formatStrategyLabel("3fa85f64-5717-4562-b3fc-2c963f66afa6")).toBe("Saved strategy");
     expect(formatStrategyLabel("Opening range", 3)).toBe("Opening range (v3)");
   });

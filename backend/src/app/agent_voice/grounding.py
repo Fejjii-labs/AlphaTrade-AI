@@ -23,6 +23,7 @@ from app.services.blofin_activity_config import (
     credential_binding,
 )
 from app.services.blofin_activity_service import read_activity
+from app.services.display_names import strategy_label
 from app.services.strategy_versioning import StrategyVersioningService
 
 
@@ -98,7 +99,7 @@ def read_grounding(
             card = None
         strategies.append(
             {
-                "name": strategy.name,
+                "name": strategy_label(strategy.name),
                 "selected_version": strategy.current_version,
                 "version_recorded_at": version.created_at.isoformat() if version else None,
                 "lifecycle": lifecycle.new_state.value if lifecycle else "unavailable",

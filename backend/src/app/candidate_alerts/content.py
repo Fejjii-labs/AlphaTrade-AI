@@ -22,6 +22,7 @@ from app.candidate_alerts.contracts import (
 from app.candidate_alerts.projection import projection_note, projection_tag
 from app.market_contracts.enums import Finality
 from app.market_contracts.first_slice import FIRST_SLICE_PATTERN_NAME
+from app.services.display_names import strategy_label
 from app.signal_fusion.assessment import SetupAssessment
 from app.signal_fusion.candidate import Candidate
 from app.signal_fusion.enums import CandidateState, SetupAssessmentState
@@ -158,7 +159,7 @@ def strategy_display_name(key: str) -> str:
         # The suffix is an internal setup ID and is never rendered.
         return "Compiled setup"
     if any(ch.isupper() for ch in raw) and " " in raw:
-        return raw  # already a human display name
+        return strategy_label(raw)  # already a human name; never show its hash
     words = [w for w in normalized.replace(".", "_").split("_") if w]
     return " ".join(w.upper() if len(w) <= 3 else w.capitalize() for w in words) or "Strategy"
 

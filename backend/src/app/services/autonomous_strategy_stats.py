@@ -31,6 +31,7 @@ from app.schemas.autonomous_strategy_stats import (
 )
 from app.schemas.common import JournalTradeSource, JournalTradeStatus, TradeResult
 from app.services.autonomous_trading_settings_service import saved_strategy_ids
+from app.services.display_names import strategy_label
 
 # Allowlist: every source counted in the per-strategy totals. BACKTEST is left out.
 COUNTED_SOURCES: tuple[JournalTradeSource, ...] = (
@@ -83,7 +84,7 @@ class AutonomousStrategyStatsService:
             strategies=[
                 StrategyStatsRow(
                     strategy_id=row.id,
-                    name=row.name,
+                    name=strategy_label(row.name),
                     setup_type=row.setup_type.value,
                     enabled=bool(row.enabled),
                     paper_eligible=bool(row.paper_eligible),
