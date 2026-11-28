@@ -110,9 +110,13 @@ from app.services.demo_data_mode import demo_data_mode_enabled
 from app.services.demo_leverage_config import DemoLeverageConfig
 from app.services.demo_lifecycle_resolution import resolve_verified_demo_exit
 from app.services.demo_risk_v2 import (
+    demo_family_risk,
     demo_grade_risk,
     demo_stop_sized_contracts,
     enforce_demo_equity_stop,
+    family_risk_payload,
+    plan_family_risk_percent,
+    sfp_risk_note,
     valid_demo_equity,
 )
 from app.services.demo_trade_telegram import (
@@ -540,8 +544,9 @@ def _demo_calculation_inputs(
     quantity: Decimal,
     grade: object,
     grade_cap: Decimal | None,
+    family_risk: Decimal | None = None,
 ) -> list[dict[str, object]]:
-    """Lot rounding plus the grade that sized a profile plan."""
+    """Lot rounding, the grade that sized a profile plan and an SFP family risk."""
 
     from app.services.risk_policy.plan_sizing import profile_sizing_grade_payload
     from app.services.risk_policy.profile import Grade
@@ -561,6 +566,8 @@ def _demo_calculation_inputs(
     ]
     if isinstance(grade, Grade) and isinstance(grade_cap, Decimal):
         inputs.append(profile_sizing_grade_payload(grade, grade_cap))
+    if family_risk is not None:
+        inputs.append(family_risk_payload(family_risk))
     return inputs
 
 
@@ -720,6 +727,12 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
     def _uses_demo_risk_v2(self) -> bool:
         return getattr(self._settings, "risk_model_v2_enabled", False) is True
 
+    def _sfp_risk_percent(self) -> Decimal:
+        """GOVERNED_DEMO_SFP_RISK_PERCENT (the SFP forward-test risk per trade)."""
+
+        value = getattr(self._settings, "governed_demo_sfp_risk_percent", None)
+        return value if isinstance(value, Decimal) else Decimal("0.25")
+
     def _demo_leverage_settings(
         self, session: Session, target: PaperScanTarget
     ) -> DemoLeverageConfig:
@@ -838,10 +851,21 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
     ) -> AutomatedPaperLoopProof:
         from app.strategy_brain.sfp.contracts import SfpSpec
 
-        if isinstance(getattr(policy, "authored_spec", None), SfpSpec) and not getattr(
-            self._settings, "governed_demo_sfp_enabled", False
-        ):
-            return _proof(candidate, "skipped", "sfp_execution_plan_not_authorized")
+        if isinstance(getattr(policy, "authored_spec", None), SfpSpec):
+            if not getattr(self._settings, "governed_demo_sfp_enabled", False):
+                return _proof(candidate, "skipped", "sfp_execution_plan_not_authorized")
+            from app.services.sfp_forward_test import sfp_entry_refusal
+
+            # SFP forward-test stop rules; D-line and Nested never reach this.
+            forward_test = sfp_entry_refusal(
+                session,
+                self._settings,
+                organization_id=target.organization_id,
+                account_id=account.id,
+                now=self._clock.now(),
+            )
+            if forward_test is not None:
+                return _proof(candidate, "skipped", forward_test)
         dline_refusal = self._dline_refusal(policy) or self._nested_refusal(policy)
         if dline_refusal is not None:
             return _proof(candidate, "skipped", dline_refusal)
@@ -1259,12 +1283,18 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         sizing_lower, sizing_upper = _widened_zone(entry, entry, snapshot.tick)
         sizing_adverse = sizing_upper if is_long else sizing_lower
         sfp_stop_cap = None
-        if sfp and active_profile is None:
+        # SFP forward test: the family's own (smaller) risk percent of demo equity.
+        sfp_family_percent = self._sfp_risk_percent() if sfp else None
+        family_risk: Decimal | None = None
+        if sfp and active_profile is None and not demo_v2:
             # Paper risk is stop-distance cash; fees remain reserved below.
             percent = fixed_risk_percent if fixed_risk_percent is not None else Decimal("1")
             if not percent.is_finite() or not 0 < percent <= 5:
                 return "risk_limits_unverified"
-            sfp_stop_cap = equity * percent / Decimal("100")
+            family_risk = demo_family_risk(percent, sfp_family_percent)
+            if family_risk is None:
+                return "risk_limits_unverified"
+            sfp_stop_cap = equity * family_risk / Decimal("100")
         if not account_leverage.is_finite() or account_leverage <= 0:
             return "demo_account_leverage_unreadable"
         if account_leverage > demo_max_leverage(self._settings):
@@ -1292,6 +1322,9 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             decision, _ = _grade_for_plan(candidate, assembled)
             profile_grade = decision.grade
             profile_grade_cap = demo_grade_risk(self._demo_risk_config, profile_grade)
+            if sfp:
+                family_risk = demo_family_risk(profile_grade_cap, sfp_family_percent)
+                profile_grade_cap = family_risk
             if profile_grade_cap is None:
                 return "demo_risk_grade_blocked"
             sfp_stop_cap = equity * profile_grade_cap / 100
@@ -1339,6 +1372,17 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 return "open_book_uncomputed"
             grade, atr = _grade_for_plan(candidate, assembled)
             from app.services.risk_policy.liquidation import MaintenanceTier
+
+            if sfp:
+                # A grade the profile refuses stays refused by the sizer (no override).
+                normal = fixed_risk_percent
+                if normal is None and grade.grade is not None and grade.tradable:
+                    normal = active_profile.profile.risk_percent(grade.grade)
+                if normal is not None:
+                    family_risk = demo_family_risk(normal, sfp_family_percent)
+                    if family_risk is None:
+                        return "risk_limits_unverified"
+                    fixed_risk_percent = family_risk
 
             live_funding = self._verified_funding_rate()
             sized = size_for_profile(
@@ -1470,7 +1514,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 return "demo_depth_exceeds_risk_limit"
         elif not demo_v2 and maximum_loss > loss_ceiling:
             return "stop_loss_above_band"
-        elif not demo_v2 and maximum_loss < loss_floor:
+        elif not demo_v2 and maximum_loss < loss_floor and family_risk is None:
+            # An SFP forward-test plan is sized below the band floor on purpose.
             return "stop_loss_below_band"
         values = terms.model_dump(mode="python")
         values.update(
@@ -1522,6 +1567,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                     quantity=quantity,
                     grade=profile_grade,
                     grade_cap=profile_grade_cap,
+                    family_risk=family_risk,
                 ),
             }
         )
@@ -1567,6 +1613,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             if signal is None:
                 return "setup_not_confirmed"
             values["presentation_metadata"]["notes"] = dline_notes(signal, dline_spec, demo=True)
+        if family_risk is not None:
+            values["presentation_metadata"]["notes"] = sfp_risk_note(family_risk)
         revised = TradePlanRevisionCreate.model_validate(values)
         try:
             planned_reward_risk(revised)
@@ -2798,6 +2846,7 @@ def _queue_trade_telegram(
                     stop_price=stop,
                     targets=targets,
                     quantity=quantity,
+                    risk_percent=plan_family_risk_percent(plan),
                 )
             else:
                 queue_demo_trade_closed_telegram(

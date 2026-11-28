@@ -38,8 +38,11 @@ SAMPLE = (
     "🔎 SFP setup · BTC long · 1h\n"
     "Swept: swing low 61,200 (tested 2×, 6 days old)\n"  # noqa: RUF001
     "Plan: entry 61,250 · stop 60,780 · TP 62,600 (2.9R)\n"
-    "Would you take it?"
+    "Bot is taking it (0.25% risk).\n"
+    "Would you have taken it?"
 )
+# A row written before the SFP forward test (no bot line).
+LEGACY_SAMPLE = SAMPLE.replace("Bot is taking it (0.25% risk).\n", "")
 
 
 def _row(**values: Any) -> SfpSpotterDecisionRow:
@@ -64,6 +67,8 @@ def _row(**values: Any) -> SfpSpotterDecisionRow:
         "alerted_at": T0,
         "decision": "none",
         "reasons": [],
+        "bot_action": "taking",
+        "bot_risk_percent": D("0.25"),
     }
     base.update(values)
     return SfpSpotterDecisionRow(**base)
@@ -89,27 +94,75 @@ def test_level_details_are_left_out_when_the_data_lacks_them() -> None:
     assert spotter.format_spotter_text(_row(level={})).count("Swept") == 0
 
 
-def test_skip_shows_reason_buttons_and_the_choice() -> None:
-    row = _row(decision="skip", reasons=["no_volume"], note=None)
+def test_skip_is_a_one_tap_rating_without_reason_buttons() -> None:
+    row = _row(decision="skip")
     text = spotter.format_with_choice(row)
-    assert "Your call: ❌ Skip" in text and "Why: No volume" in text
-    assert "Reply to this message" in text and "No order is placed." in text
+    assert "Your call: ❌ Skip" in text
+    assert "Reply to this message" not in text and "Why:" not in text
+    assert "Your rating does not change the bot's trade." in text
     rows = spotter.spotter_keyboard(row)["inline_keyboard"]
     labels = [b["text"] for line in rows for b in line]  # type: ignore[attr-defined]
-    assert labels == [
-        "Take",
-        "✓ Skip",
-        "Against trend",
-        "✓ No volume",
-        "Level too old/weak",
-        "Bad R:R",
-        "Other",
-    ]
+    assert labels == ["Take", "✓ Skip"]
+
+
+def test_rows_from_before_the_forward_test_stay_readable() -> None:
+    row = _row(bot_action=None, bot_risk_percent=None)
+    assert spotter.format_with_choice(row) == LEGACY_SAMPLE.replace(
+        "Would you have taken it?", "Would you have taken it?"
+    )
+    old = _row(
+        bot_action=None, bot_risk_percent=None, decision="skip", reasons=["no_volume"], note="thin"
+    )
+    text = spotter.format_with_choice(old)
+    assert "Why: No volume" in text and "Note: thin" in text
+    assert "Paper research only. No order is placed." in text
+
+
+@pytest.mark.parametrize(
+    ("reason", "words"),
+    [
+        ("sfp_forward_test_stopped", "Bot is not taking it: the SFP forward test has stopped."),
+        ("insufficient_daily_loss_allocation", "the daily loss limit is reached."),
+        ("sfp_execution_plan_not_authorized", "Bot is not taking it: SFP trading is off."),
+        ("demo_quote_stale", "Bot is not taking it: a risk or safety check refused it."),
+    ],
+)
+def test_refused_setup_says_so_in_plain_words(reason: str, words: str) -> None:
+    text = spotter.format_with_choice(
+        _row(bot_action="not_taking", bot_reason=reason, bot_risk_percent=None)
+    )
+    assert words in text and "taking it (" not in text
+    assert reason not in text  # never the code
+
+
+def test_scan_outcome_maps_onto_setups() -> None:
+    candidate = uuid4()
+    setup = SimpleNamespace(candidate_id=candidate)
+    other = SimpleNamespace(candidate_id=uuid4())
+
+    def outcome(stage: str, reason: str = "", enabled: bool = True) -> Any:
+        return spotter.bot_outcome_from_scan(
+            stage=stage,
+            reason=reason,
+            candidate_ids=(candidate,),
+            demo_sfp_enabled=enabled,
+            risk_percent=D("0.25"),
+        )
+
+    assert outcome("filled")(setup) == spotter.BotOutcome("taking", risk_percent=D("0.25"))
+    assert outcome("dispatched")(setup).action == "taking"
+    refused = outcome("skipped", "sfp_forward_test_stopped")(setup)
+    assert (refused.action, refused.reason) == ("not_taking", "sfp_forward_test_stopped")
+    assert outcome("filled")(other) == spotter.BotOutcome("not_taking", "not_run")
+    assert outcome("not_applicable")(setup).reason == "not_run"
+    assert outcome("filled", enabled=False)(setup).reason == "internal_paper"
 
 
 def test_bad_callback_data_is_refused() -> None:
     assert spotter.parse_callback("sfp1:nothex:t") is None
     assert spotter.parse_callback(f"sfp1:{uuid4().hex}:zz") is None
+    # The retired skip-reason buttons on old messages are no longer valid.
+    assert spotter.parse_callback(f"sfp1:{uuid4().hex}:rv") is None
     assert spotter.parse_callback("other") is None
 
 
@@ -279,6 +332,7 @@ def _queue(w: SimpleNamespace, now: datetime) -> int:
             symbol="BTCUSDT",
             timeframe="1h",
             now=now,
+            bot_outcome=lambda _setup: spotter.BotOutcome("taking", risk_percent=D("0.25")),
         )
         session.commit()
     return written
@@ -330,38 +384,25 @@ def test_callbacks_are_idempotent_and_scoped_to_the_owner(world: SimpleNamespace
         row_id = session.scalars(select(SfpSpotterDecisionRow.id)).one()
     assert _press(world, row_id, "t", org=uuid4()).toast == "This setup is no longer available."
     assert "✅ Take" in (_press(world, row_id, "t").text or "")
-    _press(world, row_id, "s")
     for _ in range(2):  # a replayed press changes nothing
-        reply = _press(world, row_id, "rv")
-    assert reply.toast == "Reason added: No volume"
+        reply = _press(world, row_id, "s")
+    assert reply.toast == "Recorded: Skip"
+    assert "Bot is taking it (0.25% risk)." in (reply.text or "")
+    assert reply.keyboard == {
+        "inline_keyboard": [
+            [
+                {"text": "Take", "callback_data": f"sfp1:{row_id.hex}:t"},
+                {"text": "✓ Skip", "callback_data": f"sfp1:{row_id.hex}:s"},
+            ]
+        ]
+    }
+    assert _press(world, row_id, "rv").toast == "This button is no longer valid."
     with world.factory() as session:
         row = session.get(SfpSpotterDecisionRow, row_id)
         assert row is not None
-        assert (row.decision, row.reasons, row.telegram_message_id) == (
-            "skip",
-            ["no_volume"],
-            "900",
-        )
+        assert (row.decision, row.reasons, row.telegram_message_id) == ("skip", [], "900")
+        assert (row.bot_action, row.bot_risk_percent) == ("taking", D("0.2500"))
         assert row.decided_at is not None
-        noted = spotter.apply_note(
-            session,
-            organization_id=world.org,
-            chat_id="42",
-            reply_to_message_id="900",
-            text="  volume was   thin into the level ",
-        )
-        assert noted is not None and noted.note == "volume was thin into the level"
-        assert (
-            spotter.apply_note(
-                session,
-                organization_id=world.org,
-                chat_id="42",
-                reply_to_message_id="901",
-                text="unrelated",
-            )
-            is None
-        )
-        session.commit()
 
 
 def test_outcome_review_fills_taken_and_skipped_rows(world: SimpleNamespace) -> None:

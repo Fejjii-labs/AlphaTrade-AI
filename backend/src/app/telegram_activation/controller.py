@@ -284,34 +284,27 @@ class TelegramPaperActivation:
         return disposition
 
     def _apply_sfp_spotter(self, update: ParsedTelegramUpdate) -> str | None:
-        """SFP spotter presses and note replies from the bound chat; None for other updates.
+        """SFP spotter Take/Skip presses from the bound chat; None for other updates.
 
-        The spotter only records the owner's Take/Skip label. It never places,
-        changes or cancels an order.
+        The spotter only records the owner's Take/Skip rating. It never places,
+        changes or cancels an order. Replies are no longer read as notes; they go
+        to the agent like any other message.
         """
 
         spotter = self._sfp_spotter
         if spotter is None:
             return None
         organization_id = self._recipient.organization_id
+        if update.kind != "callback_query" or not spotter.is_spotter_callback(update.callback_data):
+            return None
         try:
-            if update.kind == "callback_query":
-                if not spotter.is_spotter_callback(update.callback_data):
-                    return None
-                spotter.handle_callback(
-                    organization_id=organization_id,
-                    chat_id=update.chat_id,
-                    message_id=update.reply_to_message_id,
-                    callback_query_id=update.callback_query_id or "",
-                    data=update.callback_data or "",
-                )
-            elif not spotter.handle_note(
+            spotter.handle_callback(
                 organization_id=organization_id,
                 chat_id=update.chat_id,
-                reply_to_message_id=update.reply_to_message_id,
-                text=update.text,
-            ):
-                return None
+                message_id=update.reply_to_message_id,
+                callback_query_id=update.callback_query_id or "",
+                data=update.callback_data or "",
+            )
         except Exception:
             self._reject_update(update, reason="sfp_spotter_failed")
             return "rejected"

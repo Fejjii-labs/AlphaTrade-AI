@@ -141,8 +141,10 @@ TELEGRAM_SAFETY_DEFAULT_CODES: frozenset[str] = frozenset(
         "blofin_demo_mirror_page_cap",
         "database_storage_high",
         "worker_component_failing",
-        # The owner's Take/Skip question on a confirmed SFP setup (the bot never trades SFP).
+        # The owner's Take/Skip rating on a confirmed SFP setup (the bot trades it on demo).
         "sfp_spotter_setup",
+        # SFP forward test stopped (services/sfp_forward_test.py); once per start date.
+        "sfp_forward_test_stopped",
         "stop_hit",
         "tp_hit",
         "kill_switch_deactivated",

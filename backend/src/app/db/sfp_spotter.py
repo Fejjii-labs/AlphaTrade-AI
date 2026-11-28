@@ -1,9 +1,10 @@
 """SFP spotter: the owner's Take/Skip call on each SFP setup the Watcher confirms.
 
-The bot never trades SFP (``GOVERNED_DEMO_SFP_ENABLED`` stays false). Each
-confirmed SFP setup gets one row and one Telegram question; the owner's answer
-and a simulated outcome of the planned trade (from public BloFin candles) are
-stored here so the setups he takes can later be compared with the ones he skips.
+Since the SFP forward test (28 Nov 2026) the bot trades SFP on the BloFin DEMO
+account at a reduced risk, and the owner rates each setup. Each confirmed SFP
+setup gets one row and one Telegram message; what the bot did, the owner's
+rating and a simulated outcome of the planned trade (from public BloFin candles)
+are stored here so the setups he would take can later be compared with the rest.
 """
 
 from __future__ import annotations
@@ -75,8 +76,14 @@ class SfpSpotterDecisionRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     decision: Mapped[str] = mapped_column(
         String(8), nullable=False, default="none", server_default="none"
     )
+    # Skip reasons and a note: no longer collected (SFP forward test); older rows keep them.
     reasons: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # What the bot did (SFP forward test, demo): ``taking`` or ``not_taking`` with the
+    # refusal code, and the risk percent shown. NULL on rows from before the test.
+    bot_action: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    bot_reason: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    bot_risk_percent: Mapped[Decimal | None] = mapped_column(Numeric(6, 4), nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Outcome of the planned trade, simulated from public candles (never a venue order).
     filled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
