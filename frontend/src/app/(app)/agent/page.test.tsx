@@ -14,6 +14,10 @@ vi.mock("@/components/agent/DocumentsPanel", () => ({
   ),
 }));
 
+vi.mock("@/components/agent/TradingProfilePanel", () => ({
+  TradingProfilePanel: () => <p>profile body</p>,
+}));
+
 afterEach(() => { cleanup(); for (const key of [...params.keys()]) params.delete(key); });
 
 it("shows Chat by default with Chat / Documents tabs", () => {
@@ -35,5 +39,13 @@ it("opens Documents, passing document and saved deep links", () => {
   render(<AgentPage />);
   expect(screen.getByText("documents body doc-1 -")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Documents" })).toHaveAttribute("aria-current", "page");
+  expect(screen.queryByText("chat body")).not.toBeInTheDocument();
+});
+
+it("opens the read-only Trading profile tab", () => {
+  params.set("tab", "profile");
+  render(<AgentPage />);
+  expect(screen.getByText("profile body")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Trading profile" })).toHaveAttribute("aria-current", "page");
   expect(screen.queryByText("chat body")).not.toBeInTheDocument();
 });

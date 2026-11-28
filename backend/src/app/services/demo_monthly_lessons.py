@@ -31,6 +31,7 @@ from app.schemas.common import (
     LessonSeverity,
     LessonSourceType,
 )
+from app.schemas.trading_profile import HandProfile, TradingProfile
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,3 +176,60 @@ def save_lessons(
             organization_id=organization_id,
             user_id=user_id,
         )
+
+
+def _change(now: str, before: str) -> str:
+    return now if now == before else f"{now} (last month: {before})"
+
+
+def profile_change_lines(
+    session: Session,
+    *,
+    organization_id: UUID,
+    user_id: UUID | None,
+    start: datetime,
+    end: datetime,
+    previous_start: datetime,
+) -> list[str]:
+    """Up to three lines: how the trading profile moved this month against last month.
+
+    Figures come from ``trading_profile`` (computed in code, read-only) with their
+    sample size; below its minimum they read "too few to judge".
+    """
+
+    from app.services.trading_profile import load_profile, stat_words
+
+    def _profile(since: datetime, until: datetime) -> TradingProfile:
+        return load_profile(
+            session,
+            organization_id=organization_id,
+            user_id=user_id,
+            now=end,
+            since=since,
+            until=until,
+        )
+
+    now, before = _profile(start, end), _profile(previous_start, start)
+    lines: list[str] = []
+    if now.sfp.alerted or before.sfp.alerted:
+        lines.append(
+            "\U0001f9ed Profile: SFP calls "
+            + _change(
+                f"{now.sfp.taken} taken, {now.sfp.skipped} skipped",
+                f"{before.sfp.taken} taken, {before.sfp.skipped} skipped",
+            )
+        )
+        lines.append(
+            f"\U0001f9ed Taken: {stat_words(now.sfp.taken_outcome)}; "
+            f"skipped: {stat_words(now.sfp.skipped_outcome)}"
+        )
+    if now.hand.closed or before.hand.closed:
+        lines.append(
+            "\U0001f9ed Hand trades: " + _change(_hand_words(now.hand), _hand_words(before.hand))
+        )
+    return lines[:3]
+
+
+def _hand_words(hand: HandProfile) -> str:
+    rate = f"win rate {hand.win_rate:.0%}" if hand.win_rate is not None else "win rate too few"
+    return f"{hand.closed} closed, {rate} (n={hand.decided})"

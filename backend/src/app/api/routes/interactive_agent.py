@@ -30,6 +30,7 @@ from app.interactive_agent.conversation import ModelConversationalResponder
 from app.interactive_agent.proposals import find_proposal
 from app.interactive_agent.service import InteractiveAgentService
 from app.interactive_agent.turn_contracts import TURN_CONFLICT_RESPONSES
+from app.schemas.trading_profile import TradingProfile
 from app.security.rate_limit import tenant_rate_limit_dependency
 from app.security.rbac import TraderDep
 from app.services.agent_paper_execution import AgentPaperExecutionService
@@ -82,6 +83,29 @@ async def agent_capabilities(
 ) -> AgentCapabilityCatalog:
     del tenant
     return InteractiveAgentService(session, settings=settings).catalog()
+
+
+@router.get(
+    "/trading-profile",
+    response_model=TradingProfile,
+    summary="Trading profile: how the owner trades and decides (read-only)",
+)
+async def agent_trading_profile(tenant: TraderDep, session: SessionDep) -> TradingProfile:
+    """SFP Take/Skip calls, hand trades, bot trade reviews and accepted lessons.
+
+    Computed in code on every read from recorded data; each figure carries its
+    sample size. Reads only; no model call, order, strategy or setting change.
+    """
+    from datetime import UTC, datetime
+
+    from app.services.trading_profile import load_profile
+
+    return load_profile(
+        session,
+        organization_id=tenant.organization_id,
+        user_id=tenant.user_id,
+        now=datetime.now(UTC),
+    )
 
 
 @router.post(

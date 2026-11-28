@@ -63,14 +63,28 @@ _V2_CITATION = (
 )
 
 
-def test_interactive_prompt_v2_is_v1_plus_only_the_bracket_citation_edit() -> None:
+# v2 -> v3 (trading profile, 28 Nov 2026): one paragraph appended at the end.
+_V3_PROFILE = (
+    " When a Trading profile is supplied, use it to challenge the user's decision with "
+    'evidence: quote its figures with their sample size (for example "your skipped '
+    'no-volume setups averaged -0.6R over 12"), never compute or invent a figure it does '
+    "not state, and when it says too few to judge, say the sample is too small instead of "
+    "drawing a conclusion. Simulated SFP outcomes are not real fills. The profile describes "
+    "past decisions; it does not authorize a trade or change a rule."
+)
+
+
+def test_interactive_prompt_v3_is_v1_plus_the_citation_edit_and_the_profile_paragraph() -> None:
     record = load_prompt_record("interactive_agent_system")
     v1 = _legacy("interactive_agent_system")
-    assert record.version == 2
+    assert record.version == 3
     assert v1.count(_V1_CITATION) == 1
-    assert record.text == v1.replace(_V1_CITATION, _V2_CITATION)
-    assert record.sha256 == "d3435fa4d1eef3e770700c4182f03117aa1c274dd357be48e0735626123f4112"
-    assert record.sha256 != hashlib.sha256(v1.encode("utf-8")).hexdigest()
+    v2 = v1.replace(_V1_CITATION, _V2_CITATION)
+    assert hashlib.sha256(v2.encode("utf-8")).hexdigest() == (
+        "d3435fa4d1eef3e770700c4182f03117aa1c274dd357be48e0735626123f4112"
+    )
+    assert record.text == v2 + _V3_PROFILE
+    assert record.sha256 == "91e5392605dacd887741f8fda759e3ea8477d9df79e606ab63b7a4f4cdaf1ce7"
     assert "[K1]" in record.text and "never invent labels" in record.text
     assert "detailed chunk references stay in Stored evidence" not in record.text
 

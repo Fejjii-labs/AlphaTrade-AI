@@ -6994,6 +6994,35 @@
         "title": "BridgeDashboardStatus",
         "type": "object"
       },
+      "Bucket": {
+        "description": "Take/Skip calls for one coin, direction or level type.",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "taken": {
+            "title": "Taken",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "taken",
+          "skipped"
+        ],
+        "title": "Bucket",
+        "type": "object"
+      },
       "CalculationInput": {
         "additionalProperties": false,
         "properties": {
@@ -9018,6 +9047,29 @@
           "note"
         ],
         "title": "CoachingSummaryResponse",
+        "type": "object"
+      },
+      "CodeCount": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "label",
+          "count"
+        ],
+        "title": "CodeCount",
         "type": "object"
       },
       "ComparisonBreakdown": {
@@ -17951,6 +18003,63 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HandProfile": {
+        "properties": {
+          "closed": {
+            "title": "Closed",
+            "type": "integer"
+          },
+          "decided": {
+            "description": "Closed trades with a win/loss/breakeven result.",
+            "title": "Decided",
+            "type": "integer"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/RStat",
+            "description": "R from entry, exit and planned stop."
+          },
+          "review_codes": {
+            "items": {
+              "$ref": "#/components/schemas/CodeCount"
+            },
+            "title": "Review Codes",
+            "type": "array"
+          },
+          "sfp_levels": {
+            "items": {
+              "$ref": "#/components/schemas/CodeCount"
+            },
+            "title": "Sfp Levels",
+            "type": "array"
+          },
+          "sfp_trades": {
+            "title": "Sfp Trades",
+            "type": "integer"
+          },
+          "win_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null below the minimum sample.",
+            "title": "Win Rate"
+          }
+        },
+        "required": [
+          "closed",
+          "decided",
+          "outcome",
+          "review_codes",
+          "sfp_trades",
+          "sfp_levels"
+        ],
+        "title": "HandProfile",
         "type": "object"
       },
       "HealthResponse": {
@@ -42985,6 +43094,50 @@
         "title": "QuotaUsageSnapshot",
         "type": "object"
       },
+      "RStat": {
+        "description": "Outcomes in R. ``average_r`` / ``win_rate`` stay null below ``min_sample``.",
+        "properties": {
+          "average_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average R"
+          },
+          "count": {
+            "description": "Outcomes measured in R (the sample size).",
+            "title": "Count",
+            "type": "integer"
+          },
+          "enough": {
+            "description": "True when count reaches the minimum sample.",
+            "title": "Enough",
+            "type": "boolean"
+          },
+          "win_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share above 0R, 0..1.",
+            "title": "Win Rate"
+          }
+        },
+        "required": [
+          "count",
+          "enough"
+        ],
+        "title": "RStat",
+        "type": "object"
+      },
       "RagChunk": {
         "description": "A retrievable chunk of a document.",
         "properties": {
@@ -43561,6 +43714,33 @@
           "timestamp"
         ],
         "title": "ReadinessResponse",
+        "type": "object"
+      },
+      "ReasonOutcome": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/RStat"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reason",
+          "label",
+          "skipped",
+          "outcome"
+        ],
+        "title": "ReasonOutcome",
         "type": "object"
       },
       "RefinementSuggestion": {
@@ -48165,6 +48345,79 @@
           "htf_alignment_tolerance"
         ],
         "title": "SfpParameters",
+        "type": "object"
+      },
+      "SfpProfile": {
+        "properties": {
+          "alerted": {
+            "title": "Alerted",
+            "type": "integer"
+          },
+          "coins": {
+            "items": {
+              "$ref": "#/components/schemas/Bucket"
+            },
+            "title": "Coins",
+            "type": "array"
+          },
+          "directions": {
+            "items": {
+              "$ref": "#/components/schemas/Bucket"
+            },
+            "title": "Directions",
+            "type": "array"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/Bucket"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          },
+          "skip_reasons": {
+            "items": {
+              "$ref": "#/components/schemas/ReasonOutcome"
+            },
+            "title": "Skip Reasons",
+            "type": "array"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "skipped_outcome": {
+            "$ref": "#/components/schemas/RStat"
+          },
+          "taken": {
+            "title": "Taken",
+            "type": "integer"
+          },
+          "taken_outcome": {
+            "$ref": "#/components/schemas/RStat"
+          },
+          "unanswered": {
+            "title": "Unanswered",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "alerted",
+          "taken",
+          "skipped",
+          "unanswered",
+          "notes",
+          "taken_outcome",
+          "skipped_outcome",
+          "skip_reasons",
+          "coins",
+          "directions",
+          "levels"
+        ],
+        "title": "SfpProfile",
         "type": "object"
       },
       "SfpReplayEvidence": {
@@ -54096,6 +54349,70 @@
           "paper_mode_disclaimer"
         ],
         "title": "TradingNarrativeDetail",
+        "type": "object"
+      },
+      "TradingProfile": {
+        "description": "Computed from recorded data on read. Read-only; no model call.",
+        "properties": {
+          "accepted_lessons": {
+            "title": "Accepted Lessons",
+            "type": "integer"
+          },
+          "bot_review_codes": {
+            "items": {
+              "$ref": "#/components/schemas/CodeCount"
+            },
+            "title": "Bot Review Codes",
+            "type": "array"
+          },
+          "bot_reviewed": {
+            "title": "Bot Reviewed",
+            "type": "integer"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "hand": {
+            "$ref": "#/components/schemas/HandProfile"
+          },
+          "lessons": {
+            "description": "Most recent accepted lessons, shortened.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Lessons",
+            "type": "array"
+          },
+          "lines": {
+            "description": "The same figures in plain words.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "min_sample": {
+            "title": "Min Sample",
+            "type": "integer"
+          },
+          "sfp": {
+            "$ref": "#/components/schemas/SfpProfile"
+          }
+        },
+        "required": [
+          "generated_at",
+          "min_sample",
+          "sfp",
+          "hand",
+          "bot_reviewed",
+          "bot_review_codes",
+          "accepted_lessons",
+          "lessons",
+          "lines"
+        ],
+        "title": "TradingProfile",
         "type": "object"
       },
       "TradingViewSignalCreateCandidateRequest": {
@@ -61053,6 +61370,33 @@
           }
         ],
         "summary": "Screenshot analysis contract",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/agent/trading-profile": {
+      "get": {
+        "description": "SFP Take/Skip calls, hand trades, bot trade reviews and accepted lessons.\n\nComputed in code on every read from recorded data; each figure carries its\nsample size. Reads only; no model call, order, strategy or setting change.",
+        "operationId": "agent_trading_profile_agent_trading_profile_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradingProfile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Trading profile: how the owner trades and decides (read-only)",
         "tags": [
           "agent"
         ]
