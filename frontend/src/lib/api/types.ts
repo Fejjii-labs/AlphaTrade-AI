@@ -4871,3 +4871,30 @@ export interface WatcherWatchlistStatus {
   real_trading_enabled: boolean;
   symbols: WatcherSymbolRuntimeStatus[];
 }
+
+export type MemoryNoteCategory = "preference" | "rule" | "habit" | "insight";
+export type MemoryNoteStatus = "pending" | "confirmed" | "rejected";
+
+/** Short user-reviewed fact the agent recalls across conversations (confirmed notes only). */
+export interface MemoryNote {
+  id: string;
+  text: string;
+  category: MemoryNoteCategory;
+  status: MemoryNoteStatus;
+  source: "user_command" | "agent_proposal" | "manual";
+  source_conversation_id: string | null;
+  created_at: string;
+  updated_at: string;
+  reviewed_at: string | null;
+}
+
+export interface MemoryNoteList {
+  items: MemoryNote[];
+  confirmed_limit: number;
+  max_chars: number;
+}
+
+export interface MemoryProposalResult {
+  proposed: MemoryNote[];
+  unavailable_reason: string | null;
+}

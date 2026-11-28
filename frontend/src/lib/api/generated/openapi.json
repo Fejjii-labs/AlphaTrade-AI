@@ -1731,6 +1731,16 @@
               }
             ]
           },
+          "memory_note": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryNote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model_usage": {
             "items": {
               "additionalProperties": true,
@@ -3985,6 +3995,9 @@
           "lesson_accepted",
           "lesson_rejected",
           "lesson_archived",
+          "agent_memory_note_created",
+          "agent_memory_note_reviewed",
+          "agent_memory_note_deleted",
           "paper_scheduler_tick",
           "paper_validation_runtime",
           "risk_settings_updated",
@@ -29948,6 +29961,244 @@
         ],
         "title": "MembershipRole",
         "type": "string"
+      },
+      "MemoryNote": {
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/MemoryNoteCategory"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "source": {
+            "$ref": "#/components/schemas/MemoryNoteSource"
+          },
+          "source_conversation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Conversation Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MemoryNoteStatus"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "category",
+          "status",
+          "source",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "MemoryNote",
+        "type": "object"
+      },
+      "MemoryNoteCategory": {
+        "enum": [
+          "preference",
+          "rule",
+          "habit",
+          "insight"
+        ],
+        "title": "MemoryNoteCategory",
+        "type": "string"
+      },
+      "MemoryNoteConfirm": {
+        "additionalProperties": false,
+        "description": "Confirm a pending note, optionally with edited text.",
+        "properties": {
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 280,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "title": "MemoryNoteConfirm",
+        "type": "object"
+      },
+      "MemoryNoteCreate": {
+        "additionalProperties": false,
+        "description": "A note the user writes on the Memory page; it is confirmed on creation.",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/MemoryNoteCategory",
+            "default": "preference"
+          },
+          "text": {
+            "maxLength": 280,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "MemoryNoteCreate",
+        "type": "object"
+      },
+      "MemoryNoteList": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_limit": {
+            "title": "Confirmed Limit",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryNote"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "max_chars": {
+            "title": "Max Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "confirmed_limit",
+          "max_chars"
+        ],
+        "title": "MemoryNoteList",
+        "type": "object"
+      },
+      "MemoryNoteSource": {
+        "enum": [
+          "user_command",
+          "agent_proposal",
+          "manual"
+        ],
+        "title": "MemoryNoteSource",
+        "type": "string"
+      },
+      "MemoryNoteStatus": {
+        "description": "Same review lifecycle as Lessons: proposals wait for the user.",
+        "enum": [
+          "pending",
+          "confirmed",
+          "rejected"
+        ],
+        "title": "MemoryNoteStatus",
+        "type": "string"
+      },
+      "MemoryNoteUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryNoteCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 280,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "title": "MemoryNoteUpdate",
+        "type": "object"
+      },
+      "MemoryProposalRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "conversation_id": {
+            "format": "uuid",
+            "title": "Conversation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation_id"
+        ],
+        "title": "MemoryProposalRequest",
+        "type": "object"
+      },
+      "MemoryProposalResult": {
+        "additionalProperties": false,
+        "properties": {
+          "proposed": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryNote"
+            },
+            "title": "Proposed",
+            "type": "array"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
+          }
+        },
+        "required": [
+          "proposed"
+        ],
+        "title": "MemoryProposalResult",
+        "type": "object"
       },
       "MessageResponse": {
         "properties": {
@@ -60596,6 +60847,353 @@
           }
         ],
         "summary": "Agent capabilities",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/agent/memory": {
+      "get": {
+        "operationId": "list_memory_notes_agent_memory_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/MemoryNoteStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryNoteList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List memory notes",
+        "tags": [
+          "agent"
+        ]
+      },
+      "post": {
+        "operationId": "create_memory_note_agent_memory_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryNoteCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryNote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Write a confirmed memory note",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/agent/memory/propose": {
+      "post": {
+        "operationId": "propose_memory_notes_agent_memory_propose_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryProposalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Propose up to 3 pending memory notes from a conversation",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/agent/memory/{note_id}": {
+      "delete": {
+        "operationId": "delete_memory_note_agent_memory__note_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Note Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete a memory note",
+        "tags": [
+          "agent"
+        ]
+      },
+      "patch": {
+        "operationId": "update_memory_note_agent_memory__note_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Note Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryNoteUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryNote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Edit a memory note",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/agent/memory/{note_id}/confirm": {
+      "post": {
+        "operationId": "confirm_memory_note_agent_memory__note_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Note Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryNoteConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryNote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm a memory note",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/agent/memory/{note_id}/reject": {
+      "post": {
+        "operationId": "reject_memory_note_agent_memory__note_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Note Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryNote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reject a proposed note",
         "tags": [
           "agent"
         ]

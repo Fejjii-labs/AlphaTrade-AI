@@ -52,6 +52,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.db.agent_memory import AgentMemoryNoteRow  # noqa: F401
 from app.db.autonomous_paper_switch import AutonomousPaperSwitchRow  # noqa: F401
 from app.db.autonomous_trading_settings import AutonomousTradingSettingsRow  # noqa: F401
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
