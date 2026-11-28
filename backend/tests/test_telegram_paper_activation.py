@@ -634,3 +634,104 @@ def _inbound():
     from tests.support.telegram_security import inbound_message
 
     return inbound_message()
+
+
+class _FakeSpotter:
+    """Stands in for ``SfpSpotterInbound``; records what reached it."""
+
+    def __init__(self) -> None:
+        self.callbacks: list[dict[str, object]] = []
+        self.notes: list[dict[str, object]] = []
+
+    @staticmethod
+    def is_spotter_callback(data: str | None) -> bool:
+        return bool(data) and str(data).startswith("sfp1:")
+
+    def handle_callback(self, **kwargs: object) -> None:
+        self.callbacks.append(kwargs)
+
+    def handle_note(self, **kwargs: object) -> bool:
+        self.notes.append(kwargs)
+        return kwargs.get("reply_to_message_id") == "900"
+
+
+def _spotter_update(update_id: int, *, chat: str = CHAT, kind: str = "callback_query",
+                    reply_to: str | None = "900") -> ParsedTelegramUpdate:  # fmt: skip
+    return ParsedTelegramUpdate(
+        update_id=update_id,
+        body_size=64,
+        kind=kind,  # type: ignore[arg-type]
+        chat_type=ChatType.PRIVATE,
+        chat_id=chat,
+        telegram_user_id="tg-user-1",
+        message_id=None if kind == "callback_query" else f"m-{update_id}",
+        text="" if kind == "callback_query" else "thin volume",
+        callback_query_id="cb-1" if kind == "callback_query" else None,
+        callback_data="sfp1:" + "a" * 32 + ":s" if kind == "callback_query" else None,
+        reply_to_message_id=reply_to,
+    )
+
+
+def test_sfp_spotter_presses_and_notes_bypass_the_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spotter updates are consumed before the agent; other chats never reach the spotter."""
+
+    world = _world(
+        updates=(
+            _spotter_update(21),
+            _spotter_update(22, chat="999"),
+            _spotter_update(23, kind="message"),
+            _spotter_update(24, kind="message", reply_to="777"),
+        )
+    )
+    fake = _FakeSpotter()
+    world.controller._sfp_spotter = fake  # type: ignore[assignment]
+    world.controller.arm()
+    agent_calls: list[str] = []
+
+    def _agent_message(**_kwargs: object) -> None:
+        agent_calls.append("message")
+        raise PaperTelegramTenantError("not under test")
+
+    def _agent_callback(**_kwargs: object) -> None:
+        agent_calls.append("callback")
+
+    monkeypatch.setattr(world.agent, "handle_inbound_message", _agent_message)
+    monkeypatch.setattr(world.agent, "handle_callback", _agent_callback)
+    result = world.controller.poll_once()
+    assert (result.applied, result.rejected) == (2, 2)
+    assert [c["chat_id"] for c in fake.callbacks] == [CHAT]
+    assert fake.callbacks[0]["organization_id"] == ORG_ID
+    assert fake.callbacks[0]["message_id"] == "900"
+    assert agent_calls == ["message"]  # only the reply to a non-spotter message
+    cursor = world.controller.cursor_store.get_cursor(bot_id=BOT)
+    assert cursor is not None and cursor.last_update_id == 24
+
+
+def test_callback_parser_keeps_the_pressed_message_id() -> None:
+    parsed = parse_telegram_update(
+        {
+            "update_id": 5,
+            "callback_query": {
+                "id": "cb",
+                "from": {"id": 7},
+                "data": "sfp1:x:t",
+                "message": {"message_id": 900, "chat": {"id": 42, "type": "private"}},
+            },
+        },
+        body_size=10,
+    )
+    assert parsed.kind == "callback_query" and parsed.reply_to_message_id == "900"
+    reply = parse_telegram_update(
+        {
+            "update_id": 6,
+            "message": {
+                "message_id": 901,
+                "from": {"id": 7},
+                "chat": {"id": 42, "type": "private"},
+                "text": "note",
+                "reply_to_message": {"message_id": 900},
+            },
+        },
+        body_size=10,
+    )
+    assert reply.reply_to_message_id == "900"
