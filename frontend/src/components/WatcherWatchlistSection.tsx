@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Row, rowBadgeClass } from "@/components/ui/row";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -46,6 +47,29 @@ function CoinStatus({ slot, status }: { slot: WatcherWatchlistSlot; status: Watc
   );
 }
 
+/** Coins (upper case) mapped to whether any of their strategies is switched on. */
+export type StrategyCoverage = ReadonlyMap<string, boolean>;
+
+/** One plain warning per watched coin that no enabled strategy covers. */
+export function coverageWarnings(slots: readonly WatcherWatchlistSlot[], coverage: StrategyCoverage | null): string[] {
+  if (!coverage) return [];
+  const symbols = [...new Set(slots.filter((s) => s.enabled).map((s) => s.symbol.trim().toUpperCase()))];
+  return symbols.flatMap((symbol) => {
+    if (!symbol || coverage.get(symbol)) return [];
+    return coverage.has(symbol)
+      ? [`All strategies for ${symbol} are off — nothing will be scanned or traded.`]
+      : [`No strategies for ${symbol} yet — nothing will be scanned or traded.`];
+  });
+}
+
+/** Saved coins that a save would drop, and slot numbers it would leave empty. */
+export function removalsOnSave(saved: readonly WatcherWatchlistSlot[], next: readonly WatcherWatchlistSlot[]) {
+  const kept = new Set(next.map((s) => s.symbol.trim().toUpperCase()).filter(Boolean));
+  const removed = [...new Set(saved.map((s) => s.symbol.trim().toUpperCase()))].filter((s) => s && !kept.has(s));
+  const empty = next.filter((s) => !s.symbol.trim()).map((s) => s.position);
+  return { removed, empty };
+}
+
 function moveSlot(slots: WatcherWatchlistSlot[], index: number, direction: -1 | 1) {
   const next = index + direction;
   if (next < 0 || next >= slots.length) return slots;
@@ -66,10 +90,13 @@ export function WatcherWatchlistEditor({
   staleAfterSeconds = 90,
   message = null,
   loadState = "ready",
+  coverage = null,
   onRetry,
   onChange,
   onSave,
 }: {
+  /** Which coins have strategies; null when unknown (no warning is shown). */
+  coverage?: StrategyCoverage | null;
   slots: WatcherWatchlistSlot[];
   statuses: WatcherSymbolRuntimeStatus[];
   saving?: boolean;
@@ -206,6 +233,13 @@ export function WatcherWatchlistEditor({
             />
           );
         })}
+        {loadState === "ready" && coverageWarnings(slots, coverage).length > 0 ? (
+          <ul className="space-y-1 rounded-control border border-warning-border bg-warning-muted p-3 text-sm text-warning" data-testid="watchlist-coverage-warnings">
+            {coverageWarnings(slots, coverage).map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        ) : null}
         {loadState === "ready" ? (
           <div className="flex items-center gap-3">
             <Button type="button" onClick={onSave} disabled={saving} data-testid="watchlist-save">
@@ -227,6 +261,9 @@ export function WatcherWatchlistSection() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "error" | "ready">("loading");
+  const [savedSlots, setSavedSlots] = useState<WatcherWatchlistSlot[]>([]);
+  const [coverage, setCoverage] = useState<StrategyCoverage | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const generation = useRef(0);
   const refreshRequest = useRef<number | null>(null);
   const pollRequest = useRef<number | null>(null);
@@ -243,6 +280,7 @@ export function WatcherWatchlistSection() {
       ]);
       if (!mounted.current || request !== generation.current) return;
       setSlots(config.slots);
+      setSavedSlots(config.slots);
       setRevision(config.revision);
       setStatuses(status?.configuration_revision === config.revision ? status.symbols : []);
       if (status) setStaleAfter(status.stale_after_seconds);
@@ -280,44 +318,95 @@ export function WatcherWatchlistSection() {
     };
   }, [refresh]);
 
+  useEffect(() => {
+    // Strategies per coin, so a watched coin nothing trades is called out. Unknown on failure.
+    let live = true;
+    void api.strategyBrain
+      .overview({ since: new Date().toISOString() })
+      .then((view) => {
+        const coverage = new Map<string, boolean>();
+        for (const s of view.strategies) {
+          const symbol = s.spec.symbol.trim().toUpperCase();
+          coverage.set(symbol, (coverage.get(symbol) ?? false) || s.enabled);
+        }
+        if (live) setCoverage(coverage);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const save = () => {
+    if (revision === null || savingRef.current) return;
+    setConfirming(false);
+    savingRef.current = true;
+    setSaving(true);
+    ++generation.current;
+    pollRequest.current = null;
+    setStatuses([]);
+    setMessage(null);
+    void api.watcherWatchlist
+      .replace(slots.map((slot) => ({ symbol: slot.symbol, enabled: slot.enabled })), revision)
+      .then(async () => {
+        await refresh();
+        if (mounted.current) setMessage("Saved.");
+      })
+      .catch(() => {
+        if (mounted.current) setMessage("Couldn't save. Try again.");
+      })
+      .finally(() => {
+        savingRef.current = false;
+        if (mounted.current) setSaving(false);
+      });
+  };
+  const removals = removalsOnSave(savedSlots, slots);
+
   return (
-    <WatcherWatchlistEditor
-      slots={slots}
-      statuses={statuses}
-      configurationRevision={revision ?? -1}
-      staleAfterSeconds={staleAfter}
-      saving={saving || revision === null}
-      message={message}
-      loadState={loadState}
-      onRetry={() => {
-        setLoadState("loading");
-        void refresh().catch(() => {
-          if (mounted.current) setLoadState("error");
-        });
-      }}
-      onChange={setSlots}
-      onSave={() => {
-        if (revision === null || savingRef.current) return;
-        savingRef.current = true;
-        setSaving(true);
-        ++generation.current;
-        pollRequest.current = null;
-        setStatuses([]);
-        setMessage(null);
-        void api.watcherWatchlist
-          .replace(slots.map((slot) => ({ symbol: slot.symbol, enabled: slot.enabled })), revision)
-          .then(async () => {
-            await refresh();
-            if (mounted.current) setMessage("Saved.");
-          })
-          .catch(() => {
-            if (mounted.current) setMessage("Couldn't save. Try again.");
-          })
-          .finally(() => {
-            savingRef.current = false;
-            if (mounted.current) setSaving(false);
+    <>
+      <WatcherWatchlistEditor
+        slots={slots}
+        statuses={statuses}
+        configurationRevision={revision ?? -1}
+        staleAfterSeconds={staleAfter}
+        saving={saving || revision === null}
+        message={message}
+        loadState={loadState}
+        coverage={coverage}
+        onRetry={() => {
+          setLoadState("loading");
+          void refresh().catch(() => {
+            if (mounted.current) setLoadState("error");
           });
-      }}
-    />
+        }}
+        onChange={setSlots}
+        onSave={() => {
+          // Dropping a coin or leaving a slot empty is asked about first.
+          if (removals.removed.length > 0 || removals.empty.length > 0) setConfirming(true);
+          else save();
+        }}
+      />
+      <ConfirmDialog
+        open={confirming}
+        title={removals.removed.length > 0 ? "Remove coins from the watchlist?" : "Save an empty slot?"}
+        description={
+          <>
+            {removals.removed.length > 0 ? (
+              <p>The bot will stop watching and trading {removals.removed.join(", ")}.</p>
+            ) : null}
+            {removals.empty.length > 0 ? (
+              <p>
+                {removals.empty.length === 1 ? "Slot" : "Slots"} {removals.empty.join(", ")} will have no coin.
+              </p>
+            ) : null}
+          </>
+        }
+        confirmLabel="Save watchlist"
+        confirmVariant="destructive"
+        onConfirm={save}
+        onCancel={() => setConfirming(false)}
+        testId="watchlist-remove-confirm"
+      />
+    </>
   );
 }

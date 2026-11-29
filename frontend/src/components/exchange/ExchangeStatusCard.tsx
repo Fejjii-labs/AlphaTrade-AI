@@ -9,7 +9,7 @@ import { StatusTile, type StatusTone } from "@/components/ui/status-tile";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { api, ApiError } from "@/lib/api";
 import type { BloFinSyncSnapshotItem } from "@/lib/api/types";
-import { formatDateTime } from "@/lib/format";
+import { formatAmount, formatDateTime } from "@/lib/format";
 
 export type SyncState = { kind: "ok"; snapshot: BloFinSyncSnapshotItem } | { kind: "none" };
 
@@ -22,6 +22,22 @@ export function exchangeStatus(state: SyncState): { word: string; tone: StatusTo
   }
   if (stale || health === "stale") return { word: "Connected", tone: "warn", reason: "Last sync is old." };
   return { word: "Connected", tone: "ok", reason: null };
+}
+
+/**
+ * Account equity from the synced account snapshot: the venue's total equity, or
+ * the USDT balance's equity when the total was not reported. Null when neither is.
+ */
+export function snapshotEquity(snapshot: BloFinSyncSnapshotItem): string | null {
+  const account = snapshot.account_snapshot as {
+    total_equity_usd?: unknown;
+    balances?: Array<{ asset?: unknown; equity?: unknown; total?: unknown }>;
+  };
+  const total = account.total_equity_usd;
+  if (typeof total === "string" || typeof total === "number") return String(total);
+  const usdt = Array.isArray(account.balances) ? account.balances.find((b) => b.asset === "USDT") : undefined;
+  const value = usdt?.equity ?? usdt?.total;
+  return typeof value === "string" || typeof value === "number" ? String(value) : null;
 }
 
 async function loadLatest(): Promise<SyncState> {
@@ -85,8 +101,10 @@ export function ExchangeStatusCard() {
                 state={snapshot ? formatDateTime(snapshot.synced_at) : "—"}
               />
             </div>
-            <StatusTile name="Balances" tone="unknown" state={snapshot ? String(snapshot.balance_count) : "—"} />
-            <StatusTile name="Positions" tone="unknown" state={snapshot ? String(snapshot.position_count) : "—"} />
+            <div data-testid="exchange-equity">
+              <StatusTile name="Equity" tone="unknown" state={snapshot ? formatAmount(snapshotEquity(snapshot), "USDT") : "—"} />
+            </div>
+            <StatusTile name="Open positions" tone="unknown" state={snapshot ? String(snapshot.position_count) : "—"} />
           </div>
           {status.reason ? <p className="text-xs text-text-secondary">{status.reason}</p> : null}
         </div>

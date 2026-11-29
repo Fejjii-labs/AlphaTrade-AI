@@ -51,7 +51,7 @@ from app.schemas.trading_profile import (
 )
 from app.services.demo_daily_summary import final_r
 from app.services.demo_trade_telegram import _coin
-from app.services.sfp_spotter import _LEVEL_WORDS, REASONS
+from app.services.sfp_spotter import _LEVEL_WORDS, _REASON_LABELS
 from app.services.trade_review import REVIEW_TAG_PREFIX
 
 MIN_SAMPLE = 10
@@ -67,7 +67,6 @@ HAND_SOURCES = (
     JournalTradeSource.MANUAL_DEMO_TEST,
     JournalTradeSource.IMPORTED,
 )
-_REASON_LABELS = dict(REASONS.values())
 _REVIEW_WORDS = {
     "won": "won",
     "won_left_on_table": "won, price ran on",

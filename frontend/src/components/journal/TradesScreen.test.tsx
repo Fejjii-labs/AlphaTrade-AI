@@ -34,7 +34,9 @@ beforeEach(() => {
     const bySource: Record<string, CanonicalJournalTradeListItem[]> = {
       paper_execution: [
         trade({ id: "bot-1", symbol: "ETHUSDT", exit_time: "2026-11-02T12:00:00Z" }),
-        trade({ id: "simulator", symbol: "SIMULATED", exchange: "INTERNAL" }),
+        // Governed bot trades record BloFin demo on their plan, never in `exchange`.
+        trade({ id: "bot-2", symbol: "ZECUSDT", exchange: null, exit_time: "2026-11-01T12:00:00Z" }),
+        ...(query?.venue === "blofin_demo" ? [] : [trade({ id: "simulator", symbol: "SIMULATED", exchange: "INTERNAL" })]),
       ],
       blofin_demo_manual: [trade({ id: "mine-1", symbol: "SOLUSDT", source: "blofin_demo_manual", exchange: "BLOFIN_DEMO", execution_lifecycle_id: null, exit_time: "2026-11-03T12:00:00Z" })],
       manual_demo_test: [],
@@ -54,10 +56,13 @@ it("lists bot and my BloFin demo trades, newest first, without simulator rows or
   expect(rows.map((r) => within(r).getAllByRole("cell")[1]!.textContent)).toEqual([
     expect.stringContaining("SOLUSDT"),
     expect.stringContaining("ETHUSDT"),
+    expect.stringContaining("ZECUSDT"),
   ]);
+  // Bot and own trades together, each marked in the "By" column.
+  expect(rows.map((r) => within(r).getAllByRole("cell")[3]!.textContent)).toEqual(["Mine", "Bot", "Bot"]);
   expect(screen.queryByText(/SIMULATED/)).not.toBeInTheDocument();
-  expect(api.journal.listTrades).toHaveBeenCalledWith({ source: "paper_execution", limit: 200 });
-  expect(api.journal.listTrades).toHaveBeenCalledWith({ source: "blofin_demo_manual", limit: 200 });
+  expect(api.journal.listTrades).toHaveBeenCalledWith({ source: "paper_execution", venue: "blofin_demo", limit: 200 });
+  expect(api.journal.listTrades).toHaveBeenCalledWith({ source: "blofin_demo_manual", venue: "blofin_demo", limit: 200 });
   expect(screen.queryByText(/History coverage/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Historical records/)).not.toBeInTheDocument();
   expect(screen.getByTestId("blofin-sync-line")).toHaveTextContent("BloFin · Synced 2 min ago");
@@ -65,14 +70,14 @@ it("lists bot and my BloFin demo trades, newest first, without simulator rows or
   expect(readNativeActivity).not.toHaveBeenCalled();
 });
 
-it("shows fills with plain contract numbers when expanded", async () => {
+it("shows fills with contracts and their coin amount when expanded", async () => {
   render(<JournalPage />);
   const fills = await screen.findByTestId("blofin-fills");
   fills.setAttribute("open", "");
   fireEvent(fills, new Event("toggle"));
   const row = await screen.findByTestId("blofin-fill-row");
   expect(row).toHaveTextContent("BTC-USDT · Buy");
-  expect(row).toHaveTextContent("0.1235 @ 67,000.1235");
+  expect(row).toHaveTextContent("0.12345679 contracts (0.00012346 BTC) @ 67,000.1235");
   expect(row).not.toHaveTextContent("123456789");
 });
 
@@ -151,6 +156,7 @@ it("shows Trades and Stats as URL tabs; Stats offers only Bot and My BloFin trad
   expect(stats).toHaveTextContent("Win rate75.0%");
   expect(stats).toHaveTextContent("Net P&L+42.50");
   const bySource = within(screen.getByRole("region", { name: "By source" }));
+  fireEvent.click(bySource.getByRole("button", { name: /By source/ }));
   expect(bySource.getByText("Bot")).toBeInTheDocument();
   expect(bySource.queryByText(/Backtest/i)).not.toBeInTheDocument();
   expect(within(screen.getByRole("region", { name: "By symbol" })).getByText("-3.00")).toHaveClass("text-negative");

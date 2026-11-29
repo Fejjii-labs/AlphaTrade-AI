@@ -718,7 +718,7 @@ export const api = {
         query: params,
         signal: options?.signal,
       }),
-    listTrades: (params?: { status?: string; source?: string; symbol?: string; limit?: number; offset?: number }) =>
+    listTrades: (params?: { status?: string; source?: string; symbol?: string; venue?: "blofin_demo"; limit?: number; offset?: number }) =>
       apiFetch<PaginatedCanonicalJournalTrades>("/journal/trades", { query: params }),
     importTrades: (body: JournalImportRequestBody) =>
       apiFetch<JournalImportResult>("/journal/trades/import", {

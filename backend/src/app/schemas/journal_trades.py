@@ -29,7 +29,7 @@ from app.schemas.common import (
     TradeResult,
 )
 from app.schemas.manual_demo import ManualDemoAttempt
-from app.services.display_names import display_name
+from app.services.display_names import strategy_label
 
 
 class PlannedTarget(StrictModel):
@@ -258,8 +258,13 @@ class JournalTradeRead(ORMModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def display_name(self) -> str:
-        """Trader-facing name, e.g. "Nested · BTCUSDT · Long · 15m"."""
-        return display_name(self.strategy_label, self.symbol, self.direction, self.timeframe)
+        """Trader-facing name, e.g. "Nested · BTC long · 15m"; never an id or hash."""
+        return strategy_label(
+            self.strategy_label,
+            symbol=self.symbol,
+            direction=self.direction,
+            timeframe=self.timeframe,
+        )
 
 
 class PaginatedJournalTrades(StrictModel):

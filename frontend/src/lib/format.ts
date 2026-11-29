@@ -280,6 +280,18 @@ export function stripDisplayIdentifiers(value: string): string {
     .trim();
 }
 
+/** "BTCUSDT" / "BTC-USDT" → "BTC". */
+export function coinLabel(symbol: string): string {
+  return symbol.toUpperCase().replace(/-?(USDT|USDC)(-SWAP)?$/, "") || symbol.toUpperCase();
+}
+
+const GENERATED_STRATEGY_NAME =
+  /^(D-line|Nested|SFP) ([A-Z0-9-]+) (long|short) (\d+[mhdwM])(?: [0-9a-f]{8,})?(?: \((\d+)\))?$/i;
+
+/**
+ * Mirrors the backend `strategy_label`: "D-line · BTC short · 30m". Stored names keep an
+ * old content hash ("D-line BTCUSDT short 30m c0b13a09802b"); it is never shown.
+ */
 export function formatStrategyLabel(
   name?: string | null,
   version?: number | null,
@@ -287,10 +299,16 @@ export function formatStrategyLabel(
   assignmentSymbol?: string,
 ): string {
   const cleanName = stripDisplayIdentifiers(name ?? "");
-  const generated = /^(Nested|SFP) ([A-Z0-9]+) (long|short) (\d+[mhdw])(?: [0-9a-f]{12})?$/i.exec(cleanName);
+  const generated = GENERATED_STRATEGY_NAME.exec(cleanName);
   const displayTimeframes = [...new Set(generated ? [generated[4], ...timeframes] : timeframes)];
-  const label = generated
-    ? [generated[1], assignmentSymbol ?? generated[2], humanizeToken(generated[3]), displayTimeframes.join(" / ")].join(" · ")
-    : [cleanName || "Saved strategy", assignmentSymbol, displayTimeframes.join(" / ")].filter(Boolean).join(" · ");
+  let label: string;
+  if (generated) {
+    const family = { "d-line": "D-line", nested: "Nested", sfp: "SFP" }[generated[1].toLowerCase()] ?? generated[1];
+    const coin = coinLabel(assignmentSymbol ?? generated[2]);
+    label = [family, `${coin} ${generated[3].toLowerCase()}`, displayTimeframes.join(" / ")].join(" · ");
+    if (generated[5]) label = `${label} (${generated[5]})`;
+  } else {
+    label = [cleanName || "Saved strategy", assignmentSymbol, displayTimeframes.join(" / ")].filter(Boolean).join(" · ");
+  }
   return version == null ? label : `${label} (v${version})`;
 }

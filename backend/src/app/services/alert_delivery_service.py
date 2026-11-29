@@ -45,6 +45,7 @@ from app.services.delivery_routing_service import route_alert_delivery
 from app.services.notifications.preferences_service import NotificationPreferencesService
 from app.services.paper_alert_service import PaperAlertService
 from app.services.paper_observability_service import PaperObservabilityService
+from app.services.safety_alerts import telegram_safety_configured
 
 logger = structlog.get_logger("alert_delivery")
 
@@ -119,6 +120,7 @@ class AlertDeliveryService:
             push_enabled=push.is_enabled() if push else False,
             webhook_configured=bool(self._settings.alert_webhook_url.strip()),
             telegram_configured=bool(self._settings.telegram_bot_token.strip()),
+            telegram_server_chat_configured=telegram_safety_configured(self._settings),
             effective_external_enabled=effective,
             channels=channels,
             channel_statuses=channel_statuses,

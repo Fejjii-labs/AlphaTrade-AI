@@ -41,6 +41,9 @@ class AlertDeliveryStatusResponse(StrictModel):
     push_enabled: bool
     webhook_configured: bool
     telegram_configured: bool = False
+    # True when the server has a bot token and chat id: trade, summary, SFP and
+    # safety messages are sent to that chat. Only this boolean is exposed.
+    telegram_server_chat_configured: bool = False
     effective_external_enabled: bool
     channels: list[str] = Field(default_factory=list)
     channel_statuses: list[ChannelProviderStatus] = Field(default_factory=list)

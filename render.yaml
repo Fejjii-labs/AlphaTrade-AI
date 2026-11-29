@@ -265,6 +265,10 @@ services:
         sync: false
       - key: GOVERNED_DEMO_SFP_ENABLED
         sync: false
+      - key: GOVERNED_DEMO_SFP_RISK_PERCENT
+        sync: false
+      - key: GOVERNED_DEMO_SFP_FORWARD_TEST_START
+        sync: false
       - key: GOVERNED_DEMO_DLINE_TIMEFRAMES
         sync: false
       - key: GOVERNED_DEMO_DLINE_MIN_STOP_DISTANCE_PERCENT

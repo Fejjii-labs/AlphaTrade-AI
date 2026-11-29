@@ -2151,6 +2151,11 @@
             "title": "Telegram Enabled",
             "type": "boolean"
           },
+          "telegram_server_chat_configured": {
+            "default": false,
+            "title": "Telegram Server Chat Configured",
+            "type": "boolean"
+          },
           "webhook_configured": {
             "title": "Webhook Configured",
             "type": "boolean"
@@ -4004,6 +4009,7 @@
           "autonomous_trading_settings_updated",
           "notification_preferences_updated",
           "demo_daily_summary_queued",
+          "sfp_forward_test_stopped",
           "notification_test_sent",
           "alert_telegram_delivery_requested",
           "alert_telegram_delivery_sent",
@@ -24034,7 +24040,7 @@
             "$ref": "#/components/schemas/TradeDirection"
           },
           "display_name": {
-            "description": "Trader-facing name, e.g. \"Nested · BTCUSDT · Long · 15m\".",
+            "description": "Trader-facing name, e.g. \"Nested · BTC long · 15m\"; never an id or hash.",
             "readOnly": true,
             "title": "Display Name",
             "type": "string"
@@ -32002,6 +32008,9 @@
             "title": "In App Enabled",
             "type": "boolean"
           },
+          "message_switches": {
+            "$ref": "#/components/schemas/TelegramMessageSwitches"
+          },
           "min_severity": {
             "$ref": "#/components/schemas/PaperAlertSeverity",
             "default": "info"
@@ -32139,6 +32148,16 @@
               }
             ],
             "title": "In App Enabled"
+          },
+          "message_switches": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TelegramMessageSwitches"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "min_severity": {
             "anyOf": [
@@ -53147,6 +53166,34 @@
         "title": "TelegramFilterOption",
         "type": "object"
       },
+      "TelegramMessageSwitches": {
+        "additionalProperties": false,
+        "description": "On/off for the four server-chat Telegram messages. All default ON.\n\nSafety alerts are always sent and have no switch.",
+        "properties": {
+          "daily_summary": {
+            "default": true,
+            "title": "Daily Summary",
+            "type": "boolean"
+          },
+          "sfp_setup": {
+            "default": true,
+            "title": "Sfp Setup",
+            "type": "boolean"
+          },
+          "trade_closed": {
+            "default": true,
+            "title": "Trade Closed",
+            "type": "boolean"
+          },
+          "trade_opened": {
+            "default": true,
+            "title": "Trade Opened",
+            "type": "boolean"
+          }
+        },
+        "title": "TelegramMessageSwitches",
+        "type": "object"
+      },
       "TelegramNotificationPolicyV2-Input": {
         "additionalProperties": false,
         "description": "None subscriptions allow all; empty subscriptions allow none. Full replacement.",
@@ -72002,6 +72049,25 @@
                 }
               ],
               "title": "Setup Id"
+            }
+          },
+          {
+            "description": "blofin_demo: only trades with recorded BloFin demo venue evidence.",
+            "in": "query",
+            "name": "venue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "blofin_demo",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "blofin_demo: only trades with recorded BloFin demo venue evidence.",
+              "title": "Venue"
             }
           },
           {

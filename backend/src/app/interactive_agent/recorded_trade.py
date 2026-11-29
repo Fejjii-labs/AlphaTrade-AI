@@ -42,6 +42,7 @@ from app.schemas.trade_plan import AuthorizationState, TradePlanRevisionSemantic
 from app.services import planned_reward_risk as reward_risk_policy
 from app.services.canonical_execution_journal import journal_planned_targets
 from app.services.canonical_serialization import canonical_sha256
+from app.services.display_names import strategy_label
 from app.signal_fusion.types import hashed_model
 
 _READ = re.compile(
@@ -501,7 +502,7 @@ def _read_lineage(session: Session, trade: JournalTrade) -> RecordedTradeRead:
     )
     strategy_name = "unavailable"
     if strategy:
-        strategy_name = str(strategy.card.get("strategy_name") or "unnamed strategy")
+        strategy_name = strategy_label(strategy.card.get("strategy_name")) or "unnamed strategy"
         evidence.add(
             strategy.id,
             "Strategy version",

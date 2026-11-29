@@ -8,7 +8,7 @@ import { useAsyncData } from "@/hooks/useAsyncData";
 import { api } from "@/lib/api";
 import type { BloFinSyncSnapshotItem } from "@/lib/api/types";
 import { formatPrice, formatQuantity } from "@/lib/format";
-import { nativeIdentity, nativeTime } from "@/lib/native-activity";
+import { contractsText, nativeDisplayPrice, nativeIdentity, nativeTime } from "@/lib/native-activity";
 
 /** "2 min ago" style age; whole minutes, hours or days. */
 export function ageText(iso: string, now: number = Date.now()): string {
@@ -78,14 +78,17 @@ function FillsList() {
   return (
     <>
       <ul className="divide-y divide-border-subtle text-sm">
-        {fills.map((item) => (
+        {fills.map((item) => {
+          const price = nativeDisplayPrice(item);
+          return (
           <li key={nativeIdentity(page, item)} className="grid grid-cols-[1fr_auto] gap-1 py-2 sm:grid-cols-[1fr_1fr_1fr_auto]" data-testid="blofin-fill-row">
             <span className="font-medium">{item.instrument} · {item.side === "buy" ? "Buy" : "Sell"}</span>
-            <span className="tabular-nums">{formatQuantity(item.quantity)} @ {formatPrice(item.price ?? item.average_price)}</span>
+            <span className="tabular-nums">{contractsText(item, item.quantity, (value) => formatQuantity(value, { maximumFractionDigits: 8 }))} @ {price ? `${price.average ? "avg " : ""}${formatPrice(price.value)}` : "—"}</span>
             <span className="tabular-nums text-text-secondary">Fee {item.fee == null ? "—" : formatPrice(item.fee, { maximumFractionDigits: 4 })}</span>
             <span className="text-xs text-text-secondary">{nativeTime(item.occurred_at_ms)}</span>
           </li>
-        ))}
+          );
+        })}
       </ul>
       {page.next_cursor ? (
         <Button variant="ghost" size="sm" disabled={busy} onClick={more}>Older fills</Button>

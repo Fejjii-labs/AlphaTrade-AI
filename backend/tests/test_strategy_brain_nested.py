@@ -551,6 +551,38 @@ def test_duplicate_template_does_not_create_another_version(tenant_store):
     assert first["version_id"] == second["version_id"]
 
 
+def test_new_templates_get_clean_names_and_reuse_legacy_hashed_rows(tenant_store):
+    """28 Nov 2026: no hash in new names; old hashed rows are found, never renamed."""
+    from app.db.models import UserStrategy
+    from app.strategy_brain.service import legacy_template_name
+
+    session, org, user = tenant_store
+    spec = NestedContinuationSpec(symbol="ETHUSDT")
+    first = create_template(session, organization_id=org, user_id=user, spec=spec)
+    assert session.get(UserStrategy, first["strategy_id"]).name == "Nested ETHUSDT long 15m"
+    changed = spec.model_copy(
+        update={"parameters": spec.parameters.model_copy(update={"confirmation_window": 12})}
+    )
+    variant = create_template(session, organization_id=org, user_id=user, spec=changed)
+    assert variant["strategy_id"] != first["strategy_id"]
+    assert session.get(UserStrategy, variant["strategy_id"]).name == "Nested ETHUSDT long 15m (2)"
+    assert (
+        create_template(session, organization_id=org, user_id=user, spec=changed)["version_id"]
+        == variant["version_id"]
+    )
+
+    legacy_spec = NestedContinuationSpec(symbol="TAOUSDT")
+    legacy = create_template(session, organization_id=org, user_id=user, spec=legacy_spec)
+    row = session.get(UserStrategy, legacy["strategy_id"])
+    row.name = legacy_template_name(legacy_spec)  # as rows created before the change
+    session.flush()
+    again = create_template(session, organization_id=org, user_id=user, spec=legacy_spec)
+    assert again["strategy_id"] == legacy["strategy_id"]
+    assert session.get(UserStrategy, legacy["strategy_id"]).name == legacy_template_name(
+        legacy_spec
+    )
+
+
 def test_required_evidence_staleness_missing_and_version_binding(tenant_store, monkeypatch):
     from app.market_contracts.enums import FreshnessState
     from app.signal_fusion.errors import SignalFusionContractError

@@ -10,7 +10,8 @@ type Trade = CanonicalJournalTradeListItem;
 const SOURCE_NAMES: Partial<Record<NonNullable<Trade["source"]>, string>> = {
   paper_execution: "Bot",
   blofin_demo_manual: "Mine",
-  manual_demo_test: "App order",
+  // Orders I placed from the app are mine too.
+  manual_demo_test: "Mine",
 };
 
 export function tradeSourceName(source: Trade["source"]): string {

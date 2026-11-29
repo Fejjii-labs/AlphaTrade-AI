@@ -24,7 +24,8 @@ describe("stored native activity", () => {
     const row = await screen.findByTestId("native-activity-row");
     const summary = row.querySelector("summary")!;
     expect(summary).toHaveTextContent("0.123456789123456789 contracts");
-    expect(summary).toHaveTextContent("67000.123456789123456789");
+    expect(summary).toHaveTextContent("0.000123456789123456789 BTC");
+    expect(summary).toHaveTextContent("67,000.123456789123456789");
     expect(summary.textContent).not.toContain(item.native_id);
     expect(summary.textContent).not.toContain(item.command_id!);
     expect(summary.textContent).not.toContain("http");
@@ -61,7 +62,7 @@ describe("stored native activity", () => {
   it("shows only tabs, last sync and readable rows on Dashboard", async () => {
     vi.mocked(readNativeActivity).mockResolvedValue(activityPage({
       freshness: "stale",
-      items: [nativeFill({ instrument: "CC-USDT", side: "buy", position_side: "net", quantity: "22598.000000000000000000", price: "0.0886" })],
+      items: [nativeFill({ instrument: "CC-USDT", side: "buy", position_side: "net", quantity: "22598.000000000000000000", price: "0.0886", contract_multiplier: "10", base_currency: "CC" })],
       limitations: ["history_retention_not_documented", "funding_not_collected"],
     }));
     render(<NativeActivity compact />);
@@ -73,7 +74,7 @@ describe("stored native activity", () => {
     expect(screen.getByRole("button", { name: "Completed orders" })).toBeInTheDocument();
     expect(screen.getByTestId("native-activity-last-synced")).toHaveTextContent(/^Last synced /);
     expect(row).toHaveTextContent("CC-USDT · buy");
-    expect(row).toHaveTextContent(`${(22598).toLocaleString()} contracts · 0.0886`);
+    expect(row).toHaveTextContent("22,598 contracts (225,980 CC) · 0.0886");
     expect(row).not.toHaveTextContent("22598.000");
     expect(row).not.toHaveTextContent("net");
     expect(row.querySelector("details, summary")).toBeNull();
@@ -94,8 +95,24 @@ describe("stored native activity", () => {
     render(<NativeActivity />);
     await screen.findByTestId("native-activity-row");
     fireEvent.click(screen.getByRole("button", { name: "Completed orders" }));
-    await waitFor(() => expect(screen.getByTestId("native-activity-row").querySelector("summary")).toHaveTextContent("10.000 contracts requested"));
+    await waitFor(() => expect(screen.getByTestId("native-activity-row").querySelector("summary")).toHaveTextContent("10 contracts (0.01 BTC) requested"));
     expect(readNativeActivity).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "order" }), expect.anything());
+  });
+
+  it("shows the average fill price for market orders and contracts only when the contract value is unknown", async () => {
+    vi.mocked(readNativeActivity).mockResolvedValueOnce(activityPage()).mockResolvedValueOnce(activityPage({ items: [
+      nativeFill({ kind: "order", trade_id: null, quantity: "1087", price: "0", average_price: "91234.5", state: "filled" }),
+      nativeFill({ kind: "order", native_id: "order-2", trade_id: null, instrument: "ZEC-USDT", quantity: "3", price: "0", average_price: null, contract_multiplier: null, base_currency: "ZEC" }),
+    ] }));
+    render(<NativeActivity />);
+    await screen.findByTestId("native-activity-row");
+    fireEvent.click(screen.getByRole("button", { name: "Completed orders" }));
+    await waitFor(() => expect(screen.getAllByTestId("native-activity-row")).toHaveLength(2));
+    const [market, unknown] = screen.getAllByTestId("native-activity-row").map((row) => row.querySelector("summary")!);
+    expect(market).toHaveTextContent("1,087 contracts (1.087 BTC) requested · avg 91,234.5");
+    expect(market.textContent).not.toContain("· 0");
+    expect(unknown).toHaveTextContent("3 contracts requested · Price unknown");
+    expect(unknown.textContent).not.toContain("ZEC)");
   });
 
   it("clears cached rows on user changes within the same organization", async () => {

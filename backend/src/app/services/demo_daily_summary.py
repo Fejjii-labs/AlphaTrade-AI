@@ -64,6 +64,7 @@ from app.schemas.common import (
 )
 from app.services.audit_service import AuditService
 from app.services.demo_trade_telegram import demo_trade_pages_enabled, strategy_family_name
+from app.services.notifications.message_switches import telegram_message_switched_on
 from app.services.paper_exit_monitor import ExitMonitorAlert
 from app.services.partial_exits.flags import BLOFIN_DEMO_VENUE
 from app.services.safety_alerts import queue_safety_alert
@@ -658,7 +659,9 @@ def _send_if_due(settings: Settings, factory: sessionmaker[Session], *, now: dat
                 telegram_verbatim=True,
                 background=True,
             )
-            queue_safety_alert(session, settings, alert)  # sent after commit, in the background
+            if telegram_message_switched_on(session, organization_id, DEMO_DAILY_SUMMARY):
+                # sent after commit, in the background
+                queue_safety_alert(session, settings, alert)
         session.commit()
     with _LOCK:
         _DONE[organization_id] = day

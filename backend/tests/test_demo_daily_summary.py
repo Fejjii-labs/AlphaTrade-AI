@@ -472,3 +472,24 @@ def test_a_close_recorded_before_the_summary_is_not_repeated(world: SimpleNamesp
     summary.reset_demo_daily_summary_memo()
     assert send(settings, world.factory, now=DUE + timedelta(days=1))
     assert "recorded late" not in _delivered(world)
+
+
+def test_switching_the_daily_summary_off_sends_nothing(world: SimpleNamespace) -> None:
+    from app.schemas.notifications import NotificationPreferencesUpdate, TelegramMessageSwitches
+    from app.services.audit_service import AuditService
+    from app.services.notifications.preferences_service import NotificationPreferencesService
+
+    with world.factory() as session:
+        NotificationPreferencesService(session, AuditService(session)).update(
+            NotificationPreferencesUpdate(
+                message_switches=TelegramMessageSwitches(daily_summary=False)
+            ),
+            organization_id=world.org,
+            user_id=world.user,
+        )
+        session.commit()
+    assert summary.send_demo_daily_summary_if_due(
+        _settings(world.org, world.account), world.factory, now=DUE
+    )
+    time.sleep(0.3)
+    assert world.sent == []
