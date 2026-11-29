@@ -390,6 +390,7 @@ class AuditEventType(StrEnum):
     AUTONOMOUS_TRADING_SETTINGS_UPDATED = "autonomous_trading_settings_updated"
     NOTIFICATION_PREFERENCES_UPDATED = "notification_preferences_updated"
     DEMO_DAILY_SUMMARY_QUEUED = "demo_daily_summary_queued"
+    SFP_FORWARD_TEST_STOPPED = "sfp_forward_test_stopped"
     NOTIFICATION_TEST_SENT = "notification_test_sent"
     ALERT_TELEGRAM_DELIVERY_REQUESTED = "alert_telegram_delivery_requested"
     ALERT_TELEGRAM_DELIVERY_SENT = "alert_telegram_delivery_sent"

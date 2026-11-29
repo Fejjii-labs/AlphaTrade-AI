@@ -1358,7 +1358,7 @@ class WatcherPaperRuntime:
             )
             approach = () if session is None else self._sfp_approach_alerts(target, evidence, now)
             if session is not None and self._settings is not None:
-                self._queue_sfp_spotter(session, target, now)
+                self._queue_sfp_spotter(session, target, now, report)
             alerts = sweep + approach
             if target.market_projection:
                 source = target.projection_source or "authored market"
@@ -1390,17 +1390,36 @@ class WatcherPaperRuntime:
         )
         return report
 
-    def _queue_sfp_spotter(self, session: Session, target: PaperScanTarget, now: datetime) -> None:
-        """Ask the owner Take/Skip on each newly confirmed SFP setup. Never trades.
+    def _queue_sfp_spotter(
+        self,
+        session: Session,
+        target: PaperScanTarget,
+        now: datetime,
+        report: WatcherPaperScanReport,
+    ) -> None:
+        """Ask the owner to rate each newly confirmed SFP setup. Places no order.
 
-        Runs in a savepoint and never raises, so a spotter fault cannot fail the scan.
+        The message says what this scan's demo continuation did with the setup
+        (taking it at the SFP risk, or why not). Runs in a savepoint and never
+        raises, so a spotter fault cannot fail the scan.
         """
 
-        from app.services.sfp_spotter import queue_spotter_alerts
+        from app.services.sfp_spotter import (
+            bot_outcome_from_scan,
+            queue_spotter_alerts,
+            sfp_message_risk_percent,
+        )
 
         assert self._settings is not None
         try:
             with session.begin_nested():
+                outcome = bot_outcome_from_scan(
+                    stage=report.paper_loop_stage,
+                    reason=report.paper_loop_reason,
+                    candidate_ids=report.candidate_ids,
+                    demo_sfp_enabled=self._settings.governed_demo_sfp_enabled,
+                    risk_percent=sfp_message_risk_percent(session, self._settings),
+                )
                 queue_spotter_alerts(
                     session,
                     self._settings,
@@ -1409,6 +1428,7 @@ class WatcherPaperRuntime:
                     symbol=target.symbol,
                     timeframe=target.timeframe,
                     now=now,
+                    bot_outcome=outcome,
                 )
         except Exception:
             logger.warning("sfp_spotter_queue_failed", symbol=target.symbol, exc_info=True)

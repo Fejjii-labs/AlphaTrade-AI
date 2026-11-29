@@ -650,9 +650,9 @@ class _FakeSpotter:
     def handle_callback(self, **kwargs: object) -> None:
         self.callbacks.append(kwargs)
 
-    def handle_note(self, **kwargs: object) -> bool:
+    def handle_note(self, **kwargs: object) -> bool:  # retired: must never be called
         self.notes.append(kwargs)
-        return kwargs.get("reply_to_message_id") == "900"
+        return True
 
 
 def _spotter_update(update_id: int, *, chat: str = CHAT, kind: str = "callback_query",
@@ -672,8 +672,14 @@ def _spotter_update(update_id: int, *, chat: str = CHAT, kind: str = "callback_q
     )
 
 
-def test_sfp_spotter_presses_and_notes_bypass_the_agent(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Spotter updates are consumed before the agent; other chats never reach the spotter."""
+def test_sfp_spotter_presses_bypass_the_agent_and_replies_reach_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spotter presses are consumed before the agent; other chats never reach the spotter.
+
+    Note replies are retired (SFP forward test): a reply to a spotter message goes to
+    the agent like any other message.
+    """
 
     world = _world(
         updates=(
@@ -698,11 +704,12 @@ def test_sfp_spotter_presses_and_notes_bypass_the_agent(monkeypatch: pytest.Monk
     monkeypatch.setattr(world.agent, "handle_inbound_message", _agent_message)
     monkeypatch.setattr(world.agent, "handle_callback", _agent_callback)
     result = world.controller.poll_once()
-    assert (result.applied, result.rejected) == (2, 2)
+    assert (result.applied, result.rejected) == (1, 3)
     assert [c["chat_id"] for c in fake.callbacks] == [CHAT]
     assert fake.callbacks[0]["organization_id"] == ORG_ID
     assert fake.callbacks[0]["message_id"] == "900"
-    assert agent_calls == ["message"]  # only the reply to a non-spotter message
+    assert fake.notes == []
+    assert agent_calls == ["message", "message"]  # both replies reach the agent
     cursor = world.controller.cursor_store.get_cursor(bot_id=BOT)
     assert cursor is not None and cursor.last_update_id == 24
 

@@ -1,7 +1,7 @@
 """Opt-in SFP plans use structural exits and executable demo prices."""
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
@@ -54,7 +54,10 @@ def planning(
         strategy_version_id=candidate.strategy_version_id,
     )
     settings = Settings(
-        _env_file=None, governed_demo_sfp_enabled=enabled, sfp_min_stop_atr_multiple=Decimal(floor)
+        _env_file=None,
+        governed_demo_sfp_enabled=enabled,
+        sfp_min_stop_atr_multiple=Decimal(floor),
+        governed_demo_sfp_forward_test_start=date(2026, 11, 1),
     )
     loop = GovernedBloFinDemoLoop(None, settings, SimpleNamespace(now=lambda: now))
     side = EntrySide.SELL if bearish else EntrySide.BUY
@@ -152,15 +155,20 @@ def test_governed_sfp_atr_floor_is_applied(monkeypatch):
 def test_governed_sfp_default_and_explicit_stop_risk_ceiling(percent):
     loop, kwargs = planning()
     terms = loop._plan_terms(**kwargs, fixed_risk_percent=percent)
-    if percent == Decimal("0.1"):
-        assert terms == "stop_loss_below_band"
-        return
     assert not isinstance(terms, str), terms
+    # SFP forward test: the smaller of the normal risk and GOVERNED_DEMO_SFP_RISK_PERCENT
+    # (0.25); a plan below the stop-loss band floor is accepted for SFP.
+    family = min(percent or Decimal("1"), Decimal("0.25"))
     stop_cash = terms.quantity.value * abs(
         terms.basis_policy.execution_price.value - terms.risk_and_exits.stop.value
     )
-    assert stop_cash <= kwargs["equity"] * (percent or Decimal("1")) / 100
+    assert stop_cash <= kwargs["equity"] * family / 100
     assert terms.risk_and_exits.fee_allowance.value > 0
+    recorded = [i for i in terms.calculation_inputs if i.name == "family_risk_percent"]
+    assert [i.result_value for i in recorded] == [family]
+    assert terms.presentation_metadata.notes == (
+        f"SFP forward test: risk {format(family.normalize(), 'f')}% of demo equity."
+    )
 
 
 def test_governed_sfp_kill_switch_prevents_even_planning(monkeypatch):
