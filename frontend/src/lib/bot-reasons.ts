@@ -42,3 +42,53 @@ export function botReasonSentence(code: string | null | undefined): string | nul
   for (const [pattern, sentence] of FAMILIES) if (pattern.test(key)) return sentence;
   return "Skipped by a safety check.";
 }
+
+/**
+ * Why a confirmed setup was not traded, as a short phrase for the Strategies
+ * cards. The loop's own skip codes first, then the decision sentences above
+ * without their full stop; an unknown code reads as a generic phrase.
+ */
+const SKIP: Record<string, string> = {
+  nested_timeframe_disabled_on_demo: "Timeframe not traded",
+  dline_timeframe_disabled_on_demo: "Timeframe not traded",
+  nested_stage_below_minimum_on_demo: "Stage below the minimum",
+  sfp_execution_plan_not_authorized: "SFP trading is off",
+  dline_requires_demo_data_mode: "D-line trading is off",
+  dline_requires_demo_partial_exits: "D-line trading is off",
+  dline_retest_entry_unsupported_on_demo: "Retest entries not supported",
+  demo_prior_entry_requires_reconciliation: "Coin already in a trade",
+  blocked_portfolio_conflict: "Coin already in a trade",
+  open_journal: "Coin already in a trade",
+  demo_price_invalidates_setup: "Entry zone missed",
+  dline_quote_reward_risk_below_minimum: "Reward too small for the risk",
+  dline_stop_too_close_for_fees: "Stop too close after fees",
+  demo_size_below_minimum: "Position too small for the exchange",
+  blocked_cooldown: "Cooling down after a trade",
+  breaker_active: "Paused after losses",
+  risk_block: "Blocked by a risk limit",
+  autonomous_mode_disarmed: "Bot was switched off",
+  governed_demo_disarmed: "Bot was switched off",
+  kill_switch_active: "Paused by the kill switch",
+  unknown: "Reason not recorded",
+};
+
+export function skipReasonLabel(code: string): string {
+  const key = code.trim().toLowerCase();
+  return SKIP[key] ?? (botReasonSentence(key) ?? "Skipped by a safety check.").replace(/\.$/, "");
+}
+
+/** The most frequent skip reasons as plain phrases; codes with the same phrase are added up. */
+export function topSkipReasons(
+  reasons: ReadonlyArray<{ reason_code: string; count: number }>,
+  limit = 5,
+): Array<{ label: string; count: number }> {
+  const totals = new Map<string, number>();
+  for (const { reason_code, count } of reasons) {
+    const label = skipReasonLabel(reason_code);
+    totals.set(label, (totals.get(label) ?? 0) + count);
+  }
+  return [...totals]
+    .map(([label, count]) => ({ label, count }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+    .slice(0, limit);
+}

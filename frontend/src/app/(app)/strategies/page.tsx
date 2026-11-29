@@ -10,25 +10,21 @@ import { PageHeader } from "@/components/ui/page-header";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { api } from "@/lib/api";
-import type { BrainFamily, BrainOutcomes, BrainOverview, BrainSetup } from "@/lib/api/brain-types";
+import type {
+  BrainFamily,
+  BrainOutcomes,
+  BrainOverview,
+  BrainSetup,
+  BrainSkipReason,
+} from "@/lib/api/brain-types";
+import { STRATEGY_FAMILIES as families, familyStrategies } from "@/lib/strategy-families";
 import { cn } from "@/lib/utils";
 import { onSessionCleared, sessionGeneration } from "@/lib/auth/session-events";
 
-const families = [
-  {
-    id: "nested",
-    name: "Nested Continuation",
-    detectionFamily: "nested_continuation",
-    kind: "operational_nested_continuation/v1",
-  },
-  { id: "sfp", name: "SFP", kind: "swing_failure_pattern/v1", detectionFamily: "sfp" },
-  { id: "dline", name: "D-line", kind: "d_line/v1", detectionFamily: "d_line" },
-] satisfies { id: string; name: string; kind: string; detectionFamily: BrainFamily }[];
-
-type FamilyRead = { setups: BrainSetup[]; outcomes: BrainOutcomes | null };
+type FamilyRead = { setups: BrainSetup[]; outcomes: BrainOutcomes | null; skipReasons: BrainSkipReason[] | null };
 
 function familyRead(view: BrainOverview): FamilyRead {
-  return { setups: view.setups, outcomes: view.outcomes ?? null };
+  return { setups: view.setups, outcomes: view.outcomes ?? null, skipReasons: view.skip_reasons ?? null };
 }
 
 function sentence(token: string): string {
@@ -78,15 +74,20 @@ function StrategiesWorkspace() {
       <PageHeader
         title={family?.name ?? "Strategies"}
         actions={
-          <Link
-            href="/agent?discuss=strategy"
-            className={cn(
-              buttonVariants({ variant: "outline" }),
-              "h-11 border-accent-border bg-accent-muted text-accent hover:bg-accent-muted",
-            )}
-          >
-            Discuss a strategy
-          </Link>
+          <>
+            <Link href="/agent?intent=strategy" className={cn(buttonVariants({ variant: "outline" }), "h-11")}>
+              New strategy
+            </Link>
+            <Link
+              href="/agent?discuss=strategy"
+              className={cn(
+                buttonVariants({ variant: "outline" }),
+                "h-11 border-accent-border bg-accent-muted text-accent hover:bg-accent-muted",
+              )}
+            >
+              Discuss a strategy
+            </Link>
+          </>
         }
       />
       {family ? (
@@ -97,10 +98,10 @@ function StrategiesWorkspace() {
           >
             ← Strategies
           </Link>
-          {family.id === "dline" && <p>Draft research only. No execution or alerts are authorized.</p>}
-          {data?.brain?.strategies
-            .filter((s) => s.spec.kind === family.kind)
-            .map((s) => (
+          {family.id === "dline" && data?.brain && !data.brain.strategies.some((s) => s.spec.kind === "d_line/v2") && (
+            <p>Draft research only. No execution or alerts are authorized.</p>
+          )}
+          {familyStrategies(data?.brain?.strategies ?? [], family).map((s) => (
               <article
                 key={s.version_id}
                 className="space-y-2 rounded-card border border-border-subtle p-4"
@@ -135,8 +136,9 @@ function StrategiesWorkspace() {
                 id={f.id}
                 name={f.name}
                 loading={loading}
-                strategies={data?.brain ? data.brain.strategies.filter((s) => s.spec.kind === f.kind) : null}
+                strategies={data?.brain ? familyStrategies(data.brain.strategies, f) : null}
                 outcomes={read?.outcomes ?? null}
+                skipReasons={read?.skipReasons ?? null}
                 setups={read?.setups ?? null}
               />
             );
