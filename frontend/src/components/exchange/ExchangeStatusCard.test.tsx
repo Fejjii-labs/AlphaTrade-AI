@@ -4,13 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "@/lib/api";
 import type { BloFinSyncSnapshotItem } from "@/lib/api/types";
 
-import { ExchangeStatusCard, exchangeStatus } from "./ExchangeStatusCard";
+import { ExchangeStatusCard, exchangeStatus, snapshotEquity } from "./ExchangeStatusCard";
 
 const snapshot: BloFinSyncSnapshotItem = {
   id: "s", organization_id: "o", user_id: "u",
   synced_at: "2026-11-19T18:16:53Z",
   health_status: "ok", provider: "blofin_demo", exchange_mode: "paper_exchange_demo",
-  account_snapshot: {}, positions_snapshot: {}, market_context: {}, provenance: { read_only: true },
+  account_snapshot: { total_equity_usd: "98240.1234", balances: [] }, positions_snapshot: {}, market_context: {}, provenance: { read_only: true },
   is_stale: false, stale_reason: null, error_summary: null,
   position_count: 2, balance_count: 1, note: "BloFin demo read-only snapshot.",
 };
@@ -35,6 +35,15 @@ describe("exchangeStatus", () => {
   });
 });
 
+describe("snapshotEquity", () => {
+  it("reads total equity, falls back to the USDT balance, else null", () => {
+    expect(snapshotEquity(snapshot)).toBe("98240.1234");
+    const usdtOnly = { balances: [{ asset: "BTC", equity: "1" }, { asset: "USDT", equity: "512.5", total: "500" }] };
+    expect(snapshotEquity({ ...snapshot, account_snapshot: usdtOnly })).toBe("512.5");
+    expect(snapshotEquity({ ...snapshot, account_snapshot: {} })).toBeNull();
+  });
+});
+
 describe("ExchangeStatusCard", () => {
   it("renders the card shell at once with a skeleton, then status, time and counts", async () => {
     let resolve: (value: BloFinSyncSnapshotItem) => void = () => {};
@@ -45,8 +54,9 @@ describe("ExchangeStatusCard", () => {
     resolve(snapshot);
     const card = await screen.findByTestId("exchange-status");
     expect(card).toHaveTextContent("Connected");
-    expect(card).toHaveTextContent("Balances1");
-    expect(card).toHaveTextContent("Positions2");
+    expect(card).toHaveTextContent("Equity98,240.12 USDT");
+    expect(card).not.toHaveTextContent("Balances");
+    expect(card).toHaveTextContent("Open positions2");
     expect(screen.getByTestId("exchange-last-sync")).not.toHaveTextContent("—");
     for (const gone of [/read-only/i, /Order mutations/, /paper_exchange_demo/, /blofin_demo/, /never/i, /\bok\b/]) {
       expect(card).not.toHaveTextContent(gone);
@@ -57,7 +67,7 @@ describe("ExchangeStatusCard", () => {
     render(<ExchangeStatusCard />);
     await screen.findByTestId("exchange-status");
     fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
-    await waitFor(() => expect(screen.getByTestId("exchange-status")).toHaveTextContent("Positions3"));
+    await waitFor(() => expect(screen.getByTestId("exchange-status")).toHaveTextContent("Open positions3"));
     expect(api.exchange.blofinSync).toHaveBeenCalledOnce();
   });
 

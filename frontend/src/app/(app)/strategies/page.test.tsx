@@ -56,7 +56,7 @@ it("shows confirmed / traded / won per family from its own read, without raw cou
   const [nested, sfp] = screen.getAllByTestId("strategy-family");
   await waitFor(() => expect(within(nested).getByTestId("family-outcomes")).toHaveTextContent("12 confirmed · 3 traded · 2 won"));
   expect(within(sfp).getByTestId("family-outcomes")).toHaveTextContent("4 confirmed · 0 traded · 0 won");
-  expect(within(nested).getByText("BTCUSDT, ETHUSDT · 15m")).toBeInTheDocument();
+  expect(within(nested).getByTestId("family-scope")).toHaveTextContent(/^BTCUSDT, ETHUSDT · 15m · v7$/);
   expect(within(nested).getByTestId("family-enabled")).toHaveTextContent("On");
   expect(within(sfp).getByTestId("family-enabled")).toHaveTextContent("Off");
   expect(screen.queryByText(/1172/)).not.toBeInTheDocument();
@@ -113,6 +113,39 @@ it("drops the view on session invalidation and skips unauthenticated reads", asy
   state.identity = { user: null, organization: null };
   rerender(<StrategiesPage />);
   expect(screen.queryByTestId("trader-strategies")).not.toBeInTheDocument();
+});
+
+it("shows D-line On when its live (v2) strategies are enabled, with off timeframes marked", async () => {
+  // Regression: the card only matched `d_line/v1`, so enabled live D-line strategies read Off.
+  const timeframe = (s: BrainStrategy, trigger_timeframe: string) =>
+    ({ ...s, spec: { ...s.spec, trigger_timeframe } }) as BrainStrategy;
+  const strategies = [
+    timeframe(strategy("BTCUSDT", "d_line/v2", 4), "1h"),
+    timeframe(strategy("BTCUSDT", "d_line/v2", 2, false), "30m"),
+    timeframe(strategy("ETHUSDT", "d_line/v2", 3, false), "15m"),
+  ];
+  vi.mocked(api.strategyBrain.overview).mockImplementation(async (params) =>
+    view({
+      strategies,
+      outcomes: { confirmed: 30, traded: 1, won: 1 },
+      skip_reasons: params?.family === "d_line"
+        ? [
+          { reason_code: "dline_timeframe_disabled_on_demo", count: 20 },
+          { reason_code: "demo_price_invalidates_setup", count: 6 },
+          { reason_code: "some_new_code", count: 2 },
+        ]
+        : [],
+    }),
+  );
+  render(<StrategiesPage />);
+  const dline = screen.getAllByTestId("strategy-family")[2]!;
+  await waitFor(() => expect(within(dline).getByTestId("family-enabled")).toHaveTextContent("On"));
+  expect(within(dline).getByTestId("family-scope")).toHaveTextContent(/^BTCUSDT, ETHUSDT · 15m off, 30m off, 1h · v4$/);
+  expect(within(dline).getByTestId("family-skip-reasons")).toHaveTextContent(
+    "Why not traded: Timeframe not traded 20 · Entry zone missed 6 · Skipped by a safety check 2",
+  );
+  expect(dline).not.toHaveTextContent(/some_new_code|dline_/);
+  expect(screen.getByRole("link", { name: "New strategy" })).toHaveAttribute("href", "/agent?intent=strategy");
 });
 
 it("registers D-line as a separate draft research family", async () => {
