@@ -15,7 +15,9 @@ Nothing here places, changes or cancels an order; the trade itself goes through
 the governed demo loop, which pages its own opened/closed messages. The message
 is queued like the demo trade pages (``safety_alerts.queue_safety_alert``, sent
 after commit on the background thread) and uses the existing bot token and chat
-id; the user's ``telegram_policy`` (set-up alerts muted) is not read or changed.
+id; the user's set-up alert policy (set-up alerts muted) is not applied or changed.
+Only the "SFP setup messages" switch in Settings -> Alerts
+(``notifications.message_switches``) can turn the message off.
 Button presses arrive through the existing paper Telegram inbound path, which
 already accepts only the bound owner chat; the row's organization must match
 that binding. Callbacks are idempotent: a press sets the rating, so a replay
@@ -44,6 +46,7 @@ from app.market_contracts.identity import interval_timedelta
 from app.providers.alert_delivery.telegram import telegram_http_send_timeout_seconds
 from app.schemas.common import Timeframe
 from app.services.demo_trade_telegram import _coin
+from app.services.notifications.message_switches import telegram_message_switched_on
 from app.services.paper_exit_monitor import ExitMonitorAlert
 from app.services.safety_alerts import (
     queue_safety_alert,
@@ -370,9 +373,11 @@ def queue_spotter_alerts(
         timeframe=timeframe,
         now=now,
     )
-    can_send = safety_alert_telegram_allowed(
-        settings, SFP_SPOTTER_CODE
-    ) and telegram_safety_configured(settings)
+    can_send = (
+        safety_alert_telegram_allowed(settings, SFP_SPOTTER_CODE)
+        and telegram_safety_configured(settings)
+        and telegram_message_switched_on(session, organization_id, SFP_SPOTTER_CODE)
+    )
     written = 0
     for found in setups:
         bot = None if bot_outcome is None else bot_outcome(found)

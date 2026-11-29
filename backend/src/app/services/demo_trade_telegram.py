@@ -35,6 +35,7 @@ from app.core.config import Settings
 from app.db.models import JournalTrade
 from app.guardrails.redaction import redact_text
 from app.schemas.common import TradeDirection
+from app.services.notifications.message_switches import telegram_message_switched_on
 from app.services.paper_exit_monitor import ExitMonitorAlert
 from app.services.safety_alerts import (
     queue_safety_alert,
@@ -326,7 +327,7 @@ def queue_demo_trade_opened_telegram(
     quantity: Decimal | None = None,
     risk_percent: Decimal | None = None,
 ) -> bool:
-    """Queue the open page. False when off or the trade has no entry yet.
+    """Queue the open page. False when off (server or Settings switch) or no entry yet.
 
     ``quantity`` is the position size in coins (from the immutable plan); the
     page shows the dollar risk only when it is known. ``risk_percent`` is a
@@ -335,6 +336,8 @@ def queue_demo_trade_opened_telegram(
 
     if not demo_trade_pages_enabled(settings, DEMO_TRADE_OPENED) or trade.entry_price is None:
         return False
+    if not telegram_message_switched_on(session, trade.organization_id, DEMO_TRADE_OPENED):
+        return False  # switched off in Settings -> Alerts
     body = format_demo_trade_opened_text(
         symbol=trade.symbol,
         strategy=strategy,
@@ -361,12 +364,14 @@ def queue_demo_trade_closed_telegram(
     targets: Sequence[Mapping[str, object]] = (),
     quantity: Decimal | None = None,
 ) -> bool:
-    """Queue the final-close page. False when off or the trade has no exit facts."""
+    """Queue the final-close page. False when off (server or Settings switch) or no exit facts."""
 
     if not demo_trade_pages_enabled(settings, DEMO_TRADE_CLOSED):
         return False
     if trade.entry_price is None or trade.exit_price is None:
         return False
+    if not telegram_message_switched_on(session, trade.organization_id, DEMO_TRADE_CLOSED):
+        return False  # switched off in Settings -> Alerts
     fees = getattr(trade, "fees", None)
     body = format_demo_trade_closed_text(
         symbol=trade.symbol,

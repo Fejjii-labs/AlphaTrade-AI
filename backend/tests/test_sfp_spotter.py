@@ -426,3 +426,30 @@ def test_outcome_review_fills_taken_and_skipped_rows(world: SimpleNamespace) -> 
         assert row.result_r == D("2.8700") and row.reviewed_at is not None
         assert review_spotter_outcomes(session, fetch_rows=fetch, now=T0 + 4 * H) == 0
     assert calls == [("BTC-USDT", "1H")]
+
+
+def test_switching_sfp_setup_messages_off_records_the_setup_but_sends_nothing(
+    world: SimpleNamespace,
+) -> None:
+    from app.schemas.notifications import NotificationPreferencesUpdate, TelegramMessageSwitches
+    from app.services.audit_service import AuditService
+    from app.services.notifications.preferences_service import NotificationPreferencesService
+
+    with world.factory() as session:
+        NotificationPreferencesService(session, AuditService(session)).update(
+            NotificationPreferencesUpdate(
+                message_switches=TelegramMessageSwitches(sfp_setup=False)
+            ),
+            organization_id=world.org,
+            user_id=world.user,
+        )
+        session.commit()
+    _confirmed(world)
+    assert _queue(world, T0 + timedelta(minutes=1)) == 1
+    import time
+
+    time.sleep(0.3)
+    assert world.sent == []
+    with world.factory() as session:
+        row = session.scalars(select(SfpSpotterDecisionRow)).one()
+        assert row.telegram_queued is False
