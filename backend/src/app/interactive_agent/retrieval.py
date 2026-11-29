@@ -24,6 +24,7 @@ from app.interactive_agent.contracts import (
 from app.interactive_agent.parsing import query_tokens
 from app.schemas.common import DocumentSourceType
 from app.schemas.strategy_library import UserStrategy
+from app.services.display_names import strategy_label
 from app.services.strategy_library_service import StrategyLibraryService
 from app.services.strategy_versioning import StrategyVersioningService
 
@@ -368,12 +369,14 @@ def _to_strategy_hit(session: Session, item: UserStrategy) -> StrategyHit:
     )
     return StrategyHit(
         strategy_id=item.id,
-        name=item.name,
+        name=strategy_label(item.name),
         setup_type=item.setup_type.value,
         version=item.current_version,
         validation_status=status,
         lifecycle_status=lifecycle,
         selected_version_id=version.id if version else None,
         paper_eligible=item.paper_eligible,
-        summary=_strategy_summary(item.name, item.setup_type.value, status, lifecycle, entry),
+        summary=_strategy_summary(
+            strategy_label(item.name), item.setup_type.value, status, lifecycle, entry
+        ),
     )

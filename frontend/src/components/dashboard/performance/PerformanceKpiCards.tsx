@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import { CalendarCheck, Percent, Scale, Sigma, Wallet, Waypoints } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { InfoTip } from "@/components/ui/info-tip";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { JournalDashboardRisk, JournalDashboardSummary } from "@/lib/api/types";
 import { formatCount, formatMonetary, formatPercent, formatRatio } from "@/lib/format";
@@ -40,6 +41,20 @@ const toneIcon: Record<KpiTone, string> = {
   none: "bg-surface-2 text-text-muted",
 };
 
+/** One plain sentence per figure, shown behind each card's "i" button. */
+export const KPI_HELP = {
+  netPnl: "Total profit or loss from closed trades, after fees and funding.",
+  expectancy: "What an average closed trade made or lost.",
+  profitFactor: "Money won divided by money lost; above 1 means the wins outweigh the losses.",
+  winRate: "Share of closed trades that ended in profit; breakeven trades are left out.",
+  dayWinRate: "Share of trading days that ended in profit; flat days are left out.",
+  winLoss: "How big the average winning trade is compared with the average losing trade.",
+  score: "A 0 to 100 summary of win rate, profit factor, win size, recovery, drawdown and consistency; higher is better.",
+} as const;
+
+/** Below this many closed trades the figures say little about the strategy. */
+export const SMALL_SAMPLE_TRADES = 30;
+
 /** Sign-driven tone for money values (zero is neutral). */
 export function moneyTone(value: string | number | null | undefined): KpiTone {
   const tone = pnlTone(value);
@@ -54,6 +69,7 @@ export function profitFactorTone(value: number | null | undefined): KpiTone {
 
 function KpiCard({
   label,
+  help,
   value,
   tone,
   icon: Icon,
@@ -63,6 +79,7 @@ function KpiCard({
   pending = false,
 }: {
   label: string;
+  help: string;
   value: string;
   tone: KpiTone;
   icon: LucideIcon;
@@ -75,14 +92,15 @@ function KpiCard({
   return (
     <div
       className={cn(
-        "relative flex min-h-[112px] items-center justify-between gap-3 overflow-hidden rounded-card border p-4 pt-5",
+        "relative flex min-h-[112px] items-center justify-between gap-3 rounded-card border p-4 pt-5",
         toneCard[tone],
       )}
       data-testid={testId}
       data-tone={tone}
       data-pending={pending ? "true" : undefined}
     >
-      <span className={cn("absolute inset-x-0 top-0 h-1", toneBar[tone])} aria-hidden="true" />
+      {/* No overflow-hidden on the card, so the help tip can extend past it; the bar rounds itself. */}
+      <span className={cn("absolute inset-x-0 top-0 h-1 rounded-t-[calc(var(--radius-card)-1px)]", toneBar[tone])} aria-hidden="true" />
       <div className="min-w-0">
         <p className="flex items-center gap-2 text-xs font-medium text-text-secondary">
           <span
@@ -92,6 +110,7 @@ function KpiCard({
             <Icon className="h-3.5 w-3.5" />
           </span>
           {label}
+          <InfoTip label={`What is ${label}?`}>{help}</InfoTip>
         </p>
         <p className={cn("mt-1.5 font-data text-2xl font-semibold tabular-nums", toneText[tone])}>{value}</p>
         {detail ? (
@@ -286,11 +305,19 @@ export function PerformanceKpiCards({
   const dayRate = dayWinRate(risk);
   const pending = pendingCount > 0;
   const allPending = pending && (s?.net_pnl ?? null) === null;
+  const smallSample = s != null && s.trade_count > 0 && s.trade_count < SMALL_SAMPLE_TRADES;
   return (
+    <div className="space-y-2">
+    {smallSample ? (
+      <p role="note" className="rounded-control border border-warning-border bg-warning-muted px-3 py-2 text-xs text-badge-warning" data-testid="performance-small-sample">
+        Small sample: fewer than {SMALL_SAMPLE_TRADES} closed trades, so treat these numbers with caution.
+      </p>
+    ) : null}
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="performance-kpis">
       <KpiCard
         testId="kpi-net-pnl"
         label="Net P&L"
+        help={KPI_HELP.netPnl}
         icon={Wallet}
         value={allPending ? "Pending" : formatMonetary(s?.net_pnl)}
         tone={allPending ? "neutral" : moneyTone(s?.net_pnl)}
@@ -315,6 +342,7 @@ export function PerformanceKpiCards({
       <KpiCard
         testId="kpi-expectancy"
         label="Expectancy"
+        help={KPI_HELP.expectancy}
         icon={Sigma}
         value={formatMonetary(s?.expectancy)}
         tone={moneyTone(s?.expectancy)}
@@ -322,6 +350,7 @@ export function PerformanceKpiCards({
       <KpiCard
         testId="kpi-profit-factor"
         label="Profit factor"
+        help={KPI_HELP.profitFactor}
         icon={Scale}
         value={formatRatio(s?.profit_factor)}
         tone={
@@ -344,6 +373,7 @@ export function PerformanceKpiCards({
       <KpiCard
         testId="kpi-win-rate"
         label="Trade win %"
+        help={KPI_HELP.winRate}
         icon={Percent}
         value={formatPercent(winRate, 1)}
         tone={winRate === null ? "none" : "neutral"}
@@ -358,6 +388,7 @@ export function PerformanceKpiCards({
       <KpiCard
         testId="kpi-day-win-rate"
         label="Day win %"
+        help={KPI_HELP.dayWinRate}
         icon={CalendarCheck}
         value={formatPercent(dayRate, 1)}
         tone={dayRate === null ? "none" : "neutral"}
@@ -374,11 +405,13 @@ export function PerformanceKpiCards({
       <KpiCard
         testId="kpi-win-loss"
         label="Avg win / avg loss"
+        help={KPI_HELP.winLoss}
         icon={Waypoints}
         value={formatRatio(s?.win_loss_ratio)}
         tone={s?.win_loss_ratio == null ? "none" : "neutral"}
         visual={<WinLossBar averageWin={s?.average_win ?? null} averageLoss={s?.average_loss ?? null} />}
       />
+    </div>
     </div>
   );
 }

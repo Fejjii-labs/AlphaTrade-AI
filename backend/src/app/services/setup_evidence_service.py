@@ -25,6 +25,7 @@ from app.schemas.backtest import (
     SetupEvidenceTier,
 )
 from app.schemas.common import BacktestRunStatus, JournalTradeSource
+from app.services.display_names import strategy_label
 from app.services.journal_statistics_service import _compute_metrics
 
 
@@ -75,7 +76,7 @@ class SetupEvidenceService:
                 SetupEvidenceItem(
                     strategy_id=strategy.id,
                     strategy_version_id=version.id,
-                    strategy_name=strategy.name,
+                    strategy_name=strategy_label(strategy.name),
                     version=version.version,
                     tier=tier,
                     measured=measured,

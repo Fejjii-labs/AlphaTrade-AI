@@ -36,6 +36,7 @@ from app.services.analytics.discipline_score import DisciplineScoreService
 from app.services.dashboard.daily_discipline import build_daily_discipline_snapshot
 from app.services.dashboard.next_action import resolve_next_recommended_action
 from app.services.dashboard.strategy_readiness import build_strategy_readiness
+from app.services.display_names import strategy_label
 from app.services.lesson_candidate_service import LessonCandidateService
 from app.services.market_watcher_bridge_service import MarketWatcherBridgeService
 from app.services.market_watcher_service import MarketWatcherService
@@ -239,7 +240,7 @@ class DashboardSummaryService:
                 items.append(
                     ActivePaperValidationItem(
                         strategy_id=strategy.id,
-                        name=strategy.name,
+                        name=strategy_label(strategy.name),
                         status="running",
                     )
                 )

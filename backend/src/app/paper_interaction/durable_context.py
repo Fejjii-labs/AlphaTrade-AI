@@ -19,6 +19,7 @@ from app.persistence.attribution_postgres import PostgresAttributionStore
 from app.persistence.eligibility_postgres import latest_evaluations_for_organization
 from app.persistence.paper_evaluation_postgres import PostgresPaperEvaluationStore
 from app.schemas.common import ExecutionMode, OrderStatus, PositionStatus
+from app.services.display_names import strategy_label
 from app.signal_fusion.action_eligibility import ActionEligibilityEvaluation
 from app.telegram_paper_agent.contracts import (
     JournalOutcomeView,
@@ -119,7 +120,7 @@ class DurablePaperContext:
             strategy_id=strategy.id,
             version_id=version.id,
             summary=(
-                f"{strategy.name} version {version.version}. "
+                f"{strategy_label(strategy.name)} version {version.version}. "
                 "Discussion only. Telegram cannot approve, compile, or activate."
             ),
         )
