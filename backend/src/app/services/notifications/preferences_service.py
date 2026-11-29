@@ -29,6 +29,10 @@ from app.schemas.notifications import (
 from app.schemas.telegram_policy import TelegramNotificationPolicyV2
 from app.services.audit_service import AuditService
 from app.services.delivery_routing_service import _provider_configured, _provider_env_enabled
+from app.services.notifications.message_switches import (
+    join_stored_policy,
+    split_stored_policy,
+)
 from app.services.risk.settings_service import normalize_timezone
 
 
@@ -85,12 +89,26 @@ class NotificationPreferencesService:
         timezone_fallback = False
         for field, value in payload.model_dump(exclude_unset=True).items():
             if field == "telegram_policy":
-                row.telegram_policy = (
+                # Keep the message switches stored beside the policy.
+                _, switches = split_stored_policy(row.telegram_policy)
+                row.telegram_policy = join_stored_policy(
                     payload.telegram_policy.model_dump(mode="json")
                     if payload.telegram_policy is not None
-                    else None
+                    else None,
+                    switches,
                 )
                 changes[field] = "v2" if value is not None else "defaults"
+                continue
+            if field == "message_switches":
+                if payload.message_switches is None:
+                    continue
+                # Leave the stored set-up alert policy exactly as it is.
+                policy, _ = split_stored_policy(row.telegram_policy)
+                row.telegram_policy = join_stored_policy(policy, payload.message_switches)
+                changes[field] = ",".join(
+                    f"{name}={'on' if on else 'off'}"
+                    for name, on in payload.message_switches.model_dump().items()
+                )
                 continue
             if field == "timezone" and value is not None:
                 tz, fallback = normalize_timezone(str(value))
@@ -309,6 +327,7 @@ class NotificationPreferencesService:
                     enabled_types.append(PaperAlertType(raw))
                 except ValueError:
                     continue
+        policy, switches = split_stored_policy(row.telegram_policy)
         try:
             digest = NotificationDigestMode(row.digest_mode)
         except ValueError:
@@ -316,7 +335,8 @@ class NotificationPreferencesService:
         return NotificationPreferencesResponse(
             organization_id=row.organization_id,
             user_id=row.user_id,
-            telegram_policy=TelegramNotificationPolicyV2.model_validate(row.telegram_policy or {}),
+            telegram_policy=TelegramNotificationPolicyV2.model_validate(policy or {}),
+            message_switches=switches,
             in_app_enabled=row.in_app_enabled,
             webhook_enabled=row.webhook_enabled,
             telegram_enabled=row.telegram_enabled,

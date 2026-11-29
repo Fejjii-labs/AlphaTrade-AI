@@ -36,6 +36,16 @@ _TARGETS = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _switches_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests use a bare session; the Settings switches are covered in
+    test_telegram_message_switches.py against a real database."""
+
+    monkeypatch.setattr(
+        "app.services.demo_trade_telegram.telegram_message_switched_on", lambda *_a: True
+    )
+
+
 def _settings(*, on: bool = True) -> Settings:
     return Settings(
         _env_file=None,
@@ -48,6 +58,7 @@ def _settings(*, on: bool = True) -> Settings:
 def _trade(**overrides: object) -> Any:
     values: dict[str, object] = {
         "id": uuid.uuid4(),
+        "organization_id": uuid.uuid4(),
         "symbol": "BTCUSDT",
         "timeframe": "15m",
         "direction": TradeDirection.LONG,

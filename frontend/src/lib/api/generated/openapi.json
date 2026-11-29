@@ -2151,6 +2151,11 @@
             "title": "Telegram Enabled",
             "type": "boolean"
           },
+          "telegram_server_chat_configured": {
+            "default": false,
+            "title": "Telegram Server Chat Configured",
+            "type": "boolean"
+          },
           "webhook_configured": {
             "title": "Webhook Configured",
             "type": "boolean"
@@ -31894,6 +31899,9 @@
             "title": "In App Enabled",
             "type": "boolean"
           },
+          "message_switches": {
+            "$ref": "#/components/schemas/TelegramMessageSwitches"
+          },
           "min_severity": {
             "$ref": "#/components/schemas/PaperAlertSeverity",
             "default": "info"
@@ -32031,6 +32039,16 @@
               }
             ],
             "title": "In App Enabled"
+          },
+          "message_switches": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TelegramMessageSwitches"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "min_severity": {
             "anyOf": [
@@ -52884,6 +52902,34 @@
           "values"
         ],
         "title": "TelegramFilterOption",
+        "type": "object"
+      },
+      "TelegramMessageSwitches": {
+        "additionalProperties": false,
+        "description": "On/off for the four server-chat Telegram messages. All default ON.\n\nSafety alerts are always sent and have no switch.",
+        "properties": {
+          "daily_summary": {
+            "default": true,
+            "title": "Daily Summary",
+            "type": "boolean"
+          },
+          "sfp_setup": {
+            "default": true,
+            "title": "Sfp Setup",
+            "type": "boolean"
+          },
+          "trade_closed": {
+            "default": true,
+            "title": "Trade Closed",
+            "type": "boolean"
+          },
+          "trade_opened": {
+            "default": true,
+            "title": "Trade Opened",
+            "type": "boolean"
+          }
+        },
+        "title": "TelegramMessageSwitches",
         "type": "object"
       },
       "TelegramNotificationPolicyV2-Input": {

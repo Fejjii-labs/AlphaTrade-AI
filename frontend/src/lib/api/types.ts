@@ -3676,6 +3676,8 @@ export interface AlertDeliveryStatusResponse {
   push_enabled: boolean;
   webhook_configured: boolean;
   telegram_configured?: boolean;
+  /** Server has a bot token and chat id; the values themselves are never sent. */
+  telegram_server_chat_configured?: boolean;
   effective_external_enabled: boolean;
   channels: string[];
   channel_statuses?: ChannelProviderStatus[];
@@ -3747,8 +3749,18 @@ export interface TelegramPolicyOptions {
   strategy_families?: TelegramFilterOption[];
 }
 
+/** On/off for the four server-chat Telegram messages; all default on. */
+export interface TelegramMessageSwitches {
+  trade_opened: boolean;
+  trade_closed: boolean;
+  daily_summary: boolean;
+  sfp_setup: boolean;
+}
+
 export interface NotificationPreferences {
   telegram_policy?: TelegramNotificationPolicyV2 | null;
+  /** Absent on older APIs: treat as all on. */
+  message_switches?: TelegramMessageSwitches;
   in_app_enabled: boolean;
   webhook_enabled: boolean;
   telegram_enabled: boolean;
