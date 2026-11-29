@@ -1044,6 +1044,9 @@ def _attach_approval_channel(
 
 
 def _instrument_payload(plan: TradePlanRevision) -> dict[str, object]:
+    from app.services.demo_risk_v2 import plan_family_risk_percent, sfp_risk_note
+
+    family = plan_family_risk_percent(plan)
     direction = TradeDirection.LONG if plan.side is EntrySide.BUY else TradeDirection.SHORT
     return {
         "symbol": plan.execution_instrument,
@@ -1065,6 +1068,8 @@ def _instrument_payload(plan: TradePlanRevision) -> dict[str, object]:
         "leverage": str(plan.risk_and_exits.leverage),
         "linked_proposal_id": str(plan.plan_id),
         "strategy_version_id": str(plan.strategy_version_id),
+        # SFP forward test: the Journal shows the per-family risk percent.
+        **({"notes": sfp_risk_note(family)} if family is not None else {}),
     }
 
 

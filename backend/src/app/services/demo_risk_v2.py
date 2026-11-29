@@ -39,6 +39,62 @@ def demo_grade_risk(config: BotRiskSettings, grade: Grade | None) -> Decimal | N
     return risk if risk.is_finite() and 0 < risk <= config.daily_stop_pct else None
 
 
+# Calculation input on a plan sized at a per-family risk (SFP forward test). Its
+# result_value is the percent of demo equity the plan was sized at.
+FAMILY_RISK_INPUT = "family_risk_percent"
+SFP_FORWARD_TEST_FORMULA = "sfp-forward-test-risk"
+
+
+def demo_family_risk(normal: Decimal | None, family_percent: Decimal | None) -> Decimal | None:
+    """The smaller of the normal (grade) risk and a family's own risk percent.
+
+    ``None`` when the normal risk refuses the entry (a blocked grade) or the family
+    percent is not a finite positive number: a family never lifts its risk above
+    the normal risk per trade and never trades a grade the normal risk blocks.
+    """
+
+    if normal is None:
+        return None
+    if family_percent is None:
+        return normal
+    if not family_percent.is_finite() or family_percent <= 0:
+        return None
+    return min(normal, family_percent)
+
+
+def family_risk_payload(percent: Decimal) -> dict[str, object]:
+    """Immutable plan input recording the SFP forward-test risk percent."""
+
+    return {
+        "name": FAMILY_RISK_INPUT,
+        "input_value": percent,
+        "result_value": percent,
+        "unit": "PERCENT",
+        "formula_id": SFP_FORWARD_TEST_FORMULA,
+        "formula_version": "1",
+        "precision": 8,
+        "rounding_mode": "ROUND_FLOOR",
+        "conservative_remainder": Decimal("0"),
+    }
+
+
+def sfp_risk_note(percent: Decimal) -> str:
+    """``SFP forward test: risk 0.25% of demo equity.`` (plan notes, Journal)."""
+
+    text = format(percent.normalize(), "f")
+    return f"SFP forward test: risk {text}% of demo equity."
+
+
+def plan_family_risk_percent(plan: object) -> Decimal | None:
+    """The family risk percent a plan was sized at, or ``None`` (normal risk)."""
+
+    for item in getattr(plan, "calculation_inputs", ()) or ():
+        if getattr(item, "name", None) == FAMILY_RISK_INPUT:
+            value = getattr(item, "result_value", None)
+            return value if isinstance(value, Decimal) else None
+    return None
+
+
 def demo_v2_claim_refusal(
     session: Session,
     accounting: AccountRiskAccountingState,
@@ -64,6 +120,10 @@ def demo_v2_claim_refusal(
     if len(grade_inputs) > 1:
         return "demo_risk_grade_invalid"
     percent = demo_grade_risk(config, grade_inputs[0] if grade_inputs else None)
+    family = plan_family_risk_percent(plan)
+    if family is not None:
+        # An SFP forward-test plan is re-checked at its own (smaller) percent.
+        percent = demo_family_risk(percent, family)
     if percent is None:
         return "demo_risk_grade_blocked"
     risk = exits.risk_budget.value

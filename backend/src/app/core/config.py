@@ -7,7 +7,7 @@ silently running with unsafe defaults.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from functools import lru_cache
@@ -278,6 +278,14 @@ class Settings(BaseSettings):
     manual_blofin_demo_enabled: bool = False
     governed_blofin_demo_enabled: bool = False
     governed_demo_sfp_enabled: bool = False
+    # SFP forward test (approved by Sofien on 28 Nov 2026, demo only). SFP demo
+    # trades risk this percent of demo equity, never more than the normal risk per
+    # trade (the smaller of the two applies). D-line and Nested are unchanged.
+    governed_demo_sfp_risk_percent: Decimal = Field(default=Decimal("0.25"), gt=0, le=5)
+    # First UTC day counted by the SFP forward-test stop rules
+    # (services/sfp_forward_test.py). Unset refuses every SFP demo entry
+    # (sfp_forward_test_start_missing); changing it restarts the count.
+    governed_demo_sfp_forward_test_start: date | None = None
     # Demo data mode (BloFin DEMO only, default off; needs RISK_MODEL_V2_ENABLED and
     # never applies with real trading). Takes every valid setup on every scanned coin:
     # the autonomous single-coin setting and the one-open-demo-position-per-account
@@ -897,6 +905,13 @@ class Settings(BaseSettings):
         if isinstance(value, str) and value.strip().lower() in {"", "true", "false"}:
             return value.strip().lower() == "true"
         raise ValueError("GOVERNED_DEMO_DATA_MODE_ENABLED must be true or false.")
+
+    @field_validator("governed_demo_sfp_forward_test_start", mode="before")
+    @classmethod
+    def _sfp_forward_test_start_blank_is_unset(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return value
 
     @field_validator("governed_demo_sfp_enabled", mode="before")
     @classmethod

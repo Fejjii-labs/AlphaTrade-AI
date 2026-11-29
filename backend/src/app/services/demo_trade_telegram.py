@@ -207,6 +207,7 @@ def format_demo_trade_opened_text(
     targets: Sequence[Mapping[str, object]],
     quantity: Decimal | None = None,
     opened_at: datetime | None = None,
+    risk_percent: Decimal | None = None,
 ) -> str:
     rr = target_r_multiples(
         direction=direction, entry_price=entry_price, stop_price=stop_price, targets=targets
@@ -214,7 +215,12 @@ def format_demo_trade_opened_text(
     risk = _risk_per_unit(direction, entry_price, stop_price)
     stop_line = f"Stop: {_price(stop_price)}"
     if quantity is not None and quantity > 0 and risk > 0:
-        stop_line += f" (risk {_money(risk * quantity).lstrip('+')})"
+        stop_line += f" (risk {_money(risk * quantity).lstrip('+')}"
+        if risk_percent is not None:
+            stop_line += f", {_price(risk_percent)}% of equity"
+        stop_line += ")"
+    elif risk_percent is not None:
+        stop_line += f" (risk {_price(risk_percent)}% of equity)"
     opened = _clock(opened_at)
     lines = [
         f"🟢 Demo trade opened: {_coin(symbol)} {direction.value}",
@@ -318,11 +324,13 @@ def queue_demo_trade_opened_telegram(
     stop_price: Decimal,
     targets: Sequence[Mapping[str, object]],
     quantity: Decimal | None = None,
+    risk_percent: Decimal | None = None,
 ) -> bool:
     """Queue the open page. False when off or the trade has no entry yet.
 
     ``quantity`` is the position size in coins (from the immutable plan); the
-    page shows the dollar risk only when it is known.
+    page shows the dollar risk only when it is known. ``risk_percent`` is a
+    per-family risk recorded on the plan (SFP forward test).
     """
 
     if not demo_trade_pages_enabled(settings, DEMO_TRADE_OPENED) or trade.entry_price is None:
@@ -337,6 +345,7 @@ def queue_demo_trade_opened_telegram(
         targets=targets,
         quantity=quantity,
         opened_at=getattr(trade, "entry_time", None),
+        risk_percent=risk_percent,
     )
     _queue(session, settings, DEMO_TRADE_OPENED, trade, body)
     return True

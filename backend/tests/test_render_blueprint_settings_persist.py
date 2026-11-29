@@ -133,6 +133,8 @@ OPERATOR: dict[str, str] = {
     "GOVERNED_DEMO_DATA_MODE_ENABLED": "governed_demo_data_mode_enabled",
     "GOVERNED_DEMO_AUTO_LEVERAGE_WRITE_ENABLED": "governed_demo_auto_leverage_write_enabled",
     "GOVERNED_DEMO_SFP_ENABLED": "governed_demo_sfp_enabled",
+    "GOVERNED_DEMO_SFP_RISK_PERCENT": "governed_demo_sfp_risk_percent",
+    "GOVERNED_DEMO_SFP_FORWARD_TEST_START": "governed_demo_sfp_forward_test_start",
     "GOVERNED_DEMO_DLINE_TIMEFRAMES": "governed_demo_dline_timeframes",
     "GOVERNED_DEMO_DLINE_MIN_STOP_DISTANCE_PERCENT": (
         "governed_demo_dline_min_stop_distance_percent"
