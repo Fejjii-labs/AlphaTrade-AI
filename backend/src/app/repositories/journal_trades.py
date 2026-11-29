@@ -249,6 +249,7 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
         symbol: str | None = None,
         user_strategy_id: uuid.UUID | None = None,
         setup_id: uuid.UUID | None = None,
+        blofin_demo_only: bool = False,
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[JournalTrade], int]:
@@ -265,6 +266,9 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
             filters.append(JournalTrade.user_strategy_id == user_strategy_id)
         if setup_id is not None:
             filters.append(JournalTrade.setup_id == setup_id)
+        if blofin_demo_only:
+            # Bot rows carry the venue on their plan revision, not in ``exchange``.
+            filters.append(blofin_demo_venue_clause())
 
         count_stmt = select(func.count()).select_from(JournalTrade).where(*filters)
         list_stmt = (

@@ -3688,6 +3688,8 @@ export interface AlertDeliveryStatusResponse {
   push_enabled: boolean;
   webhook_configured: boolean;
   telegram_configured?: boolean;
+  /** Server has a bot token and chat id; the values themselves are never sent. */
+  telegram_server_chat_configured?: boolean;
   effective_external_enabled: boolean;
   channels: string[];
   channel_statuses?: ChannelProviderStatus[];
@@ -3759,8 +3761,18 @@ export interface TelegramPolicyOptions {
   strategy_families?: TelegramFilterOption[];
 }
 
+/** On/off for the four server-chat Telegram messages; all default on. */
+export interface TelegramMessageSwitches {
+  trade_opened: boolean;
+  trade_closed: boolean;
+  daily_summary: boolean;
+  sfp_setup: boolean;
+}
+
 export interface NotificationPreferences {
   telegram_policy?: TelegramNotificationPolicyV2 | null;
+  /** Absent on older APIs: treat as all on. */
+  message_switches?: TelegramMessageSwitches;
   in_app_enabled: boolean;
   webhook_enabled: boolean;
   telegram_enabled: boolean;
@@ -4882,4 +4894,31 @@ export interface WatcherWatchlistStatus {
   paper_only: boolean;
   real_trading_enabled: boolean;
   symbols: WatcherSymbolRuntimeStatus[];
+}
+
+export type MemoryNoteCategory = "preference" | "rule" | "habit" | "insight";
+export type MemoryNoteStatus = "pending" | "confirmed" | "rejected";
+
+/** Short user-reviewed fact the agent recalls across conversations (confirmed notes only). */
+export interface MemoryNote {
+  id: string;
+  text: string;
+  category: MemoryNoteCategory;
+  status: MemoryNoteStatus;
+  source: "user_command" | "agent_proposal" | "manual";
+  source_conversation_id: string | null;
+  created_at: string;
+  updated_at: string;
+  reviewed_at: string | null;
+}
+
+export interface MemoryNoteList {
+  items: MemoryNote[];
+  confirmed_limit: number;
+  max_chars: number;
+}
+
+export interface MemoryProposalResult {
+  proposed: MemoryNote[];
+  unavailable_reason: string | null;
 }

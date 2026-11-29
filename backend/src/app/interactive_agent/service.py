@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 import structlog
 from sqlalchemy import select
@@ -89,11 +90,18 @@ from app.interactive_agent.safety import (
     paper_safety_contract,
     refuse_real_trading_enablement,
 )
+from app.schemas.agent_memory import MemoryNote, MemoryNoteSource
 from app.schemas.common import ConversationMessageRole, DocumentSourceType, StrictModel
 from app.schemas.conversation import ConversationCreate
 from app.schemas.governed_learning import GovernedLearningStatus
+from app.services.agent_memory_service import (
+    AgentMemoryService,
+    parse_memory_command,
+    render_memory_context,
+)
 from app.services.agent_paper_execution import AgentPaperExecutionService
 from app.services.conversation_service import ConversationService
+from app.services.display_names import strategy_label
 from app.services.strategy_proposal_service import StrategyProposalService
 
 logger = structlog.get_logger(__name__)
@@ -356,6 +364,14 @@ class InteractiveAgentService:
         limitations = list(_BASE_LIMITATIONS if self._responder is None else _MODEL_LIMITATIONS)
         if action is not None:
             limitations.extend(action[0].limitations)
+        memory_note = self._remember(
+            request.message,
+            classification,
+            organization_id=organization_id,
+            user_id=user_id,
+            conversation_id=conversation.id,
+            limitations=limitations,
+        )
         execution_explanation = None
         explanation_read = action is not None and action[0].name == "paper_trade.explain_execution"
         if explanation_read:
@@ -551,6 +567,11 @@ class InteractiveAgentService:
                         self._session, request.source_document_id, organization_id, user_id
                     )
                 )
+        if memory_note is not None:
+            factual += (
+                "\nMemory note saved at the user's request this turn "
+                f"(editable in Settings > Memory): {memory_note.text}"
+            )
         reply = factual[:4000]
         recorded_evidence = (
             execution_explanation.recorded_evidence if execution_explanation else None
@@ -592,6 +613,16 @@ class InteractiveAgentService:
             and not (action is not None and action[0].name == "paper_trade.prepare_execution")
         ):
             self.pending_reply_warnings = recorded_trade.warnings if recorded_trade else ()
+            memory_context = render_memory_context(
+                AgentMemoryService(self._session).confirmed(
+                    organization_id=organization_id, user_id=user_id
+                ),
+                query=request.message,
+            )
+            # Only when notes exist, so responders without memory support still work.
+            memory_kwargs: dict[str, Any] = (
+                {"memory_context": memory_context} if memory_context else {}
+            )
             model_text = self._responder.compose(
                 organization_id=organization_id,
                 user_id=user_id,
@@ -599,6 +630,7 @@ class InteractiveAgentService:
                 message=request.message,
                 factual_context=factual,
                 history=history,
+                **memory_kwargs,
             )
             if model_text != MODEL_REPLY_UNAVAILABLE:
                 marker_check = verify_source_markers(
@@ -696,7 +728,34 @@ class InteractiveAgentService:
             screenshot=_screenshot_contract(classification.screenshot_requested),
             voice=_voice_contract(classification.voice_requested),
             limitations=_unique(limitations),
+            memory_note=memory_note,
         )
+
+    def _remember(
+        self,
+        message: str,
+        classification: TurnClassification,
+        *,
+        organization_id: uuid.UUID,
+        user_id: uuid.UUID,
+        conversation_id: uuid.UUID,
+        limitations: list[str],
+    ) -> MemoryNote | None:
+        """Save a "remember that ..." request as a confirmed note: the user's words confirm it."""
+        text = parse_memory_command(message)
+        if text is None or classification.operation is TurnOperation.REFUSE:
+            return None
+        try:
+            return AgentMemoryService(self._session).create_confirmed(
+                text,
+                organization_id=organization_id,
+                user_id=user_id,
+                source=MemoryNoteSource.USER_COMMAND,
+                conversation_id=conversation_id,
+            )
+        except ValidationAppError as exc:
+            limitations.append(f"Memory note not saved: {exc.message}")
+            return None
 
     def confirm(
         self,
@@ -1074,7 +1133,7 @@ def _connections(
             ConnectionRef(
                 artifact_kind=ArtifactKind.STRATEGY,
                 record_id=str(strategy.strategy_id),
-                title=strategy.name,
+                title=strategy_label(strategy.name),
                 relation="strategy library",
                 provenance=strategy.provenance,
             )

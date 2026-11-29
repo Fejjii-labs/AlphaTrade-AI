@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from "react";
 
-import { SetupAlertsForm } from "@/components/settings/SetupAlertsForm";
+import { SetupAlertsForm, Switch } from "@/components/settings/SetupAlertsForm";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -11,23 +11,27 @@ import { useAsyncData } from "@/hooks/useAsyncData";
 import { api } from "@/lib/api";
 import type {
   TelegramEnrollmentStartResponse,
+  TelegramMessageSwitches,
   WatcherMonitoringSnapshot,
 } from "@/lib/api/types";
 
 /**
- * Demo trade pages, the daily summary and safety pages go out on the server's
- * safety-alert path; no preference on this page filters them.
+ * Demo trade pages, the daily summary and SFP setup messages go out on the
+ * server's safety-alert path. Each has an on/off switch (default on); the
+ * worker checks it before queueing. Safety alerts have no switch.
  */
-const ALWAYS_SENT: [string, string, string][] = [
-  ["Trade opened", "Coin, direction, entry, stop and risk.", "Always sent"],
-  ["Trade closed", "Result in dollars and R.", "Always sent"],
-  ["Daily summary", "Yesterday's trades, plus a weekly and monthly review.", "Always sent"],
-  [
-    "Safety alerts",
-    "Problems that need you, such as a trade without its stop.",
-    "Always on",
-  ],
+const SWITCHED: [keyof TelegramMessageSwitches, string, string][] = [
+  ["trade_opened", "Trade opened", "Coin, direction, entry, stop and risk."],
+  ["trade_closed", "Trade closed", "Result in dollars and R."],
+  ["daily_summary", "Daily summary", "Yesterday's trades, plus a weekly and monthly review."],
+  ["sfp_setup", "SFP setup messages", "A confirmed SFP setup and what the bot did with it."],
 ];
+const ALL_ON: TelegramMessageSwitches = {
+  trade_opened: true,
+  trade_closed: true,
+  daily_summary: true,
+  sfp_setup: true,
+};
 
 export function NotificationSettingsPanel({
   snapshot = null,
@@ -53,8 +57,38 @@ export function NotificationSettingsPanel({
     (worker.automatic_telegram_delivery_enabled || worker.telegram_alerts_enabled ||
       (worker.telegram_paper_activation_armed && worker.telegram_interaction_enabled));
   const connected = workerDeliveryEnabled || telegram?.available === true;
+  // Messages go to the server's bot and chat when both are set (boolean only).
+  const serverChat = delivery.data?.telegram_server_chat_configured === true;
+  // Local switch state after a toggle, tied to the preferences it was made on;
+  // a fresh preferences read wins.
+  const [changed, setChanged] = useState<{
+    base: unknown;
+    value: TelegramMessageSwitches;
+  } | null>(null);
+  const [switchError, setSwitchError] = useState<string | null>(null);
+  const switches: TelegramMessageSwitches | null = !prefs
+    ? null
+    : changed && changed.base === prefs
+      ? changed.value
+      : { ...ALL_ON, ...prefs.message_switches };
   const policy =
     prefs?.telegram_policy?.schema_version === 2 ? prefs.telegram_policy : null;
+
+  async function toggle(key: keyof TelegramMessageSwitches, on: boolean) {
+    if (!switches) return;
+    const previous = switches;
+    const next = { ...switches, [key]: on };
+    setChanged({ base: prefs, value: next });
+    setSwitchError(null);
+    setMessage(null);
+    try {
+      await api.notifications.updatePreferences({ message_switches: next });
+      setMessage("Alert settings saved.");
+    } catch {
+      setChanged({ base: prefs, value: previous });
+      setSwitchError("Your change could not be saved. Please try again.");
+    }
+  }
 
   async function startEnrollment() {
     setEnrolling(true);
@@ -88,13 +122,15 @@ export function NotificationSettingsPanel({
               label={
                 connected
                   ? "Connected"
-                  : delivery.loading
+                  : serverChat
+                    ? "Sending to your Telegram chat (server setting)"
+                    : delivery.loading
                     ? "Checking…"
                     : delivery.error || !delivery.data
                       ? "Status unavailable"
                       : "Not connected"
               }
-              tone={connected ? "healthy" : "muted"}
+              tone={connected || serverChat ? "healthy" : "muted"}
             />
           </div>
           {delivery.error ? (
@@ -104,6 +140,7 @@ export function NotificationSettingsPanel({
               onRetry={() => void delivery.reload()}
             />
           ) : null}
+          {connected || serverChat ? null : (
           <div className="space-y-2" data-testid="telegram-enrollment">
             <Button
               variant="secondary"
@@ -151,6 +188,7 @@ export function NotificationSettingsPanel({
               </p>
             ) : null}
           </div>
+          )}
         </section>
 
         <section
@@ -162,20 +200,35 @@ export function NotificationSettingsPanel({
             What you receive
           </h3>
           <ul className="divide-y divide-border-subtle">
-            {ALWAYS_SENT.map(([label, detail, state]) => (
-              <li key={label} className="flex items-start justify-between gap-4 py-2.5">
+            {SWITCHED.map(([key, label, detail]) => (
+              <li key={key} className="flex items-start justify-between gap-4 py-2.5">
                 <div className="space-y-0.5">
                   <p className="text-text-primary">{label}</p>
                   <p className="text-xs text-text-muted">{detail}</p>
                 </div>
-                <StatusBadge label={state} tone="healthy" className="shrink-0" />
+                <Switch
+                  checked={switches?.[key] ?? true}
+                  label={label}
+                  disabled={!switches}
+                  onChange={(on) => void toggle(key, on)}
+                />
               </li>
             ))}
+            <li className="flex items-start justify-between gap-4 py-2.5">
+              <div className="space-y-0.5">
+                <p className="text-text-primary">Safety alerts</p>
+                <p className="text-xs text-text-muted">
+                  Protects the account; cannot be turned off
+                </p>
+              </div>
+              <StatusBadge label="Always on" tone="healthy" className="shrink-0" />
+            </li>
           </ul>
-          <p className="text-xs text-text-muted">
-            These are set on the server for the demo account. The settings below
-            do not change them.
-          </p>
+          {switchError ? (
+            <p role="alert" className="text-xs text-text-secondary">
+              {switchError}
+            </p>
+          ) : null}
         </section>
 
         <div className="border-t border-border-subtle pt-4">

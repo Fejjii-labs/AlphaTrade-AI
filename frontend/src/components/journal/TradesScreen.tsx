@@ -22,7 +22,7 @@ import { JournalTradesTable } from "./JournalTradesTable";
 import { NewDemoOrder } from "./NewDemoOrder";
 import { TradeStats } from "./TradeStats";
 
-// Bot executions, my mirrored BloFin trades, and orders placed from the app.
+// Bot executions, my mirrored BloFin trades, and orders placed from the app (all BloFin demo).
 const TRADE_SOURCES = ["paper_execution", "blofin_demo_manual", "manual_demo_test"] as const;
 const TRADE_LIMIT = 200;
 
@@ -54,7 +54,7 @@ function TradesContent() {
   const loadTrades = useCallback(async () => {
     if (stats || savedId) return null;
     const pages = await Promise.all(
-      TRADE_SOURCES.map((source) => api.journal.listTrades({ source, limit: TRADE_LIMIT })),
+      TRADE_SOURCES.map((source) => api.journal.listTrades({ source, venue: "blofin_demo", limit: TRADE_LIMIT })),
     );
     return newestFirst(pages.flatMap((page) => page.items).filter(isBloFinDemoTrade));
   }, [stats, savedId]);

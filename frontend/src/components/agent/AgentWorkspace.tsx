@@ -4,6 +4,7 @@ import Link from "next/link";
 import { onSessionCleared, sessionGeneration } from "@/lib/auth/session-events";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { Paperclip, Send } from "lucide-react";
+import { MemorySuggestions } from "@/components/agent/MemorySuggestions";
 import { SavedReceipt } from "@/components/agent/SavedReceipt";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
@@ -720,6 +721,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
           History
         </Button>
       </div>
+      <MemorySuggestions conversationId={conversationId} />
 
       <div
         className={

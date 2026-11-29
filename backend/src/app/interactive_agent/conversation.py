@@ -72,6 +72,7 @@ class ConversationalResponder(Protocol):
         message: str,
         factual_context: str,
         history: tuple[LLMMessage, ...] = (),
+        memory_context: str = "",
         attachment_text: str = "",
         images: tuple[LLMImage, ...] = (),
     ) -> str: ...
@@ -101,11 +102,15 @@ class ModelConversationalResponder:
         message: str,
         factual_context: str,
         history: tuple[LLMMessage, ...] = (),
+        memory_context: str = "",
         attachment_text: str = "",
         images: tuple[LLMImage, ...] = (),
     ) -> str:
         model = agent_model_for(self._settings, has_images=bool(images))
         attached = f"\n\n{attachment_text.strip()}" if attachment_text.strip() else ""
+        # Confirmed memory notes sit beside the stored facts but never inside the
+        # factual context, which is also shown as Stored evidence.
+        memory_block = f"{memory_context.strip()}\n\n" if memory_context.strip() else ""
         try:
             llm = self._llm_provider or resolve_providers(self._settings).llm
             if self._session is not None and isinstance(llm, OpenAILLMProvider):
@@ -152,6 +157,7 @@ class ModelConversationalResponder:
                         role="user",
                         content=(
                             f"User message:\n{message.strip()}{attached}\n\n"
+                            f"{memory_block}"
                             "Stored facts. Repeat unavailable or stale exactly. "
                             "Do not invent prices. Do not claim a record was confirmed.\n"
                             f"{factual_context[:RECORDED_EVIDENCE_LIMIT]}"

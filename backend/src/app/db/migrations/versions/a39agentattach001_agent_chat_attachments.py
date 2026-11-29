@@ -3,8 +3,8 @@
 One new table; no existing table changes. Bytes are stored in Postgres like
 journal_trade_attachments (size-capped in the service).
 
-Revision ID: a37agentattach001
-Revises: a36journalsfpdetails001
+Revision ID: a39agentattach001
+Revises: a38sfpspotterbot001
 Create Date: 2026-11-28 12:00:00
 """
 
@@ -15,8 +15,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "a37agentattach001"
-down_revision: str | None = "a36journalsfpdetails001"
+revision: str = "a39agentattach001"
+down_revision: str | None = "a38sfpspotterbot001"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

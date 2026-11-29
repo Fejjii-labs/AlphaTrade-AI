@@ -175,12 +175,18 @@ describe("Alerts card", () => {
   it("shows plain delivery facts and none of the removed technical controls", async () => {
     const form = await mount();
     const always = screen.getByTestId("always-sent");
-    for (const label of ["Trade opened", "Trade closed", "Daily summary"]) {
-      expect(within(always).getByText(label).closest("li")).toHaveTextContent("Always sent");
+    for (const label of ["Trade opened", "Trade closed", "Daily summary", "SFP setup messages"]) {
+      // Older APIs omit message_switches: every switch shows on.
+      expect(within(always).getByRole("switch", { name: label })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
     }
-    expect(within(always).getByText("Safety alerts").closest("li")).toHaveTextContent(
-      "Always on",
-    );
+    expect(always).not.toHaveTextContent("Always sent");
+    const safety = within(always).getByText("Safety alerts").closest("li");
+    expect(safety).toHaveTextContent("Always on");
+    expect(safety).toHaveTextContent("Protects the account; cannot be turned off");
+    expect(within(safety as HTMLElement).queryByRole("switch")).not.toBeInTheDocument();
     expect(screen.getByTestId("settings-telegram-state")).toHaveTextContent("Not connected");
     expect(within(form).getByRole("switch", { name: "Setup alerts" })).toHaveAttribute(
       "aria-checked",
@@ -360,6 +366,77 @@ describe("Alerts card", () => {
     save();
     await screen.findByText("Alert settings unavailable.");
     expect(screen.queryByTestId("setup-alerts-form")).not.toBeInTheDocument();
+  });
+});
+
+describe("Message switches", () => {
+  it.each([
+    ["Trade opened", "trade_opened"],
+    ["Trade closed", "trade_closed"],
+    ["Daily summary", "daily_summary"],
+    ["SFP setup messages", "sfp_setup"],
+  ] as const)("switches %s off on its own and leaves the setup policy alone", async (label, key) => {
+    await mount();
+    const always = screen.getByTestId("always-sent");
+    const toggle = within(always).getByRole("switch", { name: label });
+    fireEvent.click(toggle);
+    await screen.findByText("Alert settings saved.");
+    expect(lastWrite()).toEqual({
+      message_switches: {
+        trade_opened: true,
+        trade_closed: true,
+        daily_summary: true,
+        sfp_setup: true,
+        [key]: false,
+      },
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("shows the saved state and reverts when a save fails", async () => {
+    vi.mocked(api.notifications.updatePreferences).mockRejectedValue(new Error("Forbidden"));
+    await mount({
+      ...prefs,
+      message_switches: {
+        trade_opened: true,
+        trade_closed: true,
+        daily_summary: false,
+        sfp_setup: true,
+      },
+    });
+    const toggle = screen.getByRole("switch", { name: "Daily summary" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle);
+    await screen.findByText("Your change could not be saved. Please try again.");
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+  });
+});
+
+describe("Server Telegram chat", () => {
+  it("shows server delivery and hides Connect Telegram when a bot and chat are configured", async () => {
+    vi.mocked(api.alerts.deliveryStatus).mockResolvedValue({
+      delivery_enabled: false,
+      webhook_enabled: false,
+      telegram_enabled: false,
+      email_enabled: false,
+      push_enabled: false,
+      webhook_configured: false,
+      telegram_server_chat_configured: true,
+      effective_external_enabled: false,
+      channels: [],
+      paper_only: true,
+    });
+    await mount();
+    expect(screen.getByTestId("settings-telegram-state")).toHaveTextContent(
+      "Sending to your Telegram chat (server setting)",
+    );
+    expect(screen.queryByRole("button", { name: "Connect Telegram" })).not.toBeInTheDocument();
+  });
+
+  it("keeps Connect Telegram when nothing is configured", async () => {
+    await mount();
+    expect(screen.getByTestId("settings-telegram-state")).toHaveTextContent("Not connected");
+    expect(screen.getByRole("button", { name: "Connect Telegram" })).toBeInTheDocument();
   });
 });
 

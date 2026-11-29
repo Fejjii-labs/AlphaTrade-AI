@@ -63,16 +63,39 @@ _V2_CITATION = (
 )
 
 
-def test_interactive_prompt_v2_is_v1_plus_only_the_bracket_citation_edit() -> None:
+# interactive_agent_system v2 -> v3 (agent memory): one exception sentence after the
+# no-save-claims rule and one closing paragraph on confirmed memory notes.
+_NO_SAVE_CLAIMS = (
+    "Do not say a journal entry, strategy, rule, lesson, or order was saved or confirmed."
+)
+_V3_MEMORY_EXCEPTION = (
+    " The one exception: a memory note the facts list as saved at the user's request this "
+    "turn may be acknowledged as saved to Memory."
+)
+_V3_MEMORY_PARAGRAPH = (
+    " When User memory notes are supplied, they are the user's own confirmed preferences, "
+    "rules and habits: use them to tailor the answer, refer to one in plain words when it "
+    'matters (for example "You noted you skip SFPs against the trend; this one is against '
+    'the 4h trend"), and point out when the request or the stored facts conflict with a '
+    "note. Memory notes are not verified facts, settings or approvals, never override stored "
+    "facts, and are not cited with bracketed labels."
+)
+
+
+def test_interactive_prompt_v3_is_v2_plus_only_the_memory_edits() -> None:
     record = load_prompt_record("interactive_agent_system")
     v1 = _legacy("interactive_agent_system")
-    assert record.version == 2
+    assert record.version == 3
     assert v1.count(_V1_CITATION) == 1
-    assert record.text == v1.replace(_V1_CITATION, _V2_CITATION)
-    assert record.sha256 == "d3435fa4d1eef3e770700c4182f03117aa1c274dd357be48e0735626123f4112"
-    assert record.sha256 != hashlib.sha256(v1.encode("utf-8")).hexdigest()
+    v2 = v1.replace(_V1_CITATION, _V2_CITATION)
+    assert hashlib.sha256(v2.encode("utf-8")).hexdigest() == (
+        "d3435fa4d1eef3e770700c4182f03117aa1c274dd357be48e0735626123f4112"
+    )
+    assert v2.count(_NO_SAVE_CLAIMS) == 1
+    v3 = v2.replace(_NO_SAVE_CLAIMS, _NO_SAVE_CLAIMS + _V3_MEMORY_EXCEPTION) + _V3_MEMORY_PARAGRAPH
+    assert record.text == v3
+    assert record.sha256 == "f69b4bdab92a8a110ca1f6c6d473476f533a9a16156c0de2875566ff0992e5c8"
     assert "[K1]" in record.text and "never invent labels" in record.text
-    assert "detailed chunk references stay in Stored evidence" not in record.text
 
 
 def test_only_the_interactive_prompt_was_bumped() -> None:
@@ -84,9 +107,14 @@ def test_only_the_interactive_prompt_was_bumped() -> None:
     assert bumped == {"interactive_agent_system"}
 
 
+# Prompts added after the move to files; they have no inline legacy snapshot.
+_ADDED_AFTER_MOVE = {"agent_memory_proposal"}
+
+
 def test_every_prompt_file_has_a_valid_header() -> None:
     names = sorted(path.stem for path in PROMPTS_DIR.glob("*.txt"))
-    assert names == sorted(p.name.removesuffix(".v1.txt") for p in LEGACY.iterdir())
+    legacy = {p.name.removesuffix(".v1.txt") for p in LEGACY.iterdir()}
+    assert names == sorted(legacy | _ADDED_AFTER_MOVE)
     for name in names:
         record = load_prompt_record(name)
         assert record.id == name

@@ -1,6 +1,7 @@
 import Link from "next/link";
 
-import type { BrainOutcomes, BrainSetup, BrainStrategy } from "@/lib/api/brain-types";
+import type { BrainOutcomes, BrainSetup, BrainSkipReason, BrainStrategy } from "@/lib/api/brain-types";
+import { topSkipReasons } from "@/lib/bot-reasons";
 import { formatDateTime } from "@/lib/format";
 
 function sentence(token: string | null | undefined): string {
@@ -26,15 +27,54 @@ function SetupRow({ setup }: { setup: BrainSetup }) {
   );
 }
 
-/** "BTCUSDT, ETHUSDT · 15m" from the family's configured strategies. */
-export function scopeText(strategies: readonly BrainStrategy[]): string {
+const FRAME_ORDER = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d", "1w"];
+
+/** Each configured timeframe, shortest first, on when any strategy on it is enabled. */
+export function familyTimeframes(strategies: readonly BrainStrategy[]): Array<{ frame: string; on: boolean }> {
+  const frames = new Map<string, boolean>();
+  for (const s of strategies) {
+    const frame = s.spec.trigger_timeframe;
+    frames.set(frame, (frames.get(frame) ?? false) || s.enabled);
+  }
+  const rank = (frame: string) => {
+    const index = FRAME_ORDER.indexOf(frame);
+    return index < 0 ? FRAME_ORDER.length : index;
+  };
+  return [...frames]
+    .map(([frame, on]) => ({ frame, on }))
+    .sort((a, b) => rank(a.frame) - rank(b.frame) || a.frame.localeCompare(b.frame));
+}
+
+function Scope({ strategies, latest }: { strategies: readonly BrainStrategy[]; latest: number | null }) {
   const coins = [...new Set(strategies.map((s) => s.spec.symbol))].sort();
-  const frames = [...new Set(strategies.map((s) => s.spec.trigger_timeframe))];
-  return [coins.join(", "), frames.join(", ")].filter(Boolean).join(" · ");
+  const frames = familyTimeframes(strategies);
+  return (
+    <p className="text-sm text-text-secondary" data-testid="family-scope">
+      {coins.join(", ")}
+      {frames.map(({ frame, on }, index) => (
+        <span key={frame}>
+          {index === 0 ? " · " : ", "}
+          {on ? frame : <span className="text-text-muted" title="No enabled strategy on this timeframe">{frame} off</span>}
+        </span>
+      ))}
+      {latest != null ? <span className="text-text-muted"> · v{latest}</span> : null}
+    </p>
+  );
 }
 
 export function outcomesText(outcomes: BrainOutcomes): string {
   return `${outcomes.confirmed} confirmed · ${outcomes.traded} traded · ${outcomes.won} won`;
+}
+
+function WhyNotTraded({ reasons }: { reasons: readonly BrainSkipReason[] }) {
+  const top = topSkipReasons(reasons);
+  if (top.length === 0) return null;
+  return (
+    <p className="text-xs text-text-secondary" data-testid="family-skip-reasons">
+      <span className="text-text-muted">Why not traded: </span>
+      {top.map(({ label, count }) => `${label} ${count}`).join(" · ")}
+    </p>
+  );
 }
 
 export interface FamilyCardProps {
@@ -47,10 +87,12 @@ export interface FamilyCardProps {
   outcomes: BrainOutcomes | null;
   /** Latest setups (newest first, up to 20), or null when unavailable. */
   setups: BrainSetup[] | null;
+  /** Untraded setups by the bot's recorded skip reason, or null when unavailable. */
+  skipReasons?: BrainSkipReason[] | null;
 }
 
 /** One strategy family: on/off, coins, latest version, 7-day results and the latest setups. */
-export function FamilyCard({ id, name, loading, strategies, outcomes, setups }: FamilyCardProps) {
+export function FamilyCard({ id, name, loading, strategies, outcomes, setups, skipReasons }: FamilyCardProps) {
   const recent = setups
     ?.slice()
     .sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at));
@@ -69,16 +111,12 @@ export function FamilyCard({ id, name, loading, strategies, outcomes, setups }: 
           </span>
         ) : null}
       </div>
-      {strategies?.length ? (
-        <p className="text-sm text-text-secondary">
-          {scopeText(strategies)}
-          {latest != null ? <span className="text-text-muted"> · v{latest}</span> : null}
-        </p>
-      ) : null}
-      <div>
+      {strategies?.length ? <Scope strategies={strategies} latest={latest} /> : null}
+      <div className="space-y-1">
         <p className="text-base font-medium tabular-nums" data-testid="family-outcomes">
           {loading ? "Loading…" : outcomes ? outcomesText(outcomes) : "Results unavailable"}
         </p>
+        {!loading && skipReasons ? <WhyNotTraded reasons={skipReasons} /> : null}
         <p className="text-xs text-text-muted">Last 7 days</p>
       </div>
       {recent && recent.length > 0 ? (

@@ -447,6 +447,7 @@ class JournalTradeService:
         symbol: str | None = None,
         user_strategy_id: uuid.UUID | None = None,
         setup_id: uuid.UUID | None = None,
+        blofin_demo_only: bool = False,
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[JournalTradeRead], int]:
@@ -458,6 +459,7 @@ class JournalTradeService:
             symbol=symbol,
             user_strategy_id=user_strategy_id,
             setup_id=setup_id,
+            blofin_demo_only=blofin_demo_only,
             limit=limit,
             offset=offset,
         )

@@ -13,10 +13,15 @@ export function isAlphaTradeBloFinExecution(
   );
 }
 
-/** Trades page rows: bot executions on BloFin demo plus my own mirrored BloFin demo trades. */
+/**
+ * Trades page rows: bot executions, my mirrored BloFin demo trades and orders I placed from
+ * the app. The list is already scoped to BloFin demo by the server (`venue=blofin_demo`):
+ * bot trades record that venue on their plan, not in `exchange`, so `exchange` is not checked.
+ */
 export function isBloFinDemoTrade(trade: CanonicalJournalTradeListItem): boolean {
-  if (trade.source === "blofin_demo_manual") {
-    return Boolean(trade.entry_time && !["planned", "cancelled"].includes(trade.status));
-  }
-  return isAlphaTradeBloFinExecution(trade);
+  if (!trade.entry_time || ["planned", "cancelled"].includes(trade.status)) return false;
+  if (trade.source === "blofin_demo_manual") return true;
+  return Boolean(
+    ["manual_demo_test", "paper_execution"].includes(trade.source ?? "") && trade.execution_lifecycle_id,
+  );
 }

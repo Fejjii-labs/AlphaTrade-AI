@@ -8,17 +8,23 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import type { NativeActivityItem, NativeActivityKind } from "@/lib/api/blofin-activity";
-import { nativeIdentity, nativeMoney, nativeTime } from "@/lib/native-activity";
+import { contractsText, groupDigits, nativeDisplayPrice, nativeIdentity, nativeMoney, nativeTime } from "@/lib/native-activity";
 import { formatDateTime, formatPrice, formatQuantity } from "@/lib/format";
 import { useNativeActivity } from "./useNativeActivity";
 
 const freshness = { fresh: "Fresh at read", stale: "Stale at read", never_synced: "Not synced", unverified: "Account unverified" };
 
+/** Native price, or "avg …" (average fill price) when BloFin reports no price, e.g. market orders. */
+function priceText(item: NativeActivityItem, format: (value: string) => string = groupDigits): string | null {
+  const price = nativeDisplayPrice(item);
+  return price ? `${price.average ? "avg " : ""}${format(price.value)}` : null;
+}
+
 function ActivityRow({ item }: { item: NativeActivityItem }) {
   return <details className="rounded-control border border-border-subtle px-3" data-testid="native-activity-row">
     <summary className="grid min-h-11 cursor-pointer gap-1 py-3 text-sm sm:grid-cols-[1fr_1fr_auto]">
       <span className="font-medium">{item.instrument} · {item.side} · {item.position_side}</span>
-      <span className="break-words tabular-nums">{item.quantity} contracts{item.kind === "order" ? " requested" : ""} · {item.price ?? item.average_price ?? "Price unknown"}</span>
+      <span className="break-words tabular-nums">{contractsText(item)}{item.kind === "order" ? " requested" : ""} · {priceText(item) ?? "Price unknown"}</span>
       <span className="text-xs text-text-secondary">{nativeTime(item.occurred_at_ms)}</span>
     </summary>
     <div className="space-y-3 border-t border-border-subtle py-3">
@@ -26,8 +32,8 @@ function ActivityRow({ item }: { item: NativeActivityItem }) {
         {[
           ["Source", item.origin === "alphatrade_matched" ? "Native BloFin · linked AlphaTrade command" : "Native BloFin"],
           ["Activity", item.kind === "fill" ? "Individual fill" : `Completed order · ${item.state ?? "State unknown"}`],
-          ["Quantity", `${item.quantity} contracts${item.kind === "order" ? " requested" : ""}`],
-          ["Accumulated filled quantity", item.filled_quantity == null ? "Unknown" : `${item.filled_quantity} contracts`],
+          ["Quantity", `${contractsText(item)}${item.kind === "order" ? " requested" : ""}`],
+          ["Accumulated filled quantity", item.filled_quantity == null ? "Unknown" : contractsText(item, item.filled_quantity)],
           ["Native price", item.price ?? "Unknown"],
           ["Average price", item.average_price ?? "Unknown"],
           ["Fee", nativeMoney(item.fee, item.fee_currency)],
@@ -51,10 +57,10 @@ function ActivityRow({ item }: { item: NativeActivityItem }) {
 
 /** Dashboard row: instrument, side, size, price and time only; full detail lives in Journal. */
 function CompactActivityRow({ item }: { item: NativeActivityItem }) {
-  const price = item.price ?? item.average_price;
+  const price = priceText(item, (value) => formatPrice(value, { maximumFractionDigits: 8 }));
   return <div className="grid min-h-11 gap-1 rounded-control border border-border-subtle px-3 py-3 text-sm sm:grid-cols-[1fr_1fr_auto]" data-testid="native-activity-row">
     <span className="font-medium">{item.instrument} · {item.side}</span>
-    <span className="tabular-nums">{formatQuantity(item.quantity, { maximumFractionDigits: 8 })} contracts · {price == null ? "—" : formatPrice(price, { maximumFractionDigits: 8 })}</span>
+    <span className="tabular-nums">{contractsText(item, item.quantity, (value) => formatQuantity(value, { maximumFractionDigits: 8 }))} · {price ?? "—"}</span>
     <span className="text-xs text-text-secondary">{nativeTime(item.occurred_at_ms)}</span>
   </div>;
 }

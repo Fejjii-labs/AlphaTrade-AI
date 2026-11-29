@@ -16,6 +16,7 @@ from app.agent_capture.contracts import SavedEntry
 from app.daily_review.contracts import DailyReview
 from app.interactive_agent.actions import ActionDescriptor, ActionRequest
 from app.market_contracts.context import MarketEvidenceContext
+from app.schemas.agent_memory import MemoryNote
 from app.schemas.common import StrictModel
 from app.schemas.governed_learning import GovernedLearningStatus
 from app.schemas.strategy_analytics import StrategyAnalyticsFilters, StrategyAnalyticsReport
@@ -335,6 +336,8 @@ class AgentTurnResult(StrictModel):
     screenshot: ScreenshotAnalysisContract | None = None
     voice: VoiceIoContract | None = None
     limitations: list[str] = Field(default_factory=list)
+    # Note saved this turn from a "remember that ..." request (already confirmed).
+    memory_note: MemoryNote | None = None
     execution_attempted: Literal[False] = False
     real_trading_enabled: Literal[False] = False
     authority_mutated: bool = False

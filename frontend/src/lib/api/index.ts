@@ -15,6 +15,10 @@ import type {
   TwoFactorRecoveryCodes,
   TwoFactorSetup,
   TwoFactorStatus,
+  MemoryNote,
+  MemoryNoteCategory,
+  MemoryNoteList,
+  MemoryProposalResult,
   HealthResponse,
   IngestDocumentResponse,
   FileImportPreview,
@@ -438,6 +442,27 @@ export const api = {
     },
     attachmentContent: (attachmentId: string, options?: { signal?: AbortSignal }) =>
       apiFetchBlob(`/agent/attachments/${encodeURIComponent(attachmentId)}/content`, options),
+    memory: {
+      list: () => apiFetch<MemoryNoteList>("/agent/memory", { auth: true }),
+      create: (body: { text: string; category?: MemoryNoteCategory }) =>
+        apiFetch<MemoryNote>("/agent/memory", { method: "POST", body: JSON.stringify(body), auth: true }),
+      propose: (conversationId: string) =>
+        apiFetch<MemoryProposalResult>("/agent/memory/propose", {
+          method: "POST",
+          body: JSON.stringify({ conversation_id: conversationId }),
+          auth: true,
+        }),
+      update: (id: string, body: { text?: string; category?: MemoryNoteCategory }) =>
+        apiFetch<MemoryNote>(`/agent/memory/${id}`, { method: "PATCH", body: JSON.stringify(body), auth: true }),
+      confirm: (id: string, text?: string) =>
+        apiFetch<MemoryNote>(`/agent/memory/${id}/confirm`, {
+          method: "POST",
+          body: JSON.stringify(text ? { text } : {}),
+          auth: true,
+        }),
+      reject: (id: string) => apiFetch<MemoryNote>(`/agent/memory/${id}/reject`, { method: "POST", auth: true }),
+      remove: (id: string) => apiFetch<void>(`/agent/memory/${id}`, { method: "DELETE", auth: true }),
+    },
   },
   conversations: {
     list: (params?: { strategy_id?: string; limit?: number; offset?: number }) =>
@@ -701,7 +726,7 @@ export const api = {
         query: params,
         signal: options?.signal,
       }),
-    listTrades: (params?: { status?: string; source?: string; symbol?: string; limit?: number; offset?: number }) =>
+    listTrades: (params?: { status?: string; source?: string; symbol?: string; venue?: "blofin_demo"; limit?: number; offset?: number }) =>
       apiFetch<PaginatedCanonicalJournalTrades>("/journal/trades", { query: params }),
     importTrades: (body: JournalImportRequestBody) =>
       apiFetch<JournalImportResult>("/journal/trades/import", {

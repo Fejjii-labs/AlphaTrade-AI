@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_WATCHLIST_SLOTS,
+  coverageWarnings,
+  removalsOnSave,
   WatcherWatchlistEditor,
   WatcherWatchlistSection,
 } from "@/components/WatcherWatchlistSection";
@@ -134,6 +136,10 @@ describe("symbol and revision status boundaries", () => {
     expect(screen.getByTestId("watchlist-status-1")).toBeEmptyDOMElement();
     configuration.mockResolvedValue({...config, revision:1, slots:config.slots.map((slot, i) => i ? slot : {...slot, symbol:"SOLUSDT"})});
     fireEvent.click(screen.getByTestId("watchlist-save"));
+    // Replacing BTCUSDT drops it from the watchlist, so the save is confirmed first.
+    expect(screen.getByTestId("watchlist-remove-confirm")).toHaveTextContent("The bot will stop watching and trading BTCUSDT.");
+    expect(replace).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("watchlist-remove-confirm-confirm"));
     await waitFor(() => expect(configuration).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
     expect(status).toHaveBeenCalledTimes(2);
@@ -246,6 +252,7 @@ describe("watchlist request coordination", () => {
       fireEvent.change(screen.getByLabelText("Symbol for slot 1"), { target: { value: "SOLUSDT" } });
     });
     await act(async () => { fireEvent.click(screen.getByTestId("watchlist-save")); });
+    await act(async () => { fireEvent.click(screen.getByTestId("watchlist-remove-confirm-confirm")); });
     expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Scanned");
     await act(async () => { resolveOldPoll(status); });
     expect(screen.getByLabelText("Symbol for slot 1")).toHaveValue("SOLUSDT");
@@ -293,5 +300,44 @@ describe("market configuration availability", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByLabelText("Symbol for slot 1")).toHaveValue("BTCUSDT");
+  });
+});
+
+describe("strategy coverage and removal guard", () => {
+  it("warns about a watched coin with no strategies, or with every strategy off", () => {
+    const slots = DEFAULT_WATCHLIST_SLOTS.map((slot, i) => (i === 0 ? { ...slot, symbol: "SOLUSDT" } : slot));
+    const coverage = new Map([["ZECUSDT", true], ["ETHUSDT", false], ["TAOUSDT", true], ["HYPEUSDT", true]]);
+    expect(coverageWarnings(slots, coverage)).toEqual([
+      "No strategies for SOLUSDT yet — nothing will be scanned or traded.",
+      "All strategies for ETHUSDT are off — nothing will be scanned or traded.",
+    ]);
+    expect(coverageWarnings(slots, null)).toEqual([]);
+    render(<WatcherWatchlistEditor slots={slots} statuses={[]} coverage={coverage} onChange={vi.fn()} onSave={vi.fn()} />);
+    expect(screen.getByTestId("watchlist-coverage-warnings")).toHaveTextContent("No strategies for SOLUSDT yet");
+  });
+
+  it("lists removed coins and empty slots", () => {
+    const next = DEFAULT_WATCHLIST_SLOTS.map((slot, i) => (i === 1 ? { ...slot, symbol: " " } : slot));
+    expect(removalsOnSave(DEFAULT_WATCHLIST_SLOTS, next)).toEqual({ removed: ["ZECUSDT"], empty: [2] });
+    expect(removalsOnSave(DEFAULT_WATCHLIST_SLOTS, DEFAULT_WATCHLIST_SLOTS)).toEqual({ removed: [], empty: [] });
+  });
+
+  it("asks before saving a removal and sends nothing on Cancel", async () => {
+    const { api } = await import("@/lib/api");
+    const config = { revision: 0, updated_at: new Date().toISOString(), max_enabled: 5, paper_only: true, slots: DEFAULT_WATCHLIST_SLOTS };
+    vi.spyOn(api.watcherWatchlist, "configuration").mockResolvedValue(config);
+    vi.spyOn(api.watcherWatchlist, "status").mockRejectedValue(new Error("down"));
+    vi.spyOn(api.strategyBrain, "overview").mockRejectedValue(new Error("down"));
+    const replace = vi.spyOn(api.watcherWatchlist, "replace").mockResolvedValue(config);
+    render(<WatcherWatchlistSection />);
+    await waitFor(() => expect(screen.getByTestId("watchlist-save")).not.toBeDisabled());
+    fireEvent.change(screen.getByLabelText("Symbol for slot 2"), { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("watchlist-save"));
+    const dialog = screen.getByTestId("watchlist-remove-confirm");
+    expect(dialog).toHaveTextContent("ZECUSDT");
+    expect(dialog).toHaveTextContent("Slot 2 will have no coin.");
+    fireEvent.click(screen.getByTestId("watchlist-remove-confirm-cancel"));
+    expect(screen.queryByTestId("watchlist-remove-confirm")).not.toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
   });
 });

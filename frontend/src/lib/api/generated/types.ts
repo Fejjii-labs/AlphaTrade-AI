@@ -880,6 +880,7 @@ export interface components {
             /** Limitations */
             limitations?: string[];
             market_quote?: components["schemas"]["MarketQuoteView"] | null;
+            memory_note?: components["schemas"]["MemoryNote"] | null;
             /** Model Usage */
             model_usage?: {
                 [key: string]: unknown;
@@ -2692,6 +2693,49 @@ export interface components {
          * @enum {string}
          */
         MarketRegime: "trending_up" | "trending_down" | "ranging" | "volatile" | "quiet" | "unknown";
+        /** MemoryNote */
+        MemoryNote: {
+            category: components["schemas"]["MemoryNoteCategory"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Reviewed At */
+            reviewed_at?: string | null;
+            source: components["schemas"]["MemoryNoteSource"];
+            /** Source Conversation Id */
+            source_conversation_id?: string | null;
+            status: components["schemas"]["MemoryNoteStatus"];
+            /** Text */
+            text: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * MemoryNoteCategory
+         * @enum {string}
+         */
+        MemoryNoteCategory: "preference" | "rule" | "habit" | "insight";
+        /**
+         * MemoryNoteSource
+         * @enum {string}
+         */
+        MemoryNoteSource: "user_command" | "agent_proposal" | "manual";
+        /**
+         * MemoryNoteStatus
+         * @description Same review lifecycle as Lessons: proposals wait for the user.
+         * @enum {string}
+         */
+        MemoryNoteStatus: "pending" | "confirmed" | "rejected";
         /**
          * NarrativeMetadata
          * @description How the narrative layer was produced (for UI transparency).

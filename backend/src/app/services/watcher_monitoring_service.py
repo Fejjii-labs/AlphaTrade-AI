@@ -52,6 +52,7 @@ from app.schemas.watcher_monitoring import (
     WatcherSetupAssessmentSummary,
     WatcherWorkerHealth,
 )
+from app.services.display_names import strategy_label
 from app.services.market_watcher_service import MarketWatcherService
 from app.services.watcher_monitoring_state import (
     WatcherMonitoringDecision,
@@ -566,7 +567,7 @@ class WatcherMonitoringService:
                 WatcherApprovedStrategy(
                     strategy_id=strategy.id,
                     strategy_version_id=version.id,
-                    name=strategy.name,
+                    name=strategy_label(strategy.name),
                     lifecycle_state=event.new_state.value,
                     compiled=True,
                 )

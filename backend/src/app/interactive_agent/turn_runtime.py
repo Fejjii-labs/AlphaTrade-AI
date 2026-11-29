@@ -410,7 +410,12 @@ def run_interactive(
         coordinator.transaction_ms.append((time.perf_counter() - finalize_started) * 1000)
     # Durable reply is independently replayable even if capture fails/restarts.
     coordinator.finish(reservation, result.model_dump(mode="json"), state="capture")
-    if result.operation is not TurnOperation.REFUSE and body.action is None:
+    # A "remember that ..." turn already stored its note; capture would duplicate it.
+    if (
+        result.operation is not TurnOperation.REFUSE
+        and body.action is None
+        and result.memory_note is None
+    ):
         result.capture_source_message_id = result.user_message_id
         try:
             entries, status, clarification, _usage = capture_in_phases(

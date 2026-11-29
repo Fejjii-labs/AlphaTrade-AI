@@ -75,15 +75,39 @@ response shapes cross-checked against the
 These are implementation references, not live venue acceptance. In particular,
 attached TPSL client-ID lineage must be verified in staging before acceptance.
 
-## Current scope (updated 27 Nov 2026)
+## Current scope (updated 28 Nov 2026)
 
 The text above describes the first implementation. Since then the demo bot trades
 autonomously on BloFin demo through Render staging. This section replaces the old
 "restricted scope" list (audit M-16).
 
-- **Strategies:** D-line and Nested trade on the demo. SFP has an executable plan
-  path behind `GOVERNED_DEMO_SFP_ENABLED`; it is **off** on staging (paused after
-  SFP research rounds 1 and 2, `docs/strategies/sfp_research_round2.md`).
+- **Strategies:** D-line and Nested trade on the demo. SFP trades on the demo only
+  as a small **forward test** (approved by Sofien on 28 Nov 2026), behind
+  `GOVERNED_DEMO_SFP_ENABLED` (refusal `sfp_execution_plan_not_authorized` while
+  off; it was off on staging when this was written, see the flags table below).
+  The research rounds (`docs/strategies/sfp_research_round1..3.md`) expect small
+  losses, so:
+  - **Risk:** SFP demo plans are sized at `GOVERNED_DEMO_SFP_RISK_PERCENT` (default
+    0.25) of demo equity, never more than the normal risk per trade (the smaller
+    applies; a grade the normal risk blocks stays blocked). This holds on risk model
+    v2 (`demo_risk_v2.demo_family_risk`, re-checked at the claim) and on the older
+    sizing paths. The plan records it as the calculation input `family_risk_percent`
+    and in its notes ("SFP forward test: risk 0.25% of demo equity."), the Journal
+    trade's notes repeat it, and the "trade opened" page shows "0.25% of equity".
+    D-line and Nested keep the normal risk.
+  - **Stop rules** (`services/sfp_forward_test.py`, checked before every new SFP
+    demo entry): closed bot demo SFP trades opened on or after
+    `GOVERNED_DEMO_SFP_FORWARD_TEST_START` are replayed in close order, each in R
+    (BloFin's realised net P&L over the planned risk). SFP stops when the total
+    reaches -8R or worse, when 50 or more trades are closed with a negative total,
+    or at 100 trades (end of the test). New SFP entries are then refused with
+    `sfp_forward_test_stopped`, and one Telegram page `sfp_forward_test_stopped`
+    (a default safety code) says the result and trade count; an audit row keyed by
+    the start date makes it one page per start date. The test stays stopped until
+    the start date is changed. Without a start date every SFP entry is refused
+    (`sfp_forward_test_start_missing`). Open SFP trades keep their stop and target;
+    D-line and Nested are never affected.
+  - The owner rates each setup in Telegram (`docs/sfp_spotter.md`).
 - **Many trades, account reused:** the one-ALLOW-per-account limit is gone; the
   autonomous loop (`AUTONOMOUS_BLOFIN_DEMO_ENABLED`) takes new trades on the same
   account. Exits are reconciled per coin, so positions on different coins can be

@@ -34,7 +34,7 @@ from app.schemas.canonical_reads import (
     PaginatedCanonicalCandidates,
 )
 from app.schemas.execution_protocol import ExecutionProjectionView, ExecutionReceiptView
-from app.services.display_names import display_name
+from app.services.display_names import strategy_label
 from app.signal_fusion.candidate import Candidate
 from app.signal_fusion.enums import SetupAssessmentState
 
@@ -101,12 +101,12 @@ class CanonicalReadService:
         return [
             CanonicalCandidateRead(
                 candidate=item,
-                display_name=display_name(
+                display_name=strategy_label(
                     names.get(item.strategy_version_id),
-                    item.evidence_identity.instrument.base_asset
+                    symbol=item.evidence_identity.instrument.base_asset
                     + item.evidence_identity.instrument.quote_asset,
-                    item.direction,
-                    item.timeframe,
+                    direction=item.direction,
+                    timeframe=item.timeframe,
                 ),
             )
             for item in candidates
