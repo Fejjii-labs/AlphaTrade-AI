@@ -19,7 +19,7 @@ from app.db.models import UserStrategy, UserStrategyVersion
 from app.repositories.watcher_watchlist import WatcherWatchlistRepository
 from app.schemas.strategy_analytics import NestedMaturityStage
 from app.schemas.telegram_policy import TelegramFilterOption, TelegramPolicyOptions
-from app.services.display_names import family_label
+from app.services.display_names import family_label, strategy_label
 
 MAX_STRATEGIES = 50
 MAX_FAMILY_STRATEGIES = 200
@@ -61,7 +61,7 @@ def telegram_policy_options(
             for symbol in watchlist.enabled_symbols()
         ),
         strategies=tuple(
-            TelegramFilterOption(label=strategy.name, values=identifiers(strategy))
+            TelegramFilterOption(label=strategy_label(strategy.name), values=identifiers(strategy))
             for strategy in strategies[:MAX_STRATEGIES]
         ),
         setup_stages=tuple(

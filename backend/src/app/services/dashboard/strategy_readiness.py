@@ -10,6 +10,7 @@ from app.schemas.dashboard import (
     StrategyReadinessSummary,
 )
 from app.schemas.strategy_library import UserStrategy
+from app.services.display_names import strategy_label
 
 _COMPLETED_BACKTEST = frozenset({"completed", "complete", "passed", "succeeded"})
 _RUNNING_PAPER = frozenset({"running", "active", "in_progress"})
@@ -109,7 +110,7 @@ def build_strategy_readiness(strategies: list[UserStrategy]) -> StrategyReadines
                 priority,
                 StrategyActionItem(
                     strategy_id=strategy.id,
-                    name=strategy.name,
+                    name=strategy_label(strategy.name),
                     status=view.label,
                     next_action=view.next_action,
                     blockers=list(view.blockers),

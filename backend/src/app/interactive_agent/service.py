@@ -99,6 +99,7 @@ from app.services.agent_memory_service import (
 )
 from app.services.agent_paper_execution import AgentPaperExecutionService
 from app.services.conversation_service import ConversationService
+from app.services.display_names import strategy_label
 from app.services.strategy_proposal_service import StrategyProposalService
 
 logger = structlog.get_logger(__name__)
@@ -1100,7 +1101,7 @@ def _connections(
             ConnectionRef(
                 artifact_kind=ArtifactKind.STRATEGY,
                 record_id=str(strategy.strategy_id),
-                title=strategy.name,
+                title=strategy_label(strategy.name),
                 relation="strategy library",
                 provenance=strategy.provenance,
             )

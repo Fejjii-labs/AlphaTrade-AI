@@ -23926,7 +23926,7 @@
             "$ref": "#/components/schemas/TradeDirection"
           },
           "display_name": {
-            "description": "Trader-facing name, e.g. \"Nested · BTCUSDT · Long · 15m\".",
+            "description": "Trader-facing name, e.g. \"Nested · BTC long · 15m\"; never an id or hash.",
             "readOnly": true,
             "title": "Display Name",
             "type": "string"

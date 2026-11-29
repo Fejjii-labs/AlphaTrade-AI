@@ -15,7 +15,7 @@ from app.services.canonical_serialization import canonical_sha256
 from app.services.canonical_strategy_evaluation import resolve_executable_strategy_policy
 from app.services.strategy_versioning import StrategyVersioningService
 from app.signal_fusion.errors import StrategyEvaluationPolicyError
-from app.strategy_brain.service import template_name
+from app.strategy_brain.service import find_template
 
 NESTED_DEMO_MARKETS = ("BTCUSDT", "ETHUSDT", "ZECUSDT", "TAOUSDT", "HYPEUSDT")
 
@@ -45,24 +45,14 @@ def preview_nested_subscriptions(
         for symbol in NESTED_DEMO_MARKETS
         for direction in (TradeDirection.LONG, TradeDirection.SHORT)
     ]
-    names = [template_name(proposal) for proposal in proposals]
-    existing = {
-        strategy.name: strategy
-        for strategy in session.scalars(
-            select(UserStrategy).where(
-                UserStrategy.organization_id == organization_id,
-                UserStrategy.user_id == user_id,
-                UserStrategy.name.in_(names),
-            )
-        )
-    }
     versioning = StrategyVersioningService(session)
     additions = []
-    for proposal, name in zip(proposals, names, strict=True):
+    for proposal in proposals:
         payload = proposal.model_dump(mode="json")
-        strategy = existing.get(name)
-        version = versioning.selected_version(strategy) if strategy is not None else None
-        matches = version is not None and version.pattern_spec == payload
+        name, strategy, version = find_template(
+            session, organization_id=organization_id, user_id=user_id, spec=proposal
+        )
+        matches = version is not None
         approved = False
         if matches and version is not None:
             try:
