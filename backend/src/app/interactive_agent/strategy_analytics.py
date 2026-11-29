@@ -12,7 +12,7 @@ from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import UserStrategy, UserStrategyVersion
@@ -25,6 +25,7 @@ from app.schemas.strategy_analytics import (
     StrategyAnalyticsMetrics,
     StrategyAnalyticsReport,
 )
+from app.services.display_names import strategy_label
 from app.services.strategy_analytics_service import StrategyAnalyticsService
 
 logger = structlog.get_logger(__name__)
@@ -141,9 +142,15 @@ def _select_filters(
         not in {"nested", "nested continuation", "n1", "n2", "n3", "n4 plus", "n4_plus"}
         and not re.search(r"\b(?:setups?|this strategy|my strategy)\b", target, re.IGNORECASE)
     ):
-        candidates = list(
-            session.scalars(query.where(func.lower(UserStrategy.name) == target.lower()).limit(2))
-        )
+        # People see clean labels ("D-line · BTC short · 30m"), so match those too.
+        wanted = target.lower()
+        candidates = [
+            row.id
+            for row in session.execute(
+                select(UserStrategy.id, UserStrategy.name).where(*scope).limit(500)
+            )
+            if wanted in {row.name.lower(), strategy_label(row.name).lower()}
+        ][:2]
         if len(candidates) != 1:
             raise _ClarificationError(
                 "Strategy name is unavailable or ambiguous. Supply your strategy_id."

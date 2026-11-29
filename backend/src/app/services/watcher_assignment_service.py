@@ -34,6 +34,7 @@ from app.services.canonical_strategy_evaluation import (
     project_executable_to_market,
     resolve_executable_strategy_policy,
 )
+from app.services.display_names import strategy_label
 from app.signal_fusion.errors import StrategyEvaluationPolicyError
 from app.watcher.contracts import EvaluationCommand
 from app.watcher.fusion_evaluation import CandidatePersistenceFence
@@ -221,7 +222,7 @@ class WatcherAssignmentService:
                 WatcherAssignmentVersion(
                     strategy_id=strategy.id,
                     strategy_version_id=version.id,
-                    strategy_name=strategy.name,
+                    strategy_name=strategy_label(strategy.name),
                     version=version.version,
                     version_content_hash=version.content_hash,
                     symbol=parameters.get("symbol"),
@@ -273,7 +274,7 @@ class WatcherAssignmentService:
                     timeframes=row.timeframes,
                     parameters=row.parameters,
                     strategy_id=strategy.id,
-                    strategy_name=strategy.name,
+                    strategy_name=strategy_label(strategy.name),
                     version=version.version,
                     version_content_hash=row.version_content_hash,
                     eligible=eligible,
