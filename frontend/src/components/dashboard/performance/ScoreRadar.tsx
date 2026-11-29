@@ -2,10 +2,13 @@
 
 import dynamic from "next/dynamic";
 
+import { InfoTip } from "@/components/ui/info-tip";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { JournalDashboardScoreComponent, SampleConfidence } from "@/lib/api/types";
 import { UNAVAILABLE } from "@/lib/format";
 import { cn } from "@/lib/utils";
+
+import { KPI_HELP } from "./PerformanceKpiCards";
 
 export type ScoreBand = { label: "Strong" | "Fair" | "Weak"; text: string; color: string };
 
@@ -64,7 +67,10 @@ export function ScoreRadar({
       data-testid="score-radar"
       aria-busy={loading || undefined}
     >
-      <h3 className="text-sm font-semibold text-text-primary">Performance score</h3>
+      <h3 className="flex items-center gap-2 text-sm font-semibold text-text-primary">
+        Performance score
+        <InfoTip label="What is Performance score?">{KPI_HELP.score}</InfoTip>
+      </h3>
       {loading ? (
         <div className="flex h-56 items-center justify-center" data-testid="score-radar-loading">
           <Skeleton className="h-40 w-40 rounded-full" />
