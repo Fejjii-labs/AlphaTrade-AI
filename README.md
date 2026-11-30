@@ -9,7 +9,7 @@
 <img alt="Telegram" src="https://img.shields.io/badge/Telegram-real--time%20alerts-26A5E4?logo=telegram&logoColor=white">
 </p>
 
-<p align="center"><b>A bot that trades my own crypto strategies around the clock, an AI agent that knows my rules,<br>and one dashboard that journals and measures every trade. Designed, built and run end to end.</b></p>
+<p align="center"><b>An AI trading copilot with two modes, autonomous and manual, an AI agent that learns how I trade,<br>and one dashboard that journals and measures every trade. Designed, built and run end to end.</b></p>
 
 > [!NOTE]
 > This is the **public showcase** of AlphaTrade AI. The source code is private; **code access is available on request** for interviews and technical reviews.
@@ -18,66 +18,78 @@
 
 ## From gut feeling to a system
 
-I used to trade crypto on gut feeling. Early wins, a lot of confidence, and then the market took it all back. The setups weren't the problem. The problem was **no system**: no rules I actually followed, no journal, no way to know what really worked, and hours spent staring at charts.
+I used to trade on gut feeling. Early wins, a lot of confidence, and then the market took it all back. The setups weren't the problem. The problem was **no system**: no rules I actually followed, no journal, no way to know what really worked, and hours spent staring at charts.
 
-**AlphaTrade AI is that system.** Every trade has a reason, a plan, a stop and a review. Every strategy is tested before it trades. An AI agent keeps me honest.
+**AlphaTrade AI is that system.** Every trade has a reason, a plan, a stop and a review. Every strategy is tested before it trades. An AI agent learns how I trade and keeps me honest.
 
 ![Dashboard: performance KPIs, P&L calendar, performance score and equity curve](screenshots/01-dashboard.png)
 <sub>Screenshots show synthetic sample data, not a real account.</sub>
+
+## Two ways to trade
+
+| 🤖 **Autonomous mode** | ✋ **Manual mode** |
+| --- | --- |
+| The bot watches the markets **24/7**, applies my strategies on every candle and trades only when every rule passes. It manages each position itself: stop, take-profit steps and trailing exit. | I place my own trades. They're **synced from the exchange into the same journal**, reviewed and measured exactly like the bot's, so I can compare my discretionary calls with the system. |
+
+Both modes share the same **risk management, journal, dashboard, Telegram alerts and AI agent**.
 
 ## What it changed
 
 | | Before | With AlphaTrade AI |
 | --- | --- | --- |
-| ⏱️ **Screen time** | Hours a day watching charts | **Zero.** The bot watches 5 crypto assets **24/7** and checks every setup **about every 60 seconds** |
-| 📲 **Staying informed** | Checking charts and the exchange app | **Real-time Telegram messages** when a trade opens or closes, a daily summary and a monthly review |
+| ⏱️ **Screen time** | Hours a day watching charts | **Near zero.** The bot watches the markets **24/7** and checks for setups **about every 60 seconds** |
+| 📲 **Staying informed** | Constantly checking charts and the exchange | **Real-time Telegram messages** when a trade opens or closes, plus a daily summary and a monthly review |
 | 🧭 **Discipline** | Rules bent in the moment | **Every rule checked on every trade.** A setup that fails a check is skipped, with the reason recorded |
-| 🛡️ **Risk** | Position size by feel | **1% max risk per trade**, the stop placed with the entry, a daily loss stop and an account kill switch |
-| 📓 **Journaling** | Rarely, and only the good trades | **100% of trades journaled automatically**, with entry, exit, fees, R-multiple and an automatic review |
-| 🧠 **Learning from mistakes** | Same mistakes, again | An **AI agent** that reads my journal, rules and notes, **remembers my lessons**, and calls me out before I repeat one |
+| 🛡️ **Risk** | Decided by feel | **Systematic risk management** on every trade, with automatic safeguards at trade, day and account level |
+| 📓 **Journaling** | Rarely, and only the good trades | **Every trade journaled automatically**, bot and manual, with an automatic post-trade review |
+| 🧠 **Learning from mistakes** | The same mistakes, again | An **AI agent that learns from my behaviour**: it remembers my lessons, tracks which of my decisions pay off, and calls me out before I repeat a mistake |
 | 🔬 **Strategy decisions** | Based on the last few trades | Based on **44,000+ historical setups** over **3 years**, judged on a **blind year** the tuning never saw |
-| 📊 **Knowing where I stand** | Guesswork | **One dashboard:** equity curve, P&L calendar, win rate, profit factor, a performance score, and stats per strategy and coin |
+| 📊 **Knowing where I stand** | Guesswork | **One dashboard:** equity curve, P&L calendar, win rate, profit factor, a performance score, and stats per strategy |
 
 **Results so far:** the strategies running on the bot are **profitable so far** on the demo account. Markets change, so the strategies keep evolving, and **I refine them inside the app** with no code and no redeploy.
 
 ## Features
 
-**🤖 Automated trading bot**
-- Scans **5 crypto assets on 3 timeframes, 24/7**, and confirms setups on closed candles.
-- Places the order with its **stop at entry**, takes profit in **steps** and **trails** the rest.
-- Strategies, timeframes, coins and risk can be changed **in the app at any time**.
+**🤖 Autonomous trading bot**
+- Watches the markets **24/7 on several timeframes** and confirms setups on closed candles.
+- Manages every position end to end: **stop at entry**, profits taken **in steps**, and a **trailing** exit.
+- Strategies, markets, timeframes and risk settings can be changed **in the app at any time**.
 
-**🧠 AI trading agent**
-- Chat, **chart screenshots**, PDFs and **voice conversation**.
-- Answers from **my own playbook, risk rules, notes and trade history**, with citations (RAG).
-- **Memory** of my rules and preferences, read in every conversation.
-- A **trading profile** that compares the setups I'd take with the ones I'd skip, and shows which instincts make money.
+**✋ Manual trading, same discipline**
+- My own trades are synced into the **same journal**, reviewed and measured alongside the bot's.
+- The bot's results and mine sit side by side, so the data shows which approach works.
+
+**🧠 An AI agent that learns how I trade**
+- **Chat**, **chart screenshots**, PDFs and **voice conversation**.
+- Answers from **my own playbook, rules, notes and trade history**, with citations (RAG).
+- **Memory:** my rules, preferences and lessons, read in every conversation. I correct and refine them as I go.
+- **Trading profile:** learns from my behaviour by comparing the setups I'd take with the ones I'd skip, and shows which instincts make money.
 
 **📓 Journal & analytics**
-- Every bot and hand trade is journaled, with an **automatic post-trade review**.
+- Every trade journaled with an **automatic post-trade review**.
 - Dashboard KPIs, a **P&L calendar**, an **equity curve** and a **performance score**.
-- Stats by **strategy, coin, timeframe and source**.
+- Stats by **strategy, market, timeframe and source** (bot or manual).
 
 **🔬 Research & backtesting**
-- The bot's own strategy code is replayed on **3 years of market data**, with fees and one position per coin.
+- The bot's own strategy code is replayed on **3 years of market data**, with trading costs included.
 - Settings are chosen on two years and judged once on a **blind year**.
-- A losing idea is caught early: one popular setup was tested in **14,500+ settings**, and none passed.
+- Weak ideas are caught early, before any money is at risk.
 
 **📲 Real-time Telegram**
 - Trade opened and closed, a daily summary and a **monthly review with lessons**.
-- **One-tap Take / Skip** ratings on setups, which train the trading profile.
+- **One-tap Take / Skip** ratings on setups, which feed the agent's trading profile.
 - Each message can be switched on or off; safety alerts are always on.
 
 **🛡️ Risk management**
-- 1% risk per trade, a **daily loss stop**, an **account kill switch** and a **backup stop** on the exchange.
+- Risk limits per trade, per day and per account, a **kill switch**, and a **backup stop** held at the exchange.
 - **Real money stays off by design** until the data proves a strategy.
 
 ## A closer look
 
 | | |
 | --- | --- |
-| ![Trades: every bot and hand trade with strategy, prices, fees and P&L](screenshots/02-trades.png) | ![Stats by strategy, coin and source](screenshots/03-stats-by-strategy.png) |
-| **Trades:** every trade journaled automatically | **Stats:** by strategy, coin, timeframe and source |
+| ![Trades: every bot and hand trade with strategy, prices, fees and P&L](screenshots/02-trades.png) | ![Stats by strategy, market and source](screenshots/03-stats-by-strategy.png) |
+| **Trades:** every trade journaled automatically | **Stats:** by strategy, market, timeframe and source |
 | ![Agent memory: my rules and preferences](screenshots/04-agent-memory.png) | ![Telegram alerts with per-message switches](screenshots/05-telegram-alerts.png) |
 | **Agent memory:** my rules, read in every conversation | **Telegram:** real-time alerts, each one switchable |
 
@@ -132,9 +144,9 @@ sequenceDiagram
   participant J as Journal
   participant T as Telegram
   M->>S: Candle closes (15m / 30m / 1h)
-  S->>S: Check my strategies on 5 assets
+  S->>S: Check my strategies on every market
   S->>R: Setup confirmed
-  R->>R: Strategy rules, 1% risk, daily stop, kill switch
+  R->>R: Strategy rules and risk limits
   alt any check fails
     R->>J: Skip, and record why
   else all checks pass
