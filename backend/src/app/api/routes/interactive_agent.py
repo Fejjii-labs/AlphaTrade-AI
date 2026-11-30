@@ -90,7 +90,7 @@ async def agent_capabilities(
     response_model=TradingProfile,
     summary="Trading profile: how the owner trades and decides (read-only)",
 )
-async def agent_trading_profile(tenant: TraderDep, session: SessionDep) -> TradingProfile:
+def agent_trading_profile(tenant: TraderDep, session: SessionDep) -> TradingProfile:
     """SFP Take/Skip calls, hand trades, bot trade reviews and accepted lessons.
 
     Computed in code on every read from recorded data; each figure carries its
