@@ -48,8 +48,8 @@ def quote_current_price(
 
     Scan, chat, and status reads may reuse one aggTrades result for
     ``PUBLIC_READ_TTL_SECONDS`` (10s) per instrument. Pass
-    ``use_public_quote_cache=False`` for an internal paper SFP fill. That read
-    is not taken from the cache and is not stored in it.
+    ``use_public_quote_cache=False`` for a paper or demo fill. That read is not
+    taken from the cache and is not stored in it.
     """
     if identity.provenance.fallback_used:
         raise IncompleteWarmUpError("Current price refuses fallback_used provenance.")
@@ -199,7 +199,7 @@ def _load_current_price(
     )
 
 
-def load_paper_sfp_fill_quote(
+def load_paper_fill_quote(
     source: PerpetualMarketSource,
     *,
     identity: EvidenceMarketIdentity,
@@ -208,11 +208,11 @@ def load_paper_sfp_fill_quote(
     connection_id: UUID,
     replay: bool,
 ) -> CurrentPriceQuote:
-    """Fresh aggTrades price for an internal paper SFP fill and its action receipt.
+    """Fresh aggTrades price for a paper or demo fill and its action receipt.
 
-    The 10s public quote cache is for scan, chat, and status only. A fill must
-    not reuse that quote, and this read must not refresh the cache for the
-    next scan.
+    Used for every OHLCV family (SFP, Nested, D-line). The 10s public quote
+    cache is for scan, chat, and status only. A fill must not reuse that quote,
+    and this read must not refresh the cache for the next scan.
     """
 
     return quote_current_price(
@@ -226,7 +226,7 @@ def load_paper_sfp_fill_quote(
     )
 
 
-def bind_paper_sfp_fill_quote(
+def bind_paper_fill_quote(
     assembled: AssembledCanonicalEvidence,
     source: PerpetualMarketSource,
     *,
@@ -234,7 +234,7 @@ def bind_paper_sfp_fill_quote(
 ) -> AssembledCanonicalEvidence:
     """Replace the scan quote with the fill-time read. Klines stay cached."""
 
-    quote = load_paper_sfp_fill_quote(
+    quote = load_paper_fill_quote(
         source,
         identity=assembled.identity,
         instrument=assembled.identity.instrument,

@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -85,6 +85,18 @@ def create_attachment(
         extracted_text = extracted["extracted_text"]
         warnings = [str(note) for note in extracted.get("warnings", [])]
         kind = "document"
+    unsent = session.scalar(
+        select(func.coalesce(func.sum(AgentChatAttachment.size_bytes), 0)).where(
+            AgentChatAttachment.organization_id == organization_id,
+            AgentChatAttachment.user_id == user_id,
+            AgentChatAttachment.conversation_id.is_(None),
+        )
+    )
+    if int(unsent or 0) + len(content) > settings.agent_attachment_unsent_max_bytes:
+        raise ValidationAppError(
+            "Too many unsent attachments. Send or remove some before adding more.",
+            status_code=413,
+        )
     row = AgentChatAttachment(
         id=uuid.uuid4(),
         organization_id=organization_id,
@@ -103,15 +115,19 @@ def create_attachment(
 
 
 def owned_attachment(
-    session: Session, attachment_id: uuid.UUID, *, organization_id: uuid.UUID, user_id: uuid.UUID
+    session: Session,
+    attachment_id: uuid.UUID,
+    *,
+    organization_id: uuid.UUID,
+    user_id: uuid.UUID,
+    lock: bool = False,
 ) -> AgentChatAttachment:
-    row = session.scalar(
-        select(AgentChatAttachment).where(
-            AgentChatAttachment.id == attachment_id,
-            AgentChatAttachment.organization_id == organization_id,
-            AgentChatAttachment.user_id == user_id,
-        )
+    statement = select(AgentChatAttachment).where(
+        AgentChatAttachment.id == attachment_id,
+        AgentChatAttachment.organization_id == organization_id,
+        AgentChatAttachment.user_id == user_id,
     )
+    row = session.scalar(statement.with_for_update() if lock else statement)
     if row is None:
         raise NotFoundError("Attachment not found.")
     return row
@@ -152,7 +168,7 @@ def bind_turn_attachments(
     summaries: list[dict[str, Any]] = []
     for attachment_id in attachment_ids:
         row = owned_attachment(
-            session, attachment_id, organization_id=organization_id, user_id=user_id
+            session, attachment_id, organization_id=organization_id, user_id=user_id, lock=True
         )
         if row.conversation_id not in (None, conversation_id):
             raise ValidationAppError("This attachment belongs to another conversation.")
@@ -162,12 +178,37 @@ def bind_turn_attachments(
     return summaries
 
 
+def delete_unsent_attachment(
+    session: Session, attachment_id: uuid.UUID, *, organization_id: uuid.UUID, user_id: uuid.UUID
+) -> None:
+    """Remove an upload the user took back before sending. Sent ones stay with the chat."""
+    row = owned_attachment(
+        session, attachment_id, organization_id=organization_id, user_id=user_id, lock=True
+    )
+    if row.conversation_id is not None:
+        raise ValidationAppError("This attachment was already sent and stays with its chat.")
+    session.delete(row)
+    session.flush()
+
+
+ATTACHMENTS_NOT_READ = "Attachments weren't read for this kind of request."
+_BUDGET_NOTE = "Some images were not read: this message reached its image size limit."
+
+
+@dataclass(frozen=True)
+class ImageRef:
+    """An image chosen for the model; bytes are loaded after the turn lock is released."""
+
+    source: Literal["chat", "journal"]
+    row_id: uuid.UUID
+
+
 @dataclass
 class TurnAttachmentInputs:
     """What the model receives for this turn's attachments."""
 
     text: str = ""
-    images: tuple[LLMImage, ...] = ()
+    image_refs: tuple[ImageRef, ...] = ()
     notes: list[str] = field(default_factory=list)
 
 
@@ -175,20 +216,29 @@ def _image(content_type: str, content: bytes) -> LLMImage:
     return LLMImage(media_type=content_type, data_base64=base64.b64encode(content).decode("ascii"))
 
 
-def journal_trade_images(
+def _fenced(text: str) -> str:
+    # The document cannot close its own fence or forge another one.
+    return text.replace("<<<", "\u2039\u2039\u2039").replace(">>>", "\u203a\u203a\u203a")
+
+
+def _journal_image_rows(
     session: Session,
     journal_trade_ids: Sequence[uuid.UUID],
     *,
     organization_id: uuid.UUID,
     user_id: uuid.UUID,
     settings: Settings,
-) -> list[tuple[str, LLMImage]]:
-    """Owner-scoped image attachments of the given journal trades, bounded by settings."""
+) -> list[tuple[uuid.UUID, str, int]]:
+    """Owner-scoped journal screenshot metadata (id, filename, size); no bytes."""
     limit = settings.agent_journal_images_max
     if not journal_trade_ids or limit <= 0:
         return []
-    rows = session.scalars(
-        select(JournalTradeAttachment)
+    rows = session.execute(
+        select(
+            JournalTradeAttachment.id,
+            JournalTradeAttachment.filename,
+            JournalTradeAttachment.size_bytes,
+        )
         .join(JournalTrade, JournalTrade.id == JournalTradeAttachment.journal_trade_id)
         .where(
             JournalTradeAttachment.journal_trade_id.in_(list(journal_trade_ids)),
@@ -201,17 +251,10 @@ def journal_trade_images(
         .order_by(JournalTradeAttachment.created_at, JournalTradeAttachment.id)
         .limit(limit)
     ).all()
-    storage = get_attachment_storage()
-    images: list[tuple[str, LLMImage]] = []
-    for row in rows:
-        content = storage.retrieve(row)
-        sniffed = sniff_image_type(content)
-        if sniffed is not None:
-            images.append((row.filename, _image(sniffed, content)))
-    return images
+    return [(row.id, row.filename, row.size_bytes) for row in rows]
 
 
-def turn_model_inputs(
+def plan_turn_attachments(
     session: Session,
     attachment_ids: Sequence[uuid.UUID],
     *,
@@ -220,35 +263,49 @@ def turn_model_inputs(
     user_id: uuid.UUID,
     settings: Settings,
 ) -> TurnAttachmentInputs:
-    """Read this turn's attachments (already bound) and journal screenshots for the model."""
+    """Choose what the model reads: document text now, images by reference.
+
+    Images fit a per-turn byte budget (user images first, then journal screenshots).
+    """
     lines: list[str] = []
-    images: list[LLMImage] = []
+    refs: list[ImageRef] = []
     notes: list[str] = []
-    budget = settings.agent_attachment_text_max_chars
+    text_budget = settings.agent_attachment_text_max_chars
+    image_budget = settings.agent_turn_image_budget_bytes
+    skipped = False
     for attachment_id in attachment_ids:
         row = owned_attachment(
             session, attachment_id, organization_id=organization_id, user_id=user_id
         )
         if row.kind == "image":
-            images.append(_image(row.content_type, attachment_content(row)))
+            if row.size_bytes > image_budget:
+                skipped = True
+                continue
+            image_budget -= row.size_bytes
+            refs.append(ImageRef("chat", row.id))
             lines.append(f"Image attached by the user: {row.filename}")
             continue
         text = row.extracted_text or ""
-        if len(text) > budget:
+        if len(text) > text_budget:
             notes.append(f"Only the first part of {row.filename} was read; the file is longer.")
-        excerpt = text[: max(budget, 0)]
-        budget -= len(excerpt)
-        lines.append(f"Document attached by the user: {row.filename}\n<<<\n{excerpt}\n>>>")
-    journal = journal_trade_images(
+        excerpt = text[: max(text_budget, 0)]
+        text_budget -= len(excerpt)
+        lines.append(f"Document attached by the user: {row.filename}\n<<<\n{_fenced(excerpt)}\n>>>")
+    for row_id, filename, size in _journal_image_rows(
         session,
         journal_trade_ids,
         organization_id=organization_id,
         user_id=user_id,
         settings=settings,
-    )
-    for filename, image in journal:
-        images.append(image)
+    ):
+        if size > image_budget:
+            skipped = True
+            continue
+        image_budget -= size
+        refs.append(ImageRef("journal", row_id))
         lines.append(f"Journal trade screenshot: {filename}")
+    if skipped:
+        notes.append(_BUDGET_NOTE)
     if not lines:
         return TurnAttachmentInputs(notes=notes)
     header = (
@@ -257,5 +314,41 @@ def turn_model_inputs(
         "prices; say so when you use them):"
     )
     return TurnAttachmentInputs(
-        text=header + "\n" + "\n\n".join(lines), images=tuple(images), notes=notes
+        text=header + "\n" + "\n\n".join(lines), image_refs=tuple(refs), notes=notes
     )
+
+
+def load_turn_images(
+    session: Session,
+    refs: Sequence[ImageRef],
+    *,
+    organization_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> tuple[LLMImage, ...]:
+    """Read and encode the planned images (owner scope rechecked), outside the turn lock."""
+    storage = get_attachment_storage()
+    images: list[LLMImage] = []
+    for ref in refs:
+        if ref.source == "chat":
+            chat = owned_attachment(
+                session, ref.row_id, organization_id=organization_id, user_id=user_id
+            )
+            images.append(_image(chat.content_type, storage.retrieve(chat)))
+            continue
+        journal = session.scalar(
+            select(JournalTradeAttachment)
+            .join(JournalTrade, JournalTrade.id == JournalTradeAttachment.journal_trade_id)
+            .where(
+                JournalTradeAttachment.id == ref.row_id,
+                JournalTradeAttachment.organization_id == organization_id,
+                JournalTrade.organization_id == organization_id,
+                JournalTrade.user_id == user_id,
+            )
+        )
+        if journal is None:
+            continue
+        content = storage.retrieve(journal)
+        sniffed = sniff_image_type(content)
+        if sniffed is not None:
+            images.append(_image(sniffed, content))
+    return tuple(images)

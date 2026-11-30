@@ -121,7 +121,7 @@ export function JournalTradeScreen({ tradeId }: { tradeId: string }) {
     <PageHeader title={`${trade.symbol} · ${humanizeToken(trade.direction)}`}
       description="Journal trade · recorded execution evidence"
       actions={<div className="flex flex-wrap gap-4">
-        <Link href={`/agent?journal_trade=${encodeURIComponent(trade.id)}`} className="inline-flex min-h-11 items-center text-sm text-accent">Ask Agent about this trade</Link>
+        <Link href={`/agent?journal_trade=${encodeURIComponent(trade.id)}`} className="inline-flex min-h-11 items-center text-sm text-accent">Ask Agent about its screenshots</Link>
         <Link href="/journal" className="inline-flex min-h-11 items-center text-sm text-accent">All Journal records</Link>
       </div>} />
     {reconciled ? (

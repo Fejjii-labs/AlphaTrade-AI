@@ -8,6 +8,7 @@ accept no image or audio bytes.
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request, Response, UploadFile
 from starlette.concurrency import run_in_threadpool
@@ -34,6 +35,7 @@ from app.interactive_agent.conversation import ModelConversationalResponder
 from app.interactive_agent.proposals import find_proposal
 from app.interactive_agent.service import InteractiveAgentService
 from app.interactive_agent.turn_contracts import TURN_CONFLICT_RESPONSES
+from app.schemas.trading_profile import TradingProfile
 from app.security.rate_limit import tenant_rate_limit_dependency
 from app.security.rbac import TraderDep
 from app.services.agent_paper_execution import AgentPaperExecutionService
@@ -93,6 +95,29 @@ async def agent_capabilities(
 ) -> AgentCapabilityCatalog:
     del tenant
     return InteractiveAgentService(session, settings=settings).catalog()
+
+
+@router.get(
+    "/trading-profile",
+    response_model=TradingProfile,
+    summary="Trading profile: how the owner trades and decides (read-only)",
+)
+def agent_trading_profile(tenant: TraderDep, session: SessionDep) -> TradingProfile:
+    """SFP Take/Skip calls, hand trades, bot trade reviews and accepted lessons.
+
+    Computed in code on every read from recorded data; each figure carries its
+    sample size. Reads only; no model call, order, strategy or setting change.
+    """
+    from datetime import UTC, datetime
+
+    from app.services.trading_profile import load_profile
+
+    return load_profile(
+        session,
+        organization_id=tenant.organization_id,
+        user_id=tenant.user_id,
+        now=datetime.now(UTC),
+    )
 
 
 @router.post(
@@ -310,17 +335,22 @@ async def upload_agent_attachment(
         from app.core.errors import ValidationAppError
 
         raise ValidationAppError("Choose a nonempty file no larger than 5 MiB.")
-    row, warnings = await run_in_threadpool(
-        create_attachment,
-        session,
-        settings,
-        content=content,
-        filename=file.filename or "",
-        media_type=file.content_type,
-        organization_id=tenant.organization_id,
-        user_id=tenant.user_id,
-    )
-    session.commit()
+
+    def store() -> tuple[Any, list[str]]:
+        stored, notes = create_attachment(
+            session,
+            settings,
+            content=content,
+            filename=file.filename or "",
+            media_type=file.content_type,
+            organization_id=tenant.organization_id,
+            user_id=tenant.user_id,
+        )
+        session.commit()
+        return stored, notes
+
+    # Parsing, the multi-MiB insert and its commit all stay off the event loop.
+    row, warnings = await run_in_threadpool(store)
     return AgentAttachment(
         attachment_id=row.id,
         kind="image" if row.kind == "image" else "document",
@@ -331,6 +361,26 @@ async def upload_agent_attachment(
         text_preview=row.extracted_text[:4000] if row.extracted_text else None,
         warnings=warnings,
     )
+
+
+@router.delete(
+    "/attachments/{attachment_id}",
+    status_code=204,
+    response_class=Response,
+    summary="Remove an attachment that was not sent",
+)
+def delete_agent_attachment(
+    attachment_id: uuid.UUID,
+    tenant: TraderDep,
+    session: SessionDep,
+) -> Response:
+    from app.interactive_agent.attachments import delete_unsent_attachment
+
+    delete_unsent_attachment(
+        session, attachment_id, organization_id=tenant.organization_id, user_id=tenant.user_id
+    )
+    session.commit()
+    return Response(status_code=204)
 
 
 @router.get(

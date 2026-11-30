@@ -349,7 +349,7 @@ def test_paper_sfp_fill_does_not_use_a_cached_quote() -> None:
 
     from decimal import Decimal
 
-    from app.evidence_pipeline.current_price import load_paper_sfp_fill_quote
+    from app.evidence_pipeline.current_price import load_paper_fill_quote
     from app.services.paper_fill import paper_fill_price
 
     clock = {"t": 0.0}
@@ -398,7 +398,7 @@ def test_paper_sfp_fill_does_not_use_a_cached_quote() -> None:
         connection_id=CONNECTION,
         replay=False,
     )
-    fill_quote = load_paper_sfp_fill_quote(
+    fill_quote = load_paper_fill_quote(
         source,  # type: ignore[arg-type]
         identity=identity,
         instrument=instrument,

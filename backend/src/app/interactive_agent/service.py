@@ -7,12 +7,14 @@ that proposal, submit an order, or change trading mode.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
 
 import structlog
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -613,6 +615,13 @@ class InteractiveAgentService:
             and not (action is not None and action[0].name == "paper_trade.prepare_execution")
         ):
             self.pending_reply_warnings = recorded_trade.warnings if recorded_trade else ()
+            factual = _with_trading_profile(
+                self._session,
+                factual,
+                request.message,
+                organization_id=organization_id,
+                user_id=user_id,
+            )
             memory_context = render_memory_context(
                 AgentMemoryService(self._session).confirmed(
                     organization_id=organization_id, user_id=user_id
@@ -1304,6 +1313,37 @@ def _market_reply(bundle: ReadBundle) -> str:
     else:
         parts.append("No market quote was fetched.")
     return " ".join(parts)[:4000]
+
+
+_PROFILE_TOPIC = re.compile(
+    r"\b(?:sfp|setups?|take|took|taking|skip(?:ped|ping|s)?|trades?|trading|traded|"
+    r"profile|habits?|win ?rate|journal|lessons?|my (?:edge|rules?|filters?)|should i|"
+    r"challenge|bias|r multiple|longs?|shorts?)\b",
+    re.IGNORECASE,
+)
+
+
+def _with_trading_profile(
+    session: Session, factual: str, message: str, *, organization_id: uuid.UUID, user_id: uuid.UUID
+) -> str:
+    """Append the computed trading profile when the message is about trading decisions.
+
+    Read-only. Bounded by ``trading_profile.CONTEXT_CHARS`` (about 500 tokens).
+    """
+    if not _PROFILE_TOPIC.search(message):
+        return factual
+    from app.services.trading_profile import load_profile, profile_context
+
+    try:
+        # A savepoint keeps a failed read from aborting the turn's transaction.
+        with session.begin_nested():
+            profile = load_profile(
+                session, organization_id=organization_id, user_id=user_id, now=datetime.now(UTC)
+            )
+    except SQLAlchemyError:
+        logger.warning("interactive_agent_trading_profile_unavailable")
+        return factual
+    return f"{factual}\n\n{profile_context(profile)}"
 
 
 def _context_token(value: str | None) -> str | None:

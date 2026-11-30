@@ -11,9 +11,10 @@ Pruned:
   written first, in the same transaction), candidate/eligibility-stage paper
   evaluation rows, and Telegram setup notifications.
 - 90 days: audit_logs not referenced by an approval or lifecycle resolution.
-- 24 hours: watcher observability events, watcher attempts, scan-stage paper
-  evaluation rows, Brain ``system_observation`` events of finished setups and
-  public market receipts older than the longest SFP read horizon.
+- 24 hours: agent chat uploads never sent with a message, watcher observability
+  events, watcher attempts, scan-stage paper evaluation rows, Brain
+  ``system_observation`` events of finished setups and public market receipts
+  older than the longest SFP read horizon.
 - Terminal watcher lineages after ``retention_watcher_lineage_hours`` (8 days).
 - BloFin demo snapshots: intra-day rows after 24h. Kept: the newest and the
   newest successful per (org, user), and the newest per UTC day forever
@@ -235,6 +236,15 @@ def retention_policies(settings: Settings) -> tuple[RetentionPolicy, ...]:
     lineages = timedelta(hours=settings.retention_watcher_lineage_hours)
     candidates = timedelta(days=settings.retention_candidate_days)
     return (
+        # Uploads never sent with a message (still unbound to a conversation).
+        RetentionPolicy(
+            table="agent_chat_attachments",
+            primary_key="id",
+            timestamp="created_at",
+            window=timedelta(hours=24),
+            keep_predicate="t.conversation_id IS NULL",
+            name="agent_chat_attachments:unbound",
+        ),
         RetentionPolicy(
             table="watcher_observability_events",
             primary_key="event_id",

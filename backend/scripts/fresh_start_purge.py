@@ -233,6 +233,7 @@ KEEP_TABLES: dict[str, str] = {
     "trendpulse_screening_runs": "research screening evidence",
     "conversations": "agent chat",
     "conversation_messages": "agent chat",
+    "agent_chat_attachments": "agent chat attachments (unbound uploads pruned after 24h)",
 }
 
 # PURGE tables that track open paper/demo positions. Enums are stored by name.

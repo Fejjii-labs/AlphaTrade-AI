@@ -250,6 +250,7 @@ def _month_in_review(
         format_month_lines,
         lessons_from,
         month_review_tags,
+        profile_change_lines,
         save_lessons,
     )
 
@@ -277,6 +278,17 @@ def _month_in_review(
     reasons = {code: n for code, n in reviews.items() if code in _LOSS_REASON_WORDS}
     if reasons:
         lines.insert(len(lines) - len(lessons) - 1, format_loss_reasons_line(reasons))
+    previous_start = datetime.combine(
+        (start.date() - timedelta(days=1)).replace(day=1), time.min, tzinfo=UTC
+    )
+    lines += profile_change_lines(
+        session,
+        organization_id=organization_id,
+        user_id=user_id,
+        start=start,
+        end=end,
+        previous_start=previous_start,
+    )
     return "\n".join(lines)
 
 

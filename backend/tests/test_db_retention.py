@@ -72,6 +72,7 @@ _ORM_TABLES = (
     "governed_demo_lifecycle_resolutions",
     "manual_demo_lifecycle_resolutions",
     "watcher_scheduled_scans",
+    "agent_chat_attachments",
 )
 
 
@@ -234,6 +235,7 @@ def test_policies_name_only_the_approved_tables() -> None:
         "strategy_brain_setup_events",
         "public_market_observations",
         "audit_logs",
+        "agent_chat_attachments",
     }
 
 

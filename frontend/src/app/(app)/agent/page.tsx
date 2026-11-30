@@ -5,10 +5,11 @@ import { useSearchParams } from "next/navigation";
 import { AgentWorkspace } from "@/components/agent/AgentWorkspace";
 import { DocumentsPanel } from "@/components/agent/DocumentsPanel";
 import { MemoryPanel } from "@/components/agent/MemoryPanel";
+import { TradingProfilePanel } from "@/components/agent/TradingProfilePanel";
 import { LinkTabs } from "@/components/ui/link-tabs";
 import { PageHeader } from "@/components/ui/page-header";
 
-function AgentTabs({ active }: { active: "chat" | "documents" | "memory" }) {
+function AgentTabs({ active }: { active: "chat" | "documents" | "memory" | "profile" }) {
   return (
     <LinkTabs
       aria-label="Agent views"
@@ -17,6 +18,7 @@ function AgentTabs({ active }: { active: "chat" | "documents" | "memory" }) {
         { id: "chat", label: "Chat", href: "/agent" },
         { id: "documents", label: "Documents", href: "/agent?tab=documents" },
         { id: "memory", label: "Memory", href: "/agent?tab=memory" },
+        { id: "profile", label: "Trading profile", href: "/agent?tab=profile" },
       ]}
     />
   );
@@ -38,6 +40,14 @@ export default function AgentPage() {
         <PageHeader title="Agent" />
         <AgentTabs active="memory" />
         <MemoryPanel />
+      </div>
+    );
+  if (params.get("tab") === "profile")
+    return (
+      <div className="page-sections" data-testid="agent-profile">
+        <PageHeader title="Agent" />
+        <AgentTabs active="profile" />
+        <TradingProfilePanel />
       </div>
     );
   return <AgentWorkspace tabs={<AgentTabs active="chat" />} />;

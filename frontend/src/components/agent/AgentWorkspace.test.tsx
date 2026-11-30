@@ -47,6 +47,7 @@ const apiMocks = vi.hoisted(() => ({
   ingest: vi.fn(),
   uploadAttachment: vi.fn(),
   attachmentContent: vi.fn(),
+  deleteAttachment: vi.fn(),
   killSwitchActive: false,
 }));
 
@@ -65,6 +66,7 @@ vi.mock("@/lib/api", () => ({
       rejectProposal: apiMocks.rejectProposal,
       uploadAttachment: apiMocks.uploadAttachment,
       attachmentContent: apiMocks.attachmentContent,
+      deleteAttachment: apiMocks.deleteAttachment,
     },
     positions: { list: apiMocks.listPositions },
     strategies: { list: apiMocks.listStrategies, get: apiMocks.getStrategy },
@@ -93,6 +95,7 @@ describe("Agent workspace", () => {
     sessionStorage.clear();
     apiMocks.createConversation.mockResolvedValue({ id: "11111111-1111-4111-8111-111111111111" });
     apiMocks.attachmentContent.mockResolvedValue(new Blob(["x"], { type: "image/png" }));
+    apiMocks.deleteAttachment.mockResolvedValue(undefined);
     apiMocks.getConversation.mockResolvedValue({ strategy_id: null });
     testParams = new URLSearchParams();
     apiMocks.listConversations.mockResolvedValue({
@@ -1014,6 +1017,25 @@ describe("Agent workspace", () => {
     const body = apiMocks.agentTurn.mock.calls[0][0];
     expect(body.attachment_ids).toBeUndefined();
     expect(body.action.arguments.text).toBe("Enter on the reclaim.");
+  });
+
+  it("releases an uploaded file when it is removed before sending, including mid-upload", async () => {
+    let finish!: (value: unknown) => void;
+    apiMocks.uploadAttachment
+      .mockResolvedValueOnce(documentAttachment)
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    render(<AgentWorkspace />);
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["x"], "rules.txt")] } });
+    await screen.findByText("1 KB");
+    expect(screen.getByText(/Files are read with the message you send them with/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Remove rules.txt" }));
+    expect(apiMocks.deleteAttachment).toHaveBeenCalledWith(documentAttachment.attachment_id);
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["y"], "late.txt")] } });
+    await screen.findByText("Uploading…");
+    fireEvent.click(screen.getByRole("button", { name: "Remove late.txt" }));
+    await act(async () => finish({ ...documentAttachment, attachment_id: "77777777-7777-4777-8777-777777777777" }));
+    expect(apiMocks.deleteAttachment).toHaveBeenLastCalledWith("77777777-7777-4777-8777-777777777777");
+    expect(screen.queryByTestId("agent-pending-attachments")).toBeNull();
   });
 
   it("refuses unsupported files locally and lets the user remove them", async () => {

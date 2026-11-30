@@ -440,6 +440,8 @@ export const api = {
       body.append("file", file);
       return apiFetch<AgentAttachment>("/agent/attachments", { method: "POST", body, signal: options?.signal });
     },
+    deleteAttachment: (attachmentId: string) =>
+      apiFetch<void>(`/agent/attachments/${encodeURIComponent(attachmentId)}`, { method: "DELETE" }),
     attachmentContent: (attachmentId: string, options?: { signal?: AbortSignal }) =>
       apiFetchBlob(`/agent/attachments/${encodeURIComponent(attachmentId)}/content`, options),
     memory: {

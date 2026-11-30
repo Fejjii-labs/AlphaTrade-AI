@@ -96,6 +96,8 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
   useFocusTrap(historyRef, historyOpen && mobile, closeHistory);
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([]);
+  const pendingKeys = useRef(new Set<string>());
+  pendingKeys.current = new Set(pendingFiles.map((item) => item.key));
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const uploading = pendingFiles.some((item) => item.status === "uploading");
@@ -531,6 +533,16 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
     }
   }
 
+  function discardUpload(attachmentId: string) {
+    void api.agent.deleteAttachment(attachmentId).catch(() => undefined);
+  }
+
+  function removeAttachment(key: string) {
+    const item = pendingFiles.find((entry) => entry.key === key);
+    if (item?.attachment) discardUpload(item.attachment.attachment_id);
+    setPendingFiles((current) => current.filter((entry) => entry.key !== key));
+  }
+
   function addFiles(list: FileList) {
     const room = MAX_ATTACHMENTS - pendingFiles.length;
     const files = Array.from(list).slice(0, Math.max(room, 0));
@@ -543,7 +555,11 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
       if (problem) continue;
       void api.agent.uploadAttachment(file).then(
         (attachment) => {
-          if (!mounted.current || currentScope.current !== scope) return;
+          if (!mounted.current || currentScope.current !== scope || !pendingKeys.current.has(key)) {
+            // Removed (or left) while uploading: release the stored upload.
+            discardUpload(attachment.attachment_id);
+            return;
+          }
           setPendingFiles((current) => current.map((item) => item.key === key ? { ...item, status: "ready", attachment } : item));
         },
         (error: unknown) => {
@@ -988,11 +1004,17 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                 />
                 {journalTradeId && !conversationId ? (
                   <p className="text-caption text-text-muted" data-testid="agent-journal-trade-hint">
-                    Your first message includes the Journal trade you opened, with its screenshots.
+                    Your first message includes the screenshots attached to this Journal trade (up to 3). Name the trade
+                    in your message for its recorded details.
                   </p>
                 ) : null}
                 <PendingAttachmentTray items={pendingFiles} disabled={sending}
-                  onRemove={(key) => setPendingFiles((current) => current.filter((item) => item.key !== key))} />
+                  onRemove={removeAttachment} />
+                {pendingFiles.length > 0 ? (
+                  <p className="text-caption text-text-muted">
+                    Files are read with the message you send them with. Attach them again to discuss them later.
+                  </p>
+                ) : null}
                 <div className="flex flex-wrap items-center gap-2 [&_button]:h-11">
                   <Button
                     type="submit"
