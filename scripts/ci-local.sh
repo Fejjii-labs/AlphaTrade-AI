@@ -57,6 +57,8 @@ export UV_CACHE_DIR="${UV_CACHE_DIR:-$(uv cache dir)}"
   uv sync --locked --extra dev
   uv run --no-sync ruff check . ../scripts/run_backend_focused.py
   uv run --no-sync ruff format --check . ../scripts/run_backend_focused.py
+  # Safety modules that pass strict mypy today; the list is [tool.mypy] files in pyproject.toml.
+  uv run --no-sync mypy
   if [[ "${1:-}" == --full ]]; then
     # Two full runs on one database kill each other's connections (AdminShutdown).
     if [[ "${CI_LOCAL_ALLOW_SHARED_DB:-}" != 1 ]]; then
@@ -79,21 +81,23 @@ with psycopg.connect(url) as conn:
     log=../.ci-local/backend-full.log
     git rev-parse HEAD > ../.ci-local/backend-full.head
     set +e
-    uv run --no-sync pytest -o addopts= --timeout=300 --timeout-method=thread -rfEs --durations=50 2>&1 | tee "$log"
+    # Coverage is opt-in (CI_COVERAGE=1): it slows the run and is never required.
+    # coverage is fetched for this run only, so the lockfile and dev extras stay as they are.
+    if [[ "${CI_COVERAGE:-}" == 1 ]]; then
+      export COVERAGE_FILE="$PWD/../.ci-local/.coverage"
+      pytest_run=(uv run --no-sync --with 'coverage>=7' coverage run --source=app -m pytest)
+    else
+      pytest_run=(uv run --no-sync pytest)
+    fi
+    "${pytest_run[@]}" -o addopts= --timeout=300 --timeout-method=thread -rfEs --durations=50 2>&1 | tee "$log"
     status=${PIPESTATUS[0]}
     set -e
     [[ "$status" == 0 ]] || exit "$status"
     # Background threads can log after pytest's summary, so find the summary line.
-    summary=$(bash ../scripts/ci-evidence.sh --summary "$log")
-    if [[ -z "$summary" ]]; then
-      printf 'No pytest summary line in %s.\n' "$log" >&2
-      exit 1
-    fi
     # A missing PostgreSQL URL skips fixtures instead of failing them.
-    skipped=$(grep -oE '[0-9]+ skipped' <<< "$summary" | grep -oE '[0-9]+' || echo 0)
-    if (( skipped > ${CI_FULL_SKIP_BASELINE:-1} )); then
-      printf '%s tests skipped; the baseline is %s. Check the PostgreSQL URLs.\n' "$skipped" "${CI_FULL_SKIP_BASELINE:-1}" >&2
-      exit 1
+    bash ../scripts/ci-skip-guard.sh "$log"
+    if [[ "${CI_COVERAGE:-}" == 1 ]]; then
+      uv run --no-sync --with 'coverage>=7' coverage report --skip-empty | tee ../.ci-local/backend-coverage.txt
     fi
   else
     uv run --no-sync python ../scripts/run_backend_focused.py --base "$base" --head "$(git rev-parse HEAD)" --worktree

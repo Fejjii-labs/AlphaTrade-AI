@@ -77,3 +77,34 @@ plugins = ["pydantic.mypy"]
 strict = true
 namespace_packages = true
 mypy_path = "src"
+# Bare `mypy` checks the safety modules that pass strict today (audit M-14); it runs
+# in scripts/ci-local.sh and the manual backend-full job. Add a module here once it
+# is clean; never add one that is not. Not yet clean: core/exchange_readiness.py,
+# providers/exchange/blofin_market_data.py, services/autonomous_trading_settings_service.py.
+files = [
+    "src/app/core/blofin_identity.py",
+    "src/app/core/blofin_readonly_access.py",
+    "src/app/core/demo_order_status.py",
+    "src/app/core/deployment_safety.py",
+    "src/app/core/exchange_demo_access.py",
+    "src/app/core/exchange_safety.py",
+    "src/app/core/operation_policy.py",
+    "src/app/core/paper_safety.py",
+    "src/app/core/persistence_firewall.py",
+    "src/app/core/provider_policy.py",
+    "src/app/db/autonomous_trading_settings.py",
+    "src/app/providers/exchange/blofin_account.py",
+    "src/app/providers/exchange/blofin_activity.py",
+    "src/app/providers/exchange/blofin_client.py",
+    "src/app/providers/exchange/blofin_execution.py",
+    "src/app/providers/exchange/governed_blofin.py",
+    "src/app/providers/exchange/governed_blofin_exit.py",
+    "src/app/providers/exchange/governed_blofin_partial_exits.py",
+    "src/app/schemas/autonomous_trading_settings.py",
+    "src/app/schemas/risk.py",
+    "src/app/services/autonomous_trading_guard.py",
+    "src/app/services/daily_loss_alert.py",
+    "src/app/services/partial_exits",
+    "src/app/services/risk",
+    "src/app/services/safety_alerts.py",
+]
