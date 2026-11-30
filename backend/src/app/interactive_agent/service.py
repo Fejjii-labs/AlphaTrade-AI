@@ -622,6 +622,14 @@ class InteractiveAgentService:
                 organization_id=organization_id,
                 user_id=user_id,
             )
+            factual = _with_live_bot_settings(
+                self._session,
+                self._settings,
+                factual,
+                request.message,
+                organization_id=organization_id,
+                user_id=user_id,
+            )
             memory_context = render_memory_context(
                 AgentMemoryService(self._session).confirmed(
                     organization_id=organization_id, user_id=user_id
@@ -1344,6 +1352,37 @@ def _with_trading_profile(
         logger.warning("interactive_agent_trading_profile_unavailable")
         return factual
     return f"{factual}\n\n{profile_context(profile)}"
+
+
+_BOT_SETTINGS_TOPIC = re.compile(
+    r"\b(?:settings?|config(?:ured|uration)?|timeframes?|stages?|stops?|equity|risk|"
+    r"ladders?|exits?|tp[123]|nested|d-?lines?|sfp|enabled?|disabled?|strateg(?:y|ies)|"
+    r"bot|coins?|forward[- ]test|breakeven|break-even|trailing)\b",
+    re.IGNORECASE,
+)
+
+
+def _with_live_bot_settings(
+    session: Session,
+    settings: Settings,
+    factual: str,
+    message: str,
+    *,
+    organization_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> str:
+    """Append the read-only Live bot settings block when the message asks about the bot.
+
+    No secrets: only operator-chosen values (see ``services.live_bot_settings``).
+    """
+    if not _BOT_SETTINGS_TOPIC.search(message):
+        return factual
+    from app.services.live_bot_settings import load_live_bot_settings
+
+    block = load_live_bot_settings(
+        session, settings, organization_id=organization_id, user_id=user_id
+    )
+    return f"{factual}\n\n{block}"
 
 
 def _context_token(value: str | None) -> str | None:
