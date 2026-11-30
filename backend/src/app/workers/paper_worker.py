@@ -20,6 +20,7 @@ import os
 import selectors
 import signal
 import socket
+import sys
 import threading
 import time
 import uuid
@@ -352,6 +353,15 @@ class PaperWorkerSupervisor:
         """One more independently supervised loop (own thread, own health)."""
 
         self._auxiliary.append(_Component(name, cycle, None, poll_seconds=poll_seconds))
+        self._auxiliary_stops.append(request_stop)
+
+    def attach_request_stop(self, request_stop: Callable[[], None]) -> None:
+        """Run ``request_stop`` as soon as a stop is requested, not after the join.
+
+        The watcher runtime's own stop flag is what ends its scan loop between
+        scopes and refuses new entries; it used to be set only after the join.
+        """
+
         self._auxiliary_stops.append(request_stop)
 
     def _components(self) -> tuple[_Component, ...]:
@@ -1121,8 +1131,25 @@ def run_paper_worker_process(*, once: bool = False) -> str:
 def exit_if_memory_watchdog_tripped(supervisor: PaperWorkerSupervisor) -> None:
     """After a clean stop, exit nonzero so the platform restarts the worker."""
 
-    if supervisor.memory_watchdog_tripped:
-        raise SystemExit(MEMORY_WATCHDOG_EXIT_CODE)
+    if not supervisor.memory_watchdog_tripped:
+        return
+    stuck = supervisor.alive_components()
+    if stuck:
+        # A thread that outlived the join budget is non-daemon: a normal exit
+        # would wait for it forever with everything else stopped (audit M-4).
+        # Open trades keep their BloFin stops; leases expire by TTL.
+        logger.error("paper_worker_forced_exit", components=stuck)
+        _force_exit(MEMORY_WATCHDOG_EXIT_CODE)
+    raise SystemExit(MEMORY_WATCHDOG_EXIT_CODE)
+
+
+def _force_exit(code: int) -> None:
+    """End the process now, after flushing output. Replaced in tests."""
+
+    with contextlib.suppress(Exception):
+        sys.stdout.flush()
+        sys.stderr.flush()
+    os._exit(code)
 
 
 def main() -> None:
@@ -1259,7 +1286,7 @@ def _build_armed_supervisor(
         finally:
             ban_publisher.observe()
 
-    return PaperWorkerSupervisor(
+    supervisor = PaperWorkerSupervisor(
         watcher_cycle=_with_worker_heartbeat(watcher_settings, published_watcher_cycle),
         watcher_idle_wait=watcher_idle_wait,
         telegram_cycle=telegram_cycle,
@@ -1273,6 +1300,15 @@ def _build_armed_supervisor(
             watcher_settings, name, streak, error
         ),
     )
+
+    # Audit M-4: the scan loop must see the stop on SIGTERM. ``stops`` also grows
+    # when a recovering watcher opens its session later, so read it at call time.
+    def request_watcher_stops() -> None:
+        for stop in tuple(stops):
+            stop()
+
+    supervisor.attach_request_stop(request_watcher_stops)
+    return supervisor
 
 
 WORKER_COMPONENT_FAILING = "worker_component_failing"
