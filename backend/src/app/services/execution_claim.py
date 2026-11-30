@@ -73,8 +73,13 @@ from app.services.approval_service import ApprovalService
 from app.services.canonical_execution_journal import CANONICAL_EXECUTION_SOURCE_SYSTEM
 from app.services.canonical_execution_payload import CanonicalExecutionPayloadSerializerV1
 from app.services.demo_account_history import has_demo_entry_history
+from app.services.demo_data_mode import demo_data_mode_enabled
 from app.services.execution_client_order_id import derive_entry_client_order_id
-from app.services.execution_exposure import QuoteExposureError, linear_quote_exposure
+from app.services.execution_exposure import (
+    QuoteExposureError,
+    linear_quote_exposure,
+    stored_money,
+)
 from app.services.execution_integrity import (
     ensure_db_transaction,
     is_idempotency_unique_violation,
@@ -117,6 +122,7 @@ class ExecutionClaimHooks:
     before_return: Callable[[], None] | None = None
     revalidate: ClaimRevalidator | None = None
     manual_demo_capacity: ClaimRevalidator | None = None
+    demo_v2_equity: Decimal | None = None
 
 
 def _now() -> datetime:
@@ -238,6 +244,7 @@ class PaperPlanClaimService:
         )
         self._run_hook(self._hooks.after_epoch_lock)
         # The epoch serializes competing demo claims across all instruments.
+        # Demo data mode holds one entry per instrument instead of per account.
         if (
             blocked_reason is None
             and plan.execution_venue == "BLOFIN_DEMO"
@@ -245,9 +252,25 @@ class PaperPlanClaimService:
                 self._session,
                 organization_id=request.organization_id,
                 account_id=request.account_id,
+                instrument=plan.execution_instrument
+                if plan.schema_version != "ManualDemoTradePlanV1"
+                and demo_data_mode_enabled(self._settings)
+                else None,
             )
         ):
             blocked_reason = "demo_account_already_claimed"
+        demo_v2 = (
+            self._settings.risk_model_v2_enabled
+            and plan.execution_venue == "BLOFIN_DEMO"
+            and plan.schema_version != "ManualDemoTradePlanV1"
+        )
+        if (
+            blocked_reason is None
+            and plan.execution_venue == "BLOFIN_DEMO"
+            and plan.risk_and_exits.margin_assumption_version == "2"
+            and not demo_v2
+        ):
+            blocked_reason = "demo_risk_model_v2_disabled"
         intent = conservative_reservation(plan)
         accounting = self._epochs.lock_risk_accounting(
             organization_id=request.organization_id,
@@ -256,6 +279,7 @@ class PaperPlanClaimService:
             exposure_unit=intent.exposure_unit,
             now=now,
             roll_daily_trade_slots=paper_daily_trade_roll(plan.execution_venue),
+            roll_demo_daily_loss=plan.execution_venue == "BLOFIN_DEMO",
         )
         if blocked_reason is None and plan.execution_venue == "BLOFIN_DEMO":
             from app.experiments.execution_risk import experiment_reservation_refusal
@@ -274,6 +298,15 @@ class PaperPlanClaimService:
                 else:
                     blocked_reason = self._hooks.manual_demo_capacity(
                         plan=plan, authorization=authorization, request=request, at=now
+                    )
+            elif demo_v2:
+                from app.services.demo_risk_v2 import demo_v2_claim_refusal
+
+                if epoch.blocking or self._epochs.organization_kill_active(request.organization_id):
+                    blocked_reason = "safety_epoch_blocking"
+                else:
+                    blocked_reason = demo_v2_claim_refusal(
+                        self._session, accounting, plan, self._hooks.demo_v2_equity
                     )
             else:
                 if blocked_reason is None:
@@ -649,6 +682,8 @@ class PaperPlanClaimService:
                 details={"reason": "authorization_consume_conflict"},
             )
         charge_reservation(accounting, intent)
+        if plan.execution_venue == "BLOFIN_DEMO":
+            accounting.demo_reserved_daily_loss += intent.daily_loss
         reservation = RiskReservation(
             organization_id=request.organization_id,
             account_id=request.account_id,
@@ -834,7 +869,11 @@ class PaperPlanClaimService:
 
 
 def conservative_reservation(plan: TradePlanRevision) -> ReservationIntent:
-    """Conservative claim reservation using immutable plan instrument semantics."""
+    """Conservative claim reservation using immutable plan instrument semantics.
+
+    Demo risk v2 plans (margin assumption "2") reserve only their stop risk
+    against the daily loss; the plan, not the caller, decides.
+    """
 
     quantity = plan.quantity.value
     multiplier = plan.instrument_rules.contract_multiplier
@@ -863,8 +902,14 @@ def conservative_reservation(plan: TradePlanRevision) -> ReservationIntent:
     notional += plan.risk_and_exits.fee_allowance.value
     notional += plan.risk_and_exits.slippage_allowance.value
     return ReservationIntent(
-        pending_notional=notional,
-        daily_loss=plan.risk_and_exits.maximum_loss.value,
+        # Rounded as the 8-dp ledger stores it, so columns and symbol maps agree.
+        pending_notional=stored_money(notional),
+        daily_loss=(
+            plan.risk_and_exits.risk_budget.value
+            if plan.execution_venue == "BLOFIN_DEMO"
+            and plan.risk_and_exits.margin_assumption_version == "2"
+            else plan.risk_and_exits.maximum_loss.value
+        ),
         trade_slots=1,
         instrument=plan.execution_instrument,
         exposure_unit=unit,
@@ -928,7 +973,7 @@ def charge_reservation(accounting: AccountRiskAccountingState, intent: Reservati
     accounting.reserved_trade_slots += intent.trade_slots
     reserved = dict(accounting.symbol_reserved or {})
     current = Decimal(str(reserved.get(intent.instrument, "0")))
-    reserved[intent.instrument] = str(current + intent.pending_notional)
+    reserved[intent.instrument] = str(stored_money(current + intent.pending_notional))
     accounting.symbol_reserved = reserved
     accounting.version = int(accounting.version) + 1
 

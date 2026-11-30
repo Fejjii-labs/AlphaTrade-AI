@@ -4,6 +4,8 @@ Called only by governed venue reconciliation; no caller-supplied close API. Dail
 loss allocation and consumed trade counts remain conservative, not replenished.
 """
 
+from collections.abc import Sequence
+from datetime import UTC, date, datetime
 from decimal import ROUND_FLOOR, Decimal
 from uuid import uuid5
 
@@ -24,7 +26,7 @@ from app.db.models import (
     RiskReservation,
     VenueSubmitEffect,
 )
-from app.providers.exchange.governed_blofin_exit import VerifiedDemoExit
+from app.providers.exchange.governed_blofin_exit import DemoExitFill, VerifiedDemoExit
 from app.runtime.canonical import ProductionCanonicalRuntime
 from app.schemas.audit import AuditRecordCreate
 from app.schemas.canonical_trade_plan import CanonicalTradePlanRevision
@@ -53,10 +55,11 @@ from app.services.canonical_paper_execution import (
     _note_profile_close,
 )
 from app.services.canonical_serialization import canonical_sha256
+from app.services.execution_exposure import stored_money
 from app.services.execution_fills import adjust_symbol_map
 from app.services.journal_lifecycle_projector import JournalLifecycleProjector
 from app.services.risk_policy.profile import PolicyKind
-from app.services.safety_epoch import SafetyEpochService
+from app.services.safety_epoch import SafetyEpochService, release_demo_daily_loss
 
 logger = structlog.get_logger(__name__)
 
@@ -106,6 +109,72 @@ def signed_verified_demo_pnl(
     return net - funding
 
 
+def demo_fill_fee_cost(fee: Decimal | None) -> Decimal:
+    """A BloFin ``fills-history`` fee as a cost: positive when paid, negative for a rebate.
+
+    Checked on 27 Nov 2026 against 20 real demo fills (BTC, ZEC, HYPE, TAO, SOL):
+    ``fills-history`` reports a paid fee as a positive number. ``positions-history``
+    uses the opposite sign (negative when paid); that endpoint is read only by the
+    manual mirror, which keeps its own rule. Recorded in
+    ``tests/fixtures/blofin_demo_recorded/fills_history.json``.
+    """
+
+    return fee if fee is not None and fee.is_finite() else Decimal("0")
+
+
+def demo_day_realized_pnl(
+    *,
+    day: date | None,
+    close_time: datetime,
+    is_long: bool,
+    entry_price: Decimal,
+    entry_quantity: Decimal,
+    contract_multiplier: Decimal,
+    exit_fills: Sequence[DemoExitFill],
+    entry_fees: Sequence[Decimal] | None,
+    funding: Decimal | None,
+) -> Decimal:
+    """The part of a demo trade's realised P&L charged to the daily loss budget of ``day``.
+
+    The budget counts losses only: the caller charges ``max(0, -result)`` and a
+    winner never offsets an earlier loss on the same day (deliberately cautious).
+
+    Which exit fills count:
+    - fills on ``day`` (UTC);
+    - fills on the day of the final close, when the close is proven on a later UTC
+      day (a stop filled at 23:59 and proven at 00:01 is charged to the day it is
+      recorded, not dropped);
+    - earlier partial exits on other days are not charged again.
+
+    Fees are costs (``demo_fill_fee_cost``); the entry fee is charged in proportion
+    to the quantity counted. ``entry_fees=None`` means the fees are unverified and
+    are left out. Verified funding cash (a credit is negative) counts once the final
+    close is counted.
+    """
+
+    close_day = close_time.astimezone(UTC).date()
+    days = {day, close_day} if day is not None and close_day < day else {day}
+    counted = [f for f in exit_fills if f.occurred_at.astimezone(UTC).date() in days]
+    quantity = sum((f.quantity for f in counted), Decimal("0"))
+    direction = 1 if is_long else -1
+    pnl = (
+        direction
+        * contract_multiplier
+        * sum(((f.price - entry_price) * f.quantity for f in counted), Decimal("0"))
+    )
+    if entry_fees is not None:
+        pnl -= sum((demo_fill_fee_cost(f.fee) for f in counted), Decimal("0"))
+        if entry_quantity > 0:
+            pnl -= (
+                sum((demo_fill_fee_cost(fee) for fee in entry_fees), Decimal("0"))
+                * quantity
+                / entry_quantity
+            )
+    if funding is not None and close_day in days:
+        pnl -= funding
+    return pnl
+
+
 def verified_demo_funding_cash(evidence: VerifiedDemoExit) -> Decimal | None:
     """Funding cash the exit proof already verified, or None when it did not.
 
@@ -127,7 +196,8 @@ def resolve_verified_demo_exit(
     command: ExecutionCommand,
     envelope: CanonicalTradePlanRevision,
     evidence: VerifiedDemoExit,
-) -> GovernedDemoLifecycleResolution:
+) -> tuple[GovernedDemoLifecycleResolution, bool]:
+    """Resolve once. ``created`` is True only for the call that wrote the resolution."""
     assert_write_allowed(PersistenceKind.EXECUTION)
     plan = envelope.plan
     authorization = session.get(ApprovalAuthorization, command.authorization_id)
@@ -216,7 +286,7 @@ def resolve_verified_demo_exit(
     if existing is not None:
         if existing.content_hash != digest:
             raise ValidationAppError("Demo exit conflicts with immutable lifecycle resolution.")
-        return existing
+        return existing, False
     effect = session.scalar(
         select(VenueSubmitEffect)
         .where(VenueSubmitEffect.command_id == command.id)
@@ -274,6 +344,8 @@ def resolve_verified_demo_exit(
         account_id=command.account_id,
         user_id=command.user_id,
         exposure_unit=reservation.exposure_unit,
+        now=evidence.observed_at,
+        roll_demo_daily_loss=True,
     )
     # Keep any sub-unit rounding remainder charged; never subtract another trade's exposure.
     exposure = sum(
@@ -289,8 +361,11 @@ def resolve_verified_demo_exit(
     if (
         accounting.actual_notional < exposure
         or accounting.reserved_notional < unused
-        or Decimal(str(accounting.symbol_actual.get(reservation.instrument, "0"))) < exposure
-        or Decimal(str(accounting.symbol_reserved.get(reservation.instrument, "0"))) < unused
+        # Maps written before 8-dp rounding may hold extra digits; read them as stored.
+        or stored_money(Decimal(str(accounting.symbol_actual.get(reservation.instrument, "0"))))
+        < exposure
+        or stored_money(Decimal(str(accounting.symbol_reserved.get(reservation.instrument, "0"))))
+        < unused
     ):
         raise ValidationAppError("Demo exit risk accounting is inconsistent; release refused.")
     close_time = max(f.occurred_at for f in evidence.fills)
@@ -315,6 +390,7 @@ def resolve_verified_demo_exit(
         and all(f.fee is not None and f.fee_currency == currency for f in evidence.fills)
     )
     fees = None
+    entry_fees: list[Decimal] = []
     if fee_currency_verified:
         entry_fees = [Decimal(str(event.payload["venue_fill_fee"])) for event in entry_fee_events]
         if not all(fee.is_finite() for fee in entry_fees):
@@ -393,6 +469,33 @@ def resolve_verified_demo_exit(
     )
     if close_event is None:
         raise ValidationAppError("Verified demo close event missing.")
+    entry_price = (
+        sum((fill.quantity * fill.price for fill in fills), Decimal("0")) / evidence.entry_quantity
+    )
+    realized_pnl = signed_verified_demo_pnl(
+        is_long=plan.side is EntrySide.BUY,
+        entry_price=entry_price,
+        exit_price=exit_price,
+        quantity=evidence.entry_quantity,
+        contract_multiplier=plan.instrument_rules.contract_multiplier,
+        reported_pnl=reported_pnl,
+        fees=fees,
+        funding=verified_demo_funding_cash(evidence),
+    )
+    release_demo_daily_loss(accounting, reservation)
+    daily_pnl = demo_day_realized_pnl(
+        day=accounting.demo_loss_utc_date,
+        close_time=close_time,
+        is_long=plan.side is EntrySide.BUY,
+        entry_price=entry_price,
+        entry_quantity=evidence.entry_quantity,
+        contract_multiplier=plan.instrument_rules.contract_multiplier,
+        exit_fills=evidence.fills,
+        entry_fees=entry_fees if fees is not None else None,
+        funding=verified_demo_funding_cash(evidence),
+    )
+    realized_loss = max(Decimal("0"), -daily_pnl)
+    accounting.actual_daily_loss += realized_loss
     accounting.actual_notional -= exposure
     accounting.reserved_notional -= unused
     accounting.symbol_actual = adjust_symbol_map(
@@ -423,7 +526,8 @@ def resolve_verified_demo_exit(
                 "released_notional": str(exposure),
                 "released_unused_reservation": str(unused),
                 "daily_trade_count_retained": accounting.actual_trade_count,
-                "daily_loss_budget": "retained_conservatively",
+                "released_daily_loss": str(reservation.daily_loss_allocation),
+                "realized_daily_loss": str(realized_loss),
                 "journal_close_event_id": str(close_event.id),
             },
         )
@@ -449,30 +553,12 @@ def resolve_verified_demo_exit(
     effect.reconciliation_disposition = "DEMO_CLOSED_RECONCILED"
     session.flush()
     if plan.risk_and_exits.margin_assumption_id == "verified-demo-read-leverage":
-        entry_price = (
-            sum((fill.quantity * fill.price for fill in fills), Decimal("0"))
-            / evidence.entry_quantity
-        )
         _streak, refused_new_trades = _note_profile_close(
             session,
             organization_id=command.organization_id,
             user_id=command.user_id,
             account_id=command.account_id,
-            net_pnl=signed_verified_demo_pnl(
-                is_long=plan.side is EntrySide.BUY,
-                entry_price=entry_price,
-                exit_price=exit_price,
-                quantity=evidence.entry_quantity,
-                contract_multiplier=plan.instrument_rules.contract_multiplier,
-                reported_pnl=reported_pnl,
-                fees=fees,
-                funding=verified_demo_funding_cash(evidence),
-                notional=(
-                    entry_price
-                    * evidence.entry_quantity
-                    * plan.instrument_rules.contract_multiplier
-                ),
-            ),
+            net_pnl=realized_pnl,
             now=evidence.observed_at,
             kind=PolicyKind.DEMO,
         )
@@ -483,4 +569,4 @@ def resolve_verified_demo_exit(
                 account_id=str(command.account_id),
                 consecutive_losses=_streak,
             )
-    return resolution
+    return resolution, True

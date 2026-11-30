@@ -22,11 +22,22 @@ Rules (documented so every number can be re-derived by hand):
   linked paper trade / validation run, ``PAPER_INTERNAL`` plan) or with no
   exchange recorded is never real. Backtest,
   imported and system trades are read only when their scope is selected.
+- BloFin demo P&L comes only from BloFin (realizedPnl and fee as stored by
+  the mirror). A closed row without recorded net PnL is never priced from
+  entry/exit/size: it is "P&L pending from BloFin", counted in trade counts
+  and ``pnl_pending_count`` but in no P&L figure. ``pnl_trade_coverage``
+  counts only recorded net PnL as verified.
+- Cancelled or unfilled orders are not trades: rows whose exit reason marks a
+  cancellation or no fill, rows with a zero size, and venue-backed demo rows
+  (mirror, manual demo test, paper execution) with no recorded net PnL and no
+  entry or exit fill price are dropped before any count, win rate, sample
+  size or calendar day.
 - Partial closes: only CLOSED rows count. BloFin demo partial closes are
-  journaled by the manual mirror as separate CLOSED slices (exit reason
-  ``partially_closed``) and are included. ``journal_trades`` records no
-  realised P&L for partial exits on an OPEN row (canonical paper closes are
-  whole-position), so that P&L is excluded until the trade closes; the
+  grouped by positionId into one CLOSED journal row for the realized
+  portion (exit reason ``partially_closed`` until flat) and are included.
+  ``journal_trades`` records no realised P&L for partial exits on an OPEN row
+  (canonical paper closes are whole-position), so that P&L is excluded until
+  the trade closes; the
   response counts those open trades and warns. Nothing is estimated.
 - Trades are bucketed by the local calendar date of their effective time
   (exit, else entry, else creation) in the requested IANA timezone.
@@ -313,6 +324,32 @@ def classify(row: JournalTradeStatsRow) -> TradeResult | None:
     return row.result if row.result != TradeResult.OPEN else None
 
 
+_VENUE_BACKED: Final = frozenset(
+    {
+        JournalTradeSource.BLOFIN_DEMO_MANUAL,
+        JournalTradeSource.MANUAL_DEMO_TEST,
+        JournalTradeSource.PAPER_EXECUTION,
+    }
+)
+_UNFILLED_MARKERS: Final = ("cancel", "unfilled")
+
+
+def is_unfilled_order(row: JournalTradeStatsRow) -> bool:
+    """A cancelled/unfilled order that reached CLOSED; never a trade."""
+    reason = (row.exit_reason or "").lower()
+    if any(marker in reason for marker in _UNFILLED_MARKERS):
+        return True
+    if row.size is not None and row.size <= 0:
+        return True
+    # A venue-backed row with no BloFin P&L and no entry or exit fill price
+    # never traded. A row with recorded net PnL is always a trade.
+    return (
+        row.source in _VENUE_BACKED
+        and row.net_pnl is None
+        and (row.entry_price is None or row.exit_price is None)
+    )
+
+
 def label_conflicts(rows: list[JournalTradeStatsRow]) -> int:
     """Rows whose recorded result disagrees with their recorded net-PnL sign."""
     return sum(
@@ -397,6 +434,7 @@ def bucket_days(rows: list[JournalTradeStatsRow], tz: ZoneInfo) -> list[JournalD
                 losses=losses,
                 breakeven=sum(1 for r in results if r == TradeResult.BREAKEVEN),
                 win_rate=_ratio(wins, wins + losses),
+                pnl_pending_count=len(day_rows) - len(pnls),
             )
         )
     return days
@@ -610,7 +648,14 @@ def build_dashboard(
     open_trades_excluded: int = 0,
     now: datetime | None = None,
 ) -> JournalPerformanceDashboardResponse:
+    rows = [row for row in rows if not is_unfilled_order(row)]
     summary = summarize(rows)
+    pending = summary.trade_count - summary.pnl_sample_count
+    summary.pnl_pending_count = pending
+    if filters.scope == JournalDashboardScope.DEMO:
+        summary.pnl_trade_coverage = (
+            f"{summary.pnl_sample_count} of {summary.trade_count} trades verified"
+        )
     days = bucket_days(rows, tz)
     risk = risk_metrics(rows, days, summary.net_pnl)
     confidence = _confidence(len(rows))
@@ -619,10 +664,10 @@ def build_dashboard(
         warnings.append("No closed trades match the filters.")
     elif confidence in (SampleConfidence.INSUFFICIENT, SampleConfidence.LOW):
         warnings.append(f"Only {len(rows)} closed trade(s); treat these figures as anecdotal.")
-    if summary.pnl_sample_count < summary.trade_count:
+    if pending:
         warnings.append(
-            f"{summary.trade_count - summary.pnl_sample_count} closed trade(s) have no "
-            "recorded net PnL and are excluded from PnL figures."
+            f"{pending} closed trade(s): P&L pending from BloFin (no recorded net PnL); "
+            "excluded from PnL figures."
         )
     oldest_covered: date | None = None
     if truncated and rows and rows[0].effective_time is not None:

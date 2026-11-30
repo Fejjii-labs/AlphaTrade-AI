@@ -42,7 +42,7 @@ from app.schemas.experiments import ExperimentTransition
 from app.services.governed_blofin_demo import GovernedBloFinDemoLoop
 from app.services.manual_demo_service import ManualDemoService
 from tests.support.phase6_fusion import ACCOUNT_ID, ORG_ID, USER_ID
-from tests.support.phase7_trade_plan import plan_command, plan_terms
+from tests.support.phase7_trade_plan import plan_command, plan_terms, single_target_exits
 from tests.test_blofin_native_producer_postgres import ProducerWorld
 from tests.test_blofin_native_producer_postgres import producer_engine as producer_engine
 from tests.test_governed_blofin_demo import Venue
@@ -73,12 +73,14 @@ def world(producer_engine, monkeypatch, request):
         from app.market_contracts.adapters.binance_usdm import BinanceUsdmPerpetualSource
         from tests.support import phase7_postgres
         from tests.support.closed_loop_acceptance import FixtureMarket
-        from tests.support.phase5_market import EVALUATED_AT
+        from tests.support.phase5_market import EVALUATED_AT, RECORDED_FIXTURE_GRACE
         from tests.support.phase6_fusion import fusion_policy
 
         market = FixtureMarket()
         source = BinanceUsdmPerpetualSource(
-            transport=market.transport, observation_clock=lambda: EVALUATED_AT
+            transport=market.transport,
+            observation_clock=lambda: EVALUATED_AT,
+            settlement_grace=RECORDED_FIXTURE_GRACE,
         )
         assembled = FirstSliceEvidenceAssembler(
             source, replay=False, clock=lambda: EVALUATED_AT
@@ -95,6 +97,7 @@ def world(producer_engine, monkeypatch, request):
             terms=plan_terms(
                 plans.candidate,
                 execution_policy_version="governed-blofin-demo/v1",
+                risk_and_exits=single_target_exits(plans.candidate),
                 instrument_rules={
                     **plan_terms(plans.candidate).instrument_rules.model_dump(mode="json"),
                     "contract_multiplier": "0.001",
@@ -169,6 +172,10 @@ def make_loop(world, monkeypatch, *, before_fence=None):
             "autonomous_blofin_demo_enabled": True,
             "watcher_paper_staging_activation": True,
             "watcher_orchestration_enabled": True,
+            # The fixture's Nested signal is 15m N1; this file tests the order path,
+            # not the demo timeframe/stage gate (see test_nested_demo_gates.py).
+            "governed_demo_nested_timeframes": ["15m", "30m", "1h"],
+            "governed_demo_nested_min_stage": "N1",
         }
     )
 
@@ -386,7 +393,15 @@ def test_final_dispatch_revalidates_after_receipt_commit_and_preflight(world, mo
     effect = world.session.scalar(
         select(VenueSubmitEffect).where(VenueSubmitEffect.command_id == result.execution_command_id)
     )
-    assert effect.uncertainty is True
+    # Nothing was POSTed. A pause or expiry refused by this sender's own final
+    # gate proves the order unsent; an advanced fence may belong to another
+    # sender, so that send stays uncertain for client-id lookup.
+    if change == "fence":
+        assert effect.uncertainty is True
+        assert effect.state is VenueSubmitEffectState.SEND_AMBIGUOUS
+    else:
+        assert effect.uncertainty is False
+        assert effect.state is VenueSubmitEffectState.PROVEN_UNSENT
     assert effect.attempt == 1
 
 

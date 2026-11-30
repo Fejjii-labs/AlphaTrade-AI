@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { activityPage, nativeFill } from "@/test/native-activity-fixtures";
-import { mergeNativePages, nativeMoney, nativeTime } from "./native-activity";
+import { contractCoinAmount, contractsText, mergeNativePages, nativeDisplayPrice, nativeMoney, nativeTime } from "./native-activity";
 
 describe("native accounting", () => {
   it("counts native fill identities once across overlapping pages, never matched commands", () => {
@@ -24,5 +24,19 @@ describe("native accounting", () => {
     expect(nativeMoney("0", "USDT")).toBe("0 USDT");
     expect(nativeTime("not-time")).toBe("Time unknown");
     expect(nativeTime("99999999999999999999")).toBe("Time unknown");
+  });
+  it("converts contracts to coins with the instrument's contract value, exactly and never guessed", () => {
+    expect(contractsText(nativeFill({ quantity: "1087" }))).toBe("1,087 contracts (1.087 BTC)");
+    expect(contractsText(nativeFill({ instrument: "SOL-USDT", base_currency: "SOL", contract_multiplier: "1", quantity: "12.50" }))).toBe("12.5 contracts (12.5 SOL)");
+    expect(contractCoinAmount(nativeFill({ instrument: "TAO-USDT", base_currency: null, contract_multiplier: "0.01" }), "30")).toBe("0.3 TAO");
+    expect(contractsText(nativeFill({ contract_multiplier: null, quantity: "5" }))).toBe("5 contracts");
+    expect(contractsText(nativeFill({ contract_multiplier: "0", quantity: "5" }))).toBe("5 contracts");
+    expect(contractsText(nativeFill({ contract_type: "inverse", quantity: "5" }))).toBe("5 contracts");
+  });
+  it("falls back to the average fill price when the native price is missing or zero", () => {
+    expect(nativeDisplayPrice({ price: "0", average_price: "91234.5" })).toEqual({ value: "91234.5", average: true });
+    expect(nativeDisplayPrice({ price: null, average_price: "1.2" })).toEqual({ value: "1.2", average: true });
+    expect(nativeDisplayPrice({ price: "100.5", average_price: "101" })).toEqual({ value: "100.5", average: false });
+    expect(nativeDisplayPrice({ price: "0", average_price: "0" })).toBeNull();
   });
 });

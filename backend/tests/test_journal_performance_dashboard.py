@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -944,3 +945,97 @@ def test_calendar_endpoint_is_tenant_isolated(
     body = test_client.get("/journal/statistics/calendar", headers=headers).json()
     assert body["summary"]["trade_count"] == 0
     assert body["score"]["overall"] is None
+
+
+# --------------------------------------------------------------------------- #
+# BloFin demo rows without BloFin P&L: pending, never priced from entry/exit
+# --------------------------------------------------------------------------- #
+
+
+def _unverified(
+    when: datetime,
+    *,
+    entry: str,
+    exit_: str | None,
+    size: str | None,
+    direction: TradeDirection = TradeDirection.LONG,
+    reason: str = "unverified:funding_incomplete",
+) -> JournalTradeStatsRow:
+    return replace(
+        _row(None, when, source=JournalTradeSource.BLOFIN_DEMO_MANUAL),
+        direction=direction,
+        entry_price=Decimal(entry),
+        exit_price=Decimal(exit_) if exit_ is not None else None,
+        size=Decimal(size) if size is not None else None,
+        exit_reason=reason,
+    )
+
+
+def test_unreconciled_mirror_rows_are_pending_never_venue_price_pnl() -> None:
+    rows = [
+        _unverified(datetime(2026, 11, 12, 10, tzinfo=UTC), entry="100", exit_="110", size="2"),
+        _unverified(
+            datetime(2026, 11, 12, 11, tzinfo=UTC),
+            entry="100",
+            exit_="90",
+            size="5",
+            direction=TradeDirection.SHORT,
+            reason="unverified",
+        ),
+    ]
+    result = _build(rows)
+    s = result.summary
+    assert s.trade_count == 2
+    assert s.pnl_sample_count == 0
+    assert s.net_pnl is None
+    assert s.pnl_pending_count == 2
+    assert s.pnl_trade_coverage == "0 of 2 trades verified"
+    assert [(d.date.isoformat(), d.net_pnl, d.pnl_pending_count) for d in result.days] == [
+        ("2026-11-12", None, 2)
+    ]
+    assert any("P&L pending from BloFin" in w for w in result.warnings)
+
+
+def test_verified_rows_keep_recorded_net_and_pending_rows_add_nothing() -> None:
+    rows = [
+        _row(
+            "9.8", datetime(2026, 11, 12, tzinfo=UTC), source=JournalTradeSource.BLOFIN_DEMO_MANUAL
+        ),
+        _unverified(datetime(2026, 11, 13, tzinfo=UTC), entry="100", exit_="101", size="1"),
+    ]
+    result = _build(rows)
+    assert result.summary.net_pnl == Decimal("9.8")
+    assert result.summary.pnl_pending_count == 1
+    assert result.summary.pnl_trade_coverage == "1 of 2 trades verified"
+    assert [d.pnl_pending_count for d in result.days] == [0, 1]
+
+
+def test_calendar_endpoint_shows_pending_blofin_rows_on_their_close_day(
+    client: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    test_client, factory = client
+    headers = _auth(test_client, "stats-a@test.example")
+    trade_id = _closed_trade(
+        factory,
+        source=JournalTradeSource.BLOFIN_DEMO_MANUAL,
+        exit_time=datetime(2026, 11, 19, 18, tzinfo=UTC),
+    )
+    _set_columns(
+        factory,
+        trade_id,
+        entry_price=Decimal("100"),
+        exit_price=Decimal("103"),
+        size=Decimal("2"),
+        exit_reason="unverified:missing_entry_fee",
+    )
+    body = test_client.get(
+        "/journal/statistics/calendar",
+        headers=headers,
+        params={"date_from": "2026-11-01", "date_to": "2026-11-30", "tz": "UTC"},
+    ).json()
+    assert body["summary"]["net_pnl"] is None
+    assert body["summary"]["trade_count"] == 1
+    assert body["summary"]["pnl_pending_count"] == 1
+    assert [(d["date"], d["net_pnl"], d["pnl_pending_count"]) for d in body["days"]] == [
+        ("2026-11-19", None, 1)
+    ]

@@ -2,7 +2,7 @@
 
 Uses the existing eligibility, risk, plan, approval, reservation, dispatch fence,
 immutable fill, Journal and learning authorities. The separate staging arm and
-principal pins never grant real execution. SFP keeps its existing refusal.
+principal pins never grant real execution. SFP requires a separate default-off planning opt-in.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from uuid import UUID, uuid5
 
 from sqlalchemy import String, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import ExchangeMode, ExecutionMode, Settings
@@ -25,13 +26,18 @@ from app.core.execution_credentials import (
 )
 from app.db.models import (
     AuditLog,
+    BotRiskSettings,
     ExecutionAccount,
     ExecutionCommand,
     ExecutionProjection,
+    ExecutionReceipt,
     GovernedDemoLifecycleResolution,
     JournalTrade,
+    KillSwitchState,
     Membership,
     TradePlanRevision,
+    UserStrategy,
+    UserStrategyVersion,
     VenueSubmitEffect,
 )
 from app.evidence_pipeline.types import AssembledCanonicalEvidence
@@ -43,11 +49,14 @@ from app.providers.exchange.demo_preflight import failure_diagnostics
 from app.providers.exchange.factory import build_blofin_client
 from app.providers.exchange.governed_blofin import (
     CONFIGURED_DEMO_MARGIN_ASSUMPTION,
+    DemoOrderEvidence,
     DemoVenueSnapshot,
     GovernedBloFinDemoProvider,
     demo_plan_leverage,
 )
 from app.providers.exchange.governed_blofin_exit import DemoPositionLineageError
+from app.providers.exchange.mapping import to_blofin_inst_id
+from app.repositories.journal_trades import JournalTradeRepository
 from app.runtime.canonical import ProductionCanonicalRuntime
 from app.schemas.approval import ApprovalDecisionRequest
 from app.schemas.common import (
@@ -57,7 +66,12 @@ from app.schemas.common import (
     PaperAlertType,
     TradeDirection,
 )
-from app.schemas.execution_protocol import ExecutionCommandOutcome, VenueSubmitEffectState
+from app.schemas.execution_protocol import (
+    ExecutionCommandOutcome,
+    ExecutionReceiptState,
+    VenueSendDisposition,
+    VenueSubmitEffectState,
+)
 from app.schemas.risk import KillSwitchMutationRequest
 from app.schemas.trade_plan import (
     AuthorizationChannel,
@@ -65,6 +79,8 @@ from app.schemas.trade_plan import (
     EntrySide,
     TradePlanRevisionCreate,
 )
+from app.schemas.trade_plan import TradePlanRevision as PlanRevision
+from app.schemas.trade_plan import TradePlanRevision as PlanSchema
 from app.security.tenant import TenantContext
 from app.services.approval_service import (
     CHANNEL_MISMATCH_REASON,
@@ -86,13 +102,49 @@ from app.services.automated_paper_loop import (
     _stored_plan_execution_refusal,
 )
 from app.services.autonomous_trading import RiskLimitSnapshot
+from app.services.canonical_execution_journal import canonical_planned_targets
 from app.services.canonical_paper_execution import CanonicalPaperExecutionService
 from app.services.canonical_serialization import canonical_sha256
 from app.services.demo_account_history import has_demo_entry_history
+from app.services.demo_data_mode import demo_data_mode_enabled
 from app.services.demo_leverage_config import DemoLeverageConfig
 from app.services.demo_lifecycle_resolution import resolve_verified_demo_exit
+from app.services.demo_risk_v2 import (
+    demo_family_risk,
+    demo_grade_risk,
+    demo_stop_sized_contracts,
+    enforce_demo_equity_stop,
+    family_risk_payload,
+    plan_family_risk_percent,
+    sfp_risk_note,
+    valid_demo_equity,
+)
+from app.services.demo_trade_telegram import (
+    DEMO_TRADE_CLOSED,
+    DEMO_TRADE_OPENED,
+    demo_trade_pages_enabled,
+    queue_demo_trade_closed_telegram,
+    queue_demo_trade_opened_telegram,
+    strategy_family_name,
+)
+from app.services.execution_claim import ExecutionClaimHooks
 from app.services.execution_service import ExecutionService
 from app.services.paper_alert_service import PaperAlertService
+from app.services.partial_exits.demo import (
+    STOP_ONLY_HOLD_REASONS,
+    DemoExitStore,
+    DemoLadderPosition,
+    GovernedDemoPartialExitManager,
+)
+from app.services.partial_exits.demo_wiring import (
+    OPERATOR_HOLD_REASONS,
+    PositionExitDemoStore,
+    demo_entry_terms,
+    demo_ladder_hold_reason,
+)
+from app.services.partial_exits.flags import BLOFIN_DEMO_VENUE, partial_exits_enabled
+from app.services.partial_exits.ladder import LadderRefusal
+from app.services.partial_exits.paper_terms import PartialExitTerms
 from app.services.planned_reward_risk import PlannedRewardRiskError, planned_reward_risk
 from app.services.risk.kill_switch import KillSwitchService
 from app.services.risk.settings_service import RiskSettingsService
@@ -110,8 +162,13 @@ from app.signal_fusion.ports import Clock
 from app.signal_fusion.strategy_evaluation_policy import ExecutableStrategyPolicy
 from app.workers.watcher_paper_targets import PaperScanTarget
 
+RECONCILE_WINDOW = 20  # unresolved demo commands reconciled per cycle, oldest first
 logger = logging.getLogger(__name__)
 DEMO_POLICY = "governed-blofin-demo/v1"
+# Slippage allowance (bps) added on both sides of the authorized entry zone; equal to
+# the plan's send-time quote bound (slippage_policy.maximum_bps). The plan is sized
+# at the widened edge, so any fill inside the zone stays within its risk budget.
+DEMO_ENTRY_ZONE_ALLOWANCE_BPS = Decimal("10")
 _NAMESPACE = UUID("c44ea7de-0008-4000-8000-a070e1100001")
 # Demo book quotes are action evidence for 10 seconds.
 _DEMO_QUOTE_TTL = timedelta(seconds=10)
@@ -487,8 +544,9 @@ def _demo_calculation_inputs(
     quantity: Decimal,
     grade: object,
     grade_cap: Decimal | None,
+    family_risk: Decimal | None = None,
 ) -> list[dict[str, object]]:
-    """Lot rounding plus the grade that sized a profile plan."""
+    """Lot rounding, the grade that sized a profile plan and an SFP family risk."""
 
     from app.services.risk_policy.plan_sizing import profile_sizing_grade_payload
     from app.services.risk_policy.profile import Grade
@@ -508,7 +566,24 @@ def _demo_calculation_inputs(
     ]
     if isinstance(grade, Grade) and isinstance(grade_cap, Decimal):
         inputs.append(profile_sizing_grade_payload(grade, grade_cap))
+    if family_risk is not None:
+        inputs.append(family_risk_payload(family_risk))
     return inputs
+
+
+def _widened_zone(low: Decimal, high: Decimal, tick: Decimal) -> tuple[Decimal, Decimal]:
+    """The entry zone plus the slippage allowance, rounded inward to the venue tick.
+
+    Fills land on ticks, so rounding inward drops no fill within the allowance; the
+    stored prices, and the amounts derived from them, keep the venue's precision.
+    A tick wider than the allowance leaves the zone at [low, high].
+    """
+    rate = DEMO_ENTRY_ZONE_ALLOWANCE_BPS / Decimal("10000")
+    lower = (low * (1 - rate) / tick).to_integral_value(rounding=ROUND_CEILING) * tick
+    upper = (high * (1 + rate) / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
+    # Book levels are on the tick, so this never binds today; an off-tick input
+    # must still never shrink the zone below the observed prices.
+    return min(lower, low), max(upper, high)
 
 
 def demo_action_evidence(
@@ -583,6 +658,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         self._experiment_context = experiment_context
         self._activity_provider = activity_provider
         self._scan_funding_rate: Decimal | None = None
+        self._demo_risk_config: BotRiskSettings | None = None
         self._leverage_config: DemoLeverageConfig | None = None
         self._remaining_exposure: Decimal | None = None
         # True when the configured leverage is written only after the plan passes.
@@ -648,12 +724,99 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
     def _policy_version(self) -> str:
         return DEMO_POLICY
 
+    def _uses_demo_risk_v2(self) -> bool:
+        return getattr(self._settings, "risk_model_v2_enabled", False) is True
+
+    def _sfp_risk_percent(self) -> Decimal:
+        """GOVERNED_DEMO_SFP_RISK_PERCENT (the SFP forward-test risk per trade)."""
+
+        value = getattr(self._settings, "governed_demo_sfp_risk_percent", None)
+        return value if isinstance(value, Decimal) else Decimal("0.25")
+
+    def _demo_leverage_settings(
+        self, session: Session, target: PaperScanTarget
+    ) -> DemoLeverageConfig:
+        from app.services.demo_leverage_config import (
+            DemoLeverageValidationError,
+            load_demo_leverage_config,
+        )
+
+        if self._uses_demo_risk_v2():
+            row = session.get(BotRiskSettings, 1, populate_existing=True)
+            if row is None:
+                raise DemoLeverageValidationError(
+                    "demo_risk_settings_missing", "Demo risk settings are missing."
+                )
+            self._demo_risk_config = row
+            return DemoLeverageConfig(row.leverage, row.margin_mode, "risk_model_v2")
+        return load_demo_leverage_config(
+            session,
+            organization_id=target.organization_id,
+            user_id=target.user_id,
+            symbol=target.symbol,
+        )
+
+    def _check_demo_equity(
+        self,
+        session: Session,
+        organization_id: UUID,
+        user_id: UUID,
+        account_id: UUID,
+        equity: Decimal | None,
+    ) -> str | None:
+        if equity is None or not valid_demo_equity(equity):
+            return "demo_equity_unverified"
+        now = self._clock.now()
+        from app.services.risk.kill_switch import KillSwitchService
+
+        # Operator activation takes the kill-switch row before any account epoch.
+        KillSwitchService(session, AuditService(session), self._settings).get_status(
+            organization_id=organization_id
+        )
+        session.scalar(
+            select(KillSwitchState.id)
+            .where(KillSwitchState.organization_id == organization_id)
+            .with_for_update()
+        )
+        safety = self._safety(session)
+        safety.lock_epoch(organization_id=organization_id, account_id=account_id)
+        accounting = safety.lock_risk_accounting(
+            organization_id=organization_id,
+            account_id=account_id,
+            user_id=user_id,
+            exposure_unit="USDT",
+            now=now,
+            roll_demo_daily_loss=True,
+        )
+        config = session.get(BotRiskSettings, 1, populate_existing=True)
+        if config is None:
+            session.rollback()
+            return "demo_risk_settings_missing"
+        if enforce_demo_equity_stop(
+            session,
+            accounting=accounting,
+            user_id=user_id,
+            equity=equity,
+            threshold=config.daily_stop_pct,
+            now=now,
+            settings=self._settings,
+        ):
+            session.commit()
+            return "account_equity_stop"
+        session.commit()
+        return None
+
     def _risk_policy_kind(self) -> str:
         return "demo"
 
     def _get_provider(self) -> GovernedBloFinDemoProvider:
         if self._provider is None:
-            self._provider = GovernedBloFinDemoProvider(build_blofin_client(self._settings))
+            self._provider = GovernedBloFinDemoProvider(
+                build_blofin_client(self._settings),
+                partial_exits=partial_exits_enabled(self._settings, BLOFIN_DEMO_VENUE),
+            )
+            # Demo data mode: other coins' positions do not block this coin's entry.
+            self._provider.flat_per_instrument = demo_data_mode_enabled(self._settings)
         return self._provider
 
     def _account(self, session: Session, target: PaperScanTarget) -> ExecutionAccount | None:
@@ -689,7 +852,23 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         from app.strategy_brain.sfp.contracts import SfpSpec
 
         if isinstance(getattr(policy, "authored_spec", None), SfpSpec):
-            return _proof(candidate, "skipped", "sfp_execution_plan_not_authorized")
+            if not getattr(self._settings, "governed_demo_sfp_enabled", False):
+                return _proof(candidate, "skipped", "sfp_execution_plan_not_authorized")
+            from app.services.sfp_forward_test import sfp_entry_refusal
+
+            # SFP forward-test stop rules; D-line and Nested never reach this.
+            forward_test = sfp_entry_refusal(
+                session,
+                self._settings,
+                organization_id=target.organization_id,
+                account_id=account.id,
+                now=self._clock.now(),
+            )
+            if forward_test is not None:
+                return _proof(candidate, "skipped", forward_test)
+        dline_refusal = self._dline_refusal(policy) or self._nested_refusal(policy)
+        if dline_refusal is not None:
+            return _proof(candidate, "skipped", dline_refusal)
         existing = self._runtime.plan_store.get_by_candidate_scope(
             organization_id=target.organization_id,
             user_id=target.user_id,
@@ -714,33 +893,38 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             )
         # One demo account/key cannot acquire concurrent unrelated positions.
         # Reservations persist for accepted and uncertain entries, fail closed.
+        # Demo data mode narrows this to one entry per coin.
         if has_demo_entry_history(
-            session, account_id=account.id, organization_id=target.organization_id
+            session,
+            account_id=account.id,
+            organization_id=target.organization_id,
+            instrument=to_blofin_inst_id(target.symbol)
+            if demo_data_mode_enabled(self._settings)
+            else None,
         ):
             return _proof(candidate, "blocked", "demo_prior_entry_requires_reconciliation")
         from app.services.automated_paper_loop import _load_active_profile
-        from app.services.demo_leverage_config import (
-            DemoLeverageValidationError,
-            load_demo_leverage_config,
-        )
+        from app.services.demo_leverage_config import DemoLeverageValidationError
 
-        active = _load_active_profile(
-            session, target.organization_id, self._risk_policy_kind(), self._clock.now()
+        demo_v2 = self._uses_demo_risk_v2()
+        active = (
+            None
+            if demo_v2
+            else _load_active_profile(
+                session, target.organization_id, self._risk_policy_kind(), self._clock.now()
+            )
         )
         try:
-            config = load_demo_leverage_config(
-                session,
-                organization_id=target.organization_id,
-                user_id=target.user_id,
-                symbol=target.symbol,
-            )
+            config = self._demo_leverage_settings(session, target)
         except DemoLeverageValidationError:
             return _proof(candidate, "blocked", "demo_leverage_config_invalid")
         session.commit()  # Persist Candidate; no DB transaction held over venue IO.
         # Without a binding configured leverage, trade at the demo account's
         # existing leverage and margin mode (read only); a profile still reads isolated.
         write_allowed = demo_leverage_write_allowed(self._settings)
-        self._leverage_config = binding_demo_leverage_config(config, self._settings)
+        self._leverage_config = (
+            config if demo_v2 else binding_demo_leverage_config(config, self._settings)
+        )
         self._leverage_write_pending = self._leverage_config is not None and write_allowed
         required_leverage: Decimal | None = None
         read_margin_mode: str | None = "isolated" if active is not None else None
@@ -748,11 +932,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             # The profile liquidation buffer is isolated-only; refuse before any write.
             if active is not None and config.margin_mode != "isolated":
                 return _proof(candidate, "blocked", "demo_margin_mode_not_isolated")
-            profile_max = getattr(getattr(active, "profile", None), "max_leverage", None)
-            if active is not None and (
-                not isinstance(profile_max, Decimal) or config.leverage_decimal > profile_max
-            ):
-                return _proof(candidate, "blocked", "demo_leverage_exceeds_profile_max")
+            # The profile max_leverage does not cap demo: the owner picks 1x-10x.
             if not write_allowed:
                 # No write: the snapshot (and the action-time re-read) requires the
                 # configured leverage and margin mode to read back exactly.
@@ -779,16 +959,27 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             diagnostic = failure_diagnostics(exc, stage="snapshot")
             return _proof(candidate, "blocked", f"demo_{diagnostic['reason_code']}")
         self._scan_funding_rate = _read_demo_funding(self._get_provider(), target.symbol)
-        try:
-            self._remaining_exposure = demo_remaining_total_exposure(
+        if demo_v2:
+            refusal = self._check_demo_equity(
                 session,
-                organization_id=target.organization_id,
-                user_id=target.user_id,
-                account_id=account.id,
+                target.organization_id,
+                target.user_id,
+                account.id,
+                self._snapshot.venue_equity,
             )
-        except Exception:
-            return _proof(candidate, "blocked", "risk_limits_unverified")
-        return super()._bound(
+            if refusal is not None:
+                return _proof(candidate, "blocked", refusal)
+        else:
+            try:
+                self._remaining_exposure = demo_remaining_total_exposure(
+                    session,
+                    organization_id=target.organization_id,
+                    user_id=target.user_id,
+                    account_id=account.id,
+                )
+            except Exception:
+                return _proof(candidate, "blocked", "risk_limits_unverified")
+        proof = super()._bound(
             session,
             target=target,
             candidate=candidate,
@@ -798,6 +989,98 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             policy=policy,
             account=account,
         )
+
+        if isinstance(getattr(policy, "authored_spec", None), SfpSpec) and proof.stage == "skipped":
+            from app.schemas.common import AuditEventType, AuditResult
+
+            self._audit(
+                session,
+                target=target,
+                candidate=candidate,
+                event_type=AuditEventType.RISK_BLOCK,
+                result=AuditResult.BLOCKED,
+                metadata={"reason_code": proof.reason_code, "execution_venue": "BLOFIN_DEMO"},
+            )
+        return proof
+
+    def _structure_ladder_enabled(self, policy: object) -> bool:
+        """Nested/SFP stepped exits: opted in per family and needs demo partial exits."""
+
+        from app.schemas.nested_continuation import NestedContinuationSpec
+        from app.strategy_brain.sfp.contracts import SfpSpec
+
+        spec = getattr(policy, "authored_spec", None)
+        family = (
+            "nested"
+            if isinstance(spec, NestedContinuationSpec)
+            else "sfp"
+            if isinstance(spec, SfpSpec)
+            else None
+        )
+        families = {
+            str(f).strip().lower()
+            for f in getattr(self._settings, "governed_demo_ladder_families", [])
+        }
+        return (
+            family is not None
+            and family in families
+            and partial_exits_enabled(self._settings, BLOFIN_DEMO_VENUE)
+        )
+
+    def _nested_refusal(
+        self, policy: object, assembled: AssembledCanonicalEvidence | None = None
+    ) -> str | None:
+        """Nested trades on demo only on the configured timeframes and stages.
+
+        One-year history (Nov 2026, net of fees): N1 lost on every timeframe and
+        15m lost overall; 30m/1h from stage N2 were positive. With ``assembled``
+        the confirmed setup's stage is read from the same detector the plan uses.
+        """
+
+        from app.schemas.nested_continuation import NestedContinuationSpec
+        from app.strategy_brain.detector import detect_nested
+
+        spec = getattr(policy, "authored_spec", None)
+        if not isinstance(spec, NestedContinuationSpec):
+            return None
+        allowed = getattr(self._settings, "governed_demo_nested_timeframes", ["30m", "1h"])
+        if spec.trigger_timeframe.value not in {str(tf).strip() for tf in allowed}:
+            return "nested_timeframe_disabled_on_demo"
+        if assembled is None:
+            return None
+        events = detect_nested(assembled.bundle.bars_15m, spec, evaluated_at=assembled.evaluated_at)
+        if not events or events[-1].state.value != "CONFIRMED":
+            return None  # the plan path refuses unconfirmed setups itself
+        order = ("N1", "N2", "N3", "N4_PLUS")
+        minimum = str(getattr(self._settings, "governed_demo_nested_min_stage", "N2"))
+        stage = events[-1].stage
+        if stage not in order or minimum not in order or order.index(stage) < order.index(minimum):
+            return "nested_stage_below_minimum_on_demo"
+        return None
+
+    def _dline_refusal(self, policy: object) -> str | None:
+        """D-line trades only under demo data mode with demo partial exits (its ladder).
+
+        Demo data mode already requires risk model v2 and real trading off; the
+        partial-exit flag requires the demo exchange mode and real trading off.
+        """
+
+        from app.strategy_brain.dline.live import DlineLiveSpec
+
+        spec = getattr(policy, "authored_spec", None)
+        if not isinstance(spec, DlineLiveSpec):
+            return None
+        if not demo_data_mode_enabled(self._settings):
+            return "dline_requires_demo_data_mode"
+        if not partial_exits_enabled(self._settings, BLOFIN_DEMO_VENUE):
+            return "dline_requires_demo_partial_exits"
+        if spec.parameters.entry_mode == "retest":
+            # Demo entries are market orders; a resting retest limit is not supported yet.
+            return "dline_retest_entry_unsupported_on_demo"
+        allowed = getattr(self._settings, "governed_demo_dline_timeframes", ["30m", "1h"])
+        if spec.trigger_timeframe.value not in {str(tf).strip() for tf in allowed}:
+            return "dline_timeframe_disabled_on_demo"
+        return None
 
     def _eligibility_command(
         self,
@@ -812,6 +1095,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         account: ExecutionAccount,
         now: datetime,
     ) -> ActionEligibilityCommand:
+        snapshot = self._action_time_snapshot(now)
         command = _eligibility_command(
             session,
             settings=settings,
@@ -822,20 +1106,19 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             assembled=assembled,
             account=account,
             now=now,
+            demo_equity=snapshot.venue_equity if self._uses_demo_risk_v2() else None,
         )
-        snapshot = self._action_time_snapshot(now)
-        return command.model_copy(
-            update={
-                "market_action": demo_action_evidence(
-                    command.market_action, snapshot, window=_plan_window(settings)
-                ),
-                "configuration": PaperExecutionConfiguration(
-                    execution_mode=ExecutionMode.PAPER,
-                    enable_real_trading=False,
-                    exchange_mode=ExchangeMode.PAPER_EXCHANGE_DEMO,
-                ),
-            }
-        )
+        update: dict[str, object] = {
+            "market_action": demo_action_evidence(
+                command.market_action, snapshot, window=_plan_window(settings)
+            ),
+            "configuration": PaperExecutionConfiguration(
+                execution_mode=ExecutionMode.PAPER,
+                enable_real_trading=False,
+                exchange_mode=ExchangeMode.PAPER_EXCHANGE_DEMO,
+            ),
+        }
+        return command.model_copy(update=update)
 
     def _plan_terms(
         self,
@@ -858,15 +1141,31 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         fixed_risk_percent: Decimal | None = None,
     ) -> TradePlanRevisionCreate | str:
         snapshot = self._require_snapshot()
-        equity = min(equity, snapshot.equity, snapshot.available)
+        demo_v2 = self._uses_demo_risk_v2()
+        if demo_v2:
+            if snapshot.venue_equity is None or not valid_demo_equity(snapshot.venue_equity):
+                return "demo_equity_unverified"
+            equity = snapshot.venue_equity
+        else:
+            equity = min(equity, snapshot.equity, snapshot.available)
         # Stops and targets stay on the existing path. The unprofiled 1%
         # minimum is not a gate once a profile is active: that plan is sized
         # below with size_for_profile. Leverage and margin-mode reads still
         # refuse, and this method does not write the venue.
-        # SFP execution stays unauthorized on this path. Shared _plan_terms
-        # refuses it unless the internal paper loop opts in. This call also
-        # leaves side-aware fill and the ATR floor off: the demo book below
-        # replaces the entry, and a haircut here would move the evidence price.
+        from app.strategy_brain.dline.live import DlineLiveSpec
+        from app.strategy_brain.sfp.contracts import SfpSpec
+
+        sfp = isinstance(getattr(policy, "authored_spec", None), SfpSpec)
+        if sfp and not self._settings.governed_demo_sfp_enabled:
+            return "sfp_execution_plan_not_authorized"
+        dline_spec = getattr(policy, "authored_spec", None)
+        dline = isinstance(dline_spec, DlineLiveSpec)
+        structure_ladder = self._structure_ladder_enabled(policy)
+        dline_refusal = self._dline_refusal(policy) or self._nested_refusal(policy, assembled)
+        if dline_refusal is not None:
+            return dline_refusal
+        # Read structure with the same ATR floor, without changing the evidence
+        # quote. Only the rounded executable demo book sets the final entry.
         terms = _plan_terms(
             candidate=candidate,
             assembled=assembled,
@@ -876,7 +1175,32 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             now=now,
             eligibility_valid_until=eligibility_valid_until,
             eligibility_id=eligibility_id,
-            accept_unprofiled_minimum=active_profile is not None,
+            accept_unprofiled_minimum=demo_v2 or active_profile is not None or sfp,
+            **(
+                {
+                    "governed_demo_sfp": True,
+                    "min_stop_atr_floor": self._settings.sfp_min_stop_atr_multiple,
+                }
+                if sfp
+                else {"governed_demo_dline": True}
+                if dline
+                else {}
+            ),
+            **(
+                {
+                    "structure_ladder": True,
+                    "structure_ladder_tp1_r": Decimal(
+                        str(getattr(self._settings, "governed_demo_ladder_tp1_r", 1))
+                    ),
+                    "nested_ladder_targets": str(
+                        getattr(
+                            self._settings, "governed_demo_nested_ladder_targets", "measured_move"
+                        )
+                    ),
+                }
+                if structure_ladder
+                else {}
+            ),
         )
         if isinstance(terms, str):
             return terms
@@ -894,6 +1218,39 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         entry = snapshot.price
         if (is_long and not stop < entry < target) or (not is_long and not target < entry < stop):
             return "demo_price_invalidates_setup"
+        # Every ladder target on the venue tick, toward the entry.
+        dline_targets: list[Decimal] = []
+        if len(terms.risk_and_exits.targets) > 1:
+            dline_targets = [
+                (t.price.value / snapshot.tick).to_integral_value(
+                    rounding=ROUND_FLOOR if is_long else ROUND_CEILING
+                )
+                * snapshot.tick
+                for t in terms.risk_and_exits.targets
+            ]
+        if sfp:
+            from app.services.automated_paper_loop import _sfp_quote_refusal
+
+            # With stepped exits the structure target is TP2; TP1 sits nearer by design.
+            quote_target = dline_targets[1] if structure_ladder and dline_targets else target
+            refusal = _sfp_quote_refusal(
+                quote=entry, stop=stop, target=quote_target, is_long=is_long
+            )
+            if refusal is not None:
+                return refusal
+        if dline:
+            # R:R to TP2 at the book.
+            tp2 = dline_targets[1]
+            risk = (entry - stop) if is_long else (stop - entry)
+            reward = (tp2 - entry) if is_long else (entry - tp2)
+            if reward / risk < dline_spec.parameters.minimum_reward_risk:
+                return "dline_quote_reward_risk_below_minimum"
+            minimum_stop = Decimal(
+                str(getattr(self._settings, "governed_demo_dline_min_stop_distance_percent", 1))
+            )
+            if risk * 100 < entry * minimum_stop:
+                # Fees on a tight stop take most of each 1R (history study, Nov 2026).
+                return "dline_stop_too_close_for_fees"
         # A binding configured leverage is either written after this plan passes
         # (sized at the configured values; the write reads them back exactly) or,
         # without the write, must already read back exactly. Otherwise the plan
@@ -914,10 +1271,30 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         # Stop-loss band: the stop-distance loss must land in [min%, max%] of
         # equity (configurable). Size just above the floor; notional is bounded
         # by what the account's leverage (configured or existing) can margin.
-        loss_floor, loss_ceiling = stop_loss_band(self._settings, equity)
+        loss_floor, loss_ceiling = (
+            (Decimal("0"), Decimal("0")) if demo_v2 else stop_loss_band(self._settings, equity)
+        )
         if loss_floor is None or loss_ceiling is None:
             return "stop_loss_band_invalid"
         risk_cap = loss_floor + (loss_ceiling - loss_floor) / Decimal("10")
+        # Widen first, then size: every risk, cost and notional bound below uses the
+        # worst price the widened entry zone authorizes, not the observed quote.
+        allowance = DEMO_ENTRY_ZONE_ALLOWANCE_BPS / Decimal("10000")
+        sizing_lower, sizing_upper = _widened_zone(entry, entry, snapshot.tick)
+        sizing_adverse = sizing_upper if is_long else sizing_lower
+        sfp_stop_cap = None
+        # SFP forward test: the family's own (smaller) risk percent of demo equity.
+        sfp_family_percent = self._sfp_risk_percent() if sfp else None
+        family_risk: Decimal | None = None
+        if sfp and active_profile is None and not demo_v2:
+            # Paper risk is stop-distance cash; fees remain reserved below.
+            percent = fixed_risk_percent if fixed_risk_percent is not None else Decimal("1")
+            if not percent.is_finite() or not 0 < percent <= 5:
+                return "risk_limits_unverified"
+            family_risk = demo_family_risk(percent, sfp_family_percent)
+            if family_risk is None:
+                return "risk_limits_unverified"
+            sfp_stop_cap = equity * family_risk / Decimal("100")
         if not account_leverage.is_finite() or account_leverage <= 0:
             return "demo_account_leverage_unreadable"
         if account_leverage > demo_max_leverage(self._settings):
@@ -937,7 +1314,25 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         profile_funding_periods: Decimal | None = None
         profile_grade = None
         profile_grade_cap: Decimal | None = None
-        if active_profile is None:
+        if demo_v2:
+            from app.services.automated_paper_loop import _grade_for_plan
+
+            if self._demo_risk_config is None or config is None:
+                return "demo_risk_settings_missing"
+            decision, _ = _grade_for_plan(candidate, assembled)
+            profile_grade = decision.grade
+            profile_grade_cap = demo_grade_risk(self._demo_risk_config, profile_grade)
+            if sfp:
+                family_risk = demo_family_risk(profile_grade_cap, sfp_family_percent)
+                profile_grade_cap = family_risk
+            if profile_grade_cap is None:
+                return "demo_risk_grade_blocked"
+            sfp_stop_cap = equity * profile_grade_cap / 100
+            notional_cap = snapshot.available * account_leverage
+            raw = demo_stop_sized_contracts(
+                snapshot, stop=stop, risk=sfp_stop_cap, allowance=allowance
+            )
+        elif active_profile is None:
             # The claim also caps notional plus fee and slippage allowances at the
             # account's remaining total exposure; size within it rather than plan a
             # trade the claim will refuse (e.g. 10x leverage on a 1x exposure limit).
@@ -950,11 +1345,14 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 notional_cap,
                 remaining_exposure / (1 + _DEMO_FEE_ALLOWANCE_RATE + _DEMO_SLIPPAGE_ALLOWANCE_RATE),
             )
-            cost_per_base = entry * Decimal("0.002")
+            cost_per_base = sizing_upper * Decimal("0.002")
             raw = (
                 min(
-                    risk_cap / (abs(entry - stop) + cost_per_base),
-                    notional_cap / entry,
+                    risk_cap / (abs(sizing_adverse - stop) + cost_per_base),
+                    sfp_stop_cap / abs(sizing_adverse - stop)
+                    if sfp_stop_cap is not None
+                    else notional_cap / sizing_upper,
+                    notional_cap / sizing_upper,
                 )
                 / snapshot.multiplier
             )
@@ -975,12 +1373,23 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             grade, atr = _grade_for_plan(candidate, assembled)
             from app.services.risk_policy.liquidation import MaintenanceTier
 
+            if sfp:
+                # A grade the profile refuses stays refused by the sizer (no override).
+                normal = fixed_risk_percent
+                if normal is None and grade.grade is not None and grade.tradable:
+                    normal = active_profile.profile.risk_percent(grade.grade)
+                if normal is not None:
+                    family_risk = demo_family_risk(normal, sfp_family_percent)
+                    if family_risk is None:
+                        return "risk_limits_unverified"
+                    fixed_risk_percent = family_risk
+
             live_funding = self._verified_funding_rate()
             sized = size_for_profile(
                 active=active_profile,
                 grade=grade,
                 equity=equity,
-                entry=entry,
+                entry=sizing_adverse,
                 stop=stop,
                 target=target,
                 direction="long" if is_long else "short",
@@ -1031,6 +1440,10 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 if fixed_risk_percent is not None
                 else active_profile.profile.risk_percent(sized.grade)
             )
+        if dline and dline_spec.parameters.entry_mode == "split":
+            # Split entry: only the breakout half is sent now. The retest half (limit at
+            # the line) is not sent; demo entries are market orders only.
+            raw = raw * dline_spec.parameters.breakout_fraction
         quantity = (raw / snapshot.lot).to_integral_value(rounding=ROUND_FLOOR) * snapshot.lot
         if quantity < snapshot.minimum or quantity * snapshot.multiplier * entry < Decimal("5"):
             return "demo_size_below_minimum"
@@ -1041,8 +1454,18 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         except ValueError:
             return "demo_quote_depth_insufficient"
         base = quantity * snapshot.multiplier
-        lower, upper = min(entry, worst_entry), max(entry, worst_entry)
+        # The authorized zone: the quote and the expected fill, plus the slippage
+        # allowance on both sides. Without it the zone was a single price whenever
+        # the top of book covered the size, so the send refused any one-tick move
+        # (every staging send, 23-24 Nov).
+        lower, upper = _widened_zone(
+            min(entry, worst_entry), max(entry, worst_entry), snapshot.tick
+        )
+        if base * lower < Decimal("5"):
+            # A fill at the zone's low edge must still meet the 5 USDT venue minimum.
+            return "demo_size_below_minimum"
         adverse_entry = upper if is_long else lower
+        nearest_entry = lower if is_long else upper
         from app.services.demo_leverage_config import demo_liquidation_refusal
 
         # Pre-trade gate at the configured leverage. Fail closed.
@@ -1071,14 +1494,28 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             funding_rate=profile_funding_rate,
             funding_periods=profile_funding_periods,
         )
+        if demo_v2:
+            from app.services.risk_policy.plan_sizing import PAPER_DEMO_TAKER_FEE_RATE
+
+            # The send re-checks fees at the live fill; the nearest zone edge (the
+            # shortest stop distance) bounds every fill inside the zone.
+            if (upper + stop) * PAPER_DEMO_TAKER_FEE_RATE > abs(nearest_entry - stop) / 5:
+                return "demo_fees_exceed_risk_limit"
+            if base * (upper / account_leverage + upper * PAPER_DEMO_TAKER_FEE_RATE) > (
+                snapshot.available
+            ):
+                return "demo_margin_exceeds_available"
+        if sfp_stop_cap is not None and base * abs(adverse_entry - stop) > sfp_stop_cap:
+            return "demo_depth_exceeds_risk_limit"
         if base * upper > notional_cap:
             return "demo_depth_exceeds_size_limit"
         if profile_leverage is not None:
             if profile_cash_ceiling is None or maximum_loss > profile_cash_ceiling:
                 return "demo_depth_exceeds_risk_limit"
-        elif maximum_loss > loss_ceiling:
+        elif not demo_v2 and maximum_loss > loss_ceiling:
             return "stop_loss_above_band"
-        elif maximum_loss < loss_floor:
+        elif not demo_v2 and maximum_loss < loss_floor and family_risk is None:
+            # An SFP forward-test plan is sized below the band floor on purpose.
             return "stop_loss_below_band"
         values = terms.model_dump(mode="python")
         values.update(
@@ -1130,6 +1567,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                     quantity=quantity,
                     grade=profile_grade,
                     grade_cap=profile_grade_cap,
+                    family_risk=family_risk,
                 ),
             }
         )
@@ -1150,7 +1588,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 },
                 "stop": {"value": stop, "unit": "USDT"},
                 "margin_assumption_id": margin_assumption,
-                "margin_assumption_version": "1",
+                "margin_assumption_version": "2" if demo_v2 else "1",
             }
         )
         if profile_leverage is not None:
@@ -1164,6 +1602,19 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             if account_margin_mode == "isolated":
                 values["margin_mode"] = "ISOLATED"
         values["risk_and_exits"]["targets"][0]["price"]["value"] = target
+        if dline_targets:
+            for row, price in zip(values["risk_and_exits"]["targets"], dline_targets, strict=True):
+                row["price"]["value"] = price
+        if dline:
+            from app.services.automated_paper_loop import dline_notes
+            from app.strategy_brain.dline.runtime import current_signal_from_assembly
+
+            signal = current_signal_from_assembly(assembled, dline_spec)
+            if signal is None:
+                return "setup_not_confirmed"
+            values["presentation_metadata"]["notes"] = dline_notes(signal, dline_spec, demo=True)
+        if family_risk is not None:
+            values["presentation_metadata"]["notes"] = sfp_risk_note(family_risk)
         revised = TradePlanRevisionCreate.model_validate(values)
         try:
             planned_reward_risk(revised)
@@ -1216,7 +1667,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         self,
         session: Session,
         target: PaperScanTarget,
-        plan: object,
+        plan: PlanSchema,
     ) -> tuple[str | None, RiskLimitSnapshot | None]:
         """Refuse demo auto-approval unless mode, kill switch, and limits verify.
 
@@ -1249,6 +1700,23 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             return kill, None
         try:
             intent = conservative_reservation(plan)  # type: ignore[arg-type]
+            if self._uses_demo_risk_v2():
+                return experiment_reservation_refusal(
+                    session,
+                    plan,
+                    intent,
+                    self._clock.now(),
+                ), None
+            safety = self._safety(session)
+            safety.lock_epoch(organization_id=target.organization_id, account_id=plan.account_id)
+            safety.lock_risk_accounting(
+                organization_id=target.organization_id,
+                account_id=plan.account_id,
+                user_id=target.user_id,
+                exposure_unit=intent.exposure_unit,
+                now=self._clock.now(),
+                roll_demo_daily_loss=True,
+            )
             snapshot = _demo_risk_snapshot(session, target, plan, intent)
         except Exception:
             return "risk_limits_unverified", None
@@ -1258,7 +1726,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         try:
             experiment = experiment_reservation_refusal(
                 session,
-                plan,  # type: ignore[arg-type]
+                plan,
                 intent,
                 self._clock.now(),
             )
@@ -1298,7 +1766,11 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         )
         if missing is not None:
             return missing
-        if plan.execution_venue != "BLOFIN_DEMO" or plan.execution_policy_version != DEMO_POLICY:
+        if (
+            plan is None
+            or plan.execution_venue != "BLOFIN_DEMO"
+            or plan.execution_policy_version != DEMO_POLICY
+        ):
             return _proof(
                 candidate, "blocked", "demo_existing_plan_venue_mismatch", revision_id=revision_id
             )
@@ -1466,6 +1938,25 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 reason=blocked,
             )
             return _proof(candidate, "blocked", blocked, revision_id=revision_id)
+        demo_equity = None
+        if self._uses_demo_risk_v2():
+            try:
+                snapshot = self._get_provider().snapshot(
+                    now=self._clock.now(),
+                    symbol=target.symbol,
+                    side=plan.side,
+                    quantity=plan.quantity.value,
+                )
+            except Exception:
+                return _proof(
+                    candidate, "blocked", "demo_equity_unverified", revision_id=revision_id
+                )
+            demo_equity = snapshot.venue_equity
+            refusal = self._check_demo_equity(
+                session, target.organization_id, target.user_id, account_id, demo_equity
+            )
+            if refusal is not None:
+                return _proof(candidate, "blocked", refusal, revision_id=revision_id)
         blocked = self._apply_planned_leverage(session, target, candidate, plan)
         if blocked is not None:
             approval.revoke_authorization(
@@ -1488,6 +1979,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 autonomous=use_autonomous,
             ),
             clock=self._clock.now,
+            hooks=ExecutionClaimHooks(demo_v2_equity=demo_equity),
         )
         if result.outcome is ExecutionCommandOutcome.ALLOW and result.command_id is not None:
             from app.services.automated_paper_loop import _commit_risk_record
@@ -1596,12 +2088,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         Returns a block reason, or None to continue to the claim and the entry.
         """
 
-        from app.schemas.trade_plan import TradePlanRevision as PlanSchema
         from app.services.autonomous_trading import kill_switch_refusal
-        from app.services.demo_leverage_config import (
-            DemoLeverageValidationError,
-            load_demo_leverage_config,
-        )
+        from app.services.demo_leverage_config import DemoLeverageValidationError
 
         assumption = getattr(getattr(plan, "risk_and_exits", None), "margin_assumption_id", None)
         if assumption != CONFIGURED_DEMO_MARGIN_ASSUMPTION:
@@ -1615,12 +2103,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             return "demo_leverage_config_invalid"
         # The owner's setting must still be what the plan was sized for.
         try:
-            config = load_demo_leverage_config(
-                session,
-                organization_id=target.organization_id,
-                user_id=target.user_id,
-                symbol=target.symbol,
-            )
+            config = self._demo_leverage_settings(session, target)
         except DemoLeverageValidationError:
             return "demo_leverage_config_invalid"
         if config.leverage_decimal != leverage or config.margin_mode != margin_mode:
@@ -1788,6 +2271,9 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 for fact in evidence.fills
             )
             cumulative_fees = Decimal("0") if fee_currency_verified else None
+            opened_before = not evidence.fills or _open_page_not_due(
+                session, self._settings, command
+            )
             for fact in sorted(evidence.fills, key=lambda item: (item.occurred_at, item.identity)):
                 if cumulative_fees is not None:
                     cumulative_fees += fact.fee
@@ -1829,6 +2315,10 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                     projection.version = int(projection.version) + 1
                 if evidence.status in {"canceled", "cancelled", "expired"}:
                     self._dispatcher(session).record_demo_terminal(command_id=command_id)
+                if not opened_before:
+                    _queue_trade_telegram(
+                        session, self._settings, command, envelope.plan, opened=True
+                    )
                 # Persist actual entry facts before separate bounded venue reads.
                 # No DB transaction/epoch lock spans the exit provider IO.
                 session.commit()
@@ -1884,12 +2374,17 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                     session.commit()
                     return "demo_position_lineage_operator_hold"
                 except Exception:
+                    # Logged, not swallowed: a close that cannot be proven keeps the
+                    # coin blocked, and the reason is needed to fix it (audit H-6).
+                    logger.warning(
+                        "demo_exit_proof_unavailable command_id=%s", command.id, exc_info=True
+                    )
                     exit_evidence = None
                     exit_unavailable = True
                 if exit_evidence is not None:
                     try:
                         with session.begin_nested():
-                            resolve_verified_demo_exit(
+                            _, created = resolve_verified_demo_exit(
                                 session,
                                 runtime=self._runtime,
                                 settings=self._settings,
@@ -1897,6 +2392,10 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                                 command=command,
                                 envelope=envelope,
                                 evidence=exit_evidence,
+                            )
+                        if created:  # a competing reconciler that lost does not page again
+                            _queue_trade_telegram(
+                                session, self._settings, command, envelope.plan, opened=False
                             )
                         session.commit()
                         return self._finish_closed(session, command, "demo_closed_reconciled")
@@ -1912,6 +2411,14 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                         )
                         session.commit()  # Preserve previously committed entry facts.
                         return "demo_exit_projection_operator_hold"
+                # A ladder entry has no attached TP/SL; the bot manages its exits.
+                ladder_reason = self._manage_demo_ladder(session, command, envelope.plan, evidence)
+                if ladder_reason is not None:
+                    effect.reconciliation_disposition = (
+                        "DEMO_LADDER_" + (ladder_reason.removeprefix("demo_ladder_").upper()[:68])
+                    )
+                    session.commit()
+                    return ladder_reason
             self._safety(session).lock_epoch(
                 organization_id=command.organization_id, account_id=command.account_id
             )
@@ -1948,6 +2455,145 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 )
             session.commit()
             return reason
+
+    def _demo_ladder_hold(self, session: Session, command: ExecutionCommand) -> str | None:
+        from app.db.models import AccountRiskAccountingState
+        from app.workers.repository import WorkerHeartbeatRepository
+
+        kill_switch = KillSwitchService(session, AuditService(session), self._settings)
+
+        def paused() -> bool:
+            row = WorkerHeartbeatRepository(session).get_by_name(self._settings.worker_name)
+            return bool(row is not None and row.paused)
+
+        def daily_locked() -> bool:
+            return bool(
+                session.scalar(
+                    select(AccountRiskAccountingState.daily_locked).where(
+                        AccountRiskAccountingState.organization_id == command.organization_id,
+                        AccountRiskAccountingState.account_id == command.account_id,
+                    )
+                )
+            )
+
+        return demo_ladder_hold_reason(
+            kill_blocked=lambda: kill_switch.is_execution_blocked(
+                organization_id=command.organization_id
+            ),
+            paused=paused,
+            daily_locked=daily_locked,
+        )
+
+    def _demo_ladder_store(
+        self, session: Session, command: ExecutionCommand, terms: PartialExitTerms
+    ) -> DemoExitStore:
+        return PositionExitDemoStore(
+            session, organization_id=command.organization_id, base=terms.open_state()
+        )
+
+    def _manage_demo_ladder(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        evidence: DemoOrderEvidence,
+    ) -> str | None:
+        """One bot-managed partial-exit step, or None for the existing path.
+
+        None unless the demo partial-exit flag is on and the plan is a ladder,
+        so with the flag off nothing here reads or writes anything.
+        """
+
+        if not partial_exits_enabled(self._settings, BLOFIN_DEMO_VENUE):
+            return None
+        terms = demo_entry_terms(plan, evidence.fills)
+        if terms is None:
+            return None
+        if evidence.status not in {"filled", "canceled", "cancelled", "expired"}:
+            return "demo_ladder_entry_open"  # a live entry remainder can still add size
+        if isinstance(terms, LadderRefusal):
+            self._arm_ladder_kill_switch(session, command, f"ladder unmanageable: {terms.reason}")
+            return "demo_ladder_unmanageable_operator_hold"
+        # The kill switch, pause and loss lock still let a crossed stop close
+        # (the manager blocks targets only); any other hold touches no venue.
+        hold = self._demo_ladder_hold(session, command)
+        if hold is not None and hold not in STOP_ONLY_HOLD_REASONS:
+            return f"demo_ladder_held_{hold}"
+        try:
+            backup_stop = bool(getattr(self._settings, "governed_demo_ladder_backup_stop", False))
+            # With the backup stop off, nothing changes: no entry identity is passed.
+            venue = (
+                self._get_provider().partial_exit_venue(
+                    plan, entry_client_order_id=evidence.client_order_id
+                )
+                if backup_stop
+                else self._get_provider().partial_exit_venue(plan)
+            )
+            bars: tuple[object, ...] = ()
+            now = self._clock.now()
+            if terms.runner_rule is not None:
+                try:
+                    bars = venue.closed_bars(
+                        evaluated_at=now, limit=terms.runner_rule.lookback_bars + 2
+                    )
+                except Exception:
+                    logger.warning("demo_ladder_bars_unavailable command_id=%s", command.id)
+            manager = GovernedDemoPartialExitManager(
+                settings=self._settings,
+                venue=venue,
+                store=self._demo_ladder_store(session, command, terms),
+                hold=lambda organization_id: self._demo_ladder_hold(session, command),
+                backup_stop=backup_stop,
+                breakeven=bool(getattr(self._settings, "governed_demo_ladder_breakeven", True)),
+            )
+            report = manager.step(
+                DemoLadderPosition(command.organization_id, command.id, terms),
+                bars=bars,  # type: ignore[arg-type]
+                evaluated_at=now,
+            )
+        except Exception:
+            logger.warning("demo_ladder_step_failed command_id=%s", command.id, exc_info=True)
+            session.rollback()
+            _alert_ladder_problem(self._settings, session, command, plan, "step_failed")
+            return "demo_ladder_unavailable"
+        for problem in report.alerts:
+            _alert_ladder_problem(self._settings, session, command, plan, problem)
+        if report.status == "held" and report.reason == "venue_position_mismatch":
+            since = _MISMATCH_SINCE.setdefault(command.id, now)
+            if now - since >= MISMATCH_ALERT_AFTER:
+                _alert_ladder_problem(self._settings, session, command, plan, "position_mismatch")
+        else:
+            _MISMATCH_SINCE.pop(command.id, None)
+        logger.info(
+            "demo_ladder_step command_id=%s status=%s reason=%s placed=%s alerts=%s",
+            command.id,
+            report.status,
+            report.reason,
+            ",".join(report.placed),
+            ",".join(report.alerts),
+        )
+        if report.status == "held":
+            reason = report.reason.split(":", 1)[0]
+            if reason in OPERATOR_HOLD_REASONS or reason == "fill_refused":
+                self._arm_ladder_kill_switch(session, command, f"ladder held: {report.reason}")
+                return "demo_ladder_operator_hold"
+            return f"demo_ladder_held_{reason}"
+        if report.status == "closed":
+            return "demo_ladder_flat_awaiting_exit_proof"
+        return f"demo_ladder_{report.status}"
+
+    def _arm_ladder_kill_switch(
+        self, session: Session, command: ExecutionCommand, detail: str
+    ) -> None:
+        KillSwitchService(session, AuditService(session), self._settings).activate(
+            organization_id=command.organization_id,
+            actor_user_id=command.user_id,
+            payload=KillSwitchMutationRequest(
+                confirm=True,
+                reason=f"BloFin demo partial exits need operator review; {detail}"[:200],
+            ),
+            source="demo_protection",
+        )
 
     def _finish_closed(self, session: Session, command: ExecutionCommand, reason: str) -> str:
         """Retry stored admission after a durable close, including worker restart."""
@@ -2000,6 +2646,18 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             else "demo_closed_reconciled_sample_unavailable"
         )
 
+    def _reconcile_isolated(self, session: Session, command_id: UUID) -> str:
+        """One command's failure never stops the others (audit H-4)."""
+
+        try:
+            return self.reconcile_command(session, command_id=command_id)
+        except Exception:
+            logger.error(
+                "governed_demo_reconcile_command_failed command_id=%s", command_id, exc_info=True
+            )
+            session.rollback()
+            return "demo_reconcile_failed"
+
     def reconcile_pending(self, session: Session) -> tuple[str, ...]:
         from app.experiments.models import ExperimentSampleRow
         from app.experiments.native_producer import ORIGIN
@@ -2023,6 +2681,26 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                     ExecutionCommand.outcome == ExecutionCommandOutcome.ALLOW,
                     TradePlanRevision.execution_venue == "BLOFIN_DEMO",
                     TradePlanRevision.execution_policy_version == DEMO_POLICY,
+                    # Commands that provably opened no position are finished: never
+                    # sent, rejected by BloFin, or cancelled with nothing filled. Left
+                    # in, they filled this 20-slot window for good (audit C-1).
+                    ~select(VenueSubmitEffect.id)
+                    .where(
+                        VenueSubmitEffect.command_id == ExecutionCommand.id,
+                        (VenueSubmitEffect.state == VenueSubmitEffectState.PROVEN_UNSENT)
+                        | (
+                            VenueSubmitEffect.reconciliation_disposition
+                            == VenueSendDisposition.REJECTED.value
+                        ),
+                    )
+                    .exists(),
+                    ~select(ExecutionProjection.id)
+                    .join(ExecutionReceipt, ExecutionReceipt.id == ExecutionProjection.receipt_id)
+                    .where(
+                        ExecutionReceipt.command_id == ExecutionCommand.id,
+                        ExecutionProjection.state == ExecutionReceiptState.CANCELLED,
+                    )
+                    .exists(),
                     (
                         GovernedDemoLifecycleResolution.id.is_(None)
                         | (
@@ -2050,11 +2728,28 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 .order_by(
                     GovernedDemoLifecycleResolution.id.is_not(None), ExecutionCommand.created_at
                 )
-                .limit(20)
+                .limit(RECONCILE_WINDOW)
             )
         )
         session.commit()
-        governed = tuple(self.reconcile_command(session, command_id=identity) for identity in ids)
+        if len(ids) >= RECONCILE_WINDOW:
+            # Newer commands wait while the window is full; say so (audit C-1).
+            logger.warning("governed_demo_reconcile_window_full window=%s", RECONCILE_WINDOW)
+        if self._uses_demo_risk_v2():
+            try:
+                equity = self._get_provider().read_demo_equity()
+            except Exception as exc:
+                diagnostic = failure_diagnostics(exc, stage="balance")
+                logger.warning("demo_equity_sweep_failed reason=%s", diagnostic["reason_code"])
+            else:
+                self._check_demo_equity(
+                    session,
+                    UUID(self._settings.governed_blofin_demo_organization_id),
+                    UUID(self._settings.governed_blofin_demo_user_id),
+                    UUID(self._settings.governed_blofin_demo_account_id),
+                    equity,
+                )
+        governed = tuple(self._reconcile_isolated(session, identity) for identity in ids)
         # Aged manual demo entries are outside governed lineage but still gate
         # every governed entry via has_demo_entry_history; resolve proven-closed ones.
         from app.services.stale_demo_entry_reconciliation import (
@@ -2072,6 +2767,108 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         return governed + stale
 
 
+def _journal_trade(session: Session, command: ExecutionCommand) -> JournalTrade | None:
+    with session.no_autoflush:
+        return JournalTradeRepository(session).find_by_execution_lifecycle(
+            organization_id=command.organization_id, execution_lifecycle_id=command.id
+        )
+
+
+def _open_page_not_due(session: Session, settings: Settings, command: ExecutionCommand) -> bool:
+    """True unless the open page is on and this command has no journaled entry yet."""
+
+    if not demo_trade_pages_enabled(settings, DEMO_TRADE_OPENED):
+        return True
+    try:
+        trade = _journal_trade(session, command)
+    except SQLAlchemyError:
+        raise  # an aborted transaction must fail the reconcile, never commit as success
+    except Exception:
+        logger.warning("demo_trade_telegram_lookup_failed command_id=%s", command.id, exc_info=True)
+        return True
+    return trade is not None and trade.entry_price is not None
+
+
+def _strategy_name(session: Session, plan: PlanRevision, organization_id: UUID) -> str:
+    """Strategy family for the Telegram page (e.g. "Nested Continuation").
+
+    The stored strategy name carries the symbol, a spec hash and a version; the
+    page shows only the family.
+    """
+    if plan.strategy_version_id is None:
+        return ""
+    setup_type = session.scalar(
+        select(UserStrategy.setup_type)
+        .join(UserStrategyVersion, UserStrategyVersion.strategy_id == UserStrategy.id)
+        .where(
+            UserStrategyVersion.id == plan.strategy_version_id,
+            UserStrategy.organization_id == organization_id,
+        )
+    )
+    return "" if setup_type is None else strategy_family_name(setup_type)
+
+
+def _queue_trade_telegram(
+    session: Session,
+    settings: Settings,
+    command: ExecutionCommand,
+    plan: PlanRevision,
+    *,
+    opened: bool,
+) -> None:
+    """Queue the opt-in open or final-close page; it sends only after commit.
+
+    Fail-soft for page errors: a formatting or queue error is logged and never
+    changes the reconcile outcome. A database error is re-raised: it has aborted
+    the trading transaction, so swallowing it would let ``session.commit()``
+    silently roll back the close while the reconcile reports success.
+    """
+
+    code = DEMO_TRADE_OPENED if opened else DEMO_TRADE_CLOSED
+    if not demo_trade_pages_enabled(settings, code):
+        return
+    try:
+        with session.no_autoflush:
+            trade = _journal_trade(session, command)
+            if trade is None:
+                return
+            strategy = _strategy_name(session, plan, command.organization_id)
+            stop = plan.risk_and_exits.stop.value
+            targets = canonical_planned_targets(plan)
+            # Coins held: contracts times the contract size, from the immutable plan.
+            quantity = plan.quantity.value * plan.instrument_rules.contract_multiplier
+            if opened:
+                queue_demo_trade_opened_telegram(
+                    session,
+                    settings,
+                    trade,
+                    strategy=strategy,
+                    stop_price=stop,
+                    targets=targets,
+                    quantity=quantity,
+                    risk_percent=plan_family_risk_percent(plan),
+                )
+            else:
+                queue_demo_trade_closed_telegram(
+                    session,
+                    settings,
+                    trade,
+                    strategy=strategy,
+                    stop_price=stop,
+                    targets=targets,
+                    quantity=quantity,
+                )
+    except SQLAlchemyError:
+        raise
+    except Exception:
+        logger.warning(
+            "demo_trade_telegram_queue_failed command_id=%s code=%s",
+            command.id,
+            code,
+            exc_info=True,
+        )
+
+
 def _plan_window(settings: Settings) -> timedelta:
     """Configurable submit window for a governed demo plan (>= 10s)."""
 
@@ -2081,15 +2878,15 @@ def _plan_window(settings: Settings) -> timedelta:
     return timedelta(seconds=min(max(10, seconds), ceiling))
 
 
-DEMO_LEVERAGE_HARD_CAP = Decimal("20")
+DEMO_LEVERAGE_HARD_CAP = Decimal("10")
 STOP_LOSS_BAND_FLOOR_PERCENT = Decimal("1")
 STOP_LOSS_BAND_CEILING_PERCENT = Decimal("5")
 
 
 def demo_max_leverage(settings: Settings) -> Decimal:
-    """Configured leverage ceiling for demo plans: hard cap 20x; config may only lower it."""
+    """Configured leverage ceiling for demo plans: hard cap 10x; config may only lower it."""
 
-    raw = getattr(settings, "governed_demo_max_leverage", Decimal("20"))
+    raw = getattr(settings, "governed_demo_max_leverage", DEMO_LEVERAGE_HARD_CAP)
     try:
         value = Decimal(str(raw))
     except Exception:
@@ -2116,3 +2913,68 @@ def stop_loss_band(settings: Settings, equity: Decimal) -> tuple[Decimal | None,
     ):
         return None, None
     return equity * low / Decimal("100"), equity * high / Decimal("100")
+
+
+# A venue position that differs from the record is normal for one cycle (a fill in
+# flight, a BloFin stop that just fired); longer means the trade is stuck (audit H-6).
+MISMATCH_ALERT_AFTER = timedelta(minutes=5)
+_MISMATCH_SINCE: dict[UUID, datetime] = {}
+
+_LADDER_PROBLEMS = {
+    "position_mismatch": (
+        "BloFin's position has not matched the bot's record for 5 minutes, for example a "
+        "stop BloFin closed that the bot could not confirm; the coin stays blocked"
+    ),
+    "backup_stop_failed": "the backup stop on BloFin could not be placed or moved",
+    "close_place_failed": "BloFin refused a closing order (a target or the stop)",
+    "step_failed": "the bot could not run its exit check (stop and targets) this cycle",
+}
+
+
+def _alert_ladder_problem(
+    settings: Settings,
+    session: Session,
+    command: ExecutionCommand,
+    plan: PlanRevision,
+    problem: str,
+) -> None:
+    """Telegram page for a stepped-exit trade whose protection failed (audit H-2).
+
+    Sent after commit; repeated every 15 minutes while the same problem continues.
+    Never changes the reconcile outcome.
+    """
+
+    detail = _LADDER_PROBLEMS.get(problem)
+    if detail is None:
+        return
+    try:
+        from app.services.demo_trade_telegram import _coin
+        from app.services.paper_exit_monitor import ExitMonitorAlert
+        from app.services.safety_alerts import queue_safety_alert
+
+        side = "long" if plan.side is EntrySide.BUY else "short"
+        trade = f"{_coin(plan.execution_instrument)} {side}"
+        message = "\n".join(
+            [
+                f"\u26a0\ufe0f Demo trade needs a look: {trade}",
+                f"Problem: {detail}.",
+                "The bot keeps managing the trade. If this repeats, check the position on BloFin.",
+            ]
+        )
+        queue_safety_alert(
+            session,
+            settings,
+            ExitMonitorAlert(
+                code="demo_trade_protection_failed",
+                severity="critical",
+                message=message,
+                fields={
+                    "dedup_key": f"demo_trade_protection_failed:{command.id}:{problem}",
+                    "organization_id": str(command.organization_id),
+                },
+                telegram_verbatim=True,
+                background=True,
+            ),
+        )
+    except Exception:
+        logger.warning("demo_ladder_alert_failed command_id=%s", command.id, exc_info=True)

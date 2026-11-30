@@ -3,6 +3,8 @@ import { RealtimeVoiceController, type RealtimeSnapshot } from "./realtime-contr
 import { clearTokens, setTokens } from "@/lib/auth/session";
 import { appConfig } from "@/lib/config";
 import { buildContentSecurityPolicy, resolveApiOrigin } from "@/lib/security-headers";
+import { agentTurnResponse } from "@/lib/api/generated/validators";
+import { agentTurnFixture } from "@/test/pilot-fixtures";
 import type { AgentTurnResult } from "@/lib/api/types";
 import type { TurnBody } from "@/components/agent/turn-recovery";
 
@@ -170,7 +172,8 @@ describe("GPT Live controller (mocked transport, no live provider or microphone)
   });
 
   it("continuously captures after readiness and keeps captions separate from two durable Agent turns", async () => {
-    const f = fixture({ configuration: liveConfiguration() }); await f.controller.start();
+    const acceptResult = vi.fn((_key: string, result: AgentTurnResult) => agentTurnResponse(result));
+    const f = fixture({ configuration: liveConfiguration(), result: acceptResult }); await f.controller.start();
     const capture = f.audio.start.mock.calls[0][0] as (audio: string) => void;
     capture("before-ready"); expect(f.socket.sent).toHaveLength(0);
     f.socket.emit({ type: "session.ready" });
@@ -179,20 +182,26 @@ describe("GPT Live controller (mocked transport, no live provider or microphone)
     f.socket.emit({ type: "input.delta", text: "My BTC ", start_ms: 0, end_ms: 500 });
     f.socket.emit({ type: "input.delta", text: "rule", start_ms: 500, end_ms: 800 });
     f.socket.emit({ type: "reply.delta", text: "Unverified provider caption", start_ms: 0, end_ms: 700 });
-    expect(f.pending).not.toHaveBeenCalled(); expect(f.result).not.toHaveBeenCalled();
+    expect(f.pending).not.toHaveBeenCalled(); expect(acceptResult).not.toHaveBeenCalled();
     expect(f.states.at(-1)).toMatchObject({ state: "listening", transcript: "", inputCaption: "My BTC rule", replyCaption: "Unverified provider caption" });
     for (const requestKey of [key, "33333333-3333-4333-8333-333333333333"]) {
       f.socket.emit({ type: "turn.pending", request_key: requestKey, body });
       expect(f.pending).toHaveBeenLastCalledWith(requestKey, body);
       expect(f.socket.sent.at(-1)).toEqual({ type: "turn.accept", request_key: requestKey });
-      const canonical = { reply: "Grounded Agent result", conversation_id: conversation } as AgentTurnResult;
+      expect(f.states.at(-1)).toMatchObject({ state: "thinking", active: true, error: null });
+      const canonical = {
+        ...agentTurnFixture, reply: "Grounded Agent result", conversation_id: conversation,
+        recorded_evidence: "x".repeat(16_000),
+      };
       f.socket.emit({ type: "turn.result", request_key: requestKey, result: canonical });
-      expect(f.result).toHaveBeenLastCalledWith(requestKey, canonical);
+      expect(acceptResult).toHaveBeenLastCalledWith(requestKey, canonical);
+      expect(acceptResult).toHaveLastReturnedWith(true);
     }
     f.socket.emit({ type: "audio.delta", audio: "spoken-reply", item_id: "live-output" });
     f.socket.emit({ type: "reply.delta", text: " more caption", start_ms: 700, end_ms: 900 });
     f.socket.emit({ type: "response.done" });
-    expect(f.states.at(-1)?.state).toBe("speaking");
+    expect(f.states.at(-1)).toMatchObject({ state: "speaking", active: true, error: null });
+    expect(f.audio.play).toHaveBeenLastCalledWith("spoken-reply", "live-output");
     expect(f.connect).toHaveBeenCalledTimes(1);
   });
 
@@ -409,5 +418,76 @@ describe("reason codes, limits, countdown and turns (UI overhaul B7b)", () => {
     expect(f.controller.meter()).toEqual({ speaking: false, level: 0.1 });
     playing.mockReturnValue(true);
     expect(f.controller.meter()).toEqual({ speaking: true, level: 0.4 });
+  });
+});
+
+describe("voice start never stops silently (staging 2026-11-19: clicks left no message)", () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(done => { resolve = done; });
+    return { promise, resolve };
+  }
+
+  it("a conversation change during start explains the cancellation", async () => {
+    const created = deferred<string | null>();
+    const f = fixture({ ensureConversation: vi.fn().mockReturnValue(created.promise) });
+    const starting = f.controller.start();
+    await vi.waitFor(() => expect(f.states.at(-1)?.state).toBe("connecting"));
+    f.controller.contextChanged();
+    created.resolve(conversation); await starting;
+    expect(f.connect).not.toHaveBeenCalled();
+    expect(f.states.at(-1)).toMatchObject({ state: "error", active: false, error: expect.stringContaining("conversation changed") });
+  });
+
+  it("an aborted conversation create says the start was cancelled, not a raw abort", async () => {
+    const f = fixture({ ensureConversation: vi.fn().mockRejectedValue(new DOMException("Aborted", "AbortError")) });
+    await f.controller.start();
+    expect(f.states.at(-1)?.error).toContain("Voice start was cancelled");
+    expect(f.states.at(-1)?.error).not.toContain("Aborted");
+  });
+
+  it("hiding the page while the microphone prompt is open does not cancel the start", async () => {
+    const granted = deferred<undefined>();
+    const audio = { start: vi.fn().mockReturnValue(granted.promise), stop: vi.fn(), play: vi.fn(), interrupt: vi.fn().mockReturnValue(null) };
+    const f = fixture({ audio, hidden: () => false });
+    const starting = f.controller.start();
+    await vi.waitFor(() => expect(audio.start).toHaveBeenCalled());
+    f.controller.pageHidden();
+    granted.resolve(undefined); await starting;
+    expect(f.connect).toHaveBeenCalledOnce();
+    f.socket.onopen?.(); f.socket.emit({ type: "session.ready" });
+    expect(f.states.at(-1)).toMatchObject({ state: "listening", active: true, error: null });
+  });
+
+  it("a session that becomes ready while the page is still hidden stops with a message", async () => {
+    const f = fixture({ hidden: () => true });
+    await f.controller.start(); f.socket.onopen?.(); f.socket.emit({ type: "session.ready" });
+    expect(f.states.at(-1)).toMatchObject({ active: false, error: expect.stringContaining("page was hidden") });
+  });
+
+  it("hiding the page during a ready session ends it with a message", async () => {
+    const f = fixture({ hidden: () => false });
+    await f.controller.start(); f.socket.emit({ type: "session.ready" });
+    f.controller.pageHidden();
+    expect(f.states.at(-1)).toMatchObject({ active: false, error: expect.stringContaining("page was hidden") });
+  });
+
+  it("the user's own End stays silent", async () => {
+    const created = deferred<string | null>();
+    const f = fixture({ ensureConversation: vi.fn().mockReturnValue(created.promise) });
+    const starting = f.controller.start();
+    await vi.waitFor(() => expect(f.states.at(-1)?.state).toBe("connecting"));
+    f.controller.end();
+    created.resolve(conversation); await starting;
+    expect(f.states.at(-1)).toMatchObject({ state: "idle", active: false, error: null });
+  });
+
+  it("reads the strategy context when the session starts, not when the controller was built", async () => {
+    const binding: { strategy?: string } = {};
+    const f = fixture({ context: () => ({ symbol: "BTCUSDT", strategy_id: binding.strategy }) });
+    const starting = f.controller.start();
+    binding.strategy = "33333333-3333-4333-8333-333333333333";
+    await starting; f.socket.onopen?.();
+    expect(f.socket.sent[0]).toMatchObject({ type: "session.start", context: { symbol: "BTCUSDT", strategy_id: binding.strategy } });
   });
 });

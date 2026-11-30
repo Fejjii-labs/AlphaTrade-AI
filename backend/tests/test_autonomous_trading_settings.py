@@ -22,7 +22,7 @@ from app.core.dependencies import get_session
 from app.db.autonomous_paper_switch import AutonomousPaperSwitchRow
 from app.db.autonomous_trading_settings import AutonomousTradingSettingsRow
 from app.db.base import Base
-from app.db.models import AuditLog, Membership, Organization, User, UserStrategy
+from app.db.models import AuditLog, BotRiskSettings, Membership, Organization, User, UserStrategy
 from app.main import create_app
 from app.repositories.watcher_watchlist import WatcherWatchlistRepository
 from app.schemas.common import AuditEventType, MembershipRole, StrategyId
@@ -30,8 +30,11 @@ from app.security.passwords import hash_password
 from app.services.audit_service import AuditService
 from app.services.automated_paper_loop import AutomatedPaperLoop, AutomatedPaperLoopProof
 from app.services.autonomous_trading_guard import (
+    AutonomousStrategyStatus,
     autonomous_max_trades_reached,
-    autonomous_precheck_refusal,
+)
+from app.services.autonomous_trading_guard import (
+    autonomous_precheck_refusal as _precheck,
 )
 from app.services.autonomous_trading_settings_service import (
     AutonomousSettingsValidationError,
@@ -54,6 +57,7 @@ from app.services.risk_policy.profile import (
     placeholder_profile,
     sofien_aggressive_profile,
 )
+from app.services.worker_heartbeat import _publish_effective_flags
 from app.signal_fusion.memory import FrozenClock
 from app.workers.watcher_paper_targets import PaperScanTarget
 
@@ -154,6 +158,76 @@ def _token(client: TestClient, email: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {login.json()['tokens']['access_token']}"}
 
 
+def test_demo_bot_leverage_syncs_to_worker_users_legacy_settings(
+    client: TestClient, settings_db: tuple[sessionmaker[Session], Settings]
+) -> None:
+    factory, settings = settings_db
+    client.app.state.settings = settings.model_copy(
+        update={
+            "governed_blofin_demo_organization_id": str(ORG),
+            "governed_blofin_demo_user_id": str(TRADER),
+            "risk_policy_owner_user_id": str(OWNER),
+            "risk_model_v2_enabled": False,
+        }
+    )
+    with factory.begin() as session:
+        session.add(
+            BotRiskSettings(
+                id=1,
+                risk_per_trade_pct=Decimal("1"),
+                daily_stop_pct=Decimal("3"),
+                leverage=6,
+                margin_mode="isolated",
+                grade_risk_overrides={"A": "2"},
+                grades_gate_entries=True,
+            )
+        )
+    owner = _token(client, "owner-284@test.example")
+    trader = _token(client, "trader-284@test.example")
+    path = "/risk/policy/demo-bot-settings"
+    unreported = client.get("/autonomous/settings", headers=owner).json()
+    assert unreported["risk_model_v2_enabled"] is None
+    _publish_effective_flags(
+        factory, settings.model_copy(update={"risk_model_v2_enabled": True}), now=datetime.now(UTC)
+    )
+    reported = client.get("/autonomous/settings", headers=trader).json()
+    assert reported["risk_model_v2_enabled"] is True
+    assert reported["demo_risk_v2_leverage"] == 6
+    assert reported["demo_leverage"] == 10
+    current = client.get(path, headers=owner)
+    assert current.status_code == 200
+    assert current.json()["leverage"] == 6
+    assert (
+        client.patch("/autonomous/settings", headers=owner, json={"demo_leverage": 3}).status_code
+        == 200
+    )
+    with factory.begin() as session:
+        service = AutonomousTradingSettingsService(session, AuditService(session))
+        service.sync_demo_leverage(organization_id=ORG, user_id=TRADER, leverage=4)
+        row = session.scalar(
+            select(AutonomousTradingSettingsRow).where(
+                AutonomousTradingSettingsRow.user_id == TRADER
+            )
+        )
+        assert row is not None
+        row.max_trades_per_day = 8
+    for leverage in (1, 10):
+        payload = {**current.json(), "leverage": leverage}
+        assert client.put(path, headers=trader, json=payload).status_code == 403
+        saved = client.put(path, headers=owner, json=payload)
+        assert saved.status_code == 200
+        assert saved.json() == payload
+        assert client.get(path, headers=owner).json() == payload
+        mirrored = client.get("/autonomous/settings", headers=trader).json()
+        assert mirrored["demo_leverage"] == mirrored["demo_risk_v2_leverage"] == leverage
+        assert mirrored["max_trades_per_day"] == 8
+    _publish_effective_flags(factory, settings, now=datetime.now(UTC))
+    legacy = client.get("/autonomous/settings", headers=owner).json()
+    assert legacy["risk_model_v2_enabled"] is False
+    assert legacy["demo_risk_v2_leverage"] is None
+    assert legacy["demo_leverage"] == 3
+
+
 def test_validation_edges() -> None:
     assert validate_daily_loss_limit_percent(Decimal("3")) == Decimal("3")
     with pytest.raises(AutonomousSettingsValidationError) as exc:
@@ -179,6 +253,28 @@ def test_validation_edges() -> None:
     assert exc.value.code == "risk_per_trade_exceeds_ceiling"
     with pytest.raises(AutonomousSettingsValidationError):
         validate_risk_per_trade_percent(Decimal("0"))
+
+
+def test_settings_view_reports_the_fresh_worker_trading_scope(
+    client: TestClient, settings_db: tuple[sessionmaker[Session], Settings]
+) -> None:
+    from tests.test_worker_trading_scope import staging_scope_settings
+
+    factory, _settings = settings_db
+    owner = _token(client, "owner-284@test.example")
+    assert client.get("/autonomous/settings", headers=owner).json()["worker_trading_scope"] is None
+    _publish_effective_flags(factory, staging_scope_settings(), now=datetime.now(UTC))
+    scope = client.get("/autonomous/settings", headers=owner).json()["worker_trading_scope"]
+    assert [(f["family"], f["trading"], f["timeframes"]) for f in scope["families"]] == [
+        ("d_line", True, ["1h"]),
+        ("nested", True, ["1h"]),
+        ("sfp", False, []),
+    ]
+    _publish_effective_flags(
+        factory, staging_scope_settings(), now=datetime.now(UTC) - timedelta(hours=1)
+    )
+    stale = client.get("/autonomous/settings", headers=owner).json()
+    assert stale["worker_trading_scope"] is None
 
 
 def test_get_defaults_and_patch(client: TestClient) -> None:
@@ -399,10 +495,18 @@ def test_enforcement_guards() -> None:
         daily_loss_limit_percent=Decimal("2"),
         max_trades_per_day=2,
         risk_per_trade_percent=None,
-        strategy_id=STRATEGY,
+        strategy_ids=frozenset({STRATEGY}),
+        strategy_scope="selected",
         symbol="BTCUSDT",
         using_defaults=True,
     )
+    eligible = AutonomousStrategyStatus(
+        strategy_id=STRATEGY, enabled=True, approved=True, paper_eligible=True
+    )
+
+    def autonomous_precheck_refusal(*args: object) -> str | None:
+        return _precheck(*args, strategy_status=eligible)  # type: ignore[arg-type]
+
     assert autonomous_precheck_refusal(resolved, _target(), _snapshot()) is None
     assert (
         autonomous_precheck_refusal(
@@ -519,6 +623,7 @@ def _paper_plan(
     grade: Grade = Grade.A_PLUS,
     profile_kind: str = "sofien",
 ) -> object:
+    from app.schemas.strategy_pattern_spec import FirstSliceAuthoredPatternSpec
     from app.services.automated_paper_loop import _plan_terms
     from app.signal_fusion.first_slice_adapter import default_first_slice_evaluation_params
     from tests.support.phase5_market import EVALUATED_AT
@@ -570,7 +675,8 @@ def _paper_plan(
         bundle=SimpleNamespace(bars_15m=[], tick_size=Decimal("0.1")),
     )
     policy = SimpleNamespace(
-        authored_spec=object(),
+        # A real first-slice spec: unknown families are refused, not coerced.
+        authored_spec=FirstSliceAuthoredPatternSpec.model_construct(),
         evaluation_params=default_first_slice_evaluation_params(),
         strategy_id=uuid4(),
         organization_id=world.candidate.organization_id,
@@ -633,7 +739,8 @@ def test_demo_plan_terms_risk_override(monkeypatch: pytest.MonkeyPatch) -> None:
                     update={
                         "quantity_fraction": Decimal("1"),
                         "price": drafted.risk_and_exits.targets[0].price.model_copy(
-                            update={"value": entry + distance}
+                            # 2R: still above 1R at the entry zone's widened (worst) edge.
+                            update={"value": entry + 2 * distance}
                         ),
                     }
                 ),
@@ -944,6 +1051,14 @@ def test_saved_stops_block_the_loop_and_defaults_do_not(
     settings_db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     factory, settings = settings_db
+    # Saved settings also require an enabled, approved, paper-eligible strategy
+    # (tests/test_autonomous_multi_strategy.py covers the refusals).
+    monkeypatch.setattr(
+        "app.services.autonomous_trading_guard.load_autonomous_strategy_status",
+        lambda _session, target: AutonomousStrategyStatus(
+            strategy_id=target.strategy_id, enabled=True, approved=True, paper_eligible=True
+        ),
+    )
     harsh = _snapshot(realized_pnl=Decimal("-400"), trade_count=6)
     unsaved = _run_probe(factory, settings, harsh, monkeypatch)
     assert unsaved.reason_code == "probe_reached_bound"

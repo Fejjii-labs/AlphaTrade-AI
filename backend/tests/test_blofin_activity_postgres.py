@@ -20,6 +20,7 @@ from app.core.errors import ValidationAppError, register_exception_handlers
 from app.db.blofin_activity import BloFinActivityAccount, BloFinActivityCursor, BloFinActivityFact
 from app.db.models import Organization
 from app.db.session import get_session
+from app.providers.exchange.errors import ExchangeRequestError, VenueErrorDetails
 from app.schemas.common import MembershipRole
 from app.security.tenant import TenantContext
 from app.services.blofin_activity_config import (
@@ -265,6 +266,61 @@ def test_rate_limit_backoff_persists_and_stops_network(world):
     result = page(world)
     assert result.coverage[1].next_retry_at == NOW + timedelta(seconds=300)
     assert result.coverage[1].last_successful_sync is None
+
+
+def test_bad_order_page_does_not_starve_valid_fill_history(world, monkeypatch):
+    """A parser failure on the first stream used to block both streams forever."""
+    provider = world[4].provider()
+    original_page = provider.page
+
+    def broken_orders(kind, **kwargs):
+        if kind == "order":
+            raise ExchangeRequestError("Invalid completed native order.")
+        return original_page(kind, **kwargs)
+
+    monkeypatch.setattr(provider, "page", broken_orders)
+    result = run_activity_sync(world[0], world[1], world[2], provider=provider, clock=lambda: NOW)
+    assert result.status == "failed"
+    assert result.error_code == "provider_unavailable"
+    assert [item.trade_id for item in page(world).items] == ["f1"]
+    with Session(world[0]) as session:
+        order_cursor = session.get(BloFinActivityCursor, (*world[3].key(), "order"))
+        fill_cursor = session.get(BloFinActivityCursor, (*world[3].key(), "fill"))
+        assert order_cursor.last_error_code == "provider_unavailable"
+        assert fill_cursor.last_error_code is None
+
+
+def test_provider_unavailable_logs_safe_endpoint_and_numeric_codes(world, monkeypatch):
+    import app.services.blofin_activity_service as service
+
+    events = []
+    monkeypatch.setattr(service.logger, "warning", lambda event, **kw: events.append((event, kw)))
+    provider = world[4].provider()
+
+    def unavailable(*args, **kwargs):
+        raise ExchangeRequestError(
+            "fixture-secret raw venue payload",
+            details=VenueErrorDetails(
+                endpoint_name="orders_history",
+                http_status=400,
+                venue_error_code="152001",
+                venue_error_message="fixture-key",
+            ),
+        )
+
+    monkeypatch.setattr(provider, "page", unavailable)
+    assert (
+        run_activity_sync(
+            world[0], world[1], world[2], provider=provider, clock=lambda: NOW
+        ).error_code
+        == "provider_unavailable"
+    )
+    diagnostics = [fields for event, fields in events if event == "blofin_activity_provider_failed"]
+    assert diagnostics and diagnostics[0]["stream"] == "order"
+    assert diagnostics[0]["http_status"] == 400
+    assert diagnostics[0]["venue_error_code"] == "152001"
+    assert diagnostics[0]["error_type"] == "ExchangeRequestError"
+    assert "fixture-secret" not in repr(events) and "fixture-key" not in repr(events)
 
 
 def test_account_lock_refuses_competing_worker_without_network(world):
@@ -612,6 +668,23 @@ def test_missed_window_gap_is_explicit(world):
         assert result.partial_coverage
 
 
+def test_fill_window_completes_when_cursor_page_returns_older_history(world):
+    # Staging 2026-11-10..20: the fill cursor stalled because the ``after`` page
+    # returned pre-window fills and the whole page was refused every minute.
+    engine, _, _, scope, venue = world
+    venue.pages["fill"] = {
+        None: [fill("f2")],
+        "f2": [fill("f0", ts=str(MS - 40 * 86400000))],
+    }
+    assert sync(world).status == "bounded"
+    with Session(engine) as session:
+        cursor = session.get(BloFinActivityCursor, (*scope.key(), "fill"))
+        assert cursor.window_complete
+        assert cursor.last_error_code is None and cursor.next_retry_at is None
+        assert session.get(BloFinActivityFact, (*scope.key(), "fill", "f2")) is not None
+        assert session.get(BloFinActivityFact, (*scope.key(), "fill", "f0")) is None
+
+
 def test_later_completion_of_old_order_is_captured_by_next_resumable_sweep(world):
     engine, settings, config, scope, venue = world
     venue.pages["order"] = {None: [order("newer")], "newer": []}
@@ -700,3 +773,28 @@ def test_invalid_page_shape_preserves_previous_success_and_marks_stale(world):
     result = page(world)
     assert len(result.items) == 1 and result.freshness == "stale"
     assert result.coverage[1].last_successful_sync == NOW
+
+
+def test_import_start_at_drops_older_native_facts_and_still_completes(world):
+    engine, settings, config, _, venue = world
+    cutoff = NOW - timedelta(minutes=30)
+    old_ms, new_ms = str(MS - 3_600_000), str(MS - 1000)
+    venue.pages["fill"] = {
+        None: [fill("f-new", "o-new", ts=new_ms), fill("f-old", "o-old", ts=old_ms)],
+        "f-old": [],
+    }
+    venue.pages["order"] = {
+        None: [
+            order("o-new", updateTime=new_ms),
+            order("o-old", createTime=str(MS - 3_700_000), updateTime=old_ms),
+        ],
+        "o-old": [],
+    }
+    clean = settings.model_copy(update={"blofin_import_start_at": cutoff})
+    for _ in range(3):
+        run_activity_sync(engine, clean, config, provider=venue.provider(), clock=lambda: NOW)
+    with Session(engine) as session:
+        kept = set(session.execute(select(BloFinActivityFact.kind, BloFinActivityFact.native_id)))
+        cursors = {c.kind: c for c in session.scalars(select(BloFinActivityCursor))}
+    assert kept == {("fill", "f-new"), ("order", "o-new")}
+    assert cursors["fill"].window_complete and cursors["order"].window_complete

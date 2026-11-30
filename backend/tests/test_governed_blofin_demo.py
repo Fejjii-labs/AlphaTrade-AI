@@ -6,9 +6,9 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -38,9 +38,14 @@ from app.interactive_agent.paper_execution_explanation import read_paper_executi
 from app.interactive_agent.service import InteractiveAgentService
 from app.providers.exchange.blofin_client import BloFinClient
 from app.providers.exchange.governed_blofin import GovernedBloFinDemoProvider
-from app.schemas.execution_protocol import ClosePaperPlanRequest, VenueSubmitEffectState
+from app.schemas.execution_protocol import (
+    ClosePaperPlanRequest,
+    RiskReservationReleaseState,
+    VenueSubmitEffectState,
+)
 from app.schemas.risk import KillSwitchMutationRequest
 from app.services.audit_service import AuditService
+from app.services.demo_account_history import has_demo_entry_history
 from app.services.execution_service import ExecutionService
 from app.services.governed_blofin_demo import (
     GovernedBloFinDemoLoop,
@@ -48,12 +53,28 @@ from app.services.governed_blofin_demo import (
 )
 from app.services.risk.kill_switch import KillSwitchService
 from app.signal_fusion.memory import FrozenClock
+from tests.support.governed_demo_target import wide_first_slice_target
 from tests.support.phase5_market import EVALUATED_AT
 from tests.support.postgres_persistence import phase7_plan_session_factory, requires_postgres
 from tests.test_automated_paper_loop import _live_source, _monitor, _runtime_for, _seed
 from tests.test_watcher_paper_runtime import ORG, USER
 
 _TS = str(int(EVALUATED_AT.timestamp() * 1000))
+_BPS = Decimal("0.0001")
+# Adverse moves of the short's bid: inside the 10 bps zone allowance (sent) and beyond it.
+ADVERSE_MOVES: dict[str, Callable[[Decimal], Decimal]] = {
+    "tick_moved": lambda price: price - Decimal("0.1"),
+    "moved_9bps": lambda price: (price * (1 - 9 * _BPS)).quantize(Decimal("0.1"), ROUND_CEILING),
+    "moved_11bps": lambda price: (price * (1 - 11 * _BPS)).quantize(Decimal("0.1"), ROUND_FLOOR),
+}
+
+
+def widened_zone(price: Decimal) -> tuple[Decimal, Decimal]:
+    """The fixture's one-level zone: the price +/- 10 bps, inward to the 0.1 tick."""
+    return (
+        (price * (1 - 10 * _BPS)).quantize(Decimal("0.1"), ROUND_CEILING),
+        (price * (1 + 10 * _BPS)).quantize(Decimal("0.1"), ROUND_FLOOR),
+    )
 
 
 @dataclass
@@ -141,6 +162,13 @@ class Venue:
         elif path.endswith("books"):
             self.ticker_reads += 1
             quoted = self.price * Decimal("1.01") if self.behavior == "basis" else self.price
+            if self.behavior in ADVERSE_MOVES and self.ticker_reads >= 2:
+                # The bid moves against the short between planning and the send
+                # (staging, 23-24 Nov: every governed send was refused for one tick).
+                quoted = ADVERSE_MOVES[self.behavior](self.price)
+            if self.behavior == "depth_moved" and self.ticker_reads >= 2:
+                # The dispatch-time book left the plan's entry zone (staging, 23 Nov).
+                quoted = self.price * Decimal("1.03")
             if self.behavior == "expiry" and self.ticker_reads == 2:
                 self.clock_delta = 11
             if self.ticker_reads == 2 and self.after_preflight is not None:
@@ -156,7 +184,9 @@ class Venue:
         elif path.endswith("positions") or path.endswith("orders-pending"):
             data = []
         elif path.endswith("balance"):
-            data = [{"currency": "USDT", "balance": "10000", "available": "10000"}]
+            data = [
+                {"currency": "USDT", "balance": "10000", "available": "10000", "equity": "10000"}
+            ]
         elif path.endswith("order-detail"):
             self.reads += 1
             if self.order is None or (self.behavior == "restart" and self.reads == 1):
@@ -262,6 +292,18 @@ def seed_band_ledger_headroom(session, account_id, *, max_notional=Decimal("2000
     )
 
 
+def _strategy_page_name(session, trade) -> str:
+    from app.db.models import UserStrategy, UserStrategyVersion
+    from app.services.demo_trade_telegram import strategy_family_name
+
+    setup_type = session.execute(
+        select(UserStrategy.setup_type)
+        .join(UserStrategyVersion, UserStrategyVersion.strategy_id == UserStrategy.id)
+        .where(UserStrategyVersion.id == trade.strategy_version_id)
+    ).scalar_one()
+    return strategy_family_name(setup_type)
+
+
 def demo_settings(account_id: str, **updates: object) -> Settings:
     values = dict(  # noqa: C408
         _env_file=None,
@@ -310,6 +352,31 @@ def test_demo_gate_requires_separate_arm_and_exact_principal_pins() -> None:
         assert not governed_demo_worker_access_requested(settings.model_copy(update=updates))
 
 
+def _assert_sized_at_the_widened_zone(session, command, trade, learning, price) -> None:
+    from app.db.models import TradePlanRevision
+    from app.learning_attribution.contracts import ExecutionQuality
+    from app.services.mappers.trade_plan_mapper import trade_plan_revision_to_schema
+    from app.services.risk_policy.plan_sizing import reserved_maximum_loss
+
+    plan = trade_plan_revision_to_schema(session.get(TradePlanRevision, command.revision_id))
+    zone, exits = plan.entry_zone, plan.risk_and_exits
+    # The top of book covers the size: the zone is the observed bid +/- 10 bps.
+    assert (zone.lower, zone.upper) == widened_zone(price)
+    assert plan.basis_policy.execution_price.value == price
+    # Risk is sized at the worst authorized fill (the short's lower edge), so a
+    # fill anywhere in the zone loses at most the stored budget.
+    base = plan.quantity.value * plan.instrument_rules.contract_multiplier
+    stop = exits.stop.value
+    assert exits.risk_budget.value == base * (stop - zone.lower)
+    assert exits.maximum_loss.value == reserved_maximum_loss(
+        size=base, adverse_entry=zone.lower, stop=stop, worse_price=zone.upper, profile_costs=False
+    )
+    assert base * (stop - ADVERSE_MOVES["moved_9bps"](price)) <= exits.risk_budget.value
+    # A fill at the intended entry is not slippage: the journal plans the quote, not the edge.
+    assert trade.planned_entry_price == trade.entry_price == price
+    assert learning.execution_quality_axis == ExecutionQuality.MATCHED_PLAN
+
+
 @requires_postgres
 @pytest.mark.parametrize(
     "behavior",
@@ -327,18 +394,26 @@ def test_demo_gate_requires_separate_arm_and_exact_principal_pins() -> None:
         "basis",
         "stale",
         "expiry",
+        "expiry_convert_fails",
+        "depth_moved",
         "protection_wrongid",
         "protection_malformed",
         "protection_unrelated_malformed",
         "preflight_kill",
         "preflight_fence",
+        "tick_moved",
+        "moved_9bps",
+        "moved_11bps",
         "leverage_above_ceiling",
         "autonomous_off",
+        "first_slice_1r",
     ],
 )
 def test_worker_venue_fills_journal_restart_and_protection(
     monkeypatch: pytest.MonkeyPatch, behavior: str
 ) -> None:
+    if behavior != "first_slice_1r":
+        wide_first_slice_target(monkeypatch)
     factory = phase7_plan_session_factory()
     with factory() as session:
         _seed(session)
@@ -359,9 +434,18 @@ def test_worker_venue_fills_journal_restart_and_protection(
     price = build_slice_trades(build_pattern_15m_bars())[-1].price
     venue = Venue(
         price,
-        behavior,
+        "expiry" if behavior == "expiry_convert_fails" else behavior,
         leverage="25" if behavior == "leverage_above_ceiling" else "10",
     )
+    if behavior == "expiry_convert_fails":
+        # #494 follow-up: a failure while converting a pre-POST refusal must roll
+        # back and leave the send ambiguous, never a half-converted state.
+        from app.services.venue_submit_dispatcher import VenueSubmitDispatcher
+
+        def failing_convert(self, **_kwargs):
+            raise RuntimeError("simulated conversion failure")
+
+        monkeypatch.setattr(VenueSubmitDispatcher, "_convert_refused_before_post", failing_convert)
 
     def late_safety_change() -> None:
         with factory() as session:
@@ -394,6 +478,25 @@ def test_worker_venue_fills_journal_restart_and_protection(
         client, clock=lambda: EVALUATED_AT + timedelta(seconds=venue.clock_delta)
     )
     monkeypatch.setattr(GovernedBloFinDemoLoop, "_get_provider", lambda _: provider)
+    opened_pages: list[tuple[object, str, int]] = []
+
+    def _open_page(_session: object, _settings: object, trade: JournalTrade, **page: object):
+        # The page is queued inside the entry transaction: no entry is committed yet.
+        with factory() as other:
+            committed = other.scalar(
+                select(func.count())
+                .select_from(JournalTrade)
+                .where(JournalTrade.entry_price.is_not(None))
+            )
+        opened_pages.append((trade.id, str(page["strategy"]), int(committed or 0)))
+        return True
+
+    monkeypatch.setattr(
+        "app.services.governed_blofin_demo.demo_trade_pages_enabled", lambda *_: True
+    )
+    monkeypatch.setattr(
+        "app.services.governed_blofin_demo.queue_demo_trade_opened_telegram", _open_page
+    )
     monitor = _monitor(source, replay=False, clock=lambda: EVALUATED_AT)
     held: list = []
     runtime = _runtime_for(factory, source, monitor, replay=False, held=held)
@@ -408,15 +511,71 @@ def test_worker_venue_fills_journal_restart_and_protection(
         assert scan.trade_plan_revision_id is None
         assert venue.post_count == 0
         return
+    if behavior == "first_slice_1r":
+        # Owner decision (24 Nov): planned R:R is judged at the worst entry the zone
+        # authorizes, so an exactly-1R first-slice target is refused at planning.
+        assert scan.paper_loop_reason == "planned_reward_risk_below_minimum"
+        assert scan.trade_plan_revision_id is None
+        assert venue.post_count == 0
+        return
     if behavior == "autonomous_off":
         # M1: with the autonomous demo mode OFF the worker opens no demo entry.
         assert scan.paper_loop_reason == "autonomous_mode_disarmed"
         assert scan.trade_plan_revision_id is None
         assert venue.post_count == 0
         return
-    if behavior in {"permissions", "basis", "stale", "expiry", "preflight_kill", "preflight_fence"}:
+    if behavior in {
+        "permissions",
+        "basis",
+        "stale",
+        "expiry",
+        "expiry_convert_fails",
+        "depth_moved",
+        "moved_11bps",
+        "preflight_kill",
+        "preflight_fence",
+    }:
         assert venue.post_count == 0
         with factory() as session:
+            effect = session.scalar(select(VenueSubmitEffect))
+            blocked = has_demo_entry_history(
+                session,
+                organization_id=ORG,
+                account_id=UUID(settings.governed_blofin_demo_account_id),
+                instrument="BTC-USDT",
+            )
+            if behavior in {"permissions", "basis", "stale"}:
+                assert effect is None  # refused while planning; nothing to send
+            elif behavior == "expiry_convert_fails":
+                # The wrapper rolled back: still ambiguous, reservation still held.
+                assert effect is not None and effect.state is VenueSubmitEffectState.SEND_AMBIGUOUS
+                assert effect.uncertainty is True
+                reservation = session.scalar(select(RiskReservation))
+                assert reservation is not None
+                assert reservation.release_state is not RiskReservationReleaseState.RELEASED
+                assert blocked
+            elif behavior == "preflight_fence":
+                # Another fence holder may own the send: stays ambiguous for lookup.
+                assert effect is not None and effect.state is VenueSubmitEffectState.SEND_AMBIGUOUS
+                assert blocked
+                _release_absent_send_after_expiry(session, settings, effect.command_id)
+            else:
+                # Refused before the POST: proven unsent, so the coin is not held.
+                assert effect is not None, scan.paper_loop_reason
+                assert effect.state is VenueSubmitEffectState.PROVEN_UNSENT
+                assert effect.uncertainty is False
+                reservation = session.scalar(select(RiskReservation))
+                assert reservation is not None
+                assert reservation.release_state is RiskReservationReleaseState.RELEASED
+                assert not blocked
+                # A proven-unsent command is finished: it leaves the reconcile window.
+                loop = GovernedBloFinDemoLoop(
+                    runtime._canonical_runtime,
+                    settings,
+                    FrozenClock(EVALUATED_AT),
+                    provider=provider,
+                )
+                assert _pending_ids(loop, session) == []
             assert session.scalar(select(func.count()).select_from(ExecutionFillFact)) == 0
             assert session.scalar(select(func.count()).select_from(JournalTrade)) == 0
         return
@@ -453,10 +612,20 @@ def test_worker_venue_fills_journal_restart_and_protection(
         trade_count = session.scalar(select(func.count()).select_from(JournalTrade))
         if behavior in {"rejected", "unfilled"}:
             assert fill_count == trade_count == 0
+            assert opened_pages == []
+            # Rejected: no position, out of the window. An unfilled order still live
+            # on BloFin can still fill, so it stays.
+            assert _pending_ids(loop, session) == ([] if behavior == "rejected" else [command.id])
         else:
             assert fill_count == trade_count == 1
+            # One open page, from the reconcile that first journals the entry,
+            # named from the plan's strategy version, queued before that commit.
+            assert [page[2] for page in opened_pages] == [0]
+            loop.reconcile_pending(session)
+            assert len(opened_pages) == 1
             trade = session.scalar(select(JournalTrade))
             assert trade is not None
+            assert opened_pages[0][:2] == (trade.id, _strategy_page_name(session, trade))
             assert trade.entry_time == EVALUATED_AT
             assert trade.entry_price == price
             assert trade.candidate_id == scan.candidate_ids[0]
@@ -474,6 +643,8 @@ def test_worker_venue_fills_journal_restart_and_protection(
             assert learning.learning_venue_mode == "paper_exchange_demo"
             assert learning.journal_trade_id == trade.id
             assert not learning.closed
+            if behavior == "success" or behavior in ADVERSE_MOVES:
+                _assert_sized_at_the_widened_zone(session, command, trade, learning, price)
             if behavior == "partial_cancel":
                 reservation = session.scalar(select(RiskReservation))
                 assert reservation is not None
@@ -997,3 +1168,117 @@ def datetime_from_ms(ms: int):
     from datetime import UTC, datetime
 
     return datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=ms)
+
+
+def _release_absent_send_after_expiry(session, settings: Settings, command_id: UUID) -> None:
+    """Operator recovery: refused until the venue read starts past expiry plus margin."""
+    from app.core.errors import TradingPolicyError
+    from app.db.models import TradePlanRevision as TradePlanRevisionRow
+    from app.services.risk.settings_service import RiskSettingsService
+    from app.services.safety_epoch import SafetyEpochService
+    from app.services.venue_submit_dispatcher import VENUE_ABSENCE_MARGIN, VenueSubmitDispatcher
+
+    plan = session.get(TradePlanRevisionRow, session.get(ExecutionCommand, command_id).revision_id)
+    late = plan.valid_until + VENUE_ABSENCE_MARGIN + timedelta(minutes=1)
+    dispatcher = VenueSubmitDispatcher(
+        session,
+        SafetyEpochService(session, settings, RiskSettingsService(session, AuditService(session))),
+        clock=lambda: late,
+    )
+    for checked_at in (
+        plan.valid_until - timedelta(seconds=1),  # still valid
+        plan.valid_until + timedelta(minutes=1),  # a POST at expiry may still land
+        late + timedelta(seconds=1),  # read time in the future
+    ):
+        with pytest.raises(TradingPolicyError):
+            dispatcher.release_venue_absent_send(command_id=command_id, venue_checked_at=checked_at)
+        session.rollback()
+    effect = dispatcher.release_venue_absent_send(command_id=command_id, venue_checked_at=late)
+    session.commit()
+    assert effect.state is VenueSubmitEffectState.PROVEN_UNSENT
+    assert effect.uncertainty is False
+    reservation = session.scalar(
+        select(RiskReservation).where(RiskReservation.command_id == command_id)
+    )
+    assert reservation.release_state is RiskReservationReleaseState.RELEASED
+    assert not has_demo_entry_history(
+        session,
+        organization_id=ORG,
+        account_id=UUID(settings.governed_blofin_demo_account_id),
+        instrument="BTC-USDT",
+    )
+
+
+def test_release_script_keeps_any_order_blofin_has_seen() -> None:
+    """The venue evidence check fails closed on any trace of the client order id."""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "scripts" / "release_absent_demo_sends.py"
+    spec = importlib.util.spec_from_file_location("release_absent_demo_sends", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    class Client:
+        def __init__(self, detail, pending, history):
+            self.answers = {"order-detail": detail, "orders-pending": pending}
+            self.history = history
+
+        def request(self, method, path, params=None, signed=False, **_):
+            assert method == "GET" and signed
+            name = path.rsplit("/", 1)[-1]
+            if name == "orders-history":
+                return self.history
+            return self.answers[name]
+
+    def check(detail, pending, history):
+        return module._venue_has_order(
+            Client(detail, pending, history), inst_id="BTC-USDT", client_order_id="ATx"
+        )
+
+    other = {"orderId": "1", "clientOrderId": "ATother"}
+    assert check(None, [], [other]) is None
+    assert check([], [], []) is None
+    assert check([{"clientOrderId": "ATx"}], [], []) == "order_detail_found"
+    assert check(None, [{"clientOrderId": "ATx"}], []) == "pending_order_found"
+    assert check(None, None, []) == "pending_orders_unreadable"
+    full_page = [{"clientOrderId": f"AT{n}"} for n in range(100)]
+    assert check(None, full_page, []) == "pending_orders_unreadable"
+    found = {"orderId": "2", "clientOrderId": "ATx"}
+    assert check(None, [], [other, found]) == "order_history_found"
+    with pytest.raises(ValueError):  # unreadable history never proves absence
+        check(None, [], None)
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "tick", "expected"),
+    [
+        # On-tick quote: 10 bps each side, rounded inward to the tick.
+        (Decimal("725.67"), Decimal("725.67"), Decimal("0.01"), ("724.95", "726.39")),
+        # A tick wider than the allowance leaves the observed range.
+        (Decimal("64.6"), Decimal("64.6"), Decimal("0.1"), ("64.6", "64.6")),
+        # Off-tick inputs never shrink the zone below the observed prices.
+        (Decimal("0.1234"), Decimal("0.1236"), Decimal("0.001"), ("0.1234", "0.1236")),
+    ],
+)
+def test_widened_zone_rounds_inward_and_keeps_the_observed_prices(
+    low: Decimal, high: Decimal, tick: Decimal, expected: tuple[str, str]
+) -> None:
+    from app.services.governed_blofin_demo import _widened_zone
+
+    lower, upper = _widened_zone(low, high, tick)
+    assert (lower, upper) == (Decimal(expected[0]), Decimal(expected[1]))
+    assert lower <= low <= high <= upper
+
+
+def _pending_ids(loop: GovernedBloFinDemoLoop, session: object) -> list[object]:
+    """Commands reconcile_pending would reconcile this cycle (audit C-1)."""
+
+    seen: list[object] = []
+    original = loop.reconcile_command
+    loop.reconcile_command = lambda _session, *, command_id: seen.append(command_id) or "seen"  # type: ignore[method-assign]
+    try:
+        loop.reconcile_pending(session)
+    finally:
+        loop.reconcile_command = original  # type: ignore[method-assign]
+    return seen

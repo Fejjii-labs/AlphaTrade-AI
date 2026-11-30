@@ -1,5 +1,14 @@
 /** Typed models mirroring backend Pydantic schemas. */
 
+export type DemoBotRiskSettings = {
+  risk_per_trade_pct: string;
+  daily_stop_pct: string;
+  leverage: number;
+  margin_mode: "isolated";
+  grade_risk_overrides: Record<string, string>;
+  grades_gate_entries: boolean;
+};
+
 export type RiskSeverity = "info" | "low" | "medium" | "high" | "critical";
 export type TradeDirection = "long" | "short";
 export type ProposalStatus =
@@ -35,6 +44,7 @@ export type StrategyId =
   | "mental_capital_guard"
   | "nested_continuation"
   | "sfp"
+  | "d_line"
   | "manual_review";
 /** Backend DocumentSourceType values (RAG corpus). */
 export type DocumentSourceType =
@@ -133,6 +143,8 @@ export interface WorkerRuntimeObservation {
   available?: boolean;
   watcher?: WorkerComponentObservation;
   telegram?: WorkerComponentObservation;
+  /** The paper worker's own heartbeat, written around every scan cycle. */
+  paper_worker?: WorkerComponentObservation;
 }
 
 export interface WorkerEffectiveObservation {
@@ -1171,6 +1183,26 @@ export interface UserRiskSettingsUpdate {
 export interface AutonomousStrategyOption {
   strategy_id: string;
   name: string;
+  /** Current version is approved or active. */
+  approved?: boolean;
+  paper_eligible?: boolean;
+}
+
+export type AutonomousStrategyScope = "selected" | "all_eligible";
+
+export type WorkerStrategyFamily = "d_line" | "nested" | "sfp";
+
+/** One family the worker trades. `timeframes: null` means no timeframe limit. */
+export interface WorkerFamilyScope {
+  family: WorkerStrategyFamily;
+  trading: boolean;
+  timeframes?: string[] | null;
+}
+
+/** What the worker's own settings let it trade; null on the view when not reported recently. */
+export interface WorkerTradingScope {
+  reported_at: string;
+  families?: WorkerFamilyScope[];
 }
 
 export interface AutonomousTradingSettingsView {
@@ -1179,7 +1211,10 @@ export interface AutonomousTradingSettingsView {
   daily_loss_limit_percent: string;
   max_trades_per_day: number;
   risk_per_trade_percent: string | null;
+  /** Deprecated: first entry of strategy_ids. */
   strategy_id: string | null;
+  strategy_ids?: string[];
+  strategy_scope?: AutonomousStrategyScope;
   symbol: string | null;
   using_defaults: boolean;
   account_max_trades_per_day: number;
@@ -1195,7 +1230,10 @@ export interface AutonomousTradingSettingsView {
   worker_heartbeat_age_seconds?: number | null;
   worker_flags_stale?: boolean;
   autonomy_mode?: string;
+  worker_trading_scope?: WorkerTradingScope | null;
   /** BloFin demo only: the app sets this on the demo venue before an entry. */
+  risk_model_v2_enabled?: boolean | null;
+  demo_risk_v2_leverage?: number | null;
   demo_leverage?: number;
   demo_margin_mode?: DemoMarginMode;
   demo_leverage_overrides?: Record<string, DemoLeverageOverride>;
@@ -2284,6 +2322,53 @@ export interface AuthResponse {
   membership_role?: MembershipRole | null;
   tokens: TokenPair;
 }
+
+/** Password accepted; finish with POST /auth/login/two-factor. */
+export interface TwoFactorChallengeResponse {
+  two_factor_required: true;
+  pending_token: string;
+  expires_in: number;
+  methods: Array<"totp" | "recovery_code">;
+}
+
+export type LoginResponse = AuthResponse | TwoFactorChallengeResponse;
+
+export interface TwoFactorLoginResponse extends AuthResponse {
+  device_token?: string | null;
+  device_token_expires_at?: string | null;
+}
+
+export interface TwoFactorStatus {
+  enabled: boolean;
+  /** False when the server refuses new enrolment (no encryption key configured). */
+  enrolment_available?: boolean;
+  enabled_at?: string | null;
+  pending_setup: boolean;
+  recovery_codes_remaining: number;
+  remembered_devices: number;
+  locked_until?: string | null;
+}
+
+export interface TwoFactorSetup {
+  manual_key: string;
+  otpauth_uri: string;
+  qr_svg_data_uri: string;
+  digits: number;
+  period_seconds: number;
+}
+
+export interface TwoFactorRecoveryCodes {
+  recovery_codes: string[];
+}
+
+/** 2FA turned on: every other session was signed out; `tokens` replaces this one. */
+export interface TwoFactorConfirm extends TwoFactorRecoveryCodes {
+  tokens: TokenPair;
+  revoked_sessions: number;
+}
+
+/** Turning 2FA off: the password plus a current app code, or one recovery code. */
+export type TwoFactorDisableFactor = { code: string } | { recovery_code: string };
 
 export interface MeResponse {
   user: User;
@@ -3591,6 +3676,8 @@ export interface AlertDeliveryStatusResponse {
   push_enabled: boolean;
   webhook_configured: boolean;
   telegram_configured?: boolean;
+  /** Server has a bot token and chat id; the values themselves are never sent. */
+  telegram_server_chat_configured?: boolean;
   effective_external_enabled: boolean;
   channels: string[];
   channel_statuses?: ChannelProviderStatus[];
@@ -3622,7 +3709,8 @@ export type TelegramPolicyEventType =
   | "SFP_CONFIRMED"
   | "SFP_INVALIDATED"
   | "SFP_EXPIRED"
-  | "SFP_BLOCKED_BY_RISK";
+  | "SFP_BLOCKED_BY_RISK"
+  | "SFP_LEVEL_APPROACH";
 
 /** Backend Policy V2: nested PATCH is a full replacement, null lists allow all. */
 export interface TelegramNotificationPolicyV2 {
@@ -3657,10 +3745,22 @@ export interface TelegramPolicyOptions {
   symbols: TelegramFilterOption[];
   strategies: TelegramFilterOption[];
   setup_stages: TelegramFilterOption[];
+  /** One choice per strategy family (D-line, Nested, SFP); absent on older APIs. */
+  strategy_families?: TelegramFilterOption[];
+}
+
+/** On/off for the four server-chat Telegram messages; all default on. */
+export interface TelegramMessageSwitches {
+  trade_opened: boolean;
+  trade_closed: boolean;
+  daily_summary: boolean;
+  sfp_setup: boolean;
 }
 
 export interface NotificationPreferences {
   telegram_policy?: TelegramNotificationPolicyV2 | null;
+  /** Absent on older APIs: treat as all on. */
+  message_switches?: TelegramMessageSwitches;
   in_app_enabled: boolean;
   webhook_enabled: boolean;
   telegram_enabled: boolean;
@@ -4575,6 +4675,9 @@ export type JournalPerformanceDashboardParams = {
 export interface JournalDashboardSummary {
   trade_count: number;
   pnl_sample_count: number;
+  pnl_trade_coverage?: string | null;
+  /** Closed trades whose P&L is pending from BloFin (never derived from prices). */
+  pnl_pending_count?: number;
   wins: number;
   losses: number;
   breakeven: number;
@@ -4597,6 +4700,8 @@ export interface JournalDashboardDay {
   wins: number;
   losses: number;
   breakeven: number;
+  /** Trades that day whose P&L is pending from BloFin. */
+  pnl_pending_count?: number;
   win_rate: number | null;
 }
 
@@ -4777,4 +4882,31 @@ export interface WatcherWatchlistStatus {
   paper_only: boolean;
   real_trading_enabled: boolean;
   symbols: WatcherSymbolRuntimeStatus[];
+}
+
+export type MemoryNoteCategory = "preference" | "rule" | "habit" | "insight";
+export type MemoryNoteStatus = "pending" | "confirmed" | "rejected";
+
+/** Short user-reviewed fact the agent recalls across conversations (confirmed notes only). */
+export interface MemoryNote {
+  id: string;
+  text: string;
+  category: MemoryNoteCategory;
+  status: MemoryNoteStatus;
+  source: "user_command" | "agent_proposal" | "manual";
+  source_conversation_id: string | null;
+  created_at: string;
+  updated_at: string;
+  reviewed_at: string | null;
+}
+
+export interface MemoryNoteList {
+  items: MemoryNote[];
+  confirmed_limit: number;
+  max_chars: number;
+}
+
+export interface MemoryProposalResult {
+  proposed: MemoryNote[];
+  unavailable_reason: string | null;
 }

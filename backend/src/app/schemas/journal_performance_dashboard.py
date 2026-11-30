@@ -54,6 +54,10 @@ class JournalDashboardSummary(StrictModel):
 
     trade_count: int = 0
     pnl_sample_count: int = 0
+    pnl_trade_coverage: str | None = None
+    # Closed trades whose P&L is pending from BloFin (no recorded net PnL). They
+    # count as trades but are in no P&L figure; P&L is never derived from prices.
+    pnl_pending_count: int = 0
     wins: int = 0
     losses: int = 0
     breakeven: int = 0
@@ -83,6 +87,7 @@ class JournalDashboardDay(StrictModel):
     losses: int
     breakeven: int
     win_rate: float | None = None
+    pnl_pending_count: int = 0  # trades that day whose P&L is pending from BloFin
 
 
 class JournalDashboardCurvePoint(StrictModel):

@@ -26,6 +26,7 @@ from __future__ import annotations
 import re
 import threading
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -86,6 +87,7 @@ _KILL_SWITCH_SOURCES = frozenset(
     }
 )
 _COOLDOWN_SECONDS = {
+    "daily_loss_limit_reached": 86400,
     "backfill_loss": 86400,
     "stale_live_loss": 86400,
     "degraded_repeat": 900,
@@ -95,13 +97,17 @@ _COOLDOWN_SECONDS = {
     "worker_heartbeat_stale": 900,
     "arming_refused": 900,
     "kill_switch_activated": 900,
+    "demo_trade_protection_failed": 900,  # re-sent every 15 min while it keeps failing
     "exit_monitor_heartbeat_missing": 900,
     "exit_monitor_heartbeat_stale": 900,
     "worker_config_degraded": 6 * 3600,
     "market_data_banned": 900,
+    "market_data_starved": 1800,
     "worker_memory_watchdog_repeat": 900,
     "worker_unclean_exit": 900,
     "blofin_demo_mirror_page_cap": 6 * 3600,
+    "database_storage_high": 6 * 3600,
+    "worker_component_failing": 1800,
     "account_equity_stop_sweep_stale": 900,
     "account_equity_stop_sweep_missing": 900,
     "account_equity_stop_sweep_failed": 900,
@@ -111,6 +117,7 @@ _DEFAULT_COOLDOWN_SECONDS = 900
 TELEGRAM_SAFETY_MANDATORY_CODES: frozenset[str] = frozenset(
     {
         "kill_switch_activated",
+        "demo_trade_protection_failed",
         "backfill_loss",
         "stale_live_loss",
         "account_equity_stop_sweep_stale",
@@ -127,11 +134,20 @@ TELEGRAM_SAFETY_DEFAULT_CODES: frozenset[str] = frozenset(
         "exit_monitor_heartbeat_stale",
         "worker_config_degraded",
         "market_data_banned",
+        "market_data_starved",
         "worker_memory_watchdog_repeat",
         "worker_unclean_exit",
+        "daily_loss_limit_reached",
         "blofin_demo_mirror_page_cap",
+        "database_storage_high",
+        "worker_component_failing",
+        # The owner's Take/Skip rating on a confirmed SFP setup (the bot trades it on demo).
+        "sfp_spotter_setup",
+        # SFP forward test stopped (services/sfp_forward_test.py); once per start date.
+        "sfp_forward_test_stopped",
         "stop_hit",
         "tp_hit",
+        "kill_switch_deactivated",
     }
 )
 TELEGRAM_SAFETY_LOGS_ONLY_CODES: frozenset[str] = frozenset(
@@ -146,6 +162,9 @@ TELEGRAM_SAFETY_OPTIONAL_CODES: frozenset[str] = frozenset(
     {
         "paper_trade_opened",
         "paper_trade_closed",
+        "demo_trade_opened",
+        "demo_trade_closed",
+        "demo_daily_summary",
     }
 )
 TELEGRAM_SAFETY_KNOWN_CODES: frozenset[str] = (
@@ -166,6 +185,10 @@ _LOCK = threading.Lock()
 _SENT: dict[str, datetime] = {}
 _SENT_MAX = 2048
 _SENT_PRUNE_AT = 256
+# One thread keeps background pages in order; each HTTP attempt times out within 5 s.
+_BACKGROUND: ThreadPoolExecutor | None = None
+# Dedup keys queued on the background thread and not yet finished.
+_PENDING: set[str] = set()
 
 
 def reset_safety_alert_dedup() -> None:
@@ -173,9 +196,67 @@ def reset_safety_alert_dedup() -> None:
 
     with _LOCK:
         _SENT.clear()
+        _PENDING.clear()
     from app.services.risk.kill_switch import reset_kill_switch_retry_window
 
     reset_kill_switch_retry_window()
+
+
+_HEADLINES: dict[str, str] = {
+    "kill_switch_activated": "⛔ Kill switch on: trading paused",
+    "kill_switch_deactivated": "✅ Kill switch off: trading resumed",
+    "backfill_loss": "⚠️ A late trade close recorded a loss",
+    "stale_live_loss": "⚠️ A stale trade recorded a loss",
+    "account_equity_stop_sweep_stale": "⚠️ Equity stop check is late",
+    "account_equity_stop_sweep_missing": "⚠️ Equity stop check is not running",
+    "account_equity_stop_sweep_failed": "⚠️ Equity stop check failed",
+    "account_equity_stop_orphan_breaker_rows": "⚠️ Equity stop records need a look",
+    "worker_heartbeat_missing": "⚠️ The bot is not responding",
+    "worker_heartbeat_stale": "⚠️ The bot is responding slowly",
+    "exit_monitor_heartbeat_missing": "⚠️ The exit monitor is not responding",
+    "exit_monitor_heartbeat_stale": "⚠️ The exit monitor is responding slowly",
+    "worker_config_degraded": "⚠️ Bot settings problem",
+    "market_data_banned": "⚠️ Market data is blocked",
+    "market_data_starved": "⚠️ Market data reads are being refused",
+    "worker_memory_watchdog_repeat": "⚠️ The bot restarted to free memory",
+    "worker_unclean_exit": "⚠️ The bot restarted unexpectedly",
+    "blofin_demo_mirror_page_cap": "⚠️ BloFin history read limit reached",
+    "stop_hit": "🛑 Stop hit",
+    "tp_hit": "🎯 Take-profit hit",
+}
+# Why a kill switch went on, in plain words. ``source`` is a fixed token.
+_KILL_SWITCH_WHY: dict[str, str] = {
+    "manual": "It was switched on by hand.",
+    "drawdown": "The drawdown limit was reached.",
+    "account_equity_stop": "The account equity stop was reached.",
+    "breaker": "A safety breaker tripped.",
+    "exit_monitor": "The exit monitor found a problem with an open trade.",
+    "demo_protection": (
+        "The bot could not confirm the stop-loss and take-profit on an open demo trade."
+    ),
+    "system": "A safety check switched it on.",
+}
+# Plain labels for the few fields worth showing. Identifiers, dedup keys,
+# component names and internal codes are never shown.
+_FIELD_LABELS: dict[str, str] = {
+    "consecutive_trips": "Times in a row",
+    "cycles": "Cycles",
+    "elapsed_seconds": "Seconds since last sign of life",
+    "heartbeat_age_seconds": "Seconds since last sign of life",
+    "threshold_seconds": "Limit (seconds)",
+    "grace_seconds": "Grace period (seconds)",
+    "skew_seconds": "Clock difference (seconds)",
+    "until": "Until",
+    "health_state": "Status",
+    "status": "Status",
+    "reason": "Reason",
+    "error": "Error",
+    "exit_origin": "Exit",
+}
+
+
+def _plain(value: str) -> str:
+    return redact_text(value).replace("_", " ").strip()[:160]
 
 
 def safety_alert_message(
@@ -184,16 +265,27 @@ def safety_alert_message(
     message: str,
     fields: Mapping[str, str],
 ) -> str:
-    """Text safe to hand to Telegram. Unknown fields and amounts are dropped."""
+    """Short plain text for Telegram: a headline, what happened, what it means.
 
-    lines = [f"Code: {code}", redact_text(message)[:500]]
-    for key in sorted(fields):
-        if key not in _SAFE_FIELDS:
-            continue
-        value = fields[key]
-        if not isinstance(value, str):
-            continue
-        lines.append(f"{key}: {redact_text(value)[:160]}")
+    No ids, dedup keys, component names or codes. Unknown fields and amounts
+    are dropped, and secrets are redacted.
+    """
+
+    headline = _HEADLINES.get(code) or "⚠️ " + code.replace("_", " ").capitalize()
+    lines = [headline]
+    if code == "kill_switch_activated":
+        why = _KILL_SWITCH_WHY.get(str(fields.get("source", "")))
+        if why:
+            lines.append(why)
+    body = redact_text(message).strip()[:500]
+    if body:
+        lines.append(body)
+    if fields.get("net_loss") == "true" and code not in {"backfill_loss", "stale_live_loss"}:
+        lines.append("Result: loss")
+    for key, label in _FIELD_LABELS.items():
+        value = fields.get(key)
+        if isinstance(value, str) and value.strip():
+            lines.append(f"{label}: {_plain(value)}")
     return _AMOUNT.sub("[redacted]", "\n".join(lines))
 
 
@@ -268,7 +360,9 @@ def deliver_safety_alert(
         severity=alert.severity,
         message=text,
         dedup_key=key[:200],
-        use_message_verbatim=alert.telegram_verbatim,
+        # The text above is already the whole message.
+        use_message_verbatim=True,
+        reply_markup=alert.telegram_reply_markup,
     )
     result = TelegramAlertDeliveryProvider(settings).deliver(payload, bypass_enable_check=True)
     if not result.success:
@@ -311,7 +405,7 @@ def build_kill_switch_alert(
     elif token == "fail_closed":
         message = "Kill switch state could not be read. New entries are refused."
     else:
-        message = "Kill switch activated. New entries stay blocked until a human deactivates it."
+        message = "New trades are blocked until you turn it off."
     org = organization_id.strip()
     if not org:
         org = "system"
@@ -361,6 +455,28 @@ def notify_kill_switch_activation(
     return deliver_safety_alert(settings, alert, now=moment)
 
 
+def queue_kill_switch_deactivation(
+    session: Session,
+    settings: Settings,
+    *,
+    organization_id: str,
+    version: int,
+) -> None:
+    """Queue the "trading resumed" page for one committed deactivation."""
+
+    org = organization_id.strip() or "system"
+    queue_safety_alert(
+        session,
+        settings,
+        ExitMonitorAlert(
+            code="kill_switch_deactivated",
+            severity="info",
+            message="New trades are allowed again.",
+            fields={"dedup_key": f"kill_switch_deactivated:{org}:{version}"[:200]},
+        ),
+    )
+
+
 def queue_kill_switch_activation(
     session: Session,
     settings: Settings,
@@ -402,6 +518,9 @@ def deliver_queued_safety_alerts(session: Session) -> None:
         settings, alert = item
         if not isinstance(settings, Settings) or not isinstance(alert, ExitMonitorAlert):
             continue
+        if alert.background:
+            _submit_background(settings, alert)
+            continue
         sent = False
         try:
             sent = deliver_safety_alert(settings, alert, failure_log="error")
@@ -433,6 +552,74 @@ def discard_queued_safety_alerts(session: Session) -> None:
         if not isinstance(alert, ExitMonitorAlert):
             continue
         logger.error("safety_alert_discarded_with_rollback", code=alert.code)
+
+
+def deliver_safety_alert_in_background(
+    settings: Settings, alert: ExitMonitorAlert, *, now: datetime | None = None
+) -> bool:
+    """Queue one alert on the background thread, outside any transaction.
+
+    False when it is refused, unconfigured, recently sent, or already queued for
+    its dedup key, so a burst of identical events queues one send.
+    """
+
+    key = str(alert.fields.get("dedup_key") or alert.code)
+    if not safety_alert_telegram_allowed(settings, alert.code):
+        return False
+    if not telegram_safety_configured(settings):
+        return False
+    if _recently_sent(key, now or datetime.now(UTC), _cooldown(alert.code)):
+        return False
+    with _LOCK:
+        if key in _PENDING:
+            return False
+        _PENDING.add(key)
+    _submit_background(settings, alert, pending_key=key, now=now)
+    return True
+
+
+def _submit_background(
+    settings: Settings,
+    alert: ExitMonitorAlert,
+    *,
+    pending_key: str | None = None,
+    now: datetime | None = None,
+) -> None:
+    global _BACKGROUND
+    with _LOCK:
+        if _BACKGROUND is None:
+            _BACKGROUND = ThreadPoolExecutor(max_workers=1, thread_name_prefix="telegram-alert")
+        executor = _BACKGROUND
+    try:
+        executor.submit(_deliver_background, settings, alert, pending_key, now)
+    except RuntimeError:  # interpreter shutdown
+        _forget_pending(pending_key)
+        logger.warning("safety_alert_background_unavailable", code=alert.code)
+
+
+def _deliver_background(
+    settings: Settings,
+    alert: ExitMonitorAlert,
+    pending_key: str | None = None,
+    now: datetime | None = None,
+) -> None:
+    try:
+        deliver_safety_alert(settings, alert, now=now)
+    except Exception as exc:
+        logger.warning(
+            "safety_alert_telegram_failed",
+            code=alert.code,
+            error=redact_text(str(exc))[:200],
+        )
+    finally:
+        _forget_pending(pending_key)
+
+
+def _forget_pending(key: str | None) -> None:
+    if key is None:
+        return
+    with _LOCK:
+        _PENDING.discard(key)
 
 
 def deliver_observed_alert_outside_transaction(

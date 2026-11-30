@@ -180,6 +180,9 @@ class _Component:
         self.idle_wait = idle_wait
         self.lock = threading.Lock()
         self.status = "idle"
+        # Watcher cycles in a row that ran but did not scan (refused or degraded).
+        # They are not failures, so they never reached the M-9 page (27 Nov 2026).
+        self.not_scanning_in_row = 0
         self.last_heartbeat_at: datetime | None = None
         self.last_scan_at: datetime | None = None
         self.last_delivery_at: datetime | None = None
@@ -225,7 +228,11 @@ class PaperWorkerSupervisor:
         health_log_interval_seconds: float = 60.0,
         monotonic: Callable[[], float] | None = None,
         watcher_idle_wait: Callable[[float, threading.Event], bool] | None = None,
+        on_failing: Callable[[str, int, str], object] | None = None,
     ) -> None:
+        # Called (component, consecutive failures, safe error) at each escalation
+        # streak, so a worker that is alive but failing pages someone (audit M-9).
+        self._on_failing = on_failing
         self._poll_seconds = poll_seconds
         self._health_log_interval_seconds = health_log_interval_seconds
         self._monotonic = monotonic if monotonic is not None else time.monotonic
@@ -733,9 +740,38 @@ class PaperWorkerSupervisor:
                 next_interval_multiplier=failure_backoff_multiplier(streak),
                 paper_only=True,
             )
+            if self._on_failing is not None:
+                try:
+                    self._on_failing(component.name, streak, message)
+                except Exception:
+                    logger.warning("paper_worker_failing_alert_failed", component=component.name)
 
     def _succeed(self, component: _Component, outcome: CycleOutcome) -> None:
         now = self._clock()
+        not_scanning = 0
+        if component.name == "watcher":
+            with component.lock:
+                if outcome.status in {"refused", "degraded"} and not outcome.record_scan:
+                    component.not_scanning_in_row += 1
+                else:
+                    component.not_scanning_in_row = 0
+                not_scanning = component.not_scanning_in_row
+        if not_scanning in _NOT_SCANNING_ALERT_STREAKS or (
+            not_scanning > _NOT_SCANNING_ALERT_STREAKS[-1]
+            and not_scanning % _NOT_SCANNING_ALERT_STREAKS[-1] == 0
+        ):
+            reason = outcome.error[:80] or outcome.status
+            logger.critical(
+                "paper_worker_watcher_not_scanning",
+                cycles=not_scanning,
+                reason=reason,
+                paper_only=True,
+            )
+            if self._on_failing is not None:
+                try:
+                    self._on_failing(component.name, not_scanning, f"scans refused ({reason})")
+                except Exception:
+                    logger.warning("paper_worker_failing_alert_failed", component=component.name)
         with component.lock:
             component.status = outcome.status
             component.last_heartbeat_at = now
@@ -956,6 +992,16 @@ def build_paper_worker_supervisor(settings: Settings) -> PaperWorkerSupervisor:
             retention,
             poll_seconds=60.0,
             request_stop=retention.request_stop,
+        )
+    if settings.database_disk_limit_mb and not settings_are_disarmed_paper_worker(settings):
+        from app.workers.db_storage_check import DbStorageCheck
+
+        storage = DbStorageCheck(settings.model_copy(deep=True))
+        supervisor.attach_auxiliary(
+            "db_storage_check",
+            storage,
+            poll_seconds=600.0,
+            request_stop=storage.request_stop,
         )
     if settings.paper_worker_memory_watchdog_enabled:
         supervisor.attach_memory_watchdog(
@@ -1223,6 +1269,41 @@ def _build_armed_supervisor(
         on_stop=on_stop,
         memory_diagnostics_enabled=watcher_settings.paper_worker_memory_diagnostics_enabled,
         health_log_interval_seconds=float(watcher_settings.paper_worker_health_log_seconds),
+        on_failing=lambda name, streak, error: page_component_failing(
+            watcher_settings, name, streak, error
+        ),
+    )
+
+
+WORKER_COMPONENT_FAILING = "worker_component_failing"
+
+
+def page_component_failing(settings: Settings, component: str, streak: int, error: str) -> bool:
+    """Telegram page for a worker part that keeps failing while the worker is alive (M-9)."""
+
+    from app.services.paper_exit_monitor import ExitMonitorAlert
+    from app.services.safety_alerts import deliver_safety_alert
+
+    what = {"watcher": "scanning and trade management", "telegram": "Telegram handling"}.get(
+        component, component
+    )
+    message = "\n".join(
+        [
+            f"\u26a0\ufe0f The bot's {what} has failed {streak} cycles in a row.",
+            f"Last error: {error[:120]}",
+            "The worker is still running and retries with a longer wait. "
+            "Open positions keep their BloFin stops.",
+        ]
+    )
+    return deliver_safety_alert(
+        settings,
+        ExitMonitorAlert(
+            code=WORKER_COMPONENT_FAILING,
+            severity="critical",
+            message=message,
+            fields={"dedup_key": f"{WORKER_COMPONENT_FAILING}:{component}"},
+            telegram_verbatim=True,
+        ),
     )
 
 
@@ -1340,6 +1421,8 @@ def _reconcile_demo_while_idle(
 # Consecutive failed cycles at which a component escalates to a critical log
 # line; after the last one, every further multiple of it escalates again (I7).
 _FAILURE_ESCALATION_STREAKS = (5, 20, 80)
+# Refused watcher cycles come every ~30 s: 40 is about 20 minutes without a scan.
+_NOT_SCANNING_ALERT_STREAKS = (40, 160)
 # From this many consecutive failures the inter-cycle wait doubles, capped at
 # 8x the poll interval (2 min at 15 s, well inside one 15 m bar).
 _FAILURE_BACKOFF_AFTER = 5

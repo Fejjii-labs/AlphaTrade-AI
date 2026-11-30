@@ -31,6 +31,11 @@ from app.schemas.auth import (
     RegisterRequest,
     TokenPair,
 )
+from app.schemas.two_factor import (
+    TwoFactorChallengeResponse,
+    TwoFactorLoginRequest,
+    TwoFactorLoginResponse,
+)
 from app.security.cookies import clear_refresh_cookie, set_refresh_cookie
 from app.security.rate_limit import (
     auth_register_rate_limit,
@@ -44,6 +49,9 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 _AUTH_REGISTER_LIMIT = Depends(auth_register_rate_limit)
 _AUTH_LOGIN_LIMIT = Depends(
     public_rate_limit_dependency("auth:login", limit=20, window_seconds=3600, ip_limit=20)
+)
+_AUTH_TWO_FACTOR_LIMIT = Depends(
+    public_rate_limit_dependency("auth:login:two-factor", limit=30, window_seconds=900, ip_limit=30)
 )
 _AUTH_REFRESH_LIMIT = Depends(
     public_rate_limit_dependency("auth:refresh", limit=60, window_seconds=3600, ip_limit=60)
@@ -91,7 +99,7 @@ def _apply_auth_cookies(
     status_code=status.HTTP_201_CREATED,
     dependencies=[_AUTH_REGISTER_LIMIT],
 )
-async def register(
+def register(
     body: RegisterRequest,
     request: Request,
     response: Response,
@@ -107,10 +115,10 @@ async def register(
 
 @router.post(
     "/login",
-    response_model=AuthResponse,
+    response_model=AuthResponse | TwoFactorChallengeResponse,
     dependencies=[_AUTH_LOGIN_LIMIT],
 )
-async def login(
+def login(
     body: LoginRequest,
     request: Request,
     response: Response,
@@ -118,7 +126,8 @@ async def login(
     session: SessionDep,
     audit_service: AuditServiceDep,
     settings: Settings = Depends(get_settings),
-) -> AuthResponse:
+) -> AuthResponse | TwoFactorChallengeResponse:
+    """Password login. With two-factor on, returns a challenge for ``/auth/login/two-factor``."""
     email = str(body.email)
     enforce_login_email_limit(request, session, audit_service, email)
     try:
@@ -126,6 +135,27 @@ async def login(
     except AuthError:
         record_login_email_failure(request, email)
         raise
+    session.commit()
+    if isinstance(result, TwoFactorChallengeResponse):
+        return result
+    result.tokens = _apply_auth_cookies(response, result.tokens, settings, auth_service)
+    return result
+
+
+@router.post(
+    "/login/two-factor",
+    response_model=TwoFactorLoginResponse,
+    dependencies=[_AUTH_TWO_FACTOR_LIMIT],
+)
+def login_two_factor(
+    body: TwoFactorLoginRequest,
+    response: Response,
+    auth_service: AuthServiceDep,
+    session: SessionDep,
+    settings: Settings = Depends(get_settings),
+) -> TwoFactorLoginResponse:
+    """Second login step: authenticator code or one recovery code (per-user lock applies)."""
+    result = auth_service.complete_two_factor_login(body)
     session.commit()
     result.tokens = _apply_auth_cookies(response, result.tokens, settings, auth_service)
     return result
@@ -136,7 +166,7 @@ async def login(
     response_model=TokenPair,
     dependencies=[_AUTH_REFRESH_LIMIT],
 )
-async def refresh(
+def refresh(
     body: RefreshRequest,
     request: Request,
     response: Response,
@@ -151,7 +181,7 @@ async def refresh(
 
 
 @router.post("/logout", response_model=MessageResponse)
-async def logout(
+def logout(
     body: LogoutRequest,
     request: Request,
     response: Response,
@@ -173,7 +203,7 @@ async def logout(
 
 
 @router.get("/me", response_model=MeResponse)
-async def me(tenant: UnverifiedTenantDep, auth_service: AuthServiceDep) -> MeResponse:
+def me(tenant: UnverifiedTenantDep, auth_service: AuthServiceDep) -> MeResponse:
     response = auth_service.get_me(tenant)
     return MeResponse(
         user=response.user,
@@ -187,7 +217,7 @@ async def me(tenant: UnverifiedTenantDep, auth_service: AuthServiceDep) -> MeRes
     response_model=MessageResponse,
     dependencies=[_VERIFY_EMAIL_LIMIT],
 )
-async def request_verify_email(
+def request_verify_email(
     body: VerifyEmailRequest,
     account: AccountServiceDep,
     session: SessionDep,
@@ -199,7 +229,7 @@ async def request_verify_email(
 
 
 @router.post("/verify-email/confirm", response_model=MessageResponse)
-async def confirm_verify_email(
+def confirm_verify_email(
     body: VerifyEmailConfirmRequest,
     account: AccountServiceDep,
     session: SessionDep,
@@ -214,7 +244,7 @@ async def confirm_verify_email(
     response_model=MessageResponse,
     dependencies=[_PASSWORD_RESET_LIMIT],
 )
-async def request_password_reset(
+def request_password_reset(
     body: PasswordResetRequest,
     account: AccountServiceDep,
     session: SessionDep,
@@ -225,7 +255,7 @@ async def request_password_reset(
 
 
 @router.post("/password-reset/confirm", response_model=MessageResponse)
-async def confirm_password_reset(
+def confirm_password_reset(
     body: PasswordResetConfirmRequest,
     request: Request,
     account: AccountServiceDep,

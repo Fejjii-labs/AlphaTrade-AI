@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_WATCHLIST_SLOTS,
+  coverageWarnings,
+  removalsOnSave,
   WatcherWatchlistEditor,
   WatcherWatchlistSection,
 } from "@/components/WatcherWatchlistSection";
@@ -27,7 +29,7 @@ const statuses: WatcherSymbolRuntimeStatus[] = DEFAULT_WATCHLIST_SLOTS.map((slot
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe("WatcherWatchlistEditor", () => {
-  it("shows five slots with live status beside each symbol", () => {
+  it("shows five slots with a plain status beside each symbol, never a raw code", () => {
     render(
       <WatcherWatchlistEditor
         slots={DEFAULT_WATCHLIST_SLOTS}
@@ -38,8 +40,16 @@ describe("WatcherWatchlistEditor", () => {
     );
     expect(screen.getAllByTestId(/watchlist-slot-/)).toHaveLength(5);
     expect(screen.getByLabelText("Symbol for slot 1")).toHaveValue("BTCUSDT");
-    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("replay");
-    expect(screen.getByTestId("watchlist-status-2")).toHaveTextContent("contract unverified");
+    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Scanned");
+    expect(screen.getByTestId("watchlist-status-2")).toHaveTextContent("Unavailable");
+    expect(screen.getByTestId("watcher-watchlist")).not.toHaveTextContent(/contract_unverified|not_scanned|Pending|unscanned/);
+  });
+
+  it("says Not watched for a disabled coin and shows no pending label for a coin without a report", () => {
+    const slots = DEFAULT_WATCHLIST_SLOTS.map((slot) => (slot.position === 2 ? { ...slot, enabled: false } : slot));
+    render(<WatcherWatchlistEditor slots={slots} statuses={[]} onChange={vi.fn()} onSave={vi.fn()} />);
+    expect(screen.getByTestId("watchlist-status-1")).toBeEmptyDOMElement();
+    expect(screen.getByTestId("watchlist-status-2")).toHaveTextContent("Not watched");
   });
 
   it("lays each slot on the Row baseline with the source badge on that baseline", () => {
@@ -92,23 +102,23 @@ describe("symbol and revision status boundaries", () => {
     const reordered = [DEFAULT_WATCHLIST_SLOTS[1]!, DEFAULT_WATCHLIST_SLOTS[0]!, ...DEFAULT_WATCHLIST_SLOTS.slice(2)]
       .map((slot, index) => ({...slot, position: index + 1}));
     view.rerender(<WatcherWatchlistEditor {...props} slots={reordered} />);
-    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("contract unverified");
-    expect(screen.getByTestId("watchlist-status-2")).toHaveTextContent("replay");
+    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Unavailable");
+    expect(screen.getByTestId("watchlist-status-2")).toHaveTextContent("Scanned");
     const replaced = reordered.map((slot, index) => index === 1 ? {...slot, symbol: "SOLUSDT"} : slot);
     view.rerender(<WatcherWatchlistEditor {...props} slots={replaced} />);
-    expect(screen.getByTestId("watchlist-status-2")).toHaveTextContent("Pending / unscanned");
-    expect(screen.getByTestId("watchlist-status-2")).not.toHaveTextContent("replay");
+    expect(screen.getByTestId("watchlist-status-2")).toBeEmptyDOMElement();
+    expect(screen.getByTestId("watchlist-status-2")).not.toHaveTextContent("Scanned");
   });
 
   it("rejects old revisions, missing timestamps and stale observations", () => {
     const rows = statuses.map((row) => ({...row, observed_at: new Date(Date.now() - 120000).toISOString()}));
     const props = { slots: DEFAULT_WATCHLIST_SLOTS, onChange: vi.fn(), onSave: vi.fn() };
     const view = render(<WatcherWatchlistEditor {...props} statuses={rows} />);
-    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Pending / unscanned");
+    expect(screen.getByTestId("watchlist-status-1")).toBeEmptyDOMElement();
     view.rerender(<WatcherWatchlistEditor {...props} statuses={statuses} configurationRevision={1} />);
-    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Pending / unscanned");
+    expect(screen.getByTestId("watchlist-status-1")).toBeEmptyDOMElement();
     view.rerender(<WatcherWatchlistEditor {...props} statuses={statuses.map(row => ({...row, observed_at:null}))} />);
-    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Pending / unscanned");
+    expect(screen.getByTestId("watchlist-status-1")).toBeEmptyDOMElement();
   });
 
   it("refreshes configuration and status after a revisioned save", async () => {
@@ -123,14 +133,18 @@ describe("symbol and revision status boundaries", () => {
     render(<WatcherWatchlistSection />);
     await waitFor(() => expect(screen.getByTestId("watchlist-save")).not.toBeDisabled());
     fireEvent.change(screen.getByLabelText("Symbol for slot 1"), {target:{value:"SOLUSDT"}});
-    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Pending / unscanned");
+    expect(screen.getByTestId("watchlist-status-1")).toBeEmptyDOMElement();
     configuration.mockResolvedValue({...config, revision:1, slots:config.slots.map((slot, i) => i ? slot : {...slot, symbol:"SOLUSDT"})});
     fireEvent.click(screen.getByTestId("watchlist-save"));
+    // Replacing BTCUSDT drops it from the watchlist, so the save is confirmed first.
+    expect(screen.getByTestId("watchlist-remove-confirm")).toHaveTextContent("The bot will stop watching and trading BTCUSDT.");
+    expect(replace).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("watchlist-remove-confirm-confirm"));
     await waitFor(() => expect(configuration).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByText("Watchlist saved. Paper only.")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
     expect(status).toHaveBeenCalledTimes(2);
     expect(replace.mock.calls[0]?.[1]).toBe(0);
-    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Pending / unscanned");
+    expect(screen.getByTestId("watchlist-status-1")).toBeEmptyDOMElement();
   });
 });
 
@@ -174,14 +188,14 @@ describe("watchlist request coordination", () => {
       .mockImplementation(() => new Promise(() => {}));
     let view!: ReturnType<typeof render>;
     await act(async () => { view = render(<WatcherWatchlistSection />); });
-    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("fresh closed candle");
+    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Scanned");
     await act(async () => { await vi.advanceTimersByTimeAsync(89999); });
     expect(readStatus).toHaveBeenCalledTimes(2);
-    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("fresh closed candle");
+    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Scanned");
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Pending / unscanned");
+    expect(screen.getByTestId("watchlist-status-1")).toBeEmptyDOMElement();
     await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
-    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Pending / unscanned");
+    expect(screen.getByTestId("watchlist-status-1")).toBeEmptyDOMElement();
     expect(readStatus).toHaveBeenCalledTimes(2);
     view.unmount();
     expect(vi.getTimerCount()).toBe(0);
@@ -199,7 +213,7 @@ describe("watchlist request coordination", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(180000); });
     expect(readStatus).toHaveBeenCalledTimes(2);
     await act(async () => { resolvePoll({ ...status, symbols: statuses.map(row => ({ ...row, observed_at: new Date().toISOString(), market_source: "completed-poll", error_state: null })) }); });
-    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("completed-poll");
+    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Scanned");
   });
 
   it("keeps an hour of normal polling within the unchanged shared read budget", async () => {
@@ -238,10 +252,11 @@ describe("watchlist request coordination", () => {
       fireEvent.change(screen.getByLabelText("Symbol for slot 1"), { target: { value: "SOLUSDT" } });
     });
     await act(async () => { fireEvent.click(screen.getByTestId("watchlist-save")); });
-    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("fresh-saved");
+    await act(async () => { fireEvent.click(screen.getByTestId("watchlist-remove-confirm-confirm")); });
+    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Scanned");
     await act(async () => { resolveOldPoll(status); });
     expect(screen.getByLabelText("Symbol for slot 1")).toHaveValue("SOLUSDT");
-    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("fresh-saved");
+    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Scanned");
     expect(screen.getByTestId("watchlist-save")).not.toBeDisabled();
   });
 });
@@ -257,17 +272,72 @@ describe("market configuration availability", () => {
     render(<WatcherWatchlistSection />);
     expect(await screen.findByLabelText("Symbol for slot 1")).toHaveValue("BTCUSDT");
     expect(screen.getByTestId("watchlist-save")).not.toBeDisabled();
-    expect(screen.getByText("Market availability unavailable. Your saved watchlist is shown.")).toBeInTheDocument();
-    expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Pending / unscanned");
+    expect(screen.queryByText(/unavailable/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId("watchlist-status-1")).toBeEmptyDOMElement();
   });
 
-  it("labels failed configuration without inventing default market slots", async () => {
+  it("shows a skeleton while loading, never a Saving button", async () => {
     const { api } = await import("@/lib/api");
-    vi.spyOn(api.watcherWatchlist, "configuration").mockRejectedValue(new Error("Unavailable"));
-    vi.spyOn(api.watcherWatchlist, "status").mockRejectedValue(new Error("Unavailable"));
+    vi.spyOn(api.watcherWatchlist, "configuration").mockReturnValue(new Promise(() => {}));
+    vi.spyOn(api.watcherWatchlist, "status").mockReturnValue(new Promise(() => {}));
     render(<WatcherWatchlistSection />);
-    await screen.findByText("Watchlist configuration unavailable. Reload to try again.");
+    expect(screen.getByTestId("watchlist-loading")).toBeInTheDocument();
+    expect(screen.queryByText("Saving")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("watchlist-save")).not.toBeInTheDocument();
+  });
+
+  it("offers Retry without inventing default market slots when configuration fails", async () => {
+    const { api } = await import("@/lib/api");
+    const configuration = vi.spyOn(api.watcherWatchlist, "configuration").mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.spyOn(api.watcherWatchlist, "status").mockRejectedValue(new TypeError("Failed to fetch"));
+    render(<WatcherWatchlistSection />);
+    await screen.findByText("Couldn't load.");
+    expect(screen.queryByText(/Failed to fetch|Reload/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Symbol for slot 1")).not.toBeInTheDocument();
-    expect(screen.getByTestId("watchlist-save")).toBeDisabled();
+    expect(screen.queryByTestId("watchlist-save")).not.toBeInTheDocument();
+    configuration.mockResolvedValue({
+      revision: 4, slots: DEFAULT_WATCHLIST_SLOTS, max_enabled: 5, paper_only: true, updated_at: new Date().toISOString(),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByLabelText("Symbol for slot 1")).toHaveValue("BTCUSDT");
+  });
+});
+
+describe("strategy coverage and removal guard", () => {
+  it("warns about a watched coin with no strategies, or with every strategy off", () => {
+    const slots = DEFAULT_WATCHLIST_SLOTS.map((slot, i) => (i === 0 ? { ...slot, symbol: "SOLUSDT" } : slot));
+    const coverage = new Map([["ZECUSDT", true], ["ETHUSDT", false], ["TAOUSDT", true], ["HYPEUSDT", true]]);
+    expect(coverageWarnings(slots, coverage)).toEqual([
+      "No strategies for SOLUSDT yet — nothing will be scanned or traded.",
+      "All strategies for ETHUSDT are off — nothing will be scanned or traded.",
+    ]);
+    expect(coverageWarnings(slots, null)).toEqual([]);
+    render(<WatcherWatchlistEditor slots={slots} statuses={[]} coverage={coverage} onChange={vi.fn()} onSave={vi.fn()} />);
+    expect(screen.getByTestId("watchlist-coverage-warnings")).toHaveTextContent("No strategies for SOLUSDT yet");
+  });
+
+  it("lists removed coins and empty slots", () => {
+    const next = DEFAULT_WATCHLIST_SLOTS.map((slot, i) => (i === 1 ? { ...slot, symbol: " " } : slot));
+    expect(removalsOnSave(DEFAULT_WATCHLIST_SLOTS, next)).toEqual({ removed: ["ZECUSDT"], empty: [2] });
+    expect(removalsOnSave(DEFAULT_WATCHLIST_SLOTS, DEFAULT_WATCHLIST_SLOTS)).toEqual({ removed: [], empty: [] });
+  });
+
+  it("asks before saving a removal and sends nothing on Cancel", async () => {
+    const { api } = await import("@/lib/api");
+    const config = { revision: 0, updated_at: new Date().toISOString(), max_enabled: 5, paper_only: true, slots: DEFAULT_WATCHLIST_SLOTS };
+    vi.spyOn(api.watcherWatchlist, "configuration").mockResolvedValue(config);
+    vi.spyOn(api.watcherWatchlist, "status").mockRejectedValue(new Error("down"));
+    vi.spyOn(api.strategyBrain, "overview").mockRejectedValue(new Error("down"));
+    const replace = vi.spyOn(api.watcherWatchlist, "replace").mockResolvedValue(config);
+    render(<WatcherWatchlistSection />);
+    await waitFor(() => expect(screen.getByTestId("watchlist-save")).not.toBeDisabled());
+    fireEvent.change(screen.getByLabelText("Symbol for slot 2"), { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("watchlist-save"));
+    const dialog = screen.getByTestId("watchlist-remove-confirm");
+    expect(dialog).toHaveTextContent("ZECUSDT");
+    expect(dialog).toHaveTextContent("Slot 2 will have no coin.");
+    fireEvent.click(screen.getByTestId("watchlist-remove-confirm-cancel"));
+    expect(screen.queryByTestId("watchlist-remove-confirm")).not.toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
   });
 });

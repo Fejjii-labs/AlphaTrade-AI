@@ -29,6 +29,7 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Collection
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Final
@@ -66,11 +67,13 @@ from app.schemas.journal_statistics import (
     SampleConfidence,
     TradeRuleCompliance,
 )
+from app.services.display_names import strategy_label
 
 logger = structlog.get_logger("services.journal_statistics")
 
 _UNASSIGNED_KEY: Final = "unassigned"
 _UNASSIGNED_LABEL: Final = "Unassigned"
+_UNNAMED_LABEL: Final = "Unnamed"
 
 # Sample-size thresholds for the coarse confidence label.
 _CONFIDENCE_LOW: Final = 5
@@ -408,7 +411,7 @@ class JournalStatisticsService:
         setup_buckets = _dimension_buckets_by_key(
             rows,
             key_fn=lambda r: (
-                (str(r.setup_id), r.setup_id, setup_labels.get(r.setup_id, str(r.setup_id)))
+                (str(r.setup_id), r.setup_id, setup_labels.get(r.setup_id, _UNNAMED_LABEL))
                 if r.setup_id is not None
                 else (_UNASSIGNED_KEY, None, _UNASSIGNED_LABEL)
             ),
@@ -435,6 +438,8 @@ class JournalStatisticsService:
         annotated: list[tuple[JournalTradeStatsRow, TradeRuleCompliance, ExecutionActor]],
         group_by: JournalStatsGroupBy,
     ) -> list[JournalStatsBucket]:
+        if group_by is JournalStatsGroupBy.STRATEGY:
+            annotated = self._strategy_from_version(annotated)
         labels = self._resolve_labels([a[0] for a in annotated], group_by)
         grouped: dict[tuple[str, uuid.UUID | None, str], list[JournalTradeStatsRow]] = defaultdict(
             list
@@ -454,6 +459,38 @@ class JournalStatisticsService:
         # Deterministic order: largest sample first, then label, then key.
         buckets.sort(key=lambda b: (-b.metrics.trade_count, b.label.lower(), b.key))
         return buckets
+
+    def _strategy_from_version(
+        self,
+        annotated: list[tuple[JournalTradeStatsRow, TradeRuleCompliance, ExecutionActor]],
+    ) -> list[tuple[JournalTradeStatsRow, TradeRuleCompliance, ExecutionActor]]:
+        """Bot trades record their strategy version but not the strategy; group them by
+        the version's strategy instead of "Unassigned" (Trades → Stats, 27 Nov 2026).
+        Grouping only; nothing stored is changed."""
+
+        version_ids = {
+            row.strategy_version_id
+            for row, _compliance, _actor in annotated
+            if row.user_strategy_id is None and row.strategy_version_id is not None
+        }
+        if not version_ids:
+            return annotated
+        rows = self._session.execute(
+            select(UserStrategyVersion.id, UserStrategyVersion.strategy_id).where(
+                UserStrategyVersion.id.in_(version_ids)
+            )
+        ).all()
+        owner: dict[uuid.UUID, uuid.UUID] = {row[0]: row[1] for row in rows}
+        return [
+            (
+                replace(row, user_strategy_id=owner[row.strategy_version_id])
+                if row.user_strategy_id is None and row.strategy_version_id in owner
+                else row,
+                compliance,
+                actor,
+            )
+            for row, compliance, actor in annotated
+        ]
 
     def _resolve_labels(
         self,
@@ -479,7 +516,10 @@ class JournalStatisticsService:
             strategy_stmt = select(UserStrategy.id, UserStrategy.name).where(
                 UserStrategy.id.in_(strategy_ids)
             )
-            return {sid: name for sid, name in self._session.execute(strategy_stmt).all()}  # noqa: C416
+            return {
+                sid: strategy_label(name)
+                for sid, name in self._session.execute(strategy_stmt).all()
+            }
         if group_by is JournalStatsGroupBy.STRATEGY_VERSION:
             version_ids = {row.strategy_version_id for row in rows if row.strategy_version_id}
             if not version_ids:
@@ -490,7 +530,7 @@ class JournalStatisticsService:
                 .where(UserStrategyVersion.id.in_(version_ids))
             )
             return {
-                vid: f"{name} v{version}"
+                vid: f"{strategy_label(name)} v{version}"
                 for vid, name, version in self._session.execute(version_stmt).all()
             }
         return {}
@@ -540,14 +580,14 @@ def _group_key(
         case JournalStatsGroupBy.SETUP_VERSION:
             if row.setup_id is None:
                 return (_UNASSIGNED_KEY, None, _UNASSIGNED_LABEL)
-            return (str(row.setup_id), row.setup_id, labels.get(row.setup_id, str(row.setup_id)))
+            return (str(row.setup_id), row.setup_id, labels.get(row.setup_id, _UNNAMED_LABEL))
         case JournalStatsGroupBy.STRATEGY:
             if row.user_strategy_id is None:
                 return (_UNASSIGNED_KEY, None, _UNASSIGNED_LABEL)
             return (
                 str(row.user_strategy_id),
                 row.user_strategy_id,
-                labels.get(row.user_strategy_id, str(row.user_strategy_id)),
+                labels.get(row.user_strategy_id, _UNNAMED_LABEL),
             )
         case JournalStatsGroupBy.STRATEGY_VERSION:
             if row.strategy_version_id is None:
@@ -555,7 +595,7 @@ def _group_key(
             return (
                 str(row.strategy_version_id),
                 row.strategy_version_id,
-                labels.get(row.strategy_version_id, str(row.strategy_version_id)),
+                labels.get(row.strategy_version_id, _UNNAMED_LABEL),
             )
         case JournalStatsGroupBy.SYMBOL:
             return (row.symbol, None, row.symbol)

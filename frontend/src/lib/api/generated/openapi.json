@@ -1731,6 +1731,16 @@
               }
             ]
           },
+          "memory_note": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryNote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model_usage": {
             "items": {
               "additionalProperties": true,
@@ -2139,6 +2149,11 @@
           },
           "telegram_enabled": {
             "title": "Telegram Enabled",
+            "type": "boolean"
+          },
+          "telegram_server_chat_configured": {
+            "default": false,
+            "title": "Telegram Server Chat Configured",
             "type": "boolean"
           },
           "webhook_configured": {
@@ -3952,6 +3967,14 @@
           "auth_invite_created",
           "auth_invite_accepted",
           "auth_invite_revoked",
+          "auth_two_factor_setup_started",
+          "auth_two_factor_enabled",
+          "auth_two_factor_disabled",
+          "auth_two_factor_verified",
+          "auth_two_factor_failed",
+          "auth_two_factor_locked",
+          "auth_two_factor_codes_regenerated",
+          "auth_two_factor_devices_revoked",
           "quota_warning",
           "quota_block",
           "quota_updated",
@@ -3977,11 +4000,16 @@
           "lesson_accepted",
           "lesson_rejected",
           "lesson_archived",
+          "agent_memory_note_created",
+          "agent_memory_note_reviewed",
+          "agent_memory_note_deleted",
           "paper_scheduler_tick",
           "paper_validation_runtime",
           "risk_settings_updated",
           "autonomous_trading_settings_updated",
           "notification_preferences_updated",
+          "demo_daily_summary_queued",
+          "sfp_forward_test_stopped",
           "notification_test_sent",
           "alert_telegram_delivery_requested",
           "alert_telegram_delivery_sent",
@@ -4284,9 +4312,19 @@
       "AutonomousStrategyOption": {
         "additionalProperties": false,
         "properties": {
+          "approved": {
+            "default": false,
+            "title": "Approved",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "paper_eligible": {
+            "default": false,
+            "title": "Paper Eligible",
+            "type": "boolean"
           },
           "strategy_id": {
             "format": "uuid",
@@ -4465,6 +4503,37 @@
             ],
             "title": "Strategy Id"
           },
+          "strategy_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Ids"
+          },
+          "strategy_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "selected",
+                  "all_eligible"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Scope"
+          },
           "symbol": {
             "anyOf": [
               {
@@ -4525,6 +4594,17 @@
             "title": "Demo Margin Mode",
             "type": "string"
           },
+          "demo_risk_v2_leverage": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Demo Risk V2 Leverage"
+          },
           "effective_max_trades_per_day": {
             "title": "Effective Max Trades Per Day",
             "type": "integer"
@@ -4557,7 +4637,7 @@
             "type": "string"
           },
           "max_demo_leverage_ceiling": {
-            "default": 20,
+            "default": 10,
             "title": "Max Demo Leverage Ceiling",
             "type": "integer"
           },
@@ -4575,6 +4655,17 @@
             "format": "uuid",
             "title": "Organization Id",
             "type": "string"
+          },
+          "risk_model_v2_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Model V2 Enabled"
           },
           "risk_per_trade_percent": {
             "anyOf": [
@@ -4600,12 +4691,29 @@
             ],
             "title": "Strategy Id"
           },
+          "strategy_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Strategy Ids",
+            "type": "array"
+          },
           "strategy_options": {
             "items": {
               "$ref": "#/components/schemas/AutonomousStrategyOption"
             },
             "title": "Strategy Options",
             "type": "array"
+          },
+          "strategy_scope": {
+            "default": "selected",
+            "enum": [
+              "selected",
+              "all_eligible"
+            ],
+            "title": "Strategy Scope",
+            "type": "string"
           },
           "symbol": {
             "anyOf": [
@@ -4660,6 +4768,16 @@
             ],
             "title": "Worker Runtime Health",
             "type": "string"
+          },
+          "worker_trading_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkerTradingScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -10749,6 +10867,18 @@
             ],
             "title": "Gross Pnl"
           },
+          "linked_trade_coverage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "readOnly": true,
+            "title": "Linked Trade Coverage"
+          },
           "losses": {
             "anyOf": [
               {
@@ -10779,6 +10909,17 @@
             "default": 0,
             "title": "Manual Test Trades",
             "type": "integer"
+          },
+          "mirror_trade_coverage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mirror Trade Coverage"
           },
           "net_pnl": {
             "anyOf": [
@@ -10909,6 +11050,9 @@
             "title": "Wins"
           }
         },
+        "required": [
+          "linked_trade_coverage"
+        ],
         "title": "DemoAccountPerformance",
         "type": "object"
       },
@@ -11023,13 +11167,138 @@
         "title": "DemoAccountPosition",
         "type": "object"
       },
+      "DemoBotRiskSettings-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "daily_stop_pct": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 5.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,6}0*$)\\d{0,3}\\.\\d{0,2}0*$)",
+                "type": "string"
+              }
+            ],
+            "title": "Daily Stop Pct"
+          },
+          "grade_risk_overrides": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                  "type": "string"
+                }
+              ]
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/Grade"
+            },
+            "title": "Grade Risk Overrides",
+            "type": "object"
+          },
+          "grades_gate_entries": {
+            "default": false,
+            "title": "Grades Gate Entries",
+            "type": "boolean"
+          },
+          "leverage": {
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Leverage",
+            "type": "integer"
+          },
+          "margin_mode": {
+            "const": "isolated",
+            "title": "Margin Mode",
+            "type": "string"
+          },
+          "risk_per_trade_pct": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 5.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,6}0*$)\\d{0,3}\\.\\d{0,2}0*$)",
+                "type": "string"
+              }
+            ],
+            "title": "Risk Per Trade Pct"
+          }
+        },
+        "required": [
+          "risk_per_trade_pct",
+          "daily_stop_pct",
+          "leverage",
+          "margin_mode"
+        ],
+        "title": "DemoBotRiskSettings",
+        "type": "object"
+      },
+      "DemoBotRiskSettings-Output": {
+        "additionalProperties": false,
+        "properties": {
+          "daily_stop_pct": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,6}0*$)\\d{0,3}\\.\\d{0,2}0*$)",
+            "title": "Daily Stop Pct",
+            "type": "string"
+          },
+          "grade_risk_overrides": {
+            "additionalProperties": {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/Grade"
+            },
+            "title": "Grade Risk Overrides",
+            "type": "object"
+          },
+          "grades_gate_entries": {
+            "default": false,
+            "title": "Grades Gate Entries",
+            "type": "boolean"
+          },
+          "leverage": {
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Leverage",
+            "type": "integer"
+          },
+          "margin_mode": {
+            "const": "isolated",
+            "title": "Margin Mode",
+            "type": "string"
+          },
+          "risk_per_trade_pct": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,3}|(?=[\\d.]{1,6}0*$)\\d{0,3}\\.\\d{0,2}0*$)",
+            "title": "Risk Per Trade Pct",
+            "type": "string"
+          }
+        },
+        "required": [
+          "risk_per_trade_pct",
+          "daily_stop_pct",
+          "leverage",
+          "margin_mode"
+        ],
+        "title": "DemoBotRiskSettings",
+        "type": "object"
+      },
       "DemoLeverageOverride": {
         "additionalProperties": false,
         "properties": {
           "leverage": {
             "anyOf": [
               {
-                "maximum": 20.0,
+                "maximum": 10.0,
                 "minimum": 1.0,
                 "type": "integer"
               },
@@ -12218,6 +12487,671 @@
           }
         },
         "title": "DisciplineScoreSummary",
+        "type": "object"
+      },
+      "DlineLiveParameters": {
+        "additionalProperties": false,
+        "properties": {
+          "angle_tolerance_degrees": {
+            "default": "15",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Angle Tolerance Degrees",
+            "type": "string"
+          },
+          "atr_per_bar_at_45_degrees": {
+            "default": "0.2",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Atr Per Bar At 45 Degrees",
+            "type": "string"
+          },
+          "atr_period": {
+            "default": 14,
+            "maximum": 100.0,
+            "minimum": 2.0,
+            "title": "Atr Period",
+            "type": "integer"
+          },
+          "breakout_fraction": {
+            "default": "0.5",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Breakout Fraction",
+            "type": "string"
+          },
+          "confidence_at_band_edge": {
+            "default": "0.5",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Confidence At Band Edge",
+            "type": "string"
+          },
+          "entry_mode": {
+            "default": "split",
+            "enum": [
+              "split",
+              "breakout",
+              "retest"
+            ],
+            "title": "Entry Mode",
+            "type": "string"
+          },
+          "htf_lookback": {
+            "default": 120,
+            "maximum": 500.0,
+            "minimum": 5.0,
+            "title": "Htf Lookback",
+            "type": "integer"
+          },
+          "htf_pivot_width": {
+            "default": 2,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Htf Pivot Width",
+            "type": "integer"
+          },
+          "ideal_angle_degrees": {
+            "default": "45",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Ideal Angle Degrees",
+            "type": "string"
+          },
+          "lookback": {
+            "default": 120,
+            "maximum": 500.0,
+            "minimum": 10.0,
+            "title": "Lookback",
+            "type": "integer"
+          },
+          "max_attempts_per_line": {
+            "default": 2,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Max Attempts Per Line",
+            "type": "integer"
+          },
+          "minimum_reward_risk": {
+            "default": "2",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Minimum Reward Risk",
+            "type": "string"
+          },
+          "minimum_touch_separation": {
+            "default": 2,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Minimum Touch Separation",
+            "type": "integer"
+          },
+          "minimum_touches": {
+            "default": 2,
+            "maximum": 10.0,
+            "minimum": 2.0,
+            "title": "Minimum Touches",
+            "type": "integer"
+          },
+          "pivot_width": {
+            "default": 2,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Pivot Width",
+            "type": "integer"
+          },
+          "preferred_touches": {
+            "default": 3,
+            "maximum": 10.0,
+            "minimum": 2.0,
+            "title": "Preferred Touches",
+            "type": "integer"
+          },
+          "retest_expiry_bars": {
+            "default": 6,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Retest Expiry Bars",
+            "type": "integer"
+          },
+          "runner_fraction": {
+            "default": "0.15",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Runner Fraction",
+            "type": "string"
+          },
+          "runner_trail_lookback_bars": {
+            "default": 5,
+            "maximum": 999.0,
+            "minimum": 1.0,
+            "title": "Runner Trail Lookback Bars",
+            "type": "integer"
+          },
+          "signal_expiry_bars": {
+            "default": 1,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Signal Expiry Bars",
+            "type": "integer"
+          },
+          "stop_buffer_ticks": {
+            "default": 1,
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Stop Buffer Ticks",
+            "type": "integer"
+          },
+          "touch_tolerance_atr": {
+            "default": "0.15",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Touch Tolerance Atr",
+            "type": "string"
+          },
+          "tp1_distance_fraction": {
+            "default": "0.5",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Tp1 Distance Fraction",
+            "type": "string"
+          },
+          "tp1_fraction": {
+            "default": "0.15",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Tp1 Fraction",
+            "type": "string"
+          },
+          "tp2_fraction": {
+            "default": "0.5",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Tp2 Fraction",
+            "type": "string"
+          },
+          "tp3_fraction": {
+            "default": "0.2",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Tp3 Fraction",
+            "type": "string"
+          },
+          "two_touch_quality_factor": {
+            "default": "0.75",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Two Touch Quality Factor",
+            "type": "string"
+          },
+          "version": {
+            "const": "dline-live/v2",
+            "default": "dline-live/v2",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "title": "DlineLiveParameters",
+        "type": "object"
+      },
+      "DlineLiveSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "direction": {
+            "$ref": "#/components/schemas/TradeDirection",
+            "default": "long"
+          },
+          "kind": {
+            "const": "d_line/v2",
+            "default": "d_line/v2",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "default": "D-line",
+            "title": "Name",
+            "type": "string"
+          },
+          "paper_only": {
+            "const": true,
+            "default": true,
+            "title": "Paper Only",
+            "type": "boolean"
+          },
+          "parameters": {
+            "$ref": "#/components/schemas/DlineLiveParameters"
+          },
+          "spec_version": {
+            "const": "strategy-pattern-spec/v1",
+            "default": "strategy-pattern-spec/v1",
+            "title": "Spec Version",
+            "type": "string"
+          },
+          "symbol": {
+            "maxLength": 32,
+            "minLength": 2,
+            "title": "Symbol",
+            "type": "string"
+          },
+          "trigger_timeframe": {
+            "default": "15m",
+            "enum": [
+              "15m",
+              "30m",
+              "1h"
+            ],
+            "title": "Trigger Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "title": "DlineLiveSpec",
+        "type": "object"
+      },
+      "DlineParameters": {
+        "additionalProperties": false,
+        "properties": {
+          "atr_period": {
+            "default": 14,
+            "maximum": 100.0,
+            "minimum": 2.0,
+            "title": "Atr Period",
+            "type": "integer"
+          },
+          "attempt_cap": {
+            "default": 2,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Attempt Cap",
+            "type": "integer"
+          },
+          "break_buffer_atr": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "default": "0",
+            "title": "Break Buffer Atr"
+          },
+          "ema_period": {
+            "default": 50,
+            "maximum": 200.0,
+            "minimum": 2.0,
+            "title": "Ema Period",
+            "type": "integer"
+          },
+          "ema_slope_bars": {
+            "default": 3,
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Ema Slope Bars",
+            "type": "integer"
+          },
+          "entry_mode": {
+            "default": "breakout",
+            "enum": [
+              "breakout",
+              "retest"
+            ],
+            "title": "Entry Mode",
+            "type": "string"
+          },
+          "fib_09_orientation": {
+            "default": "deep_retracement",
+            "enum": [
+              "deep_retracement",
+              "from_origin"
+            ],
+            "title": "Fib 09 Orientation",
+            "type": "string"
+          },
+          "fib_09_tolerance_atr": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "default": "0.15",
+            "title": "Fib 09 Tolerance Atr"
+          },
+          "fifteen_minute_htf": {
+            "$ref": "#/components/schemas/Timeframe",
+            "default": "4h"
+          },
+          "five_minute_htf": {
+            "$ref": "#/components/schemas/Timeframe",
+            "default": "1h"
+          },
+          "five_minute_ob_policy": {
+            "default": "cap",
+            "enum": [
+              "cap",
+              "allow_runner"
+            ],
+            "title": "Five Minute Ob Policy",
+            "type": "string"
+          },
+          "hourly_htf": {
+            "$ref": "#/components/schemas/Timeframe",
+            "default": "1d"
+          },
+          "htf_max_age_bars": {
+            "default": 2,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Htf Max Age Bars",
+            "type": "integer"
+          },
+          "htf_required": {
+            "default": true,
+            "title": "Htf Required",
+            "type": "boolean"
+          },
+          "lookback": {
+            "default": 96,
+            "maximum": 500.0,
+            "minimum": 10.0,
+            "title": "Lookback",
+            "type": "integer"
+          },
+          "minimum_rr": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 2.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "default": "2",
+            "title": "Minimum Rr"
+          },
+          "minimum_separation": {
+            "default": 2,
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Minimum Separation",
+            "type": "integer"
+          },
+          "minimum_stop_ticks": {
+            "default": 1,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Minimum Stop Ticks",
+            "type": "integer"
+          },
+          "minimum_touches": {
+            "default": 2,
+            "maximum": 3.0,
+            "minimum": 2.0,
+            "title": "Minimum Touches",
+            "type": "integer"
+          },
+          "pivot_width": {
+            "default": 2,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Pivot Width",
+            "type": "integer"
+          },
+          "preferred_touches": {
+            "default": 3,
+            "maximum": 10.0,
+            "minimum": 3.0,
+            "title": "Preferred Touches",
+            "type": "integer"
+          },
+          "range_efficiency_threshold": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "default": "0.2",
+            "title": "Range Efficiency Threshold"
+          },
+          "range_lookback": {
+            "default": 14,
+            "maximum": 100.0,
+            "minimum": 2.0,
+            "title": "Range Lookback",
+            "type": "integer"
+          },
+          "ranging_first_target_min_rr": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 100.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "default": "2",
+            "title": "Ranging First Target Min Rr"
+          },
+          "retest_policy": {
+            "const": "frozen_break_projection",
+            "default": "frozen_break_projection",
+            "title": "Retest Policy",
+            "type": "string"
+          },
+          "retest_tolerance_atr": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "default": "0.15",
+            "title": "Retest Tolerance Atr"
+          },
+          "retest_window": {
+            "default": 6,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Retest Window",
+            "type": "integer"
+          },
+          "risk_fraction": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 0.03,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "default": "0.01",
+            "title": "Risk Fraction"
+          },
+          "round_trip_cost_fraction": {
+            "anyOf": [
+              {
+                "maximum": 0.1,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "default": "0.001",
+            "title": "Round Trip Cost Fraction"
+          },
+          "runner_fraction": {
+            "anyOf": [
+              {
+                "maximum": 0.2,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "default": "0.2",
+            "title": "Runner Fraction"
+          },
+          "slope_max_atr": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "default": "0.8",
+            "title": "Slope Max Atr"
+          },
+          "slope_min_atr": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "default": "0.01",
+            "title": "Slope Min Atr"
+          },
+          "stop_buffer_atr": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "default": "0.1",
+            "title": "Stop Buffer Atr"
+          },
+          "touch_atr": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "default": "0.15",
+            "title": "Touch Atr"
+          },
+          "tp1_fraction": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1.0,
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "default": "0.5",
+            "title": "Tp1 Fraction"
+          },
+          "version": {
+            "const": "dline-research/v1",
+            "default": "dline-research/v1",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "title": "DlineParameters",
+        "type": "object"
+      },
+      "DlineSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "direction": {
+            "$ref": "#/components/schemas/TradeDirection",
+            "default": "long"
+          },
+          "kind": {
+            "const": "d_line/v1",
+            "default": "d_line/v1",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "default": "D-line draft research",
+            "title": "Name",
+            "type": "string"
+          },
+          "paper_only": {
+            "const": true,
+            "default": true,
+            "title": "Paper Only",
+            "type": "boolean"
+          },
+          "parameters": {
+            "$ref": "#/components/schemas/DlineParameters"
+          },
+          "spec_version": {
+            "const": "strategy-pattern-spec/v1",
+            "default": "strategy-pattern-spec/v1",
+            "title": "Spec Version",
+            "type": "string"
+          },
+          "symbol": {
+            "const": "BTCUSDT",
+            "default": "BTCUSDT",
+            "title": "Symbol",
+            "type": "string"
+          },
+          "trigger_timeframe": {
+            "default": "15m",
+            "enum": [
+              "5m",
+              "15m",
+              "1h"
+            ],
+            "title": "Trigger Timeframe",
+            "type": "string"
+          }
+        },
+        "title": "DlineSpec",
         "type": "object"
       },
       "DocumentCreateRequest": {
@@ -16996,6 +17930,18 @@
         "title": "GovernedProposalCreate",
         "type": "object"
       },
+      "Grade": {
+        "description": "Setup grade. C and a missing grade are not tradable.",
+        "enum": [
+          "A+",
+          "A",
+          "B+",
+          "B",
+          "C"
+        ],
+        "title": "Grade",
+        "type": "string"
+      },
       "GroupBreakdownSchema": {
         "properties": {
           "key": {
@@ -19082,6 +20028,11 @@
             ],
             "title": "Net Pnl"
           },
+          "pnl_pending_count": {
+            "default": 0,
+            "title": "Pnl Pending Count",
+            "type": "integer"
+          },
           "trade_count": {
             "title": "Trade Count",
             "type": "integer"
@@ -19435,10 +20386,26 @@
             ],
             "title": "Net Pnl"
           },
+          "pnl_pending_count": {
+            "default": 0,
+            "title": "Pnl Pending Count",
+            "type": "integer"
+          },
           "pnl_sample_count": {
             "default": 0,
             "title": "Pnl Sample Count",
             "type": "integer"
+          },
+          "pnl_trade_coverage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl Trade Coverage"
           },
           "profit_factor": {
             "anyOf": [
@@ -20868,6 +21835,442 @@
         "title": "JournalProjectionResult",
         "type": "object"
       },
+      "JournalSfpDetails-Input": {
+        "additionalProperties": false,
+        "description": "Optional \"SFP details\" the owner records on a Journal trade tagged ``sfp``.\n\nEvery field is optional. ``screenshot`` is a one-line description: the\nin-app agent reads text, not images. Times are Africa/Tunis local.",
+        "properties": {
+          "entry_timeframe": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Timeframe"
+          },
+          "htf_bias": {
+            "anyOf": [
+              {
+                "enum": [
+                  "bullish",
+                  "bearish",
+                  "neutral"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Htf Bias"
+          },
+          "level_age_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Age Days"
+          },
+          "level_tests": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Tests"
+          },
+          "level_timeframe": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Timeframe"
+          },
+          "level_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "daily_high",
+                  "daily_low",
+                  "weekly_high",
+                  "weekly_low",
+                  "poc",
+                  "vah",
+                  "val",
+                  "vwap"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Type"
+          },
+          "management_notes": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Management Notes"
+          },
+          "order_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "market",
+                  "limit",
+                  "stop"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Type"
+          },
+          "planned_r": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned R"
+          },
+          "screenshot": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screenshot"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "enum": [
+                  "asia",
+                  "london",
+                  "new_york",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "target_reason": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Reason"
+          },
+          "time_tunis": {
+            "anyOf": [
+              {
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Tunis"
+          },
+          "triggers": {
+            "items": {
+              "enum": [
+                "reclaim_close",
+                "ltf_bos",
+                "volume_spike",
+                "retest"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Triggers",
+            "type": "array"
+          }
+        },
+        "title": "JournalSfpDetails",
+        "type": "object"
+      },
+      "JournalSfpDetails-Output": {
+        "additionalProperties": false,
+        "description": "Optional \"SFP details\" the owner records on a Journal trade tagged ``sfp``.\n\nEvery field is optional. ``screenshot`` is a one-line description: the\nin-app agent reads text, not images. Times are Africa/Tunis local.",
+        "properties": {
+          "entry_timeframe": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Timeframe"
+          },
+          "htf_bias": {
+            "anyOf": [
+              {
+                "enum": [
+                  "bullish",
+                  "bearish",
+                  "neutral"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Htf Bias"
+          },
+          "level_age_days": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Age Days"
+          },
+          "level_tests": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Tests"
+          },
+          "level_timeframe": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Timeframe"
+          },
+          "level_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "daily_high",
+                  "daily_low",
+                  "weekly_high",
+                  "weekly_low",
+                  "poc",
+                  "vah",
+                  "val",
+                  "vwap"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Type"
+          },
+          "management_notes": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Management Notes"
+          },
+          "order_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "market",
+                  "limit",
+                  "stop"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Type"
+          },
+          "planned_r": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned R"
+          },
+          "screenshot": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screenshot"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "enum": [
+                  "asia",
+                  "london",
+                  "new_york",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "target_reason": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Reason"
+          },
+          "time_tunis": {
+            "anyOf": [
+              {
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Tunis"
+          },
+          "triggers": {
+            "items": {
+              "enum": [
+                "reclaim_close",
+                "ltf_bos",
+                "volume_spike",
+                "retest"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Triggers",
+            "type": "array"
+          }
+        },
+        "title": "JournalSfpDetails",
+        "type": "object"
+      },
       "JournalStatsBucket": {
         "additionalProperties": false,
         "description": "Metrics for one group (e.g. one setup version, one symbol).",
@@ -21758,13 +23161,20 @@
       },
       "JournalTradeDetail": {
         "additionalProperties": false,
-        "description": "Journal trade with its evidence, rule checks, and observations.",
+        "description": "Journal trade with its evidence, rule checks, observations and partial exits.",
         "properties": {
           "evidence": {
             "items": {
               "$ref": "#/components/schemas/JournalTradeEvidenceRead"
             },
             "title": "Evidence",
+            "type": "array"
+          },
+          "exit_events": {
+            "items": {
+              "$ref": "#/components/schemas/JournalTradeExitEvent"
+            },
+            "title": "Exit Events",
             "type": "array"
           },
           "manual_demo": {
@@ -22187,6 +23597,112 @@
         "title": "JournalTradeExcursionRead",
         "type": "object"
       },
+      "JournalTradeExitEvent": {
+        "additionalProperties": false,
+        "description": "One recorded partial exit: a take-profit/stop fill or a protective stop move.\n\nRead from the append-only ``position_exit_events`` record for the trade's\nexecution lifecycle; the Journal's final close still averages all exits.",
+        "properties": {
+          "fill_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "'target', 'stop' or 'runner_stop'.",
+            "title": "Fill Kind"
+          },
+          "kind": {
+            "description": "'fill' or 'stop_move'.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "leg": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Take-profit level (1 = TP1), when known.",
+            "title": "Leg"
+          },
+          "new_stop": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Stop"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "previous_stop": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Stop"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "'breakeven' or 'trail'.",
+            "title": "Stop Reason"
+          }
+        },
+        "required": [
+          "kind",
+          "occurred_at"
+        ],
+        "title": "JournalTradeExitEvent",
+        "type": "object"
+      },
       "JournalTradeLinks": {
         "additionalProperties": false,
         "description": "Optional links from a journal trade to existing records (tenant-checked).",
@@ -22415,7 +23931,7 @@
             "$ref": "#/components/schemas/TradeDirection"
           },
           "display_name": {
-            "description": "Trader-facing name, e.g. \"Nested · BTCUSDT · Long · 15m\".",
+            "description": "Trader-facing name, e.g. \"Nested · BTC long · 15m\"; never an id or hash.",
             "readOnly": true,
             "title": "Display Name",
             "type": "string"
@@ -22947,6 +24463,16 @@
               }
             ],
             "title": "Setup Id"
+          },
+          "sfp_details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JournalSfpDetails-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "size": {
             "anyOf": [
@@ -25286,6 +26812,19 @@
       "LoginRequest": {
         "additionalProperties": false,
         "properties": {
+          "device_token": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Remember-device token from an earlier two-factor login (optional).",
+            "title": "Device Token"
+          },
           "email": {
             "format": "email",
             "title": "Email",
@@ -28875,6 +30414,244 @@
         "title": "MembershipRole",
         "type": "string"
       },
+      "MemoryNote": {
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/MemoryNoteCategory"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "source": {
+            "$ref": "#/components/schemas/MemoryNoteSource"
+          },
+          "source_conversation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Conversation Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MemoryNoteStatus"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "category",
+          "status",
+          "source",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "MemoryNote",
+        "type": "object"
+      },
+      "MemoryNoteCategory": {
+        "enum": [
+          "preference",
+          "rule",
+          "habit",
+          "insight"
+        ],
+        "title": "MemoryNoteCategory",
+        "type": "string"
+      },
+      "MemoryNoteConfirm": {
+        "additionalProperties": false,
+        "description": "Confirm a pending note, optionally with edited text.",
+        "properties": {
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 280,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "title": "MemoryNoteConfirm",
+        "type": "object"
+      },
+      "MemoryNoteCreate": {
+        "additionalProperties": false,
+        "description": "A note the user writes on the Memory page; it is confirmed on creation.",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/MemoryNoteCategory",
+            "default": "preference"
+          },
+          "text": {
+            "maxLength": 280,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "MemoryNoteCreate",
+        "type": "object"
+      },
+      "MemoryNoteList": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_limit": {
+            "title": "Confirmed Limit",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryNote"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "max_chars": {
+            "title": "Max Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "confirmed_limit",
+          "max_chars"
+        ],
+        "title": "MemoryNoteList",
+        "type": "object"
+      },
+      "MemoryNoteSource": {
+        "enum": [
+          "user_command",
+          "agent_proposal",
+          "manual"
+        ],
+        "title": "MemoryNoteSource",
+        "type": "string"
+      },
+      "MemoryNoteStatus": {
+        "description": "Same review lifecycle as Lessons: proposals wait for the user.",
+        "enum": [
+          "pending",
+          "confirmed",
+          "rejected"
+        ],
+        "title": "MemoryNoteStatus",
+        "type": "string"
+      },
+      "MemoryNoteUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryNoteCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 280,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "title": "MemoryNoteUpdate",
+        "type": "object"
+      },
+      "MemoryProposalRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "conversation_id": {
+            "format": "uuid",
+            "title": "Conversation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation_id"
+        ],
+        "title": "MemoryProposalRequest",
+        "type": "object"
+      },
+      "MemoryProposalResult": {
+        "additionalProperties": false,
+        "properties": {
+          "proposed": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryNote"
+            },
+            "title": "Proposed",
+            "type": "array"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
+          }
+        },
+        "required": [
+          "proposed"
+        ],
+        "title": "MemoryProposalResult",
+        "type": "object"
+      },
       "MessageResponse": {
         "properties": {
           "message": {
@@ -30122,6 +31899,9 @@
             "title": "In App Enabled",
             "type": "boolean"
           },
+          "message_switches": {
+            "$ref": "#/components/schemas/TelegramMessageSwitches"
+          },
           "min_severity": {
             "$ref": "#/components/schemas/PaperAlertSeverity",
             "default": "info"
@@ -30259,6 +32039,16 @@
               }
             ],
             "title": "In App Enabled"
+          },
+          "message_switches": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TelegramMessageSwitches"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "min_severity": {
             "anyOf": [
@@ -48674,6 +50464,7 @@
           "mental_capital_guard",
           "nested_continuation",
           "sfp",
+          "d_line",
           "manual_review"
         ],
         "title": "StrategyId",
@@ -51113,6 +52904,34 @@
         "title": "TelegramFilterOption",
         "type": "object"
       },
+      "TelegramMessageSwitches": {
+        "additionalProperties": false,
+        "description": "On/off for the four server-chat Telegram messages. All default ON.\n\nSafety alerts are always sent and have no switch.",
+        "properties": {
+          "daily_summary": {
+            "default": true,
+            "title": "Daily Summary",
+            "type": "boolean"
+          },
+          "sfp_setup": {
+            "default": true,
+            "title": "Sfp Setup",
+            "type": "boolean"
+          },
+          "trade_closed": {
+            "default": true,
+            "title": "Trade Closed",
+            "type": "boolean"
+          },
+          "trade_opened": {
+            "default": true,
+            "title": "Trade Opened",
+            "type": "boolean"
+          }
+        },
+        "title": "TelegramMessageSwitches",
+        "type": "object"
+      },
       "TelegramNotificationPolicyV2-Input": {
         "additionalProperties": false,
         "description": "None subscriptions allow all; empty subscriptions allow none. Full replacement.",
@@ -51464,6 +53283,14 @@
               "$ref": "#/components/schemas/TelegramFilterOption"
             },
             "title": "Strategies",
+            "type": "array"
+          },
+          "strategy_families": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TelegramFilterOption"
+            },
+            "title": "Strategy Families",
             "type": "array"
           },
           "symbols": {
@@ -54593,6 +56420,359 @@
         ],
         "title": "TurnOperation",
         "type": "string"
+      },
+      "TwoFactorChallengeResponse": {
+        "description": "Password accepted; a second factor is required to finish signing in.",
+        "properties": {
+          "expires_in": {
+            "description": "Pending-token lifetime in seconds.",
+            "exclusiveMinimum": 0.0,
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "methods": {
+            "items": {
+              "enum": [
+                "totp",
+                "recovery_code"
+              ],
+              "type": "string"
+            },
+            "title": "Methods",
+            "type": "array"
+          },
+          "pending_token": {
+            "description": "Short-lived token for POST /auth/login/two-factor.",
+            "title": "Pending Token",
+            "type": "string"
+          },
+          "two_factor_required": {
+            "const": true,
+            "default": true,
+            "title": "Two Factor Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pending_token",
+          "expires_in"
+        ],
+        "title": "TwoFactorChallengeResponse",
+        "type": "object"
+      },
+      "TwoFactorCodeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "6-digit authenticator code.",
+            "pattern": "^\\s*\\d{3}\\s?\\d{3}\\s*$",
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "TwoFactorCodeRequest",
+        "type": "object"
+      },
+      "TwoFactorConfirmResponse": {
+        "description": "2FA is on. Every other session was signed out; ``tokens`` replaces this one.",
+        "properties": {
+          "recovery_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Recovery Codes",
+            "type": "array"
+          },
+          "revoked_sessions": {
+            "minimum": 0.0,
+            "title": "Revoked Sessions",
+            "type": "integer"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/TokenPair"
+          }
+        },
+        "required": [
+          "recovery_codes",
+          "tokens",
+          "revoked_sessions"
+        ],
+        "title": "TwoFactorConfirmResponse",
+        "type": "object"
+      },
+      "TwoFactorDisableRequest": {
+        "additionalProperties": false,
+        "description": "Password plus a current authenticator code, or one recovery code (lost phone).",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "pattern": "^\\s*\\d{3}\\s?\\d{3}\\s*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "password": {
+            "description": "The account's current password.",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
+          "recovery_code": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 8,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Code"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "title": "TwoFactorDisableRequest",
+        "type": "object"
+      },
+      "TwoFactorLoginRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "pattern": "^\\s*\\d{3}\\s?\\d{3}\\s*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "pending_token": {
+            "maxLength": 2048,
+            "minLength": 20,
+            "title": "Pending Token",
+            "type": "string"
+          },
+          "recovery_code": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 8,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Code"
+          },
+          "remember_device": {
+            "default": false,
+            "title": "Remember Device",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pending_token"
+        ],
+        "title": "TwoFactorLoginRequest",
+        "type": "object"
+      },
+      "TwoFactorLoginResponse": {
+        "description": "Session tokens, plus a remember-device token when one was requested.",
+        "properties": {
+          "device_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send as device_token on later logins to skip the code on this device.",
+            "title": "Device Token"
+          },
+          "device_token_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Token Expires At"
+          },
+          "membership_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MembershipRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "organization": {
+            "$ref": "#/components/schemas/Organization"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/TokenPair"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        },
+        "required": [
+          "user",
+          "organization",
+          "tokens"
+        ],
+        "title": "TwoFactorLoginResponse",
+        "type": "object"
+      },
+      "TwoFactorRecoveryCodesResponse": {
+        "description": "Shown once. Only digests are stored.",
+        "properties": {
+          "recovery_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Recovery Codes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "recovery_codes"
+        ],
+        "title": "TwoFactorRecoveryCodesResponse",
+        "type": "object"
+      },
+      "TwoFactorSetupRequest": {
+        "additionalProperties": false,
+        "description": "Starting setup reveals a secret, so it needs the password, not only a session.",
+        "properties": {
+          "password": {
+            "description": "The account's current password.",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "title": "TwoFactorSetupRequest",
+        "type": "object"
+      },
+      "TwoFactorSetupResponse": {
+        "description": "Shown once. The manual key and QR carry the TOTP secret.",
+        "properties": {
+          "digits": {
+            "title": "Digits",
+            "type": "integer"
+          },
+          "manual_key": {
+            "title": "Manual Key",
+            "type": "string"
+          },
+          "otpauth_uri": {
+            "title": "Otpauth Uri",
+            "type": "string"
+          },
+          "period_seconds": {
+            "title": "Period Seconds",
+            "type": "integer"
+          },
+          "qr_svg_data_uri": {
+            "title": "Qr Svg Data Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "manual_key",
+          "otpauth_uri",
+          "qr_svg_data_uri",
+          "digits",
+          "period_seconds"
+        ],
+        "title": "TwoFactorSetupResponse",
+        "type": "object"
+      },
+      "TwoFactorStatusResponse": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "enabled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled At"
+          },
+          "enrolment_available": {
+            "default": true,
+            "description": "False when the server refuses new enrolment (no encryption key set).",
+            "title": "Enrolment Available",
+            "type": "boolean"
+          },
+          "locked_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked Until"
+          },
+          "pending_setup": {
+            "default": false,
+            "title": "Pending Setup",
+            "type": "boolean"
+          },
+          "recovery_codes_remaining": {
+            "default": 0,
+            "title": "Recovery Codes Remaining",
+            "type": "integer"
+          },
+          "remembered_devices": {
+            "default": 0,
+            "title": "Remembered Devices",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "TwoFactorStatusResponse",
+        "type": "object"
       },
       "UnavailableContextMetric": {
         "additionalProperties": false,
@@ -58856,6 +61036,45 @@
         "title": "WorkerEffectiveObservation",
         "type": "object"
       },
+      "WorkerFamilyScope": {
+        "additionalProperties": false,
+        "description": "Whether the worker trades one strategy family, and on which timeframes.\n\n``timeframes`` is ``None`` when the worker applies no timeframe limit to the\nfamily. An enabled strategy outside this scope is watched, not traded.",
+        "properties": {
+          "family": {
+            "enum": [
+              "d_line",
+              "nested",
+              "sfp"
+            ],
+            "title": "Family",
+            "type": "string"
+          },
+          "timeframes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeframes"
+          },
+          "trading": {
+            "title": "Trading",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "family",
+          "trading"
+        ],
+        "title": "WorkerFamilyScope",
+        "type": "object"
+      },
       "WorkerHealthResponse": {
         "description": "Liveness summary for the background worker (no secrets).",
         "properties": {
@@ -58961,6 +61180,29 @@
           }
         },
         "title": "WorkerRuntimeObservation",
+        "type": "object"
+      },
+      "WorkerTradingScope": {
+        "additionalProperties": false,
+        "description": "What the worker's own settings let it trade. Not the API process env.",
+        "properties": {
+          "families": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerFamilyScope"
+            },
+            "title": "Families",
+            "type": "array"
+          },
+          "reported_at": {
+            "format": "date-time",
+            "title": "Reported At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reported_at"
+        ],
+        "title": "WorkerTradingScope",
         "type": "object"
       },
       "app__market_contracts__enums__MarketType": {
@@ -59098,6 +61340,353 @@
           }
         ],
         "summary": "Agent capabilities",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/agent/memory": {
+      "get": {
+        "operationId": "list_memory_notes_agent_memory_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/MemoryNoteStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryNoteList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List memory notes",
+        "tags": [
+          "agent"
+        ]
+      },
+      "post": {
+        "operationId": "create_memory_note_agent_memory_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryNoteCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryNote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Write a confirmed memory note",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/agent/memory/propose": {
+      "post": {
+        "operationId": "propose_memory_notes_agent_memory_propose_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryProposalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Propose up to 3 pending memory notes from a conversation",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/agent/memory/{note_id}": {
+      "delete": {
+        "operationId": "delete_memory_note_agent_memory__note_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Note Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete a memory note",
+        "tags": [
+          "agent"
+        ]
+      },
+      "patch": {
+        "operationId": "update_memory_note_agent_memory__note_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Note Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryNoteUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryNote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Edit a memory note",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/agent/memory/{note_id}/confirm": {
+      "post": {
+        "operationId": "confirm_memory_note_agent_memory__note_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Note Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryNoteConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryNote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm a memory note",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/agent/memory/{note_id}/reject": {
+      "post": {
+        "operationId": "reject_memory_note_agent_memory__note_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Note Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryNote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reject a proposed note",
         "tags": [
           "agent"
         ]
@@ -61656,6 +64245,7 @@
     },
     "/auth/login": {
       "post": {
+        "description": "Password login. With two-factor on, returns a challenge for ``/auth/login/two-factor``.",
         "operationId": "login_auth_login_post",
         "requestBody": {
           "content": {
@@ -61672,7 +64262,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AuthResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TwoFactorChallengeResponse"
+                    }
+                  ],
+                  "title": "Response Login Auth Login Post"
                 }
               }
             },
@@ -61690,6 +64288,48 @@
           }
         },
         "summary": "Login",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/login/two-factor": {
+      "post": {
+        "description": "Second login step: authenticator code or one recovery code (per-user lock applies).",
+        "operationId": "login_two_factor_auth_login_two_factor_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFactorLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoFactorLoginResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Login Two Factor",
         "tags": [
           "auth"
         ]
@@ -61931,6 +64571,247 @@
           }
         },
         "summary": "Register",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/two-factor": {
+      "get": {
+        "operationId": "two_factor_status_auth_two_factor_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoFactorStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Two Factor Status",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/two-factor/confirm": {
+      "post": {
+        "description": "Turn 2FA on with a valid code; returns 10 recovery codes (shown once).\n\nSigns out every other session (all refresh tokens are revoked) and returns\na fresh token pair for this one.",
+        "operationId": "confirm_two_factor_setup_auth_two_factor_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFactorCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoFactorConfirmResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm Two Factor Setup",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/two-factor/devices/revoke": {
+      "post": {
+        "description": "Forget every remembered device: the next login on each asks for a code again.",
+        "operationId": "revoke_remembered_devices_auth_two_factor_devices_revoke_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke Remembered Devices",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/two-factor/disable": {
+      "post": {
+        "description": "Password plus a current authenticator code or a recovery code (lost phone).\n\nDeletes the secret and recovery codes and revokes remembered devices.",
+        "operationId": "disable_two_factor_auth_two_factor_disable_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFactorDisableRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Disable Two Factor",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/two-factor/recovery-codes": {
+      "post": {
+        "description": "Needs a current authenticator code. Replaces every previous recovery code.",
+        "operationId": "regenerate_recovery_codes_auth_two_factor_recovery_codes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFactorCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoFactorRecoveryCodesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Regenerate Recovery Codes",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/two-factor/setup": {
+      "post": {
+        "description": "New secret for the authenticator app (needs the password). Not on until confirmed.",
+        "operationId": "start_two_factor_setup_auth_two_factor_setup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFactorSetupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoFactorSetupResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Two Factor Setup",
         "tags": [
           "auth"
         ]
@@ -64012,6 +66893,18 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Return the latest page in chronological order.",
+            "in": "query",
+            "name": "tail",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return the latest page in chronological order.",
+              "title": "Tail",
+              "type": "boolean"
             }
           }
         ],
@@ -68806,6 +71699,25 @@
             }
           },
           {
+            "description": "blofin_demo: only trades with recorded BloFin demo venue evidence.",
+            "in": "query",
+            "name": "venue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "blofin_demo",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "blofin_demo: only trades with recorded BloFin demo venue evidence.",
+              "title": "Venue"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -69630,6 +72542,64 @@
           }
         ],
         "summary": "Record a rule-compliance check for a journal trade",
+        "tags": [
+          "journal"
+        ]
+      }
+    },
+    "/journal/trades/{journal_trade_id}/sfp-details": {
+      "put": {
+        "operationId": "set_journal_trade_sfp_details_journal_trades__journal_trade_id__sfp_details_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "journal_trade_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Journal Trade Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JournalSfpDetails-Input"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JournalTradeRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Record optional SFP details on a Journal trade tagged sfp",
         "tags": [
           "journal"
         ]
@@ -76397,6 +79367,78 @@
         ]
       }
     },
+    "/risk/policy/demo-bot-settings": {
+      "get": {
+        "operationId": "read_demo_bot_settings_risk_policy_demo_bot_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoBotRiskSettings-Output"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Demo Bot Settings",
+        "tags": [
+          "risk",
+          "risk-policy"
+        ]
+      },
+      "put": {
+        "operationId": "update_demo_bot_settings_risk_policy_demo_bot_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoBotRiskSettings-Input"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoBotRiskSettings-Output"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Demo Bot Settings",
+        "tags": [
+          "risk",
+          "risk-policy"
+        ]
+      }
+    },
     "/risk/policy/profiles/{kind}": {
       "get": {
         "operationId": "read_risk_policy_risk_policy_profiles__kind__get",
@@ -78099,7 +81141,8 @@
                 {
                   "enum": [
                     "nested_continuation",
-                    "sfp"
+                    "sfp",
+                    "d_line"
                   ],
                   "type": "string"
                 },
@@ -78328,6 +81371,54 @@
           }
         ],
         "summary": "Research Lifecycle",
+        "tags": [
+          "strategy-brain"
+        ]
+      }
+    },
+    "/strategy-brain/templates/dline": {
+      "post": {
+        "operationId": "propose_dline_strategy_brain_templates_dline_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DlineSpec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Propose Dline Strategy Brain Templates Dline Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Propose Dline",
         "tags": [
           "strategy-brain"
         ]

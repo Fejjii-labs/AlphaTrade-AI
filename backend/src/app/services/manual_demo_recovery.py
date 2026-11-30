@@ -1,5 +1,6 @@
 """One audited manual resolution under the account epoch; never clear global safety."""
 
+from collections.abc import Sequence
 from datetime import datetime
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from typing import Any
@@ -31,9 +32,9 @@ from app.schemas.trade_plan import AuthorizationState, TradePlanRevision
 from app.services.audit_service import AuditService
 from app.services.canonical_serialization import canonical_sha256
 from app.services.execution_claim import conservative_reservation
-from app.services.execution_exposure import linear_quote_exposure
+from app.services.execution_exposure import linear_quote_exposure, stored_money
 from app.services.execution_fills import adjust_symbol_map, fill_content_hash
-from app.services.safety_epoch import SafetyEpochService
+from app.services.safety_epoch import SafetyEpochService, release_demo_daily_loss
 
 
 def recorded_exit_facts(session: Session, command: ExecutionCommand) -> list[dict[str, Any]]:
@@ -57,6 +58,10 @@ def recorded_exit_facts(session: Session, command: ExecutionCommand) -> list[dic
             .limit(2001)
         )
     )
+    return project_exit_facts(rows)
+
+
+def project_exit_facts(rows: Sequence[AuditLog]) -> list[dict[str, Any]]:
     if len(rows) > 2000:
         raise NotFoundError("Manual demo exit evidence budget exceeded.")
     by_id: dict[str, dict[str, Any]] = {}
@@ -380,6 +385,8 @@ def resolve_manual_lifecycle(
             account_id=command.account_id,
             user_id=command.user_id,
             exposure_unit=reservation.exposure_unit,
+            now=observation.observed_at,
+            roll_demo_daily_loss=True,
         )
         exposure = sum(
             (
@@ -411,8 +418,13 @@ def resolve_manual_lifecycle(
         if (
             accounting.actual_notional < exposure
             or accounting.reserved_notional < unused
-            or Decimal(str(accounting.symbol_actual.get(reservation.instrument, "0"))) < exposure
-            or Decimal(str(accounting.symbol_reserved.get(reservation.instrument, "0"))) < unused
+            # Maps written before 8-dp rounding may hold extra digits; read them as stored.
+            or stored_money(Decimal(str(accounting.symbol_actual.get(reservation.instrument, "0"))))
+            < exposure
+            or stored_money(
+                Decimal(str(accounting.symbol_reserved.get(reservation.instrument, "0")))
+            )
+            < unused
         ):
             raise TradingPolicyError(
                 "Account reservation accounting is inconsistent; scoped release refused."
@@ -433,8 +445,10 @@ def resolve_manual_lifecycle(
                 raise TradingPolicyError(
                     "Unfilled reservation budget is inconsistent; release refused."
                 )
-            accounting.reserved_daily_loss -= reservation.daily_loss_allocation
+            release_demo_daily_loss(accounting, reservation)
             accounting.reserved_trade_slots -= reservation.daily_trade_allocation
+        if fills:
+            release_demo_daily_loss(accounting, reservation)
         accounting.version += 1
         reservation.remaining_reserved_notional = Decimal("0")
         reservation.release_state = RiskReservationReleaseState.RELEASED

@@ -71,6 +71,10 @@ class JournalTradeStatsRow:
     # Effective trade time (exit, else entry, else creation) — the clock the date
     # filters and ordering use. Defaulted so hand-built rows stay valid.
     effective_time: datetime | None = None
+    # Venue prices and size, so the dashboard can show the price P&L of a
+    # BloFin demo close the mirror left unreconciled (flagged unverified).
+    exit_price: Decimal | None = None
+    size: Decimal | None = None
 
 
 _ANNOTATION_EXCLUDED_FROM_STATS = frozenset({"tags", "notes", "grade"})
@@ -105,6 +109,8 @@ def _stats_columns() -> tuple[object, ...]:
         JournalTrade.exit_reason,
         JournalTrade.strategy_label,
         _effective_time().label("effective_time"),
+        JournalTrade.exit_price,
+        JournalTrade.size,
     )
 
 
@@ -243,6 +249,7 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
         symbol: str | None = None,
         user_strategy_id: uuid.UUID | None = None,
         setup_id: uuid.UUID | None = None,
+        blofin_demo_only: bool = False,
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[JournalTrade], int]:
@@ -259,6 +266,9 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
             filters.append(JournalTrade.user_strategy_id == user_strategy_id)
         if setup_id is not None:
             filters.append(JournalTrade.setup_id == setup_id)
+        if blofin_demo_only:
+            # Bot rows carry the venue on their plan revision, not in ``exchange``.
+            filters.append(blofin_demo_venue_clause())
 
         count_stmt = select(func.count()).select_from(JournalTrade).where(*filters)
         list_stmt = (

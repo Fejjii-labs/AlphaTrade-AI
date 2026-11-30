@@ -11,10 +11,14 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 
 WORKER_EFFECTIVE_COMPONENT = "paper_worker_effective"
+# A second row on the same table carries the worker's trading scope. It reuses
+# the JSON ``watchlist`` column for its ``family:timeframe`` tokens, so no
+# migration was needed (services/worker_trading_scope.py).
+WORKER_SCOPE_COMPONENT = "paper_worker_scope"
 
 
 class WorkerRuntimeStateRow(Base):
-    """One row for the paper worker process.
+    """One row for the paper worker process, plus its trading-scope row.
 
     Flags are the worker's effective env, not the API process env. The paper
     switch is the organization value the worker consulted. Real trading is not
@@ -53,5 +57,6 @@ class WorkerRuntimeStateRow(Base):
     automatic_telegram_delivery_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
+    risk_model_v2_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     watchlist: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     organization_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)

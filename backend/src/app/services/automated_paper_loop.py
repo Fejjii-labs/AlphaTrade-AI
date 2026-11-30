@@ -85,6 +85,7 @@ from app.signal_fusion.strategy_evaluation_policy import ExecutableStrategyPolic
 from app.workers.watcher_paper_targets import PaperScanTarget
 
 if TYPE_CHECKING:
+    from app.market_contracts.ohlcv import OhlcvBar
     from app.services.risk_policy.grader import GradeDecision
     from app.services.risk_policy.plan_sizing import ActiveProfile, ProfileOpenBook
 
@@ -190,10 +191,14 @@ class AutomatedPaperLoop:
         account = self._account(session, target)
         if account is None:
             return _proof(candidate, "skipped", "execution_account_missing")
-        from app.services.autonomous_trading_guard import autonomous_precheck_refusal
+        from app.services.autonomous_trading_guard import (
+            autonomous_precheck_refusal,
+            load_autonomous_strategy_status,
+        )
         from app.services.autonomous_trading_settings_service import (
             AutonomousTradingSettingsService,
         )
+        from app.services.demo_data_mode import demo_data_mode_enabled
         from app.services.risk.daily_risk_accounting import DailyRiskAccounting
 
         autonomous_settings = AutonomousTradingSettingsService(
@@ -205,7 +210,20 @@ class AutomatedPaperLoop:
             organization_id=target.organization_id,
             user_id=target.user_id,
         )
-        autonomous_block = autonomous_precheck_refusal(autonomous_settings, target, snapshot)
+        autonomous_block = autonomous_precheck_refusal(
+            autonomous_settings,
+            target,
+            snapshot,
+            strategy_status=(
+                None
+                if autonomous_settings.using_defaults
+                else load_autonomous_strategy_status(session, target)
+            ),
+            # Only the governed BloFin demo loop skips the paper-eligibility gate.
+            require_paper_eligible=self._risk_policy_kind() != "demo",
+            any_symbol=self._risk_policy_kind() == "demo"
+            and demo_data_mode_enabled(getattr(self, "_settings", None)),
+        )
         if autonomous_block is not None:
             return _proof(candidate, "blocked", autonomous_block)
         self._autonomous_settings = autonomous_settings
@@ -253,13 +271,11 @@ class AutomatedPaperLoop:
         evidence = _evidence_refusal(assembled, now=self._clock.now())
         if evidence is not None:
             return _proof(candidate, "skipped", evidence)
-        from app.schemas.nested_continuation import NestedContinuationSpec
-        from app.strategy_brain.sfp.contracts import SfpSpec
-
-        if candidate.direction is not TradeDirection.SHORT and not isinstance(
-            policy.authored_spec, (NestedContinuationSpec, SfpSpec)
-        ):
-            return _proof(candidate, "skipped", "direction_not_paper_executable")
+        refusal = paper_spec_refusal(
+            policy.authored_spec, policy.evaluation_params, candidate.direction
+        )
+        if refusal is not None:
+            return _proof(candidate, "skipped", refusal)
         return None
 
     def _fresh_sfp_fill_evidence(
@@ -339,6 +355,14 @@ class AutomatedPaperLoop:
                 account_id=account.id,
                 entry_occurred_at=assembled.trigger_bar.interval_end,
             )
+        # A new intent: one open position per coin across every strategy.
+        from app.services.autonomous_trading_guard import open_symbol_position_refusal
+
+        occupied = open_symbol_position_refusal(
+            session, target, candidate_id=candidate.candidate_id
+        )
+        if occupied is not None:
+            return _proof(candidate, "blocked", occupied)
         eligibility = self._eligibility_service().evaluate(
             self._eligibility_command(
                 session,
@@ -381,15 +405,22 @@ class AutomatedPaperLoop:
                 eligibility_state=state.value,
             )
         now = self._clock.now()
-        active = _load_active_profile(
-            session, target.organization_id, self._risk_policy_kind(), now
+        demo_v2 = self._uses_demo_risk_v2()
+        active = (
+            None
+            if demo_v2
+            else _load_active_profile(
+                session, target.organization_id, self._risk_policy_kind(), now
+            )
         )
         records: list[object] = []
         open_exposure = Decimal("0")
         open_risk_percent = Decimal("0")
         open_positions: int | None = None
         remaining_daily: Decimal | None = None
-        if active is None:
+        if demo_v2:
+            pass  # The claim evaluates the demo ledger under lock.
+        elif active is None:
             open_exposure = _open_exposure(session, target, now=now)
         else:
             funding_rate = self._verified_funding_rate()
@@ -439,7 +470,7 @@ class AutomatedPaperLoop:
             assembled=assembled,
             policy=policy,
             account_id=account.id,
-            equity=_equity(session, target, now=now),
+            equity=Decimal("0") if demo_v2 else _equity(session, target, now=now),
             now=now,
             eligibility_valid_until=eligibility.eligibility.valid_until,
             eligibility_id=eligibility.eligibility.eligibility_id,
@@ -796,6 +827,9 @@ class AutomatedPaperLoop:
     def _policy_version(self) -> str:
         return _POLICY_VERSION
 
+    def _uses_demo_risk_v2(self) -> bool:
+        return False
+
     def _risk_policy_kind(self) -> str:
         return "internal_paper"
 
@@ -1144,6 +1178,8 @@ def _stored_plan_execution_refusal(
     now = _execution_moment(loop)
     if now is None or plan is None:
         return "stored_plan_limits_uncomputed"
+    if loop._uses_demo_risk_v2():
+        return None  # The governed loop revalidates against the venue and locked ledger.
     if _breaker_refusing(session, target.organization_id, now):
         return "breaker_active"
     active = _load_active_profile(session, target.organization_id, loop._risk_policy_kind(), now)
@@ -1357,15 +1393,42 @@ def _eligibility_command(
     assembled: AssembledCanonicalEvidence,
     account: ExecutionAccount,
     now: datetime,
+    demo_equity: Decimal | None = None,
 ) -> ActionEligibilityCommand:
     quote = assembled.current_price
     if quote is None:
         raise ValueError("Paper loop eligibility requires a current price.")
-    accounting = DailyRiskAccounting(session, _risk_settings(session), clock=lambda: now)
-    snapshot = accounting.sync_from_portfolio(
-        organization_id=target.organization_id,
-        user_id=target.user_id,
-    )
+    if demo_equity is None:
+        accounting = DailyRiskAccounting(session, _risk_settings(session), clock=lambda: now)
+        snapshot = accounting.sync_from_portfolio(
+            organization_id=target.organization_id,
+            user_id=target.user_id,
+        )
+        equity, exposure = snapshot.account_equity, snapshot.open_exposure_notional
+        risk_id = uuid5(
+            _NAMESPACE,
+            f"risk:{account.id}:{snapshot.day.isoformat()}:{snapshot.daily_locked}:"
+            f"{snapshot.realized_pnl}:{snapshot.trade_count}",
+        )
+        risk = RiskStateSnapshot(
+            risk_snapshot_id=risk_id,
+            organization_id=target.organization_id,
+            user_id=target.user_id,
+            account_id=account.id,
+            daily_locked=snapshot.daily_locked,
+            daily_loss_limit=snapshot.daily_loss_limit,
+            realized_pnl_today=snapshot.realized_pnl,
+            trades_today=snapshot.trade_count,
+        )
+    else:
+        # The locked demo ledger evaluates capacity at the claim.
+        equity, exposure = demo_equity, Decimal("0")
+        risk = RiskStateSnapshot(
+            risk_snapshot_id=uuid5(_NAMESPACE, f"demo-risk:{account.id}:{now.isoformat()}"),
+            organization_id=target.organization_id,
+            user_id=target.user_id,
+            account_id=account.id,
+        )
     epoch_row = session.scalar(
         select(AccountSafetyEpoch).where(
             AccountSafetyEpoch.organization_id == target.organization_id,
@@ -1373,11 +1436,6 @@ def _eligibility_command(
         )
     )
     epoch = 1 if epoch_row is None else int(epoch_row.epoch)
-    risk_id = uuid5(
-        _NAMESPACE,
-        f"risk:{account.id}:{snapshot.day.isoformat()}:{snapshot.daily_locked}:"
-        f"{snapshot.realized_pnl}:{snapshot.trade_count}",
-    )
     venue_state_id = uuid5(
         _NAMESPACE,
         f"venue:{window.content_hash}:{quote.price}:{quote.source_time.isoformat()}",
@@ -1395,19 +1453,10 @@ def _eligibility_command(
         portfolio=PortfolioState(
             organization_id=target.organization_id,
             account_id=account.id,
-            account_equity=snapshot.account_equity,
-            open_exposure_notional=snapshot.open_exposure_notional,
+            account_equity=equity,
+            open_exposure_notional=exposure,
         ),
-        risk=RiskStateSnapshot(
-            risk_snapshot_id=risk_id,
-            organization_id=target.organization_id,
-            user_id=target.user_id,
-            account_id=account.id,
-            daily_locked=snapshot.daily_locked,
-            daily_loss_limit=snapshot.daily_loss_limit,
-            realized_pnl_today=snapshot.realized_pnl,
-            trades_today=snapshot.trade_count,
-        ),
+        risk=risk,
         safety=SafetyStateSnapshot(
             organization_id=target.organization_id,
             account_id=account.id,
@@ -1478,6 +1527,222 @@ def _sfp_structural_plan(
     return plan.entry, plan.stop, plan.take_profit, detection.setup_id
 
 
+# Stepped exits for Nested and SFP on the governed demo (strategy spec v1, Nov 2026):
+# TP1 at about 1R (15%, then break-even), TP2 50% at the strategy's structure target,
+# TP3 20% at the next structure level (merged into TP2 when there is none), and a 15%
+# runner trailing the last closed candles.
+_STRUCTURE_LADDER_FORMULAS = {
+    "nested": ("nested-tp1-r-multiple", "nested-tp2-measured-move", "nested-tp3-extension-1618"),
+    "sfp": ("sfp-tp1-r-multiple", "sfp-tp2-nearest-opposing", "sfp-tp3-next-opposing"),
+}
+_NESTED_TP3_EXTENSION = Decimal("1.618")
+_TP1_MAX_SHARE_OF_TP2 = Decimal("0.6")
+
+
+def structure_ladder_legs(
+    *,
+    family: str,
+    is_long: bool,
+    entry: Decimal,
+    stop: Decimal,
+    tp2: Decimal,
+    tp3: Decimal | None,
+    tp1_r: Decimal = Decimal("1"),
+    runner_lookback_bars: int = 5,
+) -> tuple[tuple[tuple[Decimal, Decimal, str], ...], dict[str, object]] | str:
+    """TP1/TP2/TP3 legs and the closed-candle runner for a Nested or SFP plan.
+
+    TP1 sits ``tp1_r`` R from the entry, but never past 60% of the way to TP2, so
+    the ladder stays ordered. Prices are raw; the demo planner rounds them to the
+    venue tick.
+    """
+
+    from app.services.partial_exits.runner import RUNNER_RULE_ID, RUNNER_RULE_VERSION
+
+    sign = Decimal(1) if is_long else Decimal(-1)
+    risk = (entry - stop) * sign
+    reach = (tp2 - entry) * sign
+    if risk <= 0:
+        return "invalidated_by_price"
+    if reach <= 0:
+        return "invalidation_unavailable"
+    f1, f2, f3 = _STRUCTURE_LADDER_FORMULAS[family]
+    tp1 = entry + sign * min(tp1_r * risk, reach * _TP1_MAX_SHARE_OF_TP2)
+    legs: list[tuple[Decimal, Decimal, str]] = [(tp1, Decimal("0.15"), f1)]
+    if tp3 is not None and (tp3 - tp2) * sign > 0:
+        legs += [(tp2, Decimal("0.5"), f2), (tp3, Decimal("0.2"), f3)]
+    else:
+        legs.append((tp2, Decimal("0.7"), f2))
+    return tuple(legs), {
+        "enabled": True,
+        "activation_target_order": len(legs),
+        "remaining_quantity_fraction": "0.15",
+        "rule_id": RUNNER_RULE_ID,
+        "rule_version": RUNNER_RULE_VERSION,
+        "expression": f"lookback_bars={runner_lookback_bars}",
+    }
+
+
+_FIRST_LEVEL_FORMULAS = (
+    "nested-tp1-r-multiple",
+    "nested-tp2-first-structure-level",
+    "nested-tp3-next-structure-level",
+)
+_HTF_FACTOR = 4  # 15m -> 1h, 30m -> 2h, 1h -> 4h: the next chart up is 4x the trigger
+_HTF_PIVOT_WIDTH = 2
+
+
+def htf_swing_levels(bars: tuple[OhlcvBar, ...], *, is_long: bool) -> list[Decimal]:
+    """Confirmed swing highs (long) or lows (short) of the next chart up.
+
+    The higher chart is built from the trigger candles: four consecutive candles that
+    start on a boundary of the higher chart make one higher candle (UTC-aligned, as
+    the exchange draws them). Incomplete blocks are dropped. A swing needs
+    ``_HTF_PIVOT_WIDTH`` higher candles on each side with a lower high (long) or a
+    higher low (short).
+    """
+
+    if len(bars) < _HTF_FACTOR:
+        return []
+    step = bars[1].interval_start - bars[0].interval_start if len(bars) > 1 else None
+    if step is None or step.total_seconds() <= 0:
+        return []
+    block = step * _HTF_FACTOR
+    epoch = datetime(1970, 1, 1, tzinfo=bars[0].interval_start.tzinfo)
+    highs: list[Decimal] = []
+    lows: list[Decimal] = []
+    i = 0
+    while i + _HTF_FACTOR <= len(bars):
+        start = bars[i].interval_start
+        if (start - epoch) % block:
+            i += 1
+            continue
+        group = bars[i : i + _HTF_FACTOR]
+        if any(group[k].interval_start != start + step * k for k in range(_HTF_FACTOR)):
+            i += 1
+            continue
+        highs.append(max(b.high for b in group))
+        lows.append(min(b.low for b in group))
+        i += _HTF_FACTOR
+    w = _HTF_PIVOT_WIDTH
+    values = highs if is_long else [-low for low in lows]
+    swings = [
+        values[j]
+        for j in range(w, len(values) - w)
+        if values[j] > max(*values[j - w : j], *values[j + 1 : j + w + 1])
+    ]
+    return swings if is_long else [-v for v in swings]
+
+
+def first_level_ladder_legs(
+    *,
+    is_long: bool,
+    entry: Decimal,
+    stop: Decimal,
+    measured_move: Decimal,
+    htf_levels: list[Decimal],
+    tp1_r: Decimal = Decimal("0.75"),
+    runner_lookback_bars: int = 5,
+) -> tuple[tuple[tuple[Decimal, Decimal, str], ...], dict[str, object]] | str:
+    """Nested ladder as chosen by the three-year backtest (26 Nov 2026).
+
+    TP1 15% at ``tp1_r`` R; TP2 50% at the first of the measured move and the
+    higher-chart swings beyond TP1; TP3 20% at the next one beyond TP2 (merged into
+    TP2 at 70% when there is none); TP2 = TP1 + 1R when no level lies beyond TP1;
+    15% runner on a closed-candle trail.
+    """
+
+    from app.services.partial_exits.runner import RUNNER_RULE_ID, RUNNER_RULE_VERSION
+
+    sign = Decimal(1) if is_long else Decimal(-1)
+    risk = (entry - stop) * sign
+    if risk <= 0:
+        return "invalidated_by_price"
+    tp1 = entry + sign * tp1_r * risk
+
+    def beyond(ref: Decimal) -> list[Decimal]:
+        return sorted({p for p in (measured_move, *htf_levels) if (p - ref) * sign > 0},
+                      key=lambda p: p * sign)  # fmt: skip
+
+    levels = beyond(tp1)
+    tp2 = levels[0] if levels else tp1 + sign * risk
+    rest = beyond(tp2)
+    f1, f2, f3 = _FIRST_LEVEL_FORMULAS
+    legs: list[tuple[Decimal, Decimal, str]] = [(tp1, Decimal("0.15"), f1)]
+    if rest:
+        legs += [(tp2, Decimal("0.5"), f2), (rest[0], Decimal("0.2"), f3)]
+    else:
+        legs.append((tp2, Decimal("0.7"), f2))
+    return tuple(legs), {
+        "enabled": True,
+        "activation_target_order": len(legs),
+        "remaining_quantity_fraction": "0.15",
+        "rule_id": RUNNER_RULE_ID,
+        "rule_version": RUNNER_RULE_VERSION,
+        "expression": f"lookback_bars={runner_lookback_bars}",
+    }
+
+
+def nested_extension_target(
+    bars: tuple[OhlcvBar, ...], event: object, *, is_long: bool
+) -> Decimal | None:
+    """The 1.618 extension of the Nested impulse (anchor to impulse extreme)."""
+
+    try:
+        impulse = bars[event.impulse_index]
+        anchor = bars[event.anchor_index]
+    except (IndexError, AttributeError, TypeError):
+        return None
+    if is_long:
+        span = impulse.high - anchor.low
+        return impulse.high + _NESTED_TP3_EXTENSION * span if span > 0 else None
+    span = anchor.high - impulse.low
+    return impulse.low - _NESTED_TP3_EXTENSION * span if span > 0 else None
+
+
+def sfp_next_opposing_level(
+    assembled: AssembledCanonicalEvidence,
+    spec: object,
+    *,
+    is_long: bool,
+    entry: Decimal,
+    tp2: Decimal,
+) -> Decimal | None:
+    """The nearest fresh opposing level clearly beyond TP2 (at least a quarter of the
+    entry-to-TP2 distance further), from the same closed-evidence levels as the plan."""
+
+    from app.signal_fusion.enums import EvidenceRole
+    from app.strategy_brain.sfp.levels import derive_levels, level_evidence_fresh
+
+    observations = tuple(
+        observation
+        for observation, role in zip(
+            assembled.assessment_command.public_observations,
+            assembled.assessment_command.selected_roles,
+            strict=True,
+        )
+        if role is EvidenceRole.STRUCTURE
+    )
+    levels = derive_levels(
+        assembled.bundle.bars_15m,
+        observations,
+        spec.parameters,
+        evaluated_at=assembled.evaluated_at,
+    )
+    sign = Decimal(1) if is_long else Decimal(-1)
+    gap = abs(tp2 - entry) / 4
+    beyond = [
+        level.price
+        for level in levels
+        if level.kind.support != is_long
+        and level_evidence_fresh(level)
+        and (level.price - tp2) * sign > gap
+    ]
+    if not beyond:
+        return None
+    return min(beyond, key=lambda price: abs(price - tp2))
+
+
 def _sfp_quote_refusal(
     *,
     quote: Decimal,
@@ -1502,6 +1767,102 @@ def _sfp_quote_refusal(
     return None
 
 
+_DLINE_TARGET_FORMULAS = {
+    "tp1": "dline-tp1-half-to-structure",
+    "tp2": "dline-tp2-structure-extreme",
+    "tp3": "dline-tp3-htf-swing",
+}
+
+
+def dline_quote_refusal(
+    signal: object, *, entry: Decimal, stop: Decimal, spec: object
+) -> str | None:
+    """Recheck the D-line minimum reward/risk to TP2 at the executable entry."""
+
+    long = signal.direction is TradeDirection.LONG
+    tp2 = signal.targets[1].price
+    risk = (entry - stop) if long else (stop - entry)
+    reward = (tp2 - entry) if long else (entry - tp2)
+    if risk <= 0 or reward <= 0:
+        return "dline_quote_beyond_plan"
+    if reward / risk < spec.parameters.minimum_reward_risk:
+        return "dline_quote_reward_risk_below_minimum"
+    return None
+
+
+def dline_ladder(
+    signal: object, spec: object
+) -> tuple[tuple[tuple[Decimal, Decimal, str], ...], dict[str, object] | None]:
+    """TP1/TP2/TP3 legs plus the closed-candle runner of the shared partial exits."""
+
+    from app.services.partial_exits.runner import RUNNER_RULE_ID, RUNNER_RULE_VERSION
+
+    ladder = tuple((t.price, t.fraction, _DLINE_TARGET_FORMULAS[t.label]) for t in signal.targets)
+    if signal.runner_fraction <= 0:
+        return ladder, None
+    return ladder, {
+        "enabled": True,
+        "activation_target_order": len(ladder),
+        "remaining_quantity_fraction": str(signal.runner_fraction),
+        "rule_id": RUNNER_RULE_ID,
+        "rule_version": RUNNER_RULE_VERSION,
+        "expression": f"lookback_bars={spec.parameters.runner_trail_lookback_bars}",
+    }
+
+
+def dline_notes(signal: object, spec: object, *, demo: bool = False) -> str:
+    p = spec.parameters
+    parts = [
+        f"D-line attempt={signal.attempt}",
+        f"line={signal.line_id}",
+        f"touches={signal.touch_count}",
+        f"angle={signal.angle_degrees}",
+        f"confidence={signal.confidence}",
+        f"htf={signal.htf_timeframe.value}:{signal.htf_trend}",
+        f"entry_mode={p.entry_mode}",
+        f"breakout_fraction={p.breakout_fraction if p.entry_mode == 'split' else 1}",
+        f"retest_limit={signal.retest_limit}",
+        f"retest_expires_at={signal.retest_expires_at.isoformat()}",
+    ]
+    if demo and p.entry_mode == "split":
+        parts.append("retest_leg=not_sent_demo_market_entries_only")
+    return "; ".join(parts)[:1000]
+
+
+def paper_spec_refusal(
+    spec: object,
+    evaluation_params: object,
+    direction: TradeDirection | None,
+) -> str | None:
+    """Refuse every family the paper and demo plan builders do not know.
+
+    Nested, SFP and D-line run in both directions (D-line on the governed demo
+    only, see ``_plan_terms``). First-slice runs shorts only, with its own
+    evaluation params. Anything else, in either direction, is
+    ``spec_not_paper_executable``: it is never coerced into first-slice and
+    never reduced to a single-target plan. ``direction=None`` checks the
+    family only.
+    """
+
+    from app.schemas.nested_continuation import NestedContinuationSpec
+    from app.schemas.strategy_pattern_spec import FirstSliceAuthoredPatternSpec
+    from app.signal_fusion.first_slice_adapter import FirstSliceEvaluationParams
+    from app.strategy_brain.dline.live import DlineLiveSpec
+    from app.strategy_brain.sfp.contracts import SfpSpec
+
+    if isinstance(spec, (NestedContinuationSpec, SfpSpec, DlineLiveSpec)):
+        return None
+    if not isinstance(spec, FirstSliceAuthoredPatternSpec):
+        return "spec_not_paper_executable"
+    if direction is None:
+        return None
+    if direction is not TradeDirection.SHORT:
+        return "direction_not_paper_executable"
+    if not isinstance(evaluation_params, FirstSliceEvaluationParams):
+        return "execution_policy_unsupported"
+    return None
+
+
 def _plan_terms(
     *,
     candidate: Candidate,
@@ -1522,20 +1883,31 @@ def _plan_terms(
     accept_unprofiled_minimum: bool = False,
     fixed_risk_percent: Decimal | None = None,
     internal_paper_sfp: bool = False,
+    governed_demo_sfp: bool = False,
+    governed_demo_dline: bool = False,
+    structure_ladder: bool = False,
+    structure_ladder_tp1_r: Decimal = Decimal("1"),
+    nested_ladder_targets: str = "measured_move",
     side_aware_fill: bool = False,
     spread_haircut: Decimal = Decimal("0"),
     min_stop_atr_floor: Decimal = Decimal("0"),
 ) -> TradePlanRevisionCreate | str:
     from app.schemas.nested_continuation import NestedContinuationSpec
     from app.strategy_brain.detector import detect_nested
+    from app.strategy_brain.dline.live import DlineLiveSpec
     from app.strategy_brain.records import scoped_setup_id
     from app.strategy_brain.sfp.contracts import SfpSpec
 
     spec = policy.authored_spec
-    # BloFin demo and every other caller keep this refusal. Only the internal
-    # paper loop opts in, and it still cannot route the plan to a live venue.
-    if isinstance(spec, SfpSpec) and not internal_paper_sfp:
+    # Only the two explicitly authorized paper/demo callers opt in.
+    if isinstance(spec, SfpSpec) and not (internal_paper_sfp or governed_demo_sfp):
         return "sfp_execution_plan_not_authorized"
+    # D-line collects data on the governed BloFin demo only (owner decision 2026-11-22).
+    if isinstance(spec, DlineLiveSpec) and not governed_demo_dline:
+        return "dline_execution_demo_only"
+    if paper_spec_refusal(spec, None, None) is not None:
+        # Unknown families are refused here too, never coerced to first-slice.
+        return "spec_not_paper_executable"
     quote = assembled.current_price
     if quote is None:
         return "evidence_unavailable"
@@ -1552,8 +1924,10 @@ def _plan_terms(
         fill_quote = filled
     sfp = isinstance(spec, SfpSpec)
     nested = isinstance(spec, NestedContinuationSpec)
+    dline_signal = None
     structural_setup_id: UUID | None = None
     nested_target: Decimal | None = None
+    nested_event: object | None = None
     sfp_target: Decimal | None = None
     entry: Decimal
     stop: Decimal | None
@@ -1562,6 +1936,15 @@ def _plan_terms(
         if isinstance(resolved, str):
             return resolved
         entry, stop, sfp_target, structural_setup_id = resolved
+    elif isinstance(spec, DlineLiveSpec):
+        from app.strategy_brain.dline.runtime import current_signal_from_assembly
+
+        dline_signal = current_signal_from_assembly(assembled, spec)
+        if dline_signal is None:
+            return "setup_not_confirmed"
+        entry = fill_quote
+        stop = dline_signal.stop
+        structural_setup_id = dline_signal.setup_id
     elif isinstance(spec, NestedContinuationSpec):
         events = detect_nested(assembled.bundle.bars_15m, spec, evaluated_at=assembled.evaluated_at)
         if not events or events[-1].state.value != "CONFIRMED":
@@ -1569,6 +1952,7 @@ def _plan_terms(
         entry = fill_quote
         stop = events[-1].stop
         nested_target = events[-1].targets[0] if events[-1].targets else None
+        nested_event = events[-1]
         structural_setup_id = events[-1].setup_id
     else:
         from app.signal_fusion.first_slice_adapter import FirstSliceEvaluationParams
@@ -1589,7 +1973,7 @@ def _plan_terms(
         if is_long
         else _ceil_to_tick(stop, assembled.bundle.tick_size)
     )
-    if sfp:
+    if sfp and not governed_demo_sfp:
         if sfp_target is None:
             return "sfp_trade_plan_invalid"
         refusal = _sfp_quote_refusal(
@@ -1602,7 +1986,16 @@ def _plan_terms(
     if (is_long and stop >= entry) or (not is_long and stop <= entry):
         return "invalidated_by_price"
     distance = abs(stop - entry)
-    if sfp:
+    ladder = None
+    runner = None
+    if dline_signal is not None:
+        refusal = dline_quote_refusal(dline_signal, entry=entry, stop=stop, spec=spec)
+        if refusal is not None:
+            return refusal
+        ladder, runner = dline_ladder(dline_signal, spec)
+    if dline_signal is not None:
+        target = dline_signal.targets[0].price
+    elif sfp:
         target = sfp_target
     elif nested:
         target = nested_target
@@ -1615,6 +2008,38 @@ def _plan_terms(
         or (not is_long and target >= entry)
     ):
         return "invalidation_unavailable"
+    if structure_ladder and ladder is None and nested and nested_ladder_targets == "first_level":
+        built = first_level_ladder_legs(
+            is_long=is_long,
+            entry=entry,
+            stop=stop,
+            measured_move=target,
+            htf_levels=htf_swing_levels(assembled.bundle.bars_15m, is_long=is_long),
+            tp1_r=structure_ladder_tp1_r,
+        )
+        if isinstance(built, str):
+            return built
+        ladder, runner = built
+    if structure_ladder and ladder is None and (sfp or nested):
+        # Demo-only stepped exits (the governed demo caller opts in per family).
+        # The single structure target stays the sizing reward and becomes TP2.
+        tp3 = (
+            nested_extension_target(assembled.bundle.bars_15m, nested_event, is_long=is_long)
+            if nested
+            else sfp_next_opposing_level(assembled, spec, is_long=is_long, entry=entry, tp2=target)
+        )
+        built = structure_ladder_legs(
+            family="nested" if nested else "sfp",
+            is_long=is_long,
+            entry=entry,
+            stop=stop,
+            tp2=target,
+            tp3=tp3,
+            tp1_r=structure_ladder_tp1_r,
+        )
+        if isinstance(built, str):
+            return built
+        ladder, runner = built
     leverage = Decimal("1")
     margin_mode = MarginMode.CROSS
     sizing_grade = None
@@ -1699,11 +2124,18 @@ def _plan_terms(
             if nested
             else "paper-internal-1r"
         ),
+        ladder=ladder,
+        runner=runner,
         presentation={
             "channel": AuthorizationChannel.API.value,
             "display_title": (
-                "Internal paper SFP structure plan" if sfp else "Internal paper confirmed setup"
+                "Internal paper SFP structure plan"
+                if sfp
+                else "D-line checklist plan"
+                if dline_signal is not None
+                else "Internal paper confirmed setup"
             ),
+            **({"notes": dline_notes(dline_signal, spec)} if dline_signal is not None else {}),
             "strategy_id": str(policy.strategy_id),
             "strategy_version_id": str(candidate.strategy_version_id),
             "setup_id": str(

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { onSessionCleared, sessionGeneration } from "@/lib/auth/session-events";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { FileUp, Send } from "lucide-react";
+import { MemorySuggestions } from "@/components/agent/MemorySuggestions";
 import { SavedReceipt } from "@/components/agent/SavedReceipt";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
@@ -13,7 +14,7 @@ import { createAgentVoiceTransport } from "./agent-voice-transport";
 import { ApiError } from "@/lib/api/client";
 import { agentTurnRequest, agentTurnResponse } from "@/lib/api/generated/validators";
 import { clearPendingTurns, pendingFor, persistPending, persistPendingDurably, pendingTurn, persistTypedDraft, typedDraftFor, recordTerminal, subscribeRecovery, recoveryDetails, removePending, type PendingTurn, type TurnBody } from "./turn-recovery";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { acknowledgedMessages, mergeProposals, proposalsFromMessages, reconcileMessages } from "./acknowledged-turn";
 import { AgentMessageContent } from "./AgentMessageContent";
@@ -25,7 +26,7 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Select, Textarea } from "@/components/ui/input";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatStrategyLabel } from "@/lib/format";
 import { api } from "@/lib/api";
 import type {
   AgentStructuredProposal,
@@ -62,7 +63,8 @@ function sourceDocumentFor(messages: ConversationMessageRecord[], messageId?: st
   return typeof payload?.source_document_id === "string" ? payload.source_document_id : undefined;
 }
 
-export function AgentWorkspace() {
+/** `tabs` renders under the page title (Chat / Documents). */
+export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
   const { user, organization } = useAuth();
   const [sessionLive, setSessionLive] = useState(true);
   const recoveryScope = user && organization ? `${organization.id}:${user.id}` : null;
@@ -85,6 +87,8 @@ export function AgentWorkspace() {
     return () => media.removeEventListener("change", update);
   }, []);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const historyOpenRef = useRef(historyOpen);
+  historyOpenRef.current = historyOpen;
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
   useFocusTrap(historyRef, historyOpen && mobile, closeHistory);
   const [attached, setAttached] = useState<File | null>(null);
@@ -299,13 +303,11 @@ export function AgentWorkspace() {
     const { controller, isCurrent, finish } = beginHistory(id, "tail");
     setMessagesError(null);
     try {
-      let page = await api.conversations.listMessages(id, { limit: 100 }, { signal: controller.signal });
+      const page = await api.conversations.listMessages(
+        id, { limit: 100, tail: true }, { signal: controller.signal },
+      );
       if (!isCurrent()) return;
-      const tailOffset = Math.max(0, page.total - 100);
-      if (tailOffset > 0) {
-        page = await api.conversations.listMessages(id, { limit: 100, offset: tailOffset }, { signal: controller.signal });
-        if (!isCurrent()) return;
-      }
+      const tailOffset = page.offset;
       const cursor = Math.min(historyCursors.current.get(id) ?? tailOffset, tailOffset);
       historyCursors.current.set(id, cursor);
       setEarlierOffset(cursor);
@@ -365,6 +367,7 @@ export function AgentWorkspace() {
   }), [changeConversation]);
 
   const refreshConversations = useCallback(async () => {
+    if (!historyOpenRef.current) return;
     const generation = ++conversationListGeneration.current;
     const session = sessionGeneration();
     const scope = currentScope.current;
@@ -389,7 +392,7 @@ export function AgentWorkspace() {
 
   useEffect(() => {
     void refreshConversations();
-  }, [refreshConversations, recoveryScope]);
+  }, [historyOpen, refreshConversations, recoveryScope]);
 
   useEffect(() => {
     if (!conversationId) {
@@ -666,8 +669,9 @@ export function AgentWorkspace() {
     >
       <PageHeader className="hidden lg:flex" title="Agent" />
       <PageHeader className="lg:hidden" compact title="Agent" />
+      {tabs}
       {strategyContext || strategyError || (strategyId && !conversationId) ? <div className="flex flex-wrap gap-3 text-sm" data-testid="agent-strategy-context">
-        {strategyContext ? <><span>Strategy: {strategyContext.name}</span>
+        {strategyContext ? <><span>Strategy: {formatStrategyLabel(strategyContext.name)}</span>
           <Link href={`/strategy-lab/${encodeURIComponent(strategyContext.id)}`} className="underline">Back to strategy</Link></> :
           strategyError ? <p role="alert">Strategy unavailable: {strategyError}</p> : <p role="status">Loading strategy context…</p>}
       </div> : null}
@@ -697,6 +701,7 @@ export function AgentWorkspace() {
           History
         </Button>
       </div>
+      <MemorySuggestions conversationId={conversationId} />
 
       <div
         className={

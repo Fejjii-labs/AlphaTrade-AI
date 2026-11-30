@@ -53,6 +53,8 @@ class ParsedTelegramUpdate(BaseModel):
     text: str = ""
     callback_query_id: str | None = None
     callback_data: str | None = None
+    # The message a reply answers, or that holds the pressed button (SFP spotter).
+    reply_to_message_id: str | None = None
     rejection: ParserRejectionReason | None = None
     metadata: TelegramUpdateMetadata | None = None
 
@@ -229,6 +231,7 @@ def _parse_message(message: object, *, update_id: int, body_size: int) -> Parsed
         telegram_user_id=user_id,
         message_id=message_id,
         text=text,
+        reply_to_message_id=_reply_to_id(message.get("reply_to_message")),
     )
 
 
@@ -265,7 +268,12 @@ def _parse_callback(callback: object, *, update_id: int, body_size: int) -> Pars
         telegram_user_id=user_id,
         callback_query_id=callback_id,
         callback_data=data,
+        reply_to_message_id=_reply_to_id(message),
     )
+
+
+def _reply_to_id(message: object) -> str | None:
+    return _actor_id(message.get("message_id")) if isinstance(message, dict) else None
 
 
 def _chat(value: object) -> tuple[str | None, ChatType | None, ParserRejectionReason | None]:

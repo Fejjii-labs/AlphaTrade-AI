@@ -8,57 +8,63 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { SectionHeader } from "@/components/ui/section-header";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { api } from "@/lib/api";
-import type { AttentionQueue } from "@/lib/api/attention-types";
-import { formatDateTime, humanizeToken } from "@/lib/format";
+import type { AttentionItem, AttentionQueue } from "@/lib/api/attention-types";
+import { humanizeToken, stripDisplayIdentifiers } from "@/lib/format";
+
+function latestSource(item: AttentionItem): number {
+  return Math.max(...item.sources.map((source) => Date.parse(source.occurred_at)));
+}
+
+function isTelegramDeadLetter(item: AttentionItem): boolean {
+  return item.category === "telegram_delivery_failure" && /\bdead[_ -]?letter\b/i.test(item.reason);
+}
 
 export function AttentionContent({
   queue,
   now,
   limit = 5,
+  collapsible = false,
 }: {
   queue: AttentionQueue;
   now: number;
   limit?: number;
+  collapsible?: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const items = queue.items.filter((item) =>
     item.expires_at == null || Date.parse(item.expires_at) > now,
   );
+  if (collapsible) items.sort((a, b) => latestSource(b) - latestSource(a));
+  const visible = collapsible && expanded
+    ? items
+    : (collapsible ? items.filter((item) => !isTelegramDeadLetter(item)) : items).slice(0, limit);
   return (
     <div className="space-y-3 text-sm" data-testid="attention-content">
-      <p className="text-xs text-text-muted">
-        Paper review only · As of {formatDateTime(queue.generated_at)}
-      </p>
-      {items.length === 0 ? (
-        <p>No action available from the recorded attention sources.</p>
+      {visible.length === 0 ? (
+        <p>{items.length ? "No recent alerts" : "No alerts"}</p>
       ) : (
         <ul className="space-y-3">
-          {items.slice(0, limit).map((item) => (
+          {visible.map((item) => (
             <li key={item.item_id} className="break-words border-b border-border-subtle pb-3 last:border-0">
               <p className="font-medium">
-                {humanizeToken(item.severity)} · {item.title}{item.symbol ? ` · ${item.symbol}` : ""}
+                {humanizeToken(item.severity)} · {stripDisplayIdentifiers(item.title) || "Alert"}{item.symbol ? ` · ${item.symbol}` : ""}
               </p>
-              <p className="mt-1 whitespace-pre-wrap text-text-secondary">{item.reason}</p>
-              {item.recommended_next_action ? <p className="mt-1">{item.recommended_next_action}</p> : null}
-              <details className="mt-2 text-xs text-text-muted">
-                <summary className="cursor-pointer">Sources and review state</summary>
-                <p>{humanizeToken(item.category)}</p>
-                <p>Acknowledgement: {humanizeToken(item.acknowledgement_state)}</p>
-                <p>Expires: {item.expires_at ? formatDateTime(item.expires_at) : "On recorded state change"}</p>
-                <ul className="mt-1 space-y-1">
-                  {item.sources.map((source, index) => (
-                    <li key={index}>{humanizeToken(source.record_type)} · {formatDateTime(source.occurred_at)}</li>
-                  ))}
-                </ul>
-              </details>
+              <p className="mt-1 whitespace-pre-wrap text-text-secondary">{stripDisplayIdentifiers(item.reason)}</p>
             </li>
           ))}
         </ul>
       )}
-      {items.length > limit ? <p className="text-xs text-text-muted">Showing {limit} of {items.length} recorded items.</p> : null}
-      <details className="text-xs text-text-muted">
-        <summary className="cursor-pointer">Coverage</summary>
-        <ul className="mt-1 space-y-1">{queue.limitations.map((text) => <li key={text}>{text}</li>)}</ul>
-      </details>
+      {visible.length < items.length ? <p className="text-xs text-text-muted">{visible.length} of {items.length}</p> : null}
+      {collapsible && (expanded || visible.length < items.length) ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+          className="min-h-11 text-sm text-accent underline-offset-2 hover:underline"
+        >
+          {expanded ? "Show less" : "Show all"}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -91,7 +97,7 @@ export function AttentionBadge() {
   );
 }
 
-export function AttentionCard({ limit }: { limit?: number } = {}) {
+export function AttentionCard({ limit, collapsible }: { limit?: number; collapsible?: boolean } = {}) {
   const loader = useCallback(() => api.dashboard.attention(), []);
   const { data, loading, error, reload } = useAsyncData(loader, []);
   const [now, setNow] = useState(() => Date.now());
@@ -112,8 +118,7 @@ export function AttentionCard({ limit }: { limit?: number } = {}) {
     <Card data-testid="dashboard-attention">
       <CardHeader className="gap-2 pb-2">
         <SectionHeader
-          eyebrow="Queue"
-          title="Attention"
+          title="Recent alerts"
           actions={
             <button
               type="button"
@@ -121,15 +126,15 @@ export function AttentionCard({ limit }: { limit?: number } = {}) {
               disabled={loading}
               className="text-[length:var(--text-label)] text-accent underline-offset-2 hover:underline"
             >
-              Refresh attention
+              Refresh
             </button>
           }
         />
       </CardHeader>
       <CardContent className="card-inner pt-0">
-        {loading ? <p role="status">Loading attention…</p> : error || !valid ? (
-          <p role="alert">Attention unavailable. Refresh to retry.</p>
-        ) : data ? <AttentionContent queue={data} now={Math.max(now, Date.now())} limit={limit} /> : null}
+        {loading ? <p role="status">Loading…</p> : error || !valid ? (
+          <p role="alert">Alerts unavailable</p>
+        ) : data ? <AttentionContent queue={data} now={Math.max(now, Date.now())} limit={limit} collapsible={collapsible} /> : null}
       </CardContent>
     </Card>
   );

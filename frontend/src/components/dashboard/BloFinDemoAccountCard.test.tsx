@@ -72,7 +72,9 @@ function openCount(text: string) {
 }
 
 beforeEach(() => {
-  latest.mockReset().mockResolvedValue(account());
+  latest.mockReset().mockResolvedValue(account({
+    synced_at: new Date(Date.now() - DEMO_REFRESH_INTERVAL_MS).toISOString(),
+  }));
   refresh.mockReset().mockResolvedValue(account());
 });
 
@@ -83,7 +85,7 @@ it("does not preserve another account's snapshot when a new account read fails",
   await loaded();
   expect(screen.getByTestId("dashboard-equity")).toHaveTextContent("1,001.5");
   rerender(<BloFinDemoAccountCard refreshKey={1} />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("refresh failed");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Refresh failed.");
   expect(screen.getByTestId("dashboard-equity")).not.toHaveTextContent("1,001.5");
 });
 
@@ -99,14 +101,27 @@ describe("BloFin demo Dashboard", () => {
     await loaded();
     openCount("1");
     expect(screen.getByText("1,001.50 USD")).toBeInTheDocument();
-    expect(screen.getByText("BLOFIN_DEMO")).toBeInTheDocument();
+    expect(screen.queryByText("BLOFIN_DEMO")).not.toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "View exchange status" }),
+      screen.getByRole("link", { name: "Exchange" }),
     ).toHaveAttribute("href", "/settings/exchange");
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("demo-last-synced")).toHaveTextContent("Last synced");
     expect(screen.getByTestId("dashboard-win-rate")).toHaveTextContent("Not available yet");
     expect(screen.getByTestId("dashboard-pnl")).toHaveTextContent("Not available yet");
+  });
+
+  it("uses a recently synced snapshot and waits until its normal refresh is due", async () => {
+    vi.useFakeTimers();
+    latest.mockResolvedValue(account({
+      synced_at: new Date(Date.now() - 1000).toISOString(),
+    }));
+    render(<BloFinDemoAccountCard />);
+    await act(async () => {});
+    expect(latest).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
+    await act(async () => { vi.advanceTimersByTime(DEMO_REFRESH_INTERVAL_MS - 1000); });
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it("deduplicates repeated explicit refresh clicks", async () => {
@@ -195,7 +210,7 @@ describe("BloFin demo Dashboard", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Refresh demo account" }),
     );
-    expect(await screen.findByRole("alert")).toHaveTextContent("refresh failed");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Refresh failed.");
     expect(screen.getByTestId("dashboard-available")).toHaveTextContent("900.13 USDT");
     expect(screen.getByText("Stale snapshot")).toBeInTheDocument();
     openCount("1");
@@ -209,7 +224,7 @@ describe("BloFin demo Dashboard", () => {
       screen.getByRole("button", { name: "Refresh demo account" }),
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "refresh failed",
+      "Refresh failed.",
     );
     expect(screen.getByTestId("dashboard-available")).toHaveTextContent("900.13 USDT");
     expect(screen.getByText("Stale snapshot")).toBeInTheDocument();
@@ -234,7 +249,10 @@ describe("BloFin demo Dashboard", () => {
       latest.mockResolvedValue(payload);
       refresh.mockResolvedValue(payload);
       render(<BloFinDemoAccountCard />);
-      await screen.findByText("Configure or refresh demo account.");
+      expect(
+        (await screen.findAllByText(status === "inactive" ? "Demo account not connected" : "No snapshot yet")).length,
+      ).toBeGreaterThan(0);
+      expect(screen.queryByText("Configure or refresh demo account.")).not.toBeInTheDocument();
       expect(
         screen.queryByTestId("dashboard-open-count"),
       ).not.toBeInTheDocument();
@@ -381,7 +399,7 @@ describe("BloFin demo Dashboard", () => {
   it("retains server-preserved evidence on reload after a failed native attempt", async () => {
     latest.mockResolvedValue(account({ status: "stale", refresh_error: "Latest sync failed." }));
     render(<BloFinDemoAccountCard />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("refresh failed");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Refresh failed.");
     openCount("1");
     expect(screen.getByText("Stale snapshot")).toBeInTheDocument();
   });
@@ -487,6 +505,7 @@ it("shows mirrored win rate while activity sync stays disabled", async () => {
       manual_mirror_reason: "Closed BloFin demo manual journal entries.",
       win_rate: "1.0000",
       trade_count: 1,
+      unresolved_round_trips: 2,
       wins: 1,
       losses: 0,
       realized_pnl: "0.186",
@@ -524,6 +543,7 @@ it("does not pair a ready mirror with the activity fillPnl withhold sentence", a
       manual_mirror_reason: "Closed BloFin demo manual journal entries.",
       win_rate: "1.0000",
       trade_count: 1,
+      unresolved_round_trips: 2,
       wins: 1,
       losses: 0,
       realized_pnl: "0.186",
@@ -620,9 +640,9 @@ it("renders only the simplified account summary", async () => {
   await loaded();
   const card = screen.getByTestId("dashboard-demo-account");
   expect(screen.getByText("BloFin demo account")).toBeInTheDocument();
-  expect(screen.getByText("BLOFIN_DEMO")).toBeInTheDocument();
+  expect(screen.queryByText("BLOFIN_DEMO")).not.toBeInTheDocument();
   expect(screen.getByText("Fresh snapshot")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "View exchange status" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Exchange" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Refresh demo account" })).toBeInTheDocument();
   for (const id of ["dashboard-equity", "dashboard-available", "dashboard-open-count", "dashboard-win-rate", "dashboard-pnl"]) {
     expect(screen.getByTestId(id)).toBeInTheDocument();

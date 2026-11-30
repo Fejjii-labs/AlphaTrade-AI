@@ -15,10 +15,12 @@ from app.schemas.nested_continuation import NESTED_KIND, NestedContinuationSpec
 from app.security.rate_limit import tenant_rate_limit_dependency
 from app.security.rbac import ReaderDep, TraderDep
 from app.services.strategy_versioning import StrategyVersioningService
+from app.strategy_brain.dline.contracts import DlineSpec
 from app.strategy_brain.nested_preview import preview_nested_subscriptions
 from app.strategy_brain.records import _insert_once
 from app.strategy_brain.service import BrainFamily, create_template, details, overview
 from app.strategy_brain.sfp.contracts import SFP_KIND, SfpSpec
+from app.strategy_brain.skip_reasons import skip_reason_counts
 
 router = APIRouter(
     prefix="/strategy-brain",
@@ -30,31 +32,38 @@ router = APIRouter(
 
 
 @router.get("/overview")
-async def read_overview(
+def read_overview(
     tenant: ReaderDep,
     session: SessionDep,
     symbol: str | None = None,
     family: BrainFamily | None = None,
     since: datetime | None = None,
 ) -> dict:
-    return overview(
+    view = overview(
         session,
         organization_id=tenant.organization_id,
         symbol=symbol,
         family=family,
         since=since,
     )
+    # Why untraded setups in the same scope were skipped, from recorded paper decisions.
+    view["skip_reasons"] = skip_reason_counts(
+        session,
+        organization_id=tenant.organization_id,
+        family=family,
+        symbol=symbol,
+        since=since,
+    )
+    return view
 
 
 @router.get("/setups/{setup_id}")
-async def read_setup(setup_id: UUID, tenant: ReaderDep, session: SessionDep) -> dict:
+def read_setup(setup_id: UUID, tenant: ReaderDep, session: SessionDep) -> dict:
     return details(session, organization_id=tenant.organization_id, setup_id=setup_id)
 
 
 @router.post("/templates/nested", status_code=201)
-async def propose_nested(
-    body: NestedContinuationSpec, tenant: TraderDep, session: SessionDep
-) -> dict:
+def propose_nested(body: NestedContinuationSpec, tenant: TraderDep, session: SessionDep) -> dict:
     result = create_template(
         session, organization_id=tenant.organization_id, user_id=tenant.user_id, spec=body
     )
@@ -67,7 +76,7 @@ class NestedSubscriptionPreviewRequest(StrictModel):
 
 
 @router.post("/templates/nested/preview")
-async def preview_nested(
+def preview_nested(
     body: NestedSubscriptionPreviewRequest, tenant: ReaderDep, session: SessionDep
 ) -> dict[str, Any]:
     return preview_nested_subscriptions(
@@ -79,7 +88,16 @@ async def preview_nested(
 
 
 @router.post("/templates/sfp", status_code=201)
-async def propose_sfp(body: SfpSpec, tenant: TraderDep, session: SessionDep) -> dict:
+def propose_sfp(body: SfpSpec, tenant: TraderDep, session: SessionDep) -> dict:
+    result = create_template(
+        session, organization_id=tenant.organization_id, user_id=tenant.user_id, spec=body
+    )
+    session.commit()
+    return result
+
+
+@router.post("/templates/dline", status_code=201)
+def propose_dline(body: DlineSpec, tenant: TraderDep, session: SessionDep) -> dict:
     result = create_template(
         session, organization_id=tenant.organization_id, user_id=tenant.user_id, spec=body
     )
@@ -93,7 +111,7 @@ class ObservationRequest(StrictModel):
 
 
 @router.post("/setups/{setup_id}/observations")
-async def user_observation(
+def user_observation(
     setup_id: UUID, body: ObservationRequest, tenant: TraderDep, session: SessionDep
 ) -> dict:
     details(session, organization_id=tenant.organization_id, setup_id=setup_id)
@@ -133,7 +151,7 @@ class LifecycleRequest(StrictModel):
 
 
 @router.post("/strategies/{strategy_id}/lifecycle")
-async def research_lifecycle(
+def research_lifecycle(
     strategy_id: UUID, body: LifecycleRequest, tenant: TraderDep, session: SessionDep
 ) -> dict:
     service = StrategyVersioningService(session)

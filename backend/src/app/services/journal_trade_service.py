@@ -44,6 +44,7 @@ from app.db.models import (
     UserStrategy,
     UserStrategyVersion,
 )
+from app.db.position_exit_events import PositionExitEventRow
 from app.repositories.journal_trades import (
     JournalTradeEvidenceRepository,
     JournalTradeObservationRepository,
@@ -60,11 +61,13 @@ from app.schemas.common import (
     TradeResult,
 )
 from app.schemas.journal_trades import (
+    JournalSfpDetails,
     JournalTradeAnnotation,
     JournalTradeCreate,
     JournalTradeDetail,
     JournalTradeEvidenceCreate,
     JournalTradeEvidenceRead,
+    JournalTradeExitEvent,
     JournalTradeObservationCreate,
     JournalTradeObservationRead,
     JournalTradeRead,
@@ -80,6 +83,7 @@ from app.services.blofin_demo_manual_mirror import (
     grade_tag,
 )
 from app.services.canonical_serialization import canonical_sha256
+from app.services.journal_sfp_details import is_sfp_trade
 from app.services.risk.mirror_economics import (
     HISTORY_REF_PREFIX,
     client_mirror_ref,
@@ -443,6 +447,7 @@ class JournalTradeService:
         symbol: str | None = None,
         user_strategy_id: uuid.UUID | None = None,
         setup_id: uuid.UUID | None = None,
+        blofin_demo_only: bool = False,
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[JournalTradeRead], int]:
@@ -454,6 +459,7 @@ class JournalTradeService:
             symbol=symbol,
             user_strategy_id=user_strategy_id,
             setup_id=setup_id,
+            blofin_demo_only=blofin_demo_only,
             limit=limit,
             offset=offset,
         )
@@ -479,7 +485,60 @@ class JournalTradeService:
                 JournalTradeObservationRead.model_validate(o)
                 for o in self._observations.list_for_trade(row.id)
             ],
+            exit_events=self._exit_events(row),
         )
+
+    def _exit_events(self, row: JournalTrade) -> list[JournalTradeExitEvent]:
+        """Partial exits recorded for this trade's execution, oldest first."""
+        if row.execution_lifecycle_id is None:
+            return []
+        rows = self._session.scalars(
+            select(PositionExitEventRow)
+            .where(
+                PositionExitEventRow.organization_id == row.organization_id,
+                PositionExitEventRow.execution_lifecycle_id == row.execution_lifecycle_id,
+            )
+            # A fill precedes the stop move it triggers at the same instant.
+            .order_by(
+                PositionExitEventRow.occurred_at,
+                PositionExitEventRow.event_kind,
+                PositionExitEventRow.event_key,
+            )
+            .limit(200)
+        )
+        events = list(rows)
+        per_contract = self._coins_per_contract(row) if events else Decimal("1")
+        return [
+            JournalTradeExitEvent(
+                kind=event.event_kind,
+                fill_kind=event.fill_kind,
+                leg=event.leg_order,  # Already 1-based: TP1, TP2, ...
+                # Audit M-15: BloFin demo exits are recorded in contracts; the trade
+                # size beside them is in coins, so show the exits in coins too.
+                quantity=None if event.quantity is None else event.quantity * per_contract,
+                price=event.price,
+                stop_reason=event.stop_reason,
+                previous_stop=event.previous_stop,
+                new_stop=event.new_stop,
+                occurred_at=event.occurred_at,
+            )
+            for event in events
+        ]
+
+    def _coins_per_contract(self, row: JournalTrade) -> Decimal:
+        """Coins per contract for a BloFin demo plan sized in contracts, else 1."""
+
+        from app.db.models import ExecutionCommand, TradePlanRevision
+
+        plan = self._session.scalar(
+            select(TradePlanRevision)
+            .join(ExecutionCommand, ExecutionCommand.revision_id == TradePlanRevision.id)
+            .where(
+                ExecutionCommand.id == row.execution_lifecycle_id,
+                ExecutionCommand.organization_id == row.organization_id,
+            )
+        )
+        return coins_per_contract(plan)
 
     def update(
         self,
@@ -571,6 +630,33 @@ class JournalTradeService:
             row.tags = grade_tag(list(row.tags or []), _clean_grade(updates["grade"]))
         self._trades.add(row)
         self._record_audit(row, AuditEventType.JOURNAL_TRADE_UPDATED, action="annotate")
+        return JournalTradeRead.model_validate(row)
+
+    def set_sfp_details(
+        self,
+        trade_id: uuid.UUID,
+        data: JournalSfpDetails,
+        *,
+        organization_id: uuid.UUID,
+    ) -> JournalTradeRead:
+        """Store the optional SFP details on a trade tagged ``sfp``. Venue facts stay untouched.
+
+        An all-empty form clears the details.
+        """
+        row = self._get_row(trade_id, organization_id=organization_id)
+        if not is_sfp_trade(row):
+            raise ValidationAppError(
+                "SFP details can be added only to a trade tagged sfp.",
+                details={"reason": "not_sfp_trade"},
+            )
+        stored = {
+            key: value
+            for key, value in data.model_dump(mode="json").items()
+            if value not in (None, "", [])
+        }
+        row.sfp_details = stored or None
+        self._trades.add(row)
+        self._record_audit(row, AuditEventType.JOURNAL_TRADE_UPDATED, action="sfp_details")
         return JournalTradeRead.model_validate(row)
 
     def correct_venue_facts(
@@ -947,3 +1033,22 @@ def _coerce_venue_value(field_name: str, value: object) -> object:
     if field_name in {"entry_time", "exit_time"} and isinstance(value, str):
         return datetime.fromisoformat(value)
     return value
+
+
+def coins_per_contract(plan: object | None) -> Decimal:
+    """Coins per contract for a BloFin demo plan sized in contracts, else 1 (audit M-15)."""
+
+    payload = getattr(plan, "semantic_payload", None)
+    if getattr(plan, "execution_venue", None) != "BLOFIN_DEMO" or not isinstance(payload, dict):
+        return Decimal("1")
+    quantity = payload.get("quantity")
+    rules = payload.get("instrument_rules")
+    if not isinstance(quantity, dict) or quantity.get("unit") != "CONTRACTS":
+        return Decimal("1")
+    try:
+        multiplier = Decimal(
+            str((rules if isinstance(rules, dict) else {}).get("contract_multiplier"))
+        )
+    except ArithmeticError:
+        return Decimal("1")
+    return multiplier if multiplier.is_finite() and multiplier > 0 else Decimal("1")

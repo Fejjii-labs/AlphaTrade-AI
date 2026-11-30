@@ -103,7 +103,9 @@ class TelegramAlertDeliveryProvider:
                 f"Paper only — no trade executed."
             )
         url = f"https://api.telegram.org/bot{token}/sendMessage"
-        body = {"chat_id": chat_id, "text": text}
+        body: dict[str, object] = {"chat_id": chat_id, "text": text}
+        if payload.reply_markup:
+            body["reply_markup"] = payload.reply_markup
         try:
             response = self._http_post(
                 url,

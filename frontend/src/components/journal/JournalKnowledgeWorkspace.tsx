@@ -26,7 +26,6 @@ import {
 import { formatDateTime } from "@/lib/format";
 import { isAlphaTradeBloFinExecution } from "@/lib/journal-activity";
 import { NativeActivity } from "@/components/activity/NativeActivity";
-import { JournalDailyReview } from "./JournalDailyReview";
 import { onSessionCleared, sessionGeneration } from "@/lib/auth/session-events";
 
 export function SavedEntryDetail({
@@ -131,7 +130,7 @@ export function SavedEntryDetail({
         </Link>
         {current.source_document_id && (
           <Link
-            href={`/knowledge?document_id=${current.source_document_id}`}
+            href={`/agent?tab=documents&document_id=${encodeURIComponent(current.source_document_id)}`}
           >
             Original document
           </Link>
@@ -369,10 +368,7 @@ function JournalWorkspaceContent() {
       {stats ? <TradeStats /> : <>
       {savedId || documentId ? <JournalReturnLink /> : null}
       {!knowledge && !savedId && !documentId ? (
-        <>
-          <NativeActivity />
-          <JournalDailyReview />
-        </>
+        <NativeActivity />
       ) : null}
       <div
         data-testid="knowledge-filters"
@@ -514,6 +510,7 @@ function JournalWorkspaceContent() {
                       remember();
                       filter("document_id", d.id);
                     }}
+                    onDeleted={() => void reload()}
                   />
                 ))}
               {data?.entries?.length === 0 &&

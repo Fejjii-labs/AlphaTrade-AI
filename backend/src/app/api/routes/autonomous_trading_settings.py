@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.config import Settings, get_settings
 from app.core.dependencies import AutonomousTradingSettingsServiceDep, SessionDep
+from app.db.models import BotRiskSettings
 from app.schemas.autonomous_activity import AutonomousActivityView
 from app.schemas.autonomous_settings_bounds import AutonomousSettingsBoundsView
 from app.schemas.autonomous_trading_settings import (
@@ -51,11 +52,25 @@ _WRITE = Depends(
     summary="Get autonomous trading settings",
     dependencies=[_READ],
 )
-async def get_autonomous_trading_settings(
+def get_autonomous_trading_settings(
     tenant: ReaderDep,
     service: AutonomousTradingSettingsServiceDep,
+    session: SessionDep,
+    settings: Settings = Depends(get_settings),
 ) -> AutonomousTradingSettingsView:
-    return service.get(organization_id=tenant.organization_id, user_id=tenant.user_id)
+    view = service.get(organization_id=tenant.organization_id, user_id=tenant.user_id)
+    return _with_demo_risk_leverage(view, session, settings)
+
+
+def _with_demo_risk_leverage(
+    view: AutonomousTradingSettingsView, session: SessionDep, settings: Settings
+) -> AutonomousTradingSettingsView:
+    if str(view.organization_id) != settings.governed_blofin_demo_organization_id:
+        view.risk_model_v2_enabled = False
+    if view.risk_model_v2_enabled:
+        row = session.get(BotRiskSettings, 1)
+        view.demo_risk_v2_leverage = None if row is None else row.leverage
+    return view
 
 
 @router.get(
@@ -64,7 +79,7 @@ async def get_autonomous_trading_settings(
     summary="Ceilings and configured bands the settings page renders (read-only)",
     dependencies=[_BOUNDS_READ],
 )
-async def get_autonomous_settings_bounds(
+def get_autonomous_settings_bounds(
     tenant: ReaderDep,
     settings: Settings = Depends(get_settings),
 ) -> AutonomousSettingsBoundsView:
@@ -78,7 +93,7 @@ async def get_autonomous_settings_bounds(
     summary="What the autonomous paper bot did today",
     dependencies=[_ACTIVITY_READ],
 )
-async def get_autonomous_activity(
+def get_autonomous_activity(
     tenant: ReaderDep,
     session: SessionDep,
 ) -> AutonomousActivityView:
@@ -93,11 +108,12 @@ async def get_autonomous_activity(
     summary="Update autonomous trading settings",
     dependencies=[_WRITE],
 )
-async def update_autonomous_trading_settings(
+def update_autonomous_trading_settings(
     payload: AutonomousTradingSettingsUpdate,
     tenant: OwnerDep,
     service: AutonomousTradingSettingsServiceDep,
     session: SessionDep,
+    settings: Settings = Depends(get_settings),
 ) -> AutonomousTradingSettingsView:
     try:
         result = service.update(
@@ -105,6 +121,7 @@ async def update_autonomous_trading_settings(
             organization_id=tenant.organization_id,
             user_id=tenant.user_id,
         )
+        result = _with_demo_risk_leverage(result, session, settings)
         session.commit()
         return result
     except AutonomousSettingsValidationError as exc:

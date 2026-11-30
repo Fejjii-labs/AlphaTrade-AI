@@ -4,6 +4,8 @@ import { expect } from "vitest";
 const IDENTIFIER_PATTERNS = [
   /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i,
   /\b[0-9a-f]{32,}\b/i,
+  // Shorter hashes such as the old strategy-name suffix "c0b13a09802b" (28 Nov 2026).
+  /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{10,}\b/i,
   /\b[0-9a-z]{6,}…/i,
 ];
 

@@ -73,9 +73,12 @@ function DayCell({
     );
   }
   const tone = pnlTone(day.net_pnl);
-  const label = `${date}${todaySuffix}: ${formatMonetary(day.net_pnl)} net, ${day.trade_count} trade${
-    day.trade_count === 1 ? "" : "s"
-  }, win ${formatPercent(day.win_rate, 0)}`;
+  const pending = (day.pnl_pending_count ?? 0) > 0;
+  const allPending = pending && day.net_pnl === null;
+  const netText = allPending ? "P&L pending from BloFin" : `${formatMonetary(day.net_pnl)} net`;
+  const label = `${date}${todaySuffix}: ${netText}${pending && !allPending ? " (some P&L pending from BloFin)" : ""}, ${
+    day.trade_count
+  } trade${day.trade_count === 1 ? "" : "s"}, win ${formatPercent(day.win_rate, 0)}`;
   return (
     <div
       role="cell"
@@ -89,14 +92,18 @@ function DayCell({
       aria-current={isToday ? "date" : undefined}
       data-testid={`calendar-day-${date}`}
       data-tone={tone}
+      data-pending={pending ? "true" : undefined}
     >
-      <span className="block text-right text-[11px] text-text-secondary">{dayNumber}</span>
+      <span className="flex items-center justify-end gap-1 text-[11px] text-text-secondary">
+        {pending ? <span className="h-1.5 w-1.5 rounded-full bg-warning" aria-hidden="true" /> : null}
+        {dayNumber}
+      </span>
       {/* Phones get whole units so a 7-column cell never truncates the sign or digits. */}
       <span className={cn("truncate font-data text-[10px] font-semibold sm:hidden", valueTone[tone])}>
-        {formatCompactPnl(day.net_pnl, { whole: true })}
+        {allPending ? "Pending" : formatCompactPnl(day.net_pnl, { whole: true })}
       </span>
       <span className={cn("hidden truncate font-data text-sm font-semibold sm:block", valueTone[tone])}>
-        {formatCompactPnl(day.net_pnl)}
+        {allPending ? "Pending" : formatCompactPnl(day.net_pnl)}
       </span>
       <span className="hidden text-[11px] text-text-secondary sm:block">
         {day.trade_count} trade{day.trade_count === 1 ? "" : "s"}
@@ -112,6 +119,7 @@ export function PnlCalendar({
   month,
   days,
   summary,
+  tradeCoverage,
   loading = false,
   error = false,
   todayIso = null,
@@ -123,6 +131,7 @@ export function PnlCalendar({
   month: MonthRef;
   days: JournalDashboardDay[];
   summary: JournalDashboardSummary | null;
+  tradeCoverage?: string;
   loading?: boolean;
   error?: boolean;
   /** Local ISO date to outline; null hides the marker. */
@@ -184,6 +193,7 @@ export function PnlCalendar({
               {" "}
               · <span className="font-data">{formatCount(days.length)}</span> trading day
               {days.length === 1 ? "" : "s"}
+              {tradeCoverage ? ` · ${tradeCoverage}` : ""}
             </>
           )}
         </p>
@@ -194,8 +204,7 @@ export function PnlCalendar({
           className="mb-3 rounded-control border border-danger-border bg-danger-muted px-3 py-2 text-xs text-danger"
           data-testid="calendar-error"
         >
-          Calendar unavailable for {monthLabel(month)}. Daily figures for this month could not be
-          loaded; this is not a zero-P&amp;L month.
+          Couldn&apos;t load.{" "}
           {onRetry ? (
             <button
               type="button"

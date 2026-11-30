@@ -7,6 +7,7 @@ silently running with unsafe defaults.
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from functools import lru_cache
@@ -276,6 +277,21 @@ class Settings(BaseSettings):
     # is pinned to one tenant/user/account; defaults never construct a client.
     manual_blofin_demo_enabled: bool = False
     governed_blofin_demo_enabled: bool = False
+    governed_demo_sfp_enabled: bool = False
+    # SFP forward test (approved by Sofien on 28 Nov 2026, demo only). SFP demo
+    # trades risk this percent of demo equity, never more than the normal risk per
+    # trade (the smaller of the two applies). D-line and Nested are unchanged.
+    governed_demo_sfp_risk_percent: Decimal = Field(default=Decimal("0.25"), gt=0, le=5)
+    # First UTC day counted by the SFP forward-test stop rules
+    # (services/sfp_forward_test.py). Unset refuses every SFP demo entry
+    # (sfp_forward_test_start_missing); changing it restarts the count.
+    governed_demo_sfp_forward_test_start: date | None = None
+    # Demo data mode (BloFin DEMO only, default off; needs RISK_MODEL_V2_ENABLED and
+    # never applies with real trading). Takes every valid setup on every scanned coin:
+    # the autonomous single-coin setting and the one-open-demo-position-per-account
+    # rule are lifted. One position per coin, the kill switch and the v2 daily stop
+    # stay (services/demo_data_mode.py).
+    governed_demo_data_mode_enabled: bool = False
     # Per-trade stop-loss band as a percent of total portfolio equity. A demo
     # plan is sized so its stop-distance loss lands inside [min, max]; a plan
     # that cannot fit is refused. Adjustable, not a fixed rule.
@@ -286,8 +302,9 @@ class Settings(BaseSettings):
     governed_demo_plan_valid_seconds: int = 60
     # Upper bound for governed_demo_plan_valid_seconds; larger values clamp.
     governed_demo_plan_valid_max_seconds: int = 300
+    risk_model_v2_enabled: bool = False
     # Ceiling on the demo account's existing leverage; above it a plan is refused.
-    governed_demo_max_leverage: Decimal = Decimal("20")
+    governed_demo_max_leverage: Decimal = Decimal("10")
     governed_blofin_demo_organization_id: str = ""
     governed_blofin_demo_user_id: str = ""
     governed_blofin_demo_account_id: str = ""
@@ -309,25 +326,95 @@ class Settings(BaseSettings):
     # both keys with sync: false and sets no value (Fable audit I5).
     paper_exit_monitor_enabled: bool = False
     paper_exit_monitor_dry_run: bool = True
-    # Retention for append-only runtime logs (H5): watcher observability
-    # events, watcher scan attempts, scan-stage paper evaluation rows, paper
-    # Telegram notification rows and BloFin demo snapshots (newest per org
-    # always kept). Trades, orders, journal, plans, candidates, audit and
-    # strategy rows are never pruned.
+    # Partial exits (TP1..TPn plus an optional trailing runner), one switch per
+    # venue, both off. Off keeps the single full-size target path; a plan with
+    # several targets or a runner stays out of the monitor and the demo loop.
+    # Only an explicit true/false parses; anything else refuses to load. Never
+    # enables a real-money venue (services/partial_exits/flags.py).
+    paper_partial_exits_enabled: bool = False
+    # BloFin DEMO only (EXCHANGE_MODE=paper_exchange_demo, real trading off):
+    # a ladder is entered without attached TP/SL and every exit is a
+    # bot-managed market reduceOnly close (services/partial_exits/demo.py).
+    governed_demo_partial_exits_enabled: bool = False
+    # D-line on BloFin DEMO (from the Nov 2026 one-year history study, net of fees):
+    # a stop closer than this percent of the live entry price is refused, because
+    # fees then eat most of each 1R; and only these trigger timeframes trade
+    # (15m lost even with the stop rule; 30m and 1h were profitable).
+    governed_demo_dline_min_stop_distance_percent: Decimal = Field(
+        default=Decimal("1"), ge=0, le=50
+    )
+    governed_demo_dline_timeframes: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["30m", "1h"]
+    )
+    # Nested on BloFin DEMO (Nov 2026 one-year history study, net of fees): N1, the
+    # first continuation, lost on every timeframe and 15m lost overall; 30m/1h at
+    # stage N2 and later were positive in both halves of the year.
+    governed_demo_nested_timeframes: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["30m", "1h"]
+    )
+    governed_demo_nested_min_stage: Literal["N1", "N2", "N3", "N4_PLUS"] = "N2"
+    # Stepped exits for Nested/SFP on the BloFin demo (strategy spec v1): families
+    # listed here trade TP1 (~1R, 15%, then break-even) / TP2 50% at the structure
+    # target / TP3 20% at the next structure / 15% runner. Off (empty) by default;
+    # needs GOVERNED_DEMO_PARTIAL_EXITS_ENABLED. Values: nested, sfp.
+    governed_demo_ladder_families: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    governed_demo_ladder_tp1_r: Decimal = Field(default=Decimal("1"), gt=0, le=5)
+    # Stepped-exit trades also rest one whole-position stop order on BloFin (size -1)
+    # at the bot's current stop, moved with it (break-even, trail): a safety net if the
+    # bot is down. BloFin cancels it when the position closes. Off by default.
+    governed_demo_ladder_backup_stop: bool = False
+    # Settings with ladder families and the backup stop off are refused at startup
+    # (audit M-1), so a lost variable cannot leave stepped exits with no BloFin stop.
+    # Only this clearly named override allows it (for example a test environment).
+    governed_demo_ladder_allow_no_backup_stop: bool = False
+    # Move the stop to break-even plus costs after TP1 (demo ladders). The three-year
+    # backtest (26 Nov 2026) found it cut results for every strategy; false turns it off.
+    governed_demo_ladder_breakeven: bool = True
+    # Nested ladder targets: "measured_move" = TP2 at the measured move, TP3 at the
+    # 1.618 extension (spec v1); "first_level" = TP2 at whichever comes first of the
+    # measured move and the confirmed higher-timeframe (4x the chart) swings, TP3 at
+    # the next one (the setting chosen by the three-year backtest).
+    governed_demo_nested_ladder_targets: Literal["measured_move", "first_level"] = "measured_move"
+    # Retention (H5 + the approved data policy). Kept forever: strategies,
+    # conversations, journal, trades/orders/fills/plans, paper_decision and
+    # paper_trade_* setup events, knowledge, accounts and settings. Candidates
+    # and Telegram setup notifications go after 7 days (a summary row in
+    # trade_candidate_summaries is written first and kept); audit logs after
+    # 90 days; scan-stage noise after 24 hours; BloFin demo snapshots thin to
+    # the newest per org plus one per UTC day for 30 days.
     # Off by default and dry-run by default: enabling deletion is an explicit
     # operator decision (RETENTION_ENABLED=true and RETENTION_DRY_RUN=false).
-    # Windows are in hours with a 24-hour floor (one year ceiling).
+    # Hour windows have a 24-hour floor (one year ceiling).
     retention_enabled: bool = False
+    # The Render database's disk in MB. When set, the paper worker checks the
+    # database size every 10 minutes and pages Telegram at 80% and 90%.
+    database_disk_limit_mb: int | None = Field(default=None, ge=100, le=10_000_000)
     retention_dry_run: bool = True
+    # The paper worker runs one pass per UTC day, at or after this hour.
+    retention_schedule_hour_utc: int = Field(default=2, ge=0, le=23)
+    # Legacy key, still accepted; the worker now schedules by UTC day.
     retention_interval_seconds: int = Field(default=3600, ge=300, le=86400)
     retention_batch_size: int = Field(default=5000, ge=100, le=50000)
     retention_max_batches_per_table: int = Field(default=50, ge=1, le=1000)
     retention_watcher_events_hours: int = Field(default=24, ge=24, le=8760)
-    retention_watcher_error_events_hours: int = Field(default=72, ge=24, le=8760)
+    retention_watcher_error_events_hours: int = Field(default=24, ge=24, le=8760)
     retention_watcher_attempts_hours: int = Field(default=24, ge=24, le=8760)
+    # Terminal lineages and their scheduled-scan keys. Scheduled-scan keys are
+    # bucketed by the closed bar, so a key can recur for one bar interval (up
+    # to 1w); the default stays above that so a replay never re-runs a scan.
+    retention_watcher_lineage_hours: int = Field(default=192, ge=192, le=8760)
     retention_paper_evaluation_hours: int = Field(default=24, ge=24, le=8760)
-    retention_telegram_notifications_hours: int = Field(default=24, ge=24, le=8760)
-    retention_demo_snapshot_days: int = Field(default=30, ge=7, le=365)
+    retention_telegram_notifications_hours: int = Field(default=168, ge=24, le=8760)
+    retention_candidate_days: int = Field(default=7, ge=7, le=365)
+    retention_audit_log_days: int = Field(default=90, ge=30, le=3650)
+    retention_brain_observation_hours: int = Field(default=24, ge=24, le=8760)
+    retention_public_market_hours: int = Field(default=24, ge=24, le=8760)
+    # BloFin demo snapshots: the newest row per UTC day is kept forever by
+    # default (0 or unset) for the daily P&L calendar. A positive value (>= 7)
+    # also drops daily rows older than that many days.
+    retention_demo_snapshot_days: int = Field(default=0, ge=0, le=3650)
+    # Run VACUUM (ANALYZE) on each table the pass deleted rows from.
+    retention_vacuum_analyze: bool = False
     # Repeated degraded or refused exit-monitor cycles raise a structured
     # alert after this many seconds. Default 15 minutes, capped at 1 hour,
     # so the wait stays well under the 24-hour backfill horizon. At least
@@ -391,6 +478,11 @@ class Settings(BaseSettings):
     # Legacy local/test file helper. Production watchlists and runtime status
     # use organization-owned database rows, shared by API and dedicated worker.
     watcher_watchlist_path: str = ""
+    # Hard cap on enabled watchlist symbols, applied when the stored watchlist
+    # is read (API and worker alike). Slots beyond the cap are reported and
+    # scanned as disabled; the stored rows are untouched. 5 (all slots) keeps
+    # today's behaviour. Lower it to scan fewer coins on a small instance.
+    watcher_watchlist_max_symbols: int = Field(default=5, ge=1, le=5)
     watcher_paper_poll_interval_seconds: float = Field(default=15.0, ge=1.0, le=3600.0)
     # Extra seconds to wait after each 15m close before a Watcher scan evaluates
     # evidence. Zero defers to the Binance REST settlement guard only. Non-zero
@@ -513,6 +605,11 @@ class Settings(BaseSettings):
     blofin_demo_allow_trade_capable_sync_key: bool = False
     blofin_sync_max_positions: int = Field(default=50, ge=1, le=200)
     blofin_sync_max_balances: int = Field(default=50, ge=1, le=200)
+    # Env name: BLOFIN_IMPORT_START_AT (ISO 8601 with a UTC offset). Clean-start
+    # floor for BloFin demo imports: the manual journal mirror skips positions
+    # opened before it and native activity sync skips orders and fills before
+    # it. Unset (default) imports the usual lookback window.
+    blofin_import_start_at: datetime | None = None
 
     # --- Paper-signal orchestration (AT-038 — paper-only; disabled by default) ---
     paper_signal_orchestration_enabled: bool = False
@@ -555,6 +652,13 @@ class Settings(BaseSettings):
     db_max_overflow: int = Field(default=5, ge=0, le=50)
     db_pool_timeout_seconds: int = Field(default=30, ge=1, le=300)
     db_pool_recycle_seconds: int = Field(default=1800, ge=60, le=86400)
+    # Server-side limits on every PostgreSQL connection (audit M-7), so a dropped
+    # connection or a lock wait cannot block a worker thread for good. 0 = no limit.
+    # VACUUM (retention) lifts the statement limit on its own connection.
+    db_connect_timeout_seconds: int = Field(default=10, ge=1, le=120)
+    db_statement_timeout_seconds: int = Field(default=300, ge=0, le=86400)
+    db_lock_timeout_seconds: int = Field(default=60, ge=0, le=3600)
+    db_idle_in_transaction_timeout_seconds: int = Field(default=600, ge=0, le=86400)
     redis_url: str = "redis://localhost:6379/0"
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: str = ""
@@ -682,6 +786,17 @@ class Settings(BaseSettings):
     password_min_length: int = 12
     password_max_length: int = 128
     bcrypt_max_password_bytes: int = 72
+    # --- Two-factor authentication (TOTP) ---
+    # Base64url 32-byte key for TOTP secrets at rest and recovery-code digests.
+    # Empty: derived from JWT_SECRET (HKDF, two-factor label). Set it so that a
+    # JWT_SECRET rotation does not invalidate enrolments. See docs/auth_two_factor.md.
+    two_factor_encryption_key: str = Field(default="", repr=False)
+    two_factor_issuer: str = Field(default="AlphaTrade AI", min_length=1, max_length=64)
+    two_factor_pending_token_seconds: int = Field(default=300, ge=60, le=900)
+    two_factor_max_failures: int = Field(default=5, ge=1, le=100)
+    two_factor_failure_window_seconds: int = Field(default=900, ge=60, le=86_400)
+    two_factor_lockout_seconds: int = Field(default=900, ge=60, le=86_400)
+    two_factor_remember_device_days: int = Field(default=30, ge=1, le=90)
 
     # --- Journal → RAG (optional learning loop) ---
     journal_rag_sync_enabled: bool = True
@@ -775,12 +890,64 @@ class Settings(BaseSettings):
     billing_checkout_cancel_url: str = "http://localhost:3000/billing?checkout=cancel"
     billing_portal_return_url: str = "http://localhost:3000/billing"
 
+    @field_validator("blofin_import_start_at")
+    @classmethod
+    def _blofin_import_start_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.utcoffset() is None:
+            raise ValueError("BLOFIN_IMPORT_START_AT needs a UTC offset (e.g. a trailing Z).")
+        return value
+
+    @field_validator("governed_demo_data_mode_enabled", mode="before")
+    @classmethod
+    def _governed_demo_data_mode_flag(cls, value: object) -> bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.strip().lower() in {"", "true", "false"}:
+            return value.strip().lower() == "true"
+        raise ValueError("GOVERNED_DEMO_DATA_MODE_ENABLED must be true or false.")
+
+    @field_validator("governed_demo_sfp_forward_test_start", mode="before")
+    @classmethod
+    def _sfp_forward_test_start_blank_is_unset(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return value
+
+    @field_validator("governed_demo_sfp_enabled", mode="before")
+    @classmethod
+    def _governed_demo_sfp_flag(cls, value: object) -> bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            token = value.strip().lower()
+            if token in {"", "false"}:
+                return False
+            if token == "true":
+                return True
+        raise ValueError("GOVERNED_DEMO_SFP_ENABLED must be true or false.")
+
     @field_validator("email_provider", mode="before")
     @classmethod
     def _normalize_email_provider(cls, value: object) -> object:
         if isinstance(value, str):
             return value.strip().lower()
         return value
+
+    @field_validator(
+        "paper_partial_exits_enabled",
+        "governed_demo_partial_exits_enabled",
+        "governed_demo_ladder_backup_stop",
+        "governed_demo_ladder_allow_no_backup_stop",
+        mode="before",
+    )
+    @classmethod
+    def _strict_partial_exit_flag(cls, value: object) -> object:
+        """Fail closed: only a boolean or the words true/false are accepted."""
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.strip().lower() in {"true", "false"}:
+            return value.strip().lower() == "true"
+        raise ValueError("Partial-exit flags accept only true or false.")
 
     @field_validator("auth_cookie_samesite", mode="before")
     @classmethod
@@ -832,6 +999,19 @@ class Settings(BaseSettings):
     @classmethod
     def _split_attachment_types(cls, value: object) -> object:
         """Allow a comma-separated string for ``JOURNAL_ATTACHMENT_ALLOWED_TYPES``."""
+        if isinstance(value, str):
+            return [item.strip().lower() for item in value.split(",") if item.strip()]
+        return value
+
+    @field_validator(
+        "governed_demo_dline_timeframes",
+        "governed_demo_nested_timeframes",
+        "governed_demo_ladder_families",
+        mode="before",
+    )
+    @classmethod
+    def _split_governed_demo_dline_timeframes(cls, value: object) -> object:
+        """Allow a comma-separated string for the GOVERNED_DEMO_*_TIMEFRAMES lists."""
         if isinstance(value, str):
             return [item.strip().lower() for item in value.split(",") if item.strip()]
         return value
@@ -1009,6 +1189,14 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _validate_two_factor_key(self) -> Settings:
+        """A configured two-factor key must be base64url for exactly 32 bytes."""
+        from app.security.two_factor import validate_two_factor_key
+
+        validate_two_factor_key(self)
+        return self
+
+    @model_validator(mode="after")
     def _validate_metrics_scrape_gate(self) -> Settings:
         """Refuse unrestricted public metrics outside local."""
         if (
@@ -1022,6 +1210,13 @@ class Settings(BaseSettings):
             )
         return self
 
+    @field_validator("retention_demo_snapshot_days", mode="before")
+    @classmethod
+    def _demo_snapshot_days_unset_is_unlimited(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return 0
+        return value
+
     @model_validator(mode="after")
     def _validate_retention_windows(self) -> Settings:
         """Error watcher events must outlive normal noise, never the reverse (C-B4)."""
@@ -1031,6 +1226,18 @@ class Settings(BaseSettings):
                 f"({self.retention_watcher_error_events_hours}) must be >= "
                 f"RETENTION_WATCHER_EVENTS_HOURS ({self.retention_watcher_events_hours}); "
                 "error events would otherwise be pruned before normal events."
+            )
+        if 0 < self.retention_demo_snapshot_days < 7:
+            raise ValueError(
+                f"RETENTION_DEMO_SNAPSHOT_DAYS ({self.retention_demo_snapshot_days}) must be "
+                "0 (keep one snapshot per UTC day forever) or at least 7."
+            )
+        if self.retention_telegram_notifications_hours < self.retention_candidate_days * 24:
+            raise ValueError(
+                "RETENTION_TELEGRAM_NOTIFICATIONS_HOURS "
+                f"({self.retention_telegram_notifications_hours}) must be >= "
+                f"RETENTION_CANDIDATE_DAYS * 24 ({self.retention_candidate_days * 24}); "
+                "candidate summaries read the notification rows to record what was alerted."
             )
         return self
 
@@ -1044,6 +1251,21 @@ class Settings(BaseSettings):
         from app.core.exchange_safety import validate_exchange_mode_settings
 
         validate_exchange_mode_settings(self)
+        return self
+
+    @model_validator(mode="after")
+    def _validate_ladder_backup_stop(self) -> Settings:
+        """Stepped exits need the BloFin backup stop unless explicitly overridden (M-1)."""
+        if (
+            self.governed_demo_ladder_families
+            and not self.governed_demo_ladder_backup_stop
+            and not self.governed_demo_ladder_allow_no_backup_stop
+        ):
+            raise ValueError(
+                "GOVERNED_DEMO_LADDER_FAMILIES is set but GOVERNED_DEMO_LADDER_BACKUP_STOP is "
+                "off: stepped-exit trades would have no stop on BloFin. Turn the backup stop "
+                "on, or set GOVERNED_DEMO_LADDER_ALLOW_NO_BACKUP_STOP=true to accept that."
+            )
         return self
 
     @model_validator(mode="after")
@@ -1061,6 +1283,12 @@ class Settings(BaseSettings):
 
         validate_live_market_activation(self)
         return self
+
+    @property
+    def blofin_import_start_ms(self) -> int | None:
+        """BLOFIN_IMPORT_START_AT as epoch milliseconds, or None when unset."""
+        start = self.blofin_import_start_at
+        return None if start is None else int(start.timestamp() * 1000)
 
     @property
     def must_verify_email(self) -> bool:

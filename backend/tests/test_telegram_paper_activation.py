@@ -271,8 +271,8 @@ def test_activation_path_is_idempotent_bounded_and_confirmation_gated() -> None:
     assert first.outbox.idempotency_key == second.outbox.idempotency_key
     world.transport.fail_next(1)
     delivered = world.controller.deliver(limit=10)
-    assert any(not item.accepted for item in delivered)
-    assert any(item.outbox.state is OutboxState.ACKNOWLEDGED for item in delivered)
+    # The setup alert is the only message: no identity-block footer follows it.
+    assert [item.accepted for item in delivered] == [False]
     sent_after_failure = world.transport.send_count
     assert world.controller.deliver(limit=10) == []
     assert world.transport.send_count == sent_after_failure
@@ -317,30 +317,21 @@ def test_activation_path_is_idempotent_bounded_and_confirmation_gated() -> None:
     assert world.agent.execution_attempt_count == 0
     assert world.agent.candidate_mint_attempt_count == 0
     assert world.agent.live_trading_enable_attempt_count == 0
-    approved = world.agent.handle_inbound_message(
-        identity=_identity(update_id=40, message_id="approve"),
-        inbound=_inbound(),
-        text="I confirm approve",
-        candidate=world.candidate,
-        assessment=world.assessment,
-        window=world.window,
-    )
-    assert approved.telegram_outcome.authorization_intent is not None
-    assert approved.telegram_outcome.authorization_intent.executes is False
-    still_active = world.lifecycle.get_by_candidate_id(ORG_ID, world.candidate.candidate_id)
-    assert still_active is not None and still_active.state is CandidateState.ACTIVE
-    rejected = world.agent.handle_inbound_message(
-        identity=_identity(update_id=41, message_id="reject"),
-        inbound=_inbound(),
-        text="I confirm reject",
-        candidate=world.candidate,
-        assessment=world.assessment,
-        window=world.window,
-    )
-    assert rejected.candidate_result is not None
-    assert rejected.candidate_result.candidate_mutated is True
+    # A Watcher setup presents no Telegram action, so named confirmations fail closed.
+    for update_id, text in ((40, "I confirm approve"), (41, "I confirm reject")):
+        refused = world.agent.handle_inbound_message(
+            identity=_identity(update_id=update_id, message_id=f"confirm-{update_id}"),
+            inbound=_inbound(),
+            text=text,
+            candidate=world.candidate,
+            assessment=world.assessment,
+            window=world.window,
+        )
+        assert refused.refused is True
+        assert refused.candidate_result is None
+        assert refused.telegram_outcome.authorization_intent is None
     final = world.lifecycle.get_by_candidate_id(ORG_ID, world.candidate.candidate_id)
-    assert final is not None and final.state is CandidateState.REJECTED
+    assert final is not None and final.state is CandidateState.ACTIVE
     discussion_audits = [event.event_type for event in world.protocol.store.list_audits()]
     assert "message_applied" in discussion_audits
 
@@ -394,6 +385,16 @@ def test_outbound_rate_limit_defers_without_a_second_send() -> None:
     world = _world(per_chat=1)
     world.controller.arm()
     _project(world)
+    # A second chat message (the setup alert is now a single message).
+    world.protocol.enqueue_outbound(
+        organization_id=world.recipient.organization_id,
+        user_id=world.recipient.user_id,
+        binding_id=world.recipient.binding_id,
+        bot_id=BOT,
+        chat_id=CHAT,
+        text="second message",
+        idempotency_key="paper-reply:rate-limit",
+    )
     first = world.controller.deliver(limit=10)
     assert world.transport.send_count == 1
     assert any(item.error_code == RATE_LIMITED_ERROR for item in first)
@@ -633,3 +634,111 @@ def _inbound():
     from tests.support.telegram_security import inbound_message
 
     return inbound_message()
+
+
+class _FakeSpotter:
+    """Stands in for ``SfpSpotterInbound``; records what reached it."""
+
+    def __init__(self) -> None:
+        self.callbacks: list[dict[str, object]] = []
+        self.notes: list[dict[str, object]] = []
+
+    @staticmethod
+    def is_spotter_callback(data: str | None) -> bool:
+        return bool(data) and str(data).startswith("sfp1:")
+
+    def handle_callback(self, **kwargs: object) -> None:
+        self.callbacks.append(kwargs)
+
+    def handle_note(self, **kwargs: object) -> bool:  # retired: must never be called
+        self.notes.append(kwargs)
+        return True
+
+
+def _spotter_update(update_id: int, *, chat: str = CHAT, kind: str = "callback_query",
+                    reply_to: str | None = "900") -> ParsedTelegramUpdate:  # fmt: skip
+    return ParsedTelegramUpdate(
+        update_id=update_id,
+        body_size=64,
+        kind=kind,  # type: ignore[arg-type]
+        chat_type=ChatType.PRIVATE,
+        chat_id=chat,
+        telegram_user_id="tg-user-1",
+        message_id=None if kind == "callback_query" else f"m-{update_id}",
+        text="" if kind == "callback_query" else "thin volume",
+        callback_query_id="cb-1" if kind == "callback_query" else None,
+        callback_data="sfp1:" + "a" * 32 + ":s" if kind == "callback_query" else None,
+        reply_to_message_id=reply_to,
+    )
+
+
+def test_sfp_spotter_presses_bypass_the_agent_and_replies_reach_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spotter presses are consumed before the agent; other chats never reach the spotter.
+
+    Note replies are retired (SFP forward test): a reply to a spotter message goes to
+    the agent like any other message.
+    """
+
+    world = _world(
+        updates=(
+            _spotter_update(21),
+            _spotter_update(22, chat="999"),
+            _spotter_update(23, kind="message"),
+            _spotter_update(24, kind="message", reply_to="777"),
+        )
+    )
+    fake = _FakeSpotter()
+    world.controller._sfp_spotter = fake  # type: ignore[assignment]
+    world.controller.arm()
+    agent_calls: list[str] = []
+
+    def _agent_message(**_kwargs: object) -> None:
+        agent_calls.append("message")
+        raise PaperTelegramTenantError("not under test")
+
+    def _agent_callback(**_kwargs: object) -> None:
+        agent_calls.append("callback")
+
+    monkeypatch.setattr(world.agent, "handle_inbound_message", _agent_message)
+    monkeypatch.setattr(world.agent, "handle_callback", _agent_callback)
+    result = world.controller.poll_once()
+    assert (result.applied, result.rejected) == (1, 3)
+    assert [c["chat_id"] for c in fake.callbacks] == [CHAT]
+    assert fake.callbacks[0]["organization_id"] == ORG_ID
+    assert fake.callbacks[0]["message_id"] == "900"
+    assert fake.notes == []
+    assert agent_calls == ["message", "message"]  # both replies reach the agent
+    cursor = world.controller.cursor_store.get_cursor(bot_id=BOT)
+    assert cursor is not None and cursor.last_update_id == 24
+
+
+def test_callback_parser_keeps_the_pressed_message_id() -> None:
+    parsed = parse_telegram_update(
+        {
+            "update_id": 5,
+            "callback_query": {
+                "id": "cb",
+                "from": {"id": 7},
+                "data": "sfp1:x:t",
+                "message": {"message_id": 900, "chat": {"id": 42, "type": "private"}},
+            },
+        },
+        body_size=10,
+    )
+    assert parsed.kind == "callback_query" and parsed.reply_to_message_id == "900"
+    reply = parse_telegram_update(
+        {
+            "update_id": 6,
+            "message": {
+                "message_id": 901,
+                "from": {"id": 7},
+                "chat": {"id": 42, "type": "private"},
+                "text": "note",
+                "reply_to_message": {"message_id": 900},
+            },
+        },
+        body_size=10,
+    )
+    assert reply.reply_to_message_id == "900"

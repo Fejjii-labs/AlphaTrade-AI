@@ -5,7 +5,7 @@ import { journalTradeApi, type JournalTradeDetail } from "@/lib/api/journal-trad
 import { expectNoIdentifiers } from "@/test/no-identifiers";
 
 vi.mock("@/lib/api/journal-trade", () => ({
-  journalTradeApi: { detail: vi.fn(), reflect: vi.fn(), annotate: vi.fn() },
+  journalTradeApi: { detail: vi.fn(), reflect: vi.fn(), annotate: vi.fn(), setSfpDetails: vi.fn() },
 }));
 const fixture: JournalTradeDetail = {
   trade: { id: "exact-trade", symbol: "BTCUSDT", timeframe: "manual", direction: "long", status: "open", result: "open", source: "manual_demo_test", exchange: "BLOFIN_DEMO", size: "0.0001", entry_price: "82234.40", exit_price: null, fees: "0.00493406", gross_pnl: null, net_pnl: null, funding: null, exit_time: null, execution_lifecycle_id: "exact-command" },
@@ -26,7 +26,7 @@ it("loads only the exact linked trade with unknown outcomes and precise tiny fee
   expect(screen.getByText("Manual Demo Test")).toBeInTheDocument();
   expect(screen.getByText("0.00493406 USDT")).toBeInTheDocument();
   expect(screen.getAllByText("— USDT").length).toBeGreaterThan(0);
-  expect(screen.getByText(/Account flatness alone/)).toBeInTheDocument();
+  expect(screen.queryByText(/Account flatness alone/)).not.toBeInTheDocument();
   expect(screen.queryByTestId("journal-mirror-annotation")).not.toBeInTheDocument();
   expectNoIdentifiers();
 });
@@ -230,4 +230,52 @@ it("keeps venue code and trade, command and order IDs in collapsed Technical det
   expect(within(technical).queryByText("Venue history ID")).not.toBeInTheDocument();
   expect(screen.getByText("Entry order: Recorded on venue")).toBeInTheDocument();
   expectNoIdentifiers();
+});
+
+it("lists partial take-profit fills and stop moves in plain words, in order", async () => {
+  vi.mocked(journalTradeApi.detail).mockResolvedValue({
+    ...fixture,
+    exit_events: [
+      { kind: "fill", fill_kind: "target", leg: 1, quantity: "0.5", price: "110", stop_reason: null, previous_stop: null, new_stop: null, occurred_at: "2026-11-25T08:00:00Z" },
+      { kind: "stop_move", fill_kind: null, leg: null, quantity: null, price: null, stop_reason: "breakeven", previous_stop: "95", new_stop: "100.5", occurred_at: "2026-11-25T08:00:00Z" },
+      { kind: "fill", fill_kind: "target", leg: 2, quantity: "0.25", price: "120", stop_reason: null, previous_stop: null, new_stop: null, occurred_at: "2026-11-25T09:00:00Z" },
+    ],
+  });
+  render(<JournalTradeScreen tradeId="exact-trade" />);
+  const exits = await screen.findByTestId("journal-exit-events");
+  const items = within(exits).getAllByRole("listitem").map((item) => item.textContent ?? "");
+  expect(items).toHaveLength(3);
+  expect(items[0]).toMatch(/^TP1 filled: 0\.5 at 110/);
+  expect(items[1]).toMatch(/^Stop moved to break-even: 95 → 100\.5/);
+  expect(items[2]).toMatch(/^TP2 filled: 0\.25 at 120/);
+  expectNoIdentifiers(exits);
+});
+
+it("shows no exits card when the trade has no recorded partial exits", async () => {
+  render(<JournalTradeScreen tradeId="exact-trade" />);
+  await screen.findByTestId("journal-trade-detail");
+  expect(screen.queryByTestId("journal-exit-events")).not.toBeInTheDocument();
+});
+
+it("shows optional SFP details only on a trade tagged sfp and saves only filled fields", async () => {
+  const sfpTrade = { ...fixture, trade: { ...fixture.trade, tags: ["sfp"], sfp_details: { level_type: "weekly_low" as const, triggers: ["retest" as const] } } };
+  vi.mocked(journalTradeApi.detail).mockResolvedValue(sfpTrade);
+  vi.mocked(journalTradeApi.setSfpDetails).mockResolvedValue(sfpTrade.trade);
+  render(<JournalTradeScreen tradeId="exact-trade" />);
+  const section = await screen.findByTestId("journal-sfp-details");
+  expect(within(section).getByLabelText("Level")).toHaveValue("weekly_low");
+  expect(within(section).getByLabelText("Retest")).toBeChecked();
+  fireEvent.change(within(section).getByLabelText("Times tested"), { target: { value: "2" } });
+  fireEvent.change(within(section).getByLabelText("Time (Tunis)"), { target: { value: "09:30" } });
+  fireEvent.click(within(section).getByLabelText("Volume spike"));
+  fireEvent.click(within(section).getByRole("button", { name: "Save SFP details" }));
+  await within(section).findByText("SFP details saved.");
+  expect(journalTradeApi.setSfpDetails).toHaveBeenCalledExactlyOnceWith("exact-trade", {
+    triggers: ["retest", "volume_spike"], level_type: "weekly_low", level_tests: 2, time_tunis: "09:30",
+  });
+});
+it("hides SFP details on a trade that is not tagged sfp", async () => {
+  render(<JournalTradeScreen tradeId="exact-trade" />);
+  await screen.findByTestId("journal-trade-detail");
+  expect(screen.queryByTestId("journal-sfp-details")).not.toBeInTheDocument();
 });

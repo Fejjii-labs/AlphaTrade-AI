@@ -1,6 +1,6 @@
 """Read-only mirror of hand-traded BloFin demo positions into the journal.
 
-Official contracts, read 2026-10-18 from https://docs.blofin.com/index.html :
+Official contracts, rechecked 2026-11-16 from https://docs.blofin.com/index.html :
 
 * ``GET /api/v1/account/positions-history``
   (https://docs.blofin.com/index.html#get-positions-history).
@@ -8,7 +8,9 @@ Official contracts, read 2026-10-18 from https://docs.blofin.com/index.html :
   (side ``buy``, open 1591.8, close 1592.5, closePositions 1, realizedPnl
   ``0.7``, fee ``0.190536``) equals ``(close - open) * contracts`` and does
   not subtract ``fee``. ``fee`` is "Trading fee". Both published examples are
-  positive. That page does not define a negative fee. Order history on the
+  positive. The live demo account contradicts that example (see below): its
+  ``fee`` is negative when paid and ``realizedPnl`` already includes it. This
+  module follows the live data. Order history on the
   same document calls its fee field "Fee and rebate"
   (https://docs.blofin.com/index.html#get-order-history).
 * ``GET /api/v1/account/funding-fees``
@@ -29,19 +31,25 @@ Official contracts, read 2026-10-18 from https://docs.blofin.com/index.html :
   by the snapshot. ``GET /api/v1/market/instruments`` supplies
   ``contractValue`` and ``settleCurrency``.
 
-Journal economics follow ``paper_close_pnl``: long price P&L is
-``(exit - entry) * size``, short flips the price delta, and net subtracts
-fees and funding. ``size`` is contracts times ``contractValue``. A
-non-negative positions-history fee is a cost. A negative fee is stored as a
-rebate so the same subtraction adds it. Journal funding is ``-fundingFee``
-(paid is positive, received is negative).
+Journal economics are BloFin's own figures (Sofien's rule: never computed
+by the app). What BloFin actually returns (demo account, checked 2026-11-25 on
+three closed positions, e.g. TAO short 180 coins 178.72 -> 174.40:
+realizedPnl 734.332, fee -38.137, fundingFee -5.131, price move +777.60):
 
-A closed row is verified only when that price P&L equals ``realizedPnl``
-after quantizing to 1e-8, settlement is USDT, the fee is present, and
-funding for the slice sits inside the fetched window and is not shared with
-another position. The published BCH ``sell`` example does not match the
-short formula, so that row stays unverified. The dashboard publishes win
-rate only when every closed mirrored row is verified.
+* ``realizedPnl`` is the final result: price move plus ``fee`` plus funding.
+  It is stored as the net P&L as is.
+* ``fee`` is negative when paid; the journal stores the cost (``-fee``).
+* ``closePositions`` is already in coins, not contracts.
+
+Closed slices are grouped by positionId. Net is the sum of ``realizedPnl``;
+fees are minus the sum of ``fee``; funding is ``-fundingFee`` from the funding
+route when it covers the position, else NULL. Gross (before fees and funding)
+is net plus fees plus known funding, so net = gross - fees - funding holds.
+Prices and contract values never feed P&L.
+A missing BloFin field leaves the row's P&L pending (NULL) with a short
+``unverified:<reason>``. Closed rows still pending outside the read window
+are re-read individually on later syncs (bounded backfill) and filled in
+place; nothing is deleted.
 """
 
 from __future__ import annotations
@@ -77,8 +85,9 @@ from app.services.risk.mirror_economics import MIRROR_REF_PREFIX, RECONCILED_TAG
 
 logger = structlog.get_logger("services.blofin_demo_manual_mirror")
 
-METHOD = "positions-history-price-pnl-fee-funding/v1"
+METHOD = "positions-history-orders-fee-funding/v3"
 _Q = Decimal("0.00000001")
+_TOLERANCE = Decimal("0.01")
 _RATE = Decimal("0.0001")
 _WINDOW = timedelta(days=7) - timedelta(seconds=1)
 _MAX_PAGES = 40
@@ -111,6 +120,7 @@ _ROW_FIELDS = (
     "createTime",
     "fee",
     "fillPnl",
+    "filledSize",
     "fundingFee",
     "fundingTime",
     "historyId",
@@ -122,6 +132,7 @@ _ROW_FIELDS = (
     "positionId",
     "positionSide",
     "positions",
+    "pnl",
     "realizedPnl",
     "reduceOnly",
     "settleCurrency",
@@ -133,7 +144,11 @@ _ROW_FIELDS = (
     "updateTime",
 )
 _LOGGED_SKIPS = 20
+# Pending closes older than the read window re-read per cycle (newest first).
+_BACKFILL_ROWS = 10
+_BACKFILL_MARGIN = timedelta(minutes=1)
 _VERIFIED = "pnl-verified"
+_ORDER_COST_PROOF = "blofin-economics:position-orders-v2"
 _UNVERIFIED = "pnl-unverified"
 _MIRROR_SOURCES = (
     JournalTradeSource.BLOFIN_DEMO_MANUAL,
@@ -146,9 +161,9 @@ _DISABLED = (
     "fillPnl is not documented as gross or net of fees or funding."
 )
 _READY = (
-    "Closed BloFin demo manual journal entries. Realized P&L is the "
-    "positions-history price movement times size, minus the trading fee, "
-    "minus funding paid. fillPnl is not used."
+    "BloFin demo journal positions. P&L is BloFin's own positions-history "
+    "realizedPnl, which already includes BloFin's fee and funding. "
+    "Positions whose P&L BloFin has not reported yet are excluded."
 )
 
 
@@ -425,17 +440,22 @@ _OPEN_FILL_LEAD = timedelta(seconds=5)
 
 
 def _price_move_side(row: dict[str, Any]) -> str | None:
-    """Opening side implied by the price move and the sign of ``realizedPnl``.
+    """Opening side implied by the price move and the sign of the P&L before fees.
 
-    A long gains when price rises, a short when it falls. ``None`` when either
-    the move or the P&L is zero or missing (no signal).
+    A long gains when price rises, a short when it falls. ``realizedPnl``
+    includes the (negative) fee, so the fee is added back first: a trade that
+    won a little on price but paid more in fees still reads the right side.
+    ``None`` when either the move or the P&L is zero or missing (no signal).
     """
 
     open_price = _decimal(row.get("openAveragePrice"))
     close_price = _decimal(row.get("closeAveragePrice"))
     realized = _decimal(row.get("realizedPnl"))
+    fee = _decimal(row.get("fee"))
     if open_price is None or close_price is None or realized is None:
         return None
+    if fee is not None:
+        realized -= fee
     move = close_price - open_price
     if move == 0 or realized == 0:
         return None
@@ -533,7 +553,7 @@ def _parse_slices_detailed(
     slices: list[_Slice] = []
     skipped_rows: list[SkippedRow] = []
     incomplete = False
-    seen: set[str] = set()
+    seen: dict[str, dict[str, Any]] = {}
     for row in history:
         history_id = row.get("historyId")
         position_id = row.get("positionId")
@@ -554,7 +574,9 @@ def _parse_slices_detailed(
             incomplete = True
             continue
         if history_id in seen:
-            _skip("duplicate_history_id")
+            conflict = seen[history_id] != row
+            _skip("conflicting_history_id" if conflict else "duplicate_history_id")
+            incomplete = incomplete or conflict
             continue
         contracts = _decimal(row.get("closePositions"))
         max_contracts = _decimal(row.get("maxPositions"))
@@ -593,7 +615,7 @@ def _parse_slices_detailed(
         leverage = _decimal(row.get("leverage"))
         if leverage is not None and leverage <= 0:
             leverage = None
-        seen.add(str(history_id))
+        seen[str(history_id)] = row
         slices.append(
             _Slice(
                 history_id=history_id,
@@ -630,10 +652,8 @@ def _side_source(row: dict[str, Any]) -> str:
 
 
 def _price_pnl(sliver: _Slice) -> Decimal | None:
-    """Direction-aware price P&L. ``size`` is contracts times contract value."""
-    if sliver.contract_value is None:
-        return None
-    size = sliver.contracts * sliver.contract_value
+    """Direction-aware price P&L. ``closePositions`` is already in coins."""
+    size = sliver.contracts
     delta = sliver.close_price - sliver.open_price
     if sliver.direction is TradeDirection.SHORT:
         delta = -delta
@@ -658,7 +678,15 @@ def _assign_funding(
     parsed: list[tuple[str, datetime, Decimal]] = []
     unparsed_instruments: set[str] = set()
     unparsed_unknown = False
+    seen_bills: dict[str, dict[str, Any]] = {}
     for row in bills:
+        bill_id = row.get("billId")
+        if isinstance(bill_id, str) and bill_id in seen_bills:
+            if seen_bills[bill_id] != row:
+                unparsed_unknown = True
+            continue
+        if isinstance(bill_id, str):
+            seen_bills[bill_id] = row
         inst_id = row.get("instId")
         amount = _decimal(row.get("fundingFee"))
         when = _time(row.get("fundingTime"))
@@ -676,7 +704,10 @@ def _assign_funding(
     for group in by_inst.values():
         for index, left in enumerate(group):
             for right in group[index + 1 :]:
-                same_position = left.position_id == right.position_id
+                same_position = (left.position_id, left.opened_at) == (
+                    right.position_id,
+                    right.opened_at,
+                )
                 shared_close = same_position and left.closed_at == right.closed_at
                 shared_window = not same_position and _overlaps(left, right)
                 if shared_close or shared_window:
@@ -693,6 +724,7 @@ def _assign_funding(
             other.closed_at
             for other in slices
             if other.position_id == sliver.position_id
+            and other.opened_at == sliver.opened_at
             and other.history_id != sliver.history_id
             and other.closed_at <= sliver.closed_at
         ]
@@ -781,7 +813,7 @@ def _attach_orders(
                 continue
             if isinstance(order_id, str) and order_id and order_id not in order_ids:
                 order_ids.append(order_id)
-        sliver.order_ids = tuple(order_ids[:8])
+        sliver.order_ids = tuple(order_ids)
         stops, targets = _order_levels(sliver, orders, order_ids or None)
         if not stops and not targets:
             stops, targets = _order_levels(sliver, orders, None)
@@ -799,27 +831,26 @@ def _protective(sliver: _Slice) -> bool:
 
 def _draft_from_slice(sliver: _Slice) -> MirrorDraft:
     price = _price_pnl(sliver)
+    funding = sliver.funding if sliver.funding_ok else None
+    # BloFin's realizedPnl = price move + fee (negative when paid) - funding cost.
     price_matches = (
         price is not None
         and sliver.realized is not None
-        and price == _money(sliver.realized)
+        and sliver.fee is not None
+        and funding is not None
+        and abs(price + sliver.fee - funding - sliver.realized) <= _TOLERANCE
         and not sliver.side_conflict
         and sliver.settle == "USDT"
     )
-    fee = sliver.fee
+    fee = -sliver.fee if sliver.fee is not None else None
     verified = (
         price_matches and fee is not None and sliver.funding_ok and sliver.funding is not None
     )
-    size = (
-        _money(sliver.contracts * sliver.contract_value)
-        if sliver.contract_value is not None
-        else None
-    )
-    gross = price if price_matches else None
-    funding = sliver.funding if sliver.funding_ok else None
-    net = None
-    if verified and gross is not None and fee is not None and funding is not None:
-        net = _money(gross - fee - funding)
+    size = _money(sliver.contracts)
+    net = _money(sliver.realized) if verified and sliver.realized is not None else None
+    gross = None
+    if net is not None and fee is not None and funding is not None:
+        gross = _money(net + fee + funding)
     if net is None:
         result = TradeResult.OPEN
     elif net > 0:
@@ -864,6 +895,142 @@ def _draft_from_slice(sliver: _Slice) -> MirrorDraft:
         order_ids=sliver.order_ids,
         open_tracker=False,
     )
+
+
+def _position_draft(
+    group: list[_Slice],
+    all_slices: list[_Slice],
+    orders: list[dict[str, Any]],
+    conflicting_order_ids: set[str],
+    positions: list[dict[str, Any]],
+    window_begin: datetime,
+) -> MirrorDraft:
+    """One position, many closes. P&L and fees are BloFin's own figures.
+
+    Net is the sum of positions-history ``realizedPnl`` (BloFin's final result,
+    after fees and funding) and fees are minus the sum of ``fee`` (BloFin
+    reports a paid fee as negative). Nothing is derived from prices, sizes or
+    contract values. Funding is BloFin's funding-fee history when it covers the
+    position (else NULL); gross is net plus fees plus known funding. Size is
+    the sum of ``closePositions``, already in coins. A missing BloFin field
+    leaves P&L pending (NULL) with a short reason; it is never estimated.
+    """
+    del window_begin
+    group.sort(key=lambda item: (item.closed_at, item.history_id))
+    first, last = group[0], group[-1]
+    drafts = [_draft_from_slice(item) for item in group]
+    quantity = sum((item.contracts for item in group), Decimal(0))
+    entry = sum((item.open_price * item.contracts for item in group), Decimal(0)) / quantity
+    exit_price = sum((item.close_price * item.contracts for item in group), Decimal(0)) / quantity
+    reason = None
+    if any((item.inst_id, item.direction) != (first.inst_id, first.direction) for item in group):
+        reason = "position_identity_conflict"
+    elif any(item.realized is None for item in group):
+        reason = "missing_blofin_pnl"
+    elif any(item.fee is None for item in group):
+        reason = "missing_blofin_fee"
+    elif any(item.settle not in {None, "USDT"} for item in group):
+        reason = "non_usdt_settlement"
+    realized = sum((item.realized or Decimal(0) for item in group), Decimal(0))
+    fees = -sum((item.fee or Decimal(0) for item in group), Decimal(0))
+    funding: Decimal | None = None
+    if all(item.funding_ok and item.funding is not None for item in group):
+        funding = sum((item.funding or Decimal(0) for item in group), Decimal(0))
+    # Order ids only link the journal row to its BloFin orders; they do not
+    # gate or change the BloFin P&L.
+    order_ids = _position_order_ids(group, all_slices, orders, conflicting_order_ids)
+    net = None if reason else _money(realized)
+    gross = realized + fees + (funding or Decimal(0))
+    result = (
+        TradeResult.OPEN
+        if net is None
+        else (
+            TradeResult.WIN if net > 0 else TradeResult.LOSS if net < 0 else TradeResult.BREAKEVEN
+        )
+    )
+    size = _money(quantity)
+    return replace(
+        drafts[0],
+        history_ids=tuple(item.history_id for item in group),
+        entry_price=entry,
+        exit_price=exit_price,
+        entry_time=min(i.opened_at for i in group),
+        exit_time=last.closed_at,
+        size=size,
+        fees=_money(fees) if net is not None else None,
+        funding=_money(funding) if net is not None and funding is not None else None,
+        slippage=Decimal("0") if net is not None else None,
+        gross_pnl=_money(gross) if net is not None else None,
+        net_pnl=net,
+        result=result,
+        verified=net is not None,
+        order_ids=order_ids,
+        exit_reason=f"unverified:{reason}"
+        if reason
+        else ("closed" if quantity == first.max_contracts else "partially_closed"),
+    )
+
+
+def _position_order_ids(
+    group: list[_Slice],
+    all_slices: list[_Slice],
+    orders: list[dict[str, Any]],
+    conflicting_order_ids: set[str],
+) -> tuple[str, ...]:
+    """BloFin order ids that belong to this position lifetime, to link the row.
+
+    Without an explicit positionId, only an exclusive instrument/time window
+    permits attribution; an ambiguous, unnamed or conflicting order links
+    nothing. Order fees, sizes and P&L are never read: the journal economics
+    are BloFin's positions-history figures.
+    """
+    first = group[0]
+    start, end = first.opened_at, max(i.closed_at for i in group)
+    other_lifetimes: dict[datetime, datetime] = {}
+    for other in all_slices:
+        if (
+            other.position_id == first.position_id
+            and other.opened_at != start
+            and other.inst_id == first.inst_id
+        ):
+            other_lifetimes[other.opened_at] = max(
+                other_lifetimes.get(other.opened_at, other.closed_at), other.closed_at
+            )
+    by_id: dict[str, dict[str, Any]] = {}
+    for row in orders:
+        if row.get("instId") != first.inst_id:
+            continue
+        pid = row.get("positionId")
+        if pid:
+            if pid != first.position_id:
+                continue
+            if other_lifetimes:
+                # The venue can reuse a position ID. Require a unique lifetime
+                # when the ID alone cannot establish ownership.
+                when = _time(row.get("updateTime")) or _time(row.get("createTime"))
+                if when is None or not start <= when <= end:
+                    continue
+                if any(opened <= when <= closed for opened, closed in other_lifetimes.items()):
+                    return ()
+        else:
+            when = _time(row.get("createTime"))
+            if when is None or not start <= when <= end:
+                continue
+            if any(
+                (other.position_id, other.opened_at) != (first.position_id, start)
+                and other.inst_id == first.inst_id
+                and other.opened_at <= end
+                and start <= other.closed_at
+                for other in all_slices
+            ):
+                return ()
+        oid = row.get("orderId")
+        if not isinstance(oid, str) or not oid:
+            return ()
+        if oid in conflicting_order_ids:
+            return ()
+        by_id[oid] = row
+    return tuple(by_id)
 
 
 def _open_direction(row: dict[str, Any], quantity: Decimal) -> TradeDirection | None:
@@ -966,8 +1133,30 @@ def drafts_from_raw(
     funding_incomplete = _assign_funding(slices, funding, window_begin=window_begin)
     _attach_orders(slices, fills, orders)
     opens, open_skipped, positions_complete = _open_drafts(positions, meta)
+    for sliver in slices:
+        if any(
+            tracker.position_id != sliver.position_id
+            and tracker.symbol == _symbol(sliver.inst_id)
+            and (tracker.entry_time is None or tracker.entry_time <= sliver.closed_at)
+            for tracker in opens
+        ):
+            # Funding bills have no position id. An open hedge can own the bill.
+            sliver.funding_ok = False
+            sliver.funding = None
+    groups: dict[tuple[str, datetime], list[_Slice]] = {}
+    for sliver in slices:
+        groups.setdefault((sliver.position_id, sliver.opened_at), []).append(sliver)
+    orders_by_id: dict[str, dict[str, Any]] = {}
+    conflicting_order_ids: set[str] = set()
+    for row in orders:
+        oid = row.get("orderId")
+        if isinstance(oid, str) and oid and orders_by_id.setdefault(oid, row) != row:
+            conflicting_order_ids.add(oid)
     return BuildResult(
-        closed=tuple(_draft_from_slice(sliver) for sliver in slices),
+        closed=tuple(
+            _position_draft(group, slices, orders, conflicting_order_ids, positions, window_begin)
+            for group in groups.values()
+        ),
         opens=tuple(opens),
         skipped=len(skipped_rows) + open_skipped,
         history_incomplete=history_incomplete,
@@ -1107,8 +1296,15 @@ def _tags(draft: MirrorDraft, existing: list[str], *, reconciled: bool) -> list[
         and tag not in {_VERIFIED, _UNVERIFIED}
     ]
     mirror = [f"blofin-history:{item}" for item in draft.history_ids]
+    mirror.append(
+        f"blofin-position:{draft.position_id}:{_ms(draft.entry_time)}"
+        if draft.entry_time
+        else f"blofin-position:{draft.position_id}"
+    )
     mirror.extend(f"blofin-order:{item}" for item in draft.order_ids)
     mirror.append(_VERIFIED if draft.verified else _UNVERIFIED)
+    if draft.verified:
+        mirror.append(_ORDER_COST_PROOF)
     if draft.open_tracker:
         mirror = [tag for tag in mirror if tag != _UNVERIFIED]
     if reconciled:
@@ -1120,6 +1316,124 @@ def _same_money(left: Decimal | None, right: Decimal | None) -> bool:
     if left is None or right is None:
         return False
     return _money(left) == _money(right)
+
+
+# The bot's own BloFin demo trades are journaled by the governed demo loop (source
+# paper_execution, with an execution lifecycle). The same demo account is
+# mirrored here, so a position that one of those trades opened is not a manual
+# trade. It matches on coin, direction, entry time and average entry price.
+BOT_TRADE_REASON = "bot_trade"
+_BOT_ENTRY_WINDOW = timedelta(seconds=120)
+_BOT_PRICE_TOLERANCE = Decimal("0.0005")
+
+
+@dataclass(frozen=True, slots=True)
+class _BotEntry:
+    symbol: str
+    direction: TradeDirection
+    entry_time: datetime
+    entry_price: Decimal
+    trade_id: uuid.UUID | None = None
+
+
+def _utc(when: datetime) -> datetime:
+    """SQLite returns naive UTC datetimes; PostgreSQL returns aware ones."""
+    return when if when.tzinfo is not None else when.replace(tzinfo=UTC)
+
+
+def _bot_entries(
+    session: Session, organization_id: uuid.UUID, *, since: datetime | None
+) -> list[_BotEntry]:
+    query = select(
+        JournalTrade.symbol,
+        JournalTrade.direction,
+        JournalTrade.entry_time,
+        JournalTrade.entry_price,
+        JournalTrade.id,
+    ).where(
+        JournalTrade.organization_id == organization_id,
+        JournalTrade.source == JournalTradeSource.PAPER_EXECUTION,
+        JournalTrade.execution_lifecycle_id.is_not(None),
+        JournalTrade.entry_time.is_not(None),
+        JournalTrade.entry_price.is_not(None),
+    )
+    if since is not None:
+        query = query.where(JournalTrade.entry_time >= since - _BOT_ENTRY_WINDOW)
+    return [
+        _BotEntry(_symbol(symbol), direction, _utc(entry_time), entry_price, trade_id)
+        for symbol, direction, entry_time, entry_price, trade_id in session.execute(query).all()
+    ]
+
+
+def _bot_match(
+    bots: list[_BotEntry],
+    *,
+    symbol: str,
+    direction: TradeDirection,
+    entry_time: datetime | None,
+    entry_price: Decimal | None,
+) -> _BotEntry | None:
+    if entry_time is None or entry_price is None or entry_price <= 0:
+        return None
+    coin = _symbol(symbol)
+    entry_time = _utc(entry_time)
+    return next(
+        (
+            bot
+            for bot in bots
+            if bot.symbol == coin
+            and bot.direction is direction
+            and abs(bot.entry_time - entry_time) <= _BOT_ENTRY_WINDOW
+            and abs(bot.entry_price - entry_price) <= entry_price * _BOT_PRICE_TOLERANCE
+        ),
+        None,
+    )
+
+
+def _bot_owned(
+    bots: list[_BotEntry],
+    *,
+    symbol: str,
+    direction: TradeDirection,
+    entry_time: datetime | None,
+    entry_price: Decimal | None,
+) -> bool:
+    return (
+        _bot_match(
+            bots, symbol=symbol, direction=direction, entry_time=entry_time, entry_price=entry_price
+        )
+        is not None
+    )
+
+
+BOT_PNL_TAG = "blofin-realized-pnl"
+
+
+def _fill_bot_pnl(session: Session, bot: _BotEntry | None, draft: MirrorDraft) -> bool:
+    """Write BloFin's own result onto a closed bot trade that has none (audit H-7).
+
+    Only a fully closed position with verified BloFin figures, and only a bot row
+    already closed by the exit proof with no net P&L yet: never overwrites.
+    """
+
+    if (
+        bot is None
+        or bot.trade_id is None
+        or draft.status is not JournalTradeStatus.CLOSED
+        or not draft.verified
+        or draft.net_pnl is None
+    ):
+        return False
+    trade = session.get(JournalTrade, bot.trade_id)
+    if trade is None or trade.status is not JournalTradeStatus.CLOSED or trade.net_pnl is not None:
+        return False
+    trade.net_pnl = draft.net_pnl
+    trade.gross_pnl = draft.gross_pnl
+    trade.fees = draft.fees
+    trade.funding = draft.funding
+    trade.result = draft.result
+    trade.tags = [*(trade.tags or []), BOT_PNL_TAG]
+    return True
 
 
 def _claim_manual(row: JournalTrade, draft: MirrorDraft, *, user_id: uuid.UUID) -> bool:
@@ -1276,6 +1590,9 @@ class BloFinDemoManualMirror:
         )
         self._max_pages = settings.blofin_demo_manual_mirror_max_pages
         begin, end, _begin_ms, end_ms = _window(self._now)
+        import_start = settings.blofin_import_start_at
+        if import_start is not None and import_start > begin:
+            begin = min(import_start, end)
         overlap = timedelta(seconds=settings.blofin_demo_manual_mirror_overlap_seconds)
         instruments = self._client.request("GET", _INSTRUMENTS, params=None, signed=False)
         positions = self._client.request("GET", _POSITIONS, params=None, signed=True)
@@ -1326,6 +1643,15 @@ class BloFinDemoManualMirror:
             window_begin=deps_begin,
             window_end=end,
         )
+        if import_start is not None:
+            built = _opened_since(built, import_start)
+        backfill = self._backfill_pending(
+            session,
+            instrument_rows,
+            organization_id=organization_id,
+            user_id=user_id,
+            before=deps_begin,
+        )
         # Raw pages are not needed after parsing; drop them before the writes.
         del instrument_rows, position_rows, history, fills, funding, orders
         if delta_ids is not None:
@@ -1333,9 +1659,7 @@ class BloFinDemoManualMirror:
             # their whole window. Re-reading them here would see a shorter one.
             built = replace(
                 built,
-                closed=tuple(
-                    draft for draft in built.closed if set(draft.history_ids) <= delta_ids
-                ),
+                closed=tuple(draft for draft in built.closed if set(draft.history_ids) & delta_ids),
             )
         if positions_dropped:
             built = replace(built, positions_complete=False)
@@ -1357,10 +1681,20 @@ class BloFinDemoManualMirror:
             or built.instruments_incomplete
             or instruments_dropped
         )
-        if incomplete:
+        # P&L and fees are positions-history fields, so only an incomplete
+        # history read withholds them. A capped funding read drops funding.
+        if built.history_incomplete:
             built = _without_verified_economics(built)
+        elif funding_capped:
+            built = _without_funding(built)
         lock_journal_mirror(session, organization_id)
         report = self._persist(session, built, organization_id=organization_id, user_id=user_id)
+        if backfill is not None:
+            filled = self._persist(
+                session, backfill, organization_id=organization_id, user_id=user_id
+            )
+            logger.info("blofin_demo_manual_mirror_backfilled", updated=filled.updated)
+            report = replace(report, updated=report.updated + filled.updated)
         if report.ambiguous:
             incomplete = True
         if page_capped:
@@ -1380,6 +1714,91 @@ class BloFinDemoManualMirror:
         elif capped_endpoints:
             report = replace(report, capped_endpoints=capped_endpoints)
         return report
+
+    def _backfill_pending(
+        self,
+        session: Session,
+        instrument_rows: list[dict[str, Any]],
+        *,
+        organization_id: uuid.UUID,
+        user_id: uuid.UUID,
+        before: datetime,
+    ) -> BuildResult | None:
+        """Re-read BloFin positions-history around closed rows still pending P&L.
+
+        Only rows closed before this cycle's window are read here (the main
+        read already covers newer ones). Each read is a narrow window around
+        one stored close, bounded per cycle. Drafts are kept only when BloFin
+        reported the P&L and fee, so a row BloFin no longer returns stays as
+        it is. Rows are updated in place; nothing is created or deleted.
+        """
+        pending = list(
+            session.scalars(
+                select(JournalTrade)
+                .where(
+                    JournalTrade.organization_id == organization_id,
+                    JournalTrade.user_id == user_id,
+                    JournalTrade.source.in_(_MIRROR_SOURCES),
+                    exact_prefix(JournalTrade.external_ref, "blofin-demo-history:"),
+                    JournalTrade.status == JournalTradeStatus.CLOSED,
+                    JournalTrade.net_pnl.is_(None),
+                    JournalTrade.exit_time.is_not(None),
+                    JournalTrade.exit_time < before,
+                )
+                .order_by(JournalTrade.exit_time.desc(), JournalTrade.id)
+                .limit(_BACKFILL_ROWS)
+            ).all()
+        )
+        history: list[dict[str, Any]] = []
+        wanted: set[str] = set()
+        for row in pending:
+            ids = _history_ids(row)
+            if not ids or row.exit_time is None:
+                continue
+            closed = row.exit_time if row.exit_time.tzinfo else row.exit_time.replace(tzinfo=UTC)
+            opened = row.entry_time or closed
+            opened = opened if opened.tzinfo else opened.replace(tzinfo=UTC)
+            begin = max(opened, closed - _WINDOW + 2 * _BACKFILL_MARGIN) - _BACKFILL_MARGIN
+            rows, capped = _history_pages(
+                self._client,
+                _HISTORY,
+                _ms(begin),
+                _ms(closed + _BACKFILL_MARGIN),
+                self._pace,
+                self._retry,
+                self._max_pages,
+                project=True,
+            )
+            if capped:
+                self._log_page_cap(_HISTORY, begin, len(rows))
+                continue
+            wanted |= ids
+            history.extend(item for item in rows if item.get("historyId") in ids)
+        if not history:
+            return None
+        built = drafts_from_raw(
+            instruments=instrument_rows,
+            positions=[],
+            history=history,
+            fills=[],
+            funding=[],
+            orders=[],
+            # No funding is read here, so funding stays unknown (NULL).
+            window_begin=before,
+            window_end=before,
+        )
+        return replace(
+            built,
+            closed=tuple(
+                draft
+                for draft in built.closed
+                if draft.net_pnl is not None and set(draft.history_ids) <= wanted
+            ),
+            opens=(),
+            # Never treat this narrow read as the account's open positions.
+            positions_complete=False,
+            skipped_rows=(),
+        )
 
     def _read(
         self, path: str, since: datetime, end_ms: str, *, capped_error: bool
@@ -1474,10 +1893,57 @@ class BloFinDemoManualMirror:
             ).all()
         )
         by_ref = {row.external_ref: row for row in rows if row.external_ref}
-        created = updated = reconciled = ambiguous = 0
+        created = updated = reconciled = ambiguous = bot_skipped = 0
+        entry_times = [
+            _utc(when)
+            for when in (
+                *(draft.entry_time for draft in (*built.closed, *built.opens)),
+                *(row.entry_time for row in rows),
+            )
+            if when is not None
+        ]
+        bots = _bot_entries(session, organization_id, since=min(entry_times, default=None))
+
+        def bot_owned(draft: MirrorDraft) -> bool:
+            return _bot_owned(
+                bots,
+                symbol=draft.symbol,
+                direction=draft.direction,
+                entry_time=draft.entry_time,
+                entry_price=draft.entry_price,
+            )
+
         for draft in built.closed:
+            if bot_owned(draft):
+                bot_skipped += 1
+                bot = _bot_match(
+                    bots,
+                    symbol=draft.symbol,
+                    direction=draft.direction,
+                    entry_time=draft.entry_time,
+                    entry_price=draft.entry_price,
+                )
+                if _fill_bot_pnl(session, bot, draft):
+                    updated += 1
+                continue
             claimed = [row for row in rows if _claim_manual(row, draft, user_id=user_id)]
             target = by_ref.get(draft.external_ref)
+            siblings = [
+                row
+                for row in rows
+                if row.source is JournalTradeSource.BLOFIN_DEMO_MANUAL
+                and (row.external_ref or "").startswith("blofin-demo-history:")
+                and (
+                    _history_ids(row) & set(draft.history_ids)
+                    or (
+                        draft.entry_time is not None
+                        and f"blofin-position:{draft.position_id}:{_ms(draft.entry_time)}"
+                        in (row.tags or [])
+                    )
+                )
+            ]
+            if target is None and siblings:
+                target = min(siblings, key=lambda row: row.external_ref or "")
             if target is not None and target.user_id != user_id:
                 target = None
             if target is None and len(claimed) == 1:
@@ -1512,9 +1978,22 @@ class BloFinDemoManualMirror:
                 _apply_venue(target, draft, fresh=False)
                 by_ref[draft.external_ref] = target
                 updated += 1
+            for sibling in siblings:
+                if sibling is target:
+                    continue
+                # Retain old URLs and annotations, but never count a legacy leg twice.
+                sibling.status = JournalTradeStatus.CANCELLED
+                sibling.exit_reason = "consolidated_position"
+                sibling.gross_pnl = sibling.fees = sibling.funding = sibling.net_pnl = None
+                sibling.result = TradeResult.OPEN
+                sibling.tags = [tag for tag in sibling.tags or [] if tag != _VERIFIED]
+                updated += 1
         open_refs = {draft.external_ref for draft in built.opens}
         opens_written = 0
         for draft in built.opens:
+            if bot_owned(draft):
+                bot_skipped += 1
+                continue
             target = by_ref.get(draft.external_ref)
             if target is None:
                 target = JournalTrade(
@@ -1549,6 +2028,30 @@ class BloFinDemoManualMirror:
             row.result = TradeResult.OPEN
             row.net_pnl = None
             updated += 1
+        for row in rows:
+            # Rows mirrored before this check existed: retire them, never delete.
+            if (
+                row.source is not JournalTradeSource.BLOFIN_DEMO_MANUAL
+                or row.user_id != user_id
+                or (
+                    row.status is JournalTradeStatus.CANCELLED
+                    and row.exit_reason == BOT_TRADE_REASON
+                )
+                or not _bot_owned(
+                    bots,
+                    symbol=row.symbol,
+                    direction=row.direction,
+                    entry_time=row.entry_time,
+                    entry_price=row.entry_price,
+                )
+            ):
+                continue
+            row.status = JournalTradeStatus.CANCELLED
+            row.exit_reason = BOT_TRADE_REASON
+            row.gross_pnl = row.fees = row.funding = row.net_pnl = None
+            row.result = TradeResult.OPEN
+            row.tags = [tag for tag in row.tags or [] if tag != _VERIFIED]
+            updated += 1
         session.flush()
         if built.skipped_rows:
             reasons: dict[str, int] = {}
@@ -1565,6 +2068,7 @@ class BloFinDemoManualMirror:
             updated=updated,
             reconciled=reconciled,
             skipped=built.skipped,
+            bot_trades_skipped=bot_skipped,
             # A bounded sample: one line must not grow with the history size.
             skipped_rows=[row.as_dict() for row in built.skipped_rows[:_LOGGED_SKIPS]],
         )
@@ -1580,6 +2084,19 @@ class BloFinDemoManualMirror:
         )
 
 
+def _opened_since(built: BuildResult, start: datetime) -> BuildResult:
+    """Drop positions opened before BLOFIN_IMPORT_START_AT (clean start)."""
+
+    def keep(draft: MirrorDraft) -> bool:
+        return draft.entry_time is not None and draft.entry_time >= start
+
+    return replace(
+        built,
+        closed=tuple(draft for draft in built.closed if keep(draft)),
+        opens=tuple(draft for draft in built.opens if keep(draft)),
+    )
+
+
 def _without_verified_economics(built: BuildResult) -> BuildResult:
     """A capped fills, funding, or orders read cannot prove net."""
     closed = tuple(
@@ -1591,7 +2108,7 @@ def _without_verified_economics(built: BuildResult) -> BuildResult:
             gross_pnl=None,
             net_pnl=None,
             result=TradeResult.OPEN,
-            exit_reason="unverified",
+            exit_reason="unverified:history_read_incomplete",
             verified=False,
             planned_risk=None,
         )
@@ -1607,6 +2124,21 @@ def _without_verified_economics(built: BuildResult) -> BuildResult:
         instruments_incomplete=built.instruments_incomplete,
         skipped_rows=built.skipped_rows,
     )
+
+
+def _without_funding(built: BuildResult) -> BuildResult:
+    """A capped funding read cannot prove funding; keep BloFin realizedPnl and fee.
+
+    Net stays BloFin's realizedPnl (it already includes funding); gross becomes
+    net plus fees, and the funding column is unknown.
+    """
+    closed = []
+    for draft in built.closed:
+        if draft.net_pnl is None or draft.gross_pnl is None or draft.fees is None:
+            closed.append(draft)
+            continue
+        closed.append(replace(draft, funding=None, gross_pnl=_money(draft.net_pnl + draft.fees)))
+    return replace(built, closed=tuple(closed))
 
 
 def cycle_marker_ok(row: JournalTrade | None) -> bool:
@@ -1722,18 +2254,10 @@ def strategy_group_key(
 
 
 def _formula_net(row: JournalTrade) -> Decimal | None:
-    """Price P&L minus stored fee and funding. None when a price input is missing."""
-    if row.entry_price is None or row.exit_price is None or row.size is None:
+    """Net from the stored BloFin figures: realizedPnl - fee - funding (if known)."""
+    if row.fees is None or row.gross_pnl is None or row.net_pnl is None:
         return None
-    if row.fees is None or row.funding is None or row.gross_pnl is None or row.net_pnl is None:
-        return None
-    delta = row.exit_price - row.entry_price
-    if row.direction is TradeDirection.SHORT:
-        delta = -delta
-    gross = _money(delta * row.size)
-    if gross != _money(row.gross_pnl):
-        return None
-    return _money(gross - row.fees - row.funding)
+    return _money(row.gross_pnl - row.fees - (row.funding or Decimal(0)))
 
 
 def without_annotation_grade(tags: Iterable[object] | None) -> list[str]:
@@ -1746,7 +2270,7 @@ def without_annotation_grade(tags: Iterable[object] | None) -> list[str]:
 
 
 def _verified_row(row: JournalTrade) -> bool:
-    """A headline row is one this mirror verified, recomputed from stored prices."""
+    """A headline row carries BloFin's stored P&L and fee; prices are not used."""
     tags = without_annotation_grade(row.tags)
     ref = row.external_ref or ""
     net = _formula_net(row)
@@ -1760,10 +2284,11 @@ def _verified_row(row: JournalTrade) -> bool:
         expected = TradeResult.BREAKEVEN
     return (
         row.status is JournalTradeStatus.CLOSED
-        and row.source is JournalTradeSource.BLOFIN_DEMO_MANUAL
+        and row.source in _MIRROR_SOURCES
         and ref.startswith("blofin-demo-history:")
         and ref != _CYCLE_REF
         and _VERIFIED in tags
+        and _ORDER_COST_PROOF in tags
         and _UNVERIFIED not in tags
         and row.result is expected
     )
@@ -1776,7 +2301,7 @@ def publish_mirror_performance(
     tenant: TenantContext,
     settings: Settings,
 ) -> None:
-    """Fill headline numbers only when every closed mirrored row is verified."""
+    """Publish the reconciled subset, with explicit exclusions and read coverage."""
     performance = account.performance
     if not settings.blofin_demo_manual_mirror_enabled:
         performance.manual_mirror_status = "disabled"
@@ -1795,13 +2320,18 @@ def publish_mirror_performance(
             select(JournalTrade).where(
                 JournalTrade.organization_id == tenant.organization_id,
                 JournalTrade.user_id == tenant.user_id,
-                JournalTrade.source == JournalTradeSource.BLOFIN_DEMO_MANUAL,
+                JournalTrade.source.in_(_MIRROR_SOURCES),
+                exact_prefix(JournalTrade.external_ref, "blofin-demo-history:"),
                 JournalTrade.status == JournalTradeStatus.CLOSED,
             )
         ).all()
     )
     rows = [row for row in rows if row.external_ref != _CYCLE_REF]
-    if not cycle_marker_ok(cycle):
+    verified = [row for row in rows if _verified_row(row)]
+    unverified_count = len(rows) - len(verified)
+    performance.unresolved_round_trips = unverified_count
+    performance.mirror_trade_coverage = f"{len(verified)} of {len(rows)} trades verified"
+    if not cycle_marker_ok(cycle) and not verified:
         performance.manual_mirror_status = "withheld"
         performance.manual_mirror_reason = (
             "Win rate and realized P&L stay withheld. The latest hand-trade "
@@ -1815,14 +2345,11 @@ def publish_mirror_performance(
         performance.losses = None
         performance.realized_pnl = None
         return
-    unverified = [row for row in rows if not _verified_row(row)]
-    if unverified:
+    if unverified_count and not verified:
         performance.manual_mirror_status = "withheld"
         performance.manual_mirror_reason = (
-            "Win rate and realized P&L stay withheld. "
-            f"{len(unverified)} closed mirrored trades do not match the "
-            "positions-history price formula, or fee or funding coverage is "
-            "incomplete. fillPnl remains undocumented as gross or net."
+            f"{unverified_count} positions unreconciled: price, order fees or funding "
+            "do not reconcile. See each journal entry's closure reason."
         )
         performance.average_r = None
         performance.win_rate = None
@@ -1831,6 +2358,7 @@ def publish_mirror_performance(
         performance.losses = None
         performance.realized_pnl = None
         return
+    rows = verified
     wins = sum(1 for row in rows if row.result is TradeResult.WIN)
     losses = sum(1 for row in rows if row.result is TradeResult.LOSS)
     decided = wins + losses
@@ -1855,6 +2383,12 @@ def publish_mirror_performance(
         if rows
         else ("Manual mirror is on. No closed mirrored trades yet. fillPnl is not used.")
     )
+    if unverified_count:
+        performance.manual_mirror_reason += f" {unverified_count} unreconciled trades excluded."
+    if not cycle_marker_ok(cycle):
+        performance.manual_mirror_reason += (
+            " Latest mirror read incomplete; showing saved reconciled trades."
+        )
     performance.pnl_method = METHOD
     performance.trade_count = len(rows)
     performance.wins = wins

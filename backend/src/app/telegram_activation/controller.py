@@ -52,6 +52,7 @@ from app.telegram_security.errors import (
 from app.telegram_security.hashing import hash_secret, payload_binding_hash
 
 if TYPE_CHECKING:
+    from app.services.sfp_spotter import SfpSpotterInbound
     from app.workers.watcher_paper import WatcherPaperScanReport
 
 
@@ -72,6 +73,7 @@ class TelegramPaperActivation:
         update_source: TelegramUpdateSource | None = None,
         cursor_store: ActivationCursorStore | None = None,
         candidate_loader: Callable[[UUID], Candidate | None] | None = None,
+        sfp_spotter: SfpSpotterInbound | None = None,
     ) -> None:
         self._settings = settings
         self._agent = agent
@@ -81,6 +83,7 @@ class TelegramPaperActivation:
         self._source = update_source
         self._cursors = cursor_store or InMemoryActivationCursorStore()
         self._candidate_loader = candidate_loader
+        self._sfp_spotter = sfp_spotter
         self._armed = False
         self._webhook_mounted = False
 
@@ -236,6 +239,9 @@ class TelegramPaperActivation:
             self._advance(update.update_id)
             self._audit("inbound_rejected", reason="recipient_mismatch")
             return "rejected"
+        spotter = self._apply_sfp_spotter(update)
+        if spotter is not None:
+            return spotter
         try:
             if update.kind == "message":
                 outcome = self._agent.handle_inbound_message(
@@ -276,6 +282,35 @@ class TelegramPaperActivation:
         disposition = "replayed" if replayed else "applied"
         self._audit("inbound_applied" if disposition == "applied" else "inbound_replayed")
         return disposition
+
+    def _apply_sfp_spotter(self, update: ParsedTelegramUpdate) -> str | None:
+        """SFP spotter Take/Skip presses from the bound chat; None for other updates.
+
+        The spotter only records the owner's Take/Skip rating. It never places,
+        changes or cancels an order. Replies are no longer read as notes; they go
+        to the agent like any other message.
+        """
+
+        spotter = self._sfp_spotter
+        if spotter is None:
+            return None
+        organization_id = self._recipient.organization_id
+        if update.kind != "callback_query" or not spotter.is_spotter_callback(update.callback_data):
+            return None
+        try:
+            spotter.handle_callback(
+                organization_id=organization_id,
+                chat_id=update.chat_id,
+                message_id=update.reply_to_message_id,
+                callback_query_id=update.callback_query_id or "",
+                data=update.callback_data or "",
+            )
+        except Exception:
+            self._reject_update(update, reason="sfp_spotter_failed")
+            return "rejected"
+        self._advance(update.update_id)
+        self._audit("inbound_applied", reason="sfp_spotter")
+        return "applied"
 
     def _payload_for_callback(self, update: ParsedTelegramUpdate) -> ActionPayload:
         token = update.callback_data or ""

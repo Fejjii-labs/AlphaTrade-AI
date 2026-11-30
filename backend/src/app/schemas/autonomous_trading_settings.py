@@ -9,15 +9,22 @@ from uuid import UUID
 from pydantic import Field, StrictBool
 
 from app.schemas.common import StrictModel
+from app.schemas.health import WorkerTradingScope
+
+AutonomousStrategyScope = Literal["selected", "all_eligible"]
 
 
 class AutonomousStrategyOption(StrictModel):
     strategy_id: UUID
     name: str
+    # Current version lifecycle is approved/active, and the paper gate passed.
+    # The bot only trades a strategy with both; the guard re-checks at decision time.
+    approved: bool = False
+    paper_eligible: bool = False
 
 
 class DemoLeverageOverride(StrictModel):
-    leverage: int | None = Field(default=None, ge=1, le=20)
+    leverage: int | None = Field(default=None, ge=1, le=10)
     margin_mode: Literal["isolated", "cross"] | None = None
 
 
@@ -27,7 +34,10 @@ class AutonomousTradingSettingsView(StrictModel):
     daily_loss_limit_percent: Decimal
     max_trades_per_day: int
     risk_per_trade_percent: Decimal | None = None
+    # Legacy single strategy: first entry of strategy_ids (deprecated).
     strategy_id: UUID | None = None
+    strategy_ids: list[UUID] = Field(default_factory=list)
+    strategy_scope: AutonomousStrategyScope = "selected"
     symbol: str | None = None
     using_defaults: bool = False
     # Account cap counts all trades; the bot is held to min(bot, account).
@@ -44,12 +54,17 @@ class AutonomousTradingSettingsView(StrictModel):
     worker_heartbeat_age_seconds: float | None = None
     worker_flags_stale: bool = True
     autonomy_mode: str = ""
+    # The worker's own trading scope (families and timeframes it trades). None
+    # when the worker has not reported one recently: the page then says unknown.
+    worker_trading_scope: WorkerTradingScope | None = None
+    risk_model_v2_enabled: bool | None = None
+    demo_risk_v2_leverage: int | None = None
     # BloFin demo only: the app sets this on the demo venue before an entry.
     demo_leverage: int = 10
     demo_margin_mode: Literal["isolated", "cross"] = "isolated"
     demo_leverage_overrides: dict[str, DemoLeverageOverride] = Field(default_factory=dict)
     demo_leverage_using_default: bool = True
-    max_demo_leverage_ceiling: int = 20
+    max_demo_leverage_ceiling: int = 10
 
 
 class AutonomousTradingSettingsUpdate(StrictModel):
@@ -57,7 +72,10 @@ class AutonomousTradingSettingsUpdate(StrictModel):
     max_trades_per_day: int | None = Field(default=None, ge=1, le=1000)
     risk_per_trade_percent: Decimal | None = Field(default=None, gt=0, le=5)
     clear_risk_per_trade_percent: bool = False
+    # Legacy single selection; saved as [strategy_id]. Do not send with strategy_ids.
     strategy_id: UUID | None = None
+    strategy_ids: list[UUID] | None = Field(default=None, max_length=50)
+    strategy_scope: AutonomousStrategyScope | None = None
     symbol: str | None = Field(default=None, min_length=3, max_length=32)
     # Strict: only JSON true/false, never "yes"/1 (Griller #356 review).
     internal_paper_enabled: StrictBool | None = None

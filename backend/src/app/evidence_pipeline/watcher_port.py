@@ -29,6 +29,7 @@ from app.market_contracts.errors import (
 )
 from app.market_contracts.evidence_diagnostics import (
     diagnostic_from_exception,
+    exception_class_name,
     reason_for_exception,
 )
 from app.market_contracts.request_progress import notify_market_request_progress
@@ -152,14 +153,25 @@ class AssemblingWatcherScanEvidence:
         assembled, executable = self._last_assembly
         from app.schemas.nested_continuation import NestedContinuationSpec
         from app.strategy_brain.detector import detect_nested
+        from app.strategy_brain.dline.live import DlineLiveSpec
         from app.strategy_brain.records import lock_candidate_episode
         from app.strategy_brain.sfp.contracts import SfpSpec
 
-        if not isinstance(executable.authored_spec, (NestedContinuationSpec, SfpSpec)):
+        if not isinstance(
+            executable.authored_spec, (NestedContinuationSpec, SfpSpec, DlineLiveSpec)
+        ):
             return None
         if self._session is None:
             raise ValueError("Brain Candidate persistence requires a database session")
-        if isinstance(executable.authored_spec, SfpSpec):
+        if isinstance(executable.authored_spec, DlineLiveSpec):
+            from app.strategy_brain.dline.runtime import (
+                current_signal_from_assembly,
+                to_detection,
+            )
+
+            signal = current_signal_from_assembly(assembled, executable.authored_spec)
+            events = (to_detection(signal),) if signal is not None else ()
+        elif isinstance(executable.authored_spec, SfpSpec):
             from app.signal_fusion.enums import EvidenceRole
             from app.strategy_brain.sfp.detector import detect_sfp
             from app.strategy_brain.sfp_runtime.assessment import select_detection
@@ -214,10 +226,11 @@ class AssemblingWatcherScanEvidence:
                 reason_code="trendpulse_screening_receipts_required",
             )
         from app.schemas.nested_continuation import NestedContinuationSpec
+        from app.strategy_brain.dline.live import DlineLiveSpec
         from app.strategy_brain.sfp.contracts import SfpSpec
 
         ohlcv_family = executable is not None and isinstance(
-            executable.authored_spec, (NestedContinuationSpec, SfpSpec)
+            executable.authored_spec, (NestedContinuationSpec, SfpSpec, DlineLiveSpec)
         )
         monitor_snapshot = None if ohlcv_family else self._monitor_snapshot()
         if monitor_snapshot is not None:
@@ -255,11 +268,14 @@ class AssemblingWatcherScanEvidence:
         try:
             if ohlcv_family:
                 from app.strategy_brain.assembly import assemble_nested
+                from app.strategy_brain.dline.runtime import assemble_dline
                 from app.strategy_brain.sfp_runtime.assembly import assemble_sfp
 
                 assemble_family = (
                     assemble_sfp
                     if isinstance(executable.authored_spec, SfpSpec)
+                    else assemble_dline
+                    if isinstance(executable.authored_spec, DlineLiveSpec)
                     else assemble_nested
                 )
                 assembled = assemble_family(
@@ -284,7 +300,14 @@ class AssemblingWatcherScanEvidence:
                     reason_code=diagnostic.watcher_reason,
                     diagnostics=self._assembler.diagnostics,
                 ) from exc
-            return self._raise_undiagnosed(exc)
+            return self._raise_undiagnosed(
+                exc,
+                symbol=self._symbol,
+                timeframe=command.request.timeframe
+                or getattr(
+                    getattr(executable.authored_spec, "trigger_timeframe", None), "value", None
+                ),
+            )
         if assembled.organization_id != organization_id:
             raise WatcherTenantMismatchError(
                 "Assembled evidence belongs to a different organization."
@@ -311,12 +334,27 @@ class AssemblingWatcherScanEvidence:
         )
 
     @staticmethod
-    def _raise_undiagnosed(exc: Exception) -> NoReturn:
+    def _raise_undiagnosed(
+        exc: Exception, *, symbol: str | None = None, timeframe: str | None = None
+    ) -> NoReturn:
         # The wrapper retains its public reason codes. Log only the finite
         # diagnostic category, never exception text, provider payloads or URLs.
+        from app.schemas.common import Timeframe
+
+        context: dict[str, str] = {}
+        if symbol is not None and symbol.isascii() and symbol.isalnum() and len(symbol) <= 24:
+            context["symbol"] = symbol
+        if timeframe in {item.value for item in Timeframe}:
+            context["timeframe"] = timeframe
+        # Resolve only application/builtin classes, never an arbitrary provider
+        # class name or exception message. Direct callers retain the old log shape.
+        exception_class = exception_class_name(exc)
+        if context:
+            context["exception_class"] = exception_class
         logger.warning(
             "canonical_evidence_contract_rejected",
             failure_reason=reason_for_exception(exc).value,
+            **context,
         )
         if isinstance(exc, ContractUnavailableError):
             raise WatcherEvidenceUnavailableError(
@@ -337,20 +375,24 @@ class AssemblingWatcherScanEvidence:
                 "Canonical scan evidence is unavailable.",
                 reason_code="forming_candle",
             ) from exc
+        # The catch-all reason codes stay stable for exact-match consumers; the
+        # underlying class travels with them so they no longer hide the cause.
         if isinstance(exc, MarketContractError):
             raise WatcherEvidenceUnavailableError(
-                "Canonical scan evidence is unavailable.",
+                f"Canonical scan evidence is unavailable ({exception_class}).",
                 reason_code="canonical_contract_invalid_contract",
+                details={"exception_class": exception_class},
             ) from exc
         raise WatcherEvidenceUnavailableError(
-            "Canonical contract failed with an unexpected error.",
+            f"Canonical contract failed with an unexpected error ({exception_class}).",
             reason_code="canonical_contract_unexpected_error",
+            details={"exception_class": exception_class},
         ) from exc
 
     def _bind_market(
         self, executable: ExecutableStrategyPolicy | None, command: EvaluationCommand
     ) -> ExecutableStrategyPolicy | None:
-        """Evaluate SFP/Nested on the scanned symbol/timeframe, or fail closed.
+        """Evaluate SFP/Nested/D-line on the scanned symbol/timeframe, or fail closed.
 
         A scope off the authored market is evaluated only when projection is
         enabled (WATCHER_APPLY_STRATEGIES_TO_WATCHLIST). Otherwise the scan
@@ -358,12 +400,13 @@ class AssemblingWatcherScanEvidence:
         """
 
         from app.schemas.nested_continuation import NestedContinuationSpec
+        from app.strategy_brain.dline.live import DlineLiveSpec
         from app.strategy_brain.sfp.contracts import SfpSpec
 
         if executable is None:
             return None
         spec = executable.authored_spec
-        if not isinstance(spec, (NestedContinuationSpec, SfpSpec)):
+        if not isinstance(spec, (NestedContinuationSpec, SfpSpec, DlineLiveSpec)):
             return executable
         # A request without a timeframe binds only the symbol.
         timeframe = command.request.timeframe or spec.trigger_timeframe.value

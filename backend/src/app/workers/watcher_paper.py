@@ -20,7 +20,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from math import ceil
 from types import FrameType
 from typing import TYPE_CHECKING, Any
@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.candidate_alerts.nested import NestedAlertSummary
 from app.candidate_alerts.sfp import SfpAlertSummary
 from app.core.config import Environment, ExecutionMode, Settings
+from app.guardrails.redaction import redact_text
 from app.market_contracts.enums import VenueId
 from app.market_contracts.evidence_diagnostics import DiagnosticReason
 from app.market_contracts.provider_contracts import (
@@ -81,7 +82,7 @@ from app.workers.watcher_paper_targets import (
     FIRST_SLICE_SYMBOL,
     PaperScanTarget,
     list_paper_scan_targets,
-    list_watchlist_scan_targets,
+    load_watchlist_scan_targets,
     normalize_paper_symbols,
 )
 from app.workers.watcher_watchlist import (
@@ -1036,9 +1037,13 @@ class WatcherPaperRuntime:
         # new scanning is refused or the organization kill switch is active.
         if not self._enabled or self._session_factory is None or self._settings is None:
             return
-        reconcile_governed_demo_once(
-            self._settings, self._session_factory, self._clock, self._canonical_runtime
-        )
+        try:
+            reconcile_governed_demo_once(
+                self._settings, self._session_factory, self._clock, self._canonical_runtime
+            )
+        except Exception:
+            # Scanning still runs; the next cycle retries the reconcile (audit H-4).
+            logger.error("governed_demo_reconcile_cycle_failed", exc_info=True)
 
     def _activation_refusal(self) -> WatcherPaperCycleReport | None:
         gate = self._activation_gate
@@ -1091,55 +1096,22 @@ class WatcherPaperRuntime:
         if session is None:
             return ()
         if self._watchlist_mode:
-            from app.services.watcher_assignment_service import (
-                assignment_configuration_exists,
-                assignment_scan_targets,
-                managed_assignment_coverage,
-            )
-
-            self._assignment_observations = {}
-            self._assignment_configured = False
-            self._assignment_managed_symbols = set()
-            explicit: tuple[PaperScanTarget, ...] = ()
-            managed: set[tuple[UUID, UUID, str]] = set()
-            revision: int | None = None
-            symbols = self._symbols
-            if self._organization_id is not None:
-                from app.repositories.watcher_watchlist import WatcherWatchlistRepository
-
-                config = WatcherWatchlistRepository(session).load(self._organization_id)
-                revision = config.revision
-                symbols = tuple(symbol for symbol in symbols if symbol in config.enabled_symbols())
-            if self._organization_id is not None and assignment_configuration_exists(
-                session, self._organization_id
-            ):
-                self._assignment_configured = True
-                explicit, self._assignment_observations = assignment_scan_targets(
-                    session,
-                    organization_id=self._organization_id,
-                    symbols=symbols,
-                    limit=self._max_scopes_per_cycle,
-                )
-                managed = managed_assignment_coverage(session, self._organization_id)
-                self._assignment_managed_symbols = {symbol for _, _, symbol in managed}
             settings = self._settings
-            inferred = list_watchlist_scan_targets(
+            loaded = load_watchlist_scan_targets(
                 session,
-                symbols=symbols,
+                symbols=self._symbols,
                 organization_id=self._organization_id,
-                limit=self._max_scopes_per_cycle - len(explicit),
-                excluded_coverage=managed,
+                limit=self._max_scopes_per_cycle,
                 project_timeframes=(
                     tuple(settings.watcher_scan_timeframes)
                     if settings is not None and settings.watcher_apply_strategies_to_watchlist
                     else ()
                 ),
             )
-            if revision is not None:
-                inferred = tuple(
-                    replace(target, configuration_revision=revision) for target in inferred
-                )
-            return explicit + inferred
+            self._assignment_observations = loaded.assignment_observations
+            self._assignment_configured = loaded.assignment_configured
+            self._assignment_managed_symbols = set(loaded.assignment_managed_symbols)
+            return loaded.targets
         return list_paper_scan_targets(
             session,
             symbols=self._symbols,
@@ -1271,6 +1243,8 @@ class WatcherPaperRuntime:
             )
         read_count = getattr(self._evidence_factory, "read_count", lambda _symbol: 0)
         reads_before = read_count(target.symbol)
+        # Before the key: a bounded wait can make the just-closed bar due.
+        self._wait_for_closed_bar(target.symbol)
         policy = self._materialize_policy(target)
         request = ScanRequest(
             organization_id=target.organization_id,
@@ -1283,7 +1257,6 @@ class WatcherPaperRuntime:
             timeframe=target.timeframe,
             idempotency_key=self._idempotency_key(target),
         )
-        self._wait_for_closed_bar(target.symbol)
         evidence = self._build_evidence(session, target.symbol)
         persistence_fence = self._persistence_fence
         if target.configuration_revision is not None and session is not None:
@@ -1384,6 +1357,8 @@ class WatcherPaperRuntime:
                 )
             )
             approach = () if session is None else self._sfp_approach_alerts(target, evidence, now)
+            if session is not None and self._settings is not None:
+                self._queue_sfp_spotter(session, target, now, report)
             alerts = sweep + approach
             if target.market_projection:
                 source = target.projection_source or "authored market"
@@ -1414,6 +1389,49 @@ class WatcherPaperRuntime:
             paper_only=True,
         )
         return report
+
+    def _queue_sfp_spotter(
+        self,
+        session: Session,
+        target: PaperScanTarget,
+        now: datetime,
+        report: WatcherPaperScanReport,
+    ) -> None:
+        """Ask the owner to rate each newly confirmed SFP setup. Places no order.
+
+        The message says what this scan's demo continuation did with the setup
+        (taking it at the SFP risk, or why not). Runs in a savepoint and never
+        raises, so a spotter fault cannot fail the scan.
+        """
+
+        from app.services.sfp_spotter import (
+            bot_outcome_from_scan,
+            queue_spotter_alerts,
+            sfp_message_risk_percent,
+        )
+
+        assert self._settings is not None
+        try:
+            with session.begin_nested():
+                outcome = bot_outcome_from_scan(
+                    stage=report.paper_loop_stage,
+                    reason=report.paper_loop_reason,
+                    candidate_ids=report.candidate_ids,
+                    demo_sfp_enabled=self._settings.governed_demo_sfp_enabled,
+                    risk_percent=sfp_message_risk_percent(session, self._settings),
+                )
+                queue_spotter_alerts(
+                    session,
+                    self._settings,
+                    organization_id=target.organization_id,
+                    strategy_version_id=target.strategy_version_id,
+                    symbol=target.symbol,
+                    timeframe=target.timeframe,
+                    now=now,
+                    bot_outcome=outcome,
+                )
+        except Exception:
+            logger.warning("sfp_spotter_queue_failed", symbol=target.symbol, exc_info=True)
 
     def _sfp_approach_alerts(
         self,
@@ -1494,9 +1512,15 @@ class WatcherPaperRuntime:
             worker_id=self._worker_id,
             held_fencing_token=held,
         )
+        key_before_wait = self._idempotency_key(target)
         if self._should_retry_after_forming_candle(result) and self._wait_for_closed_bar(
             target.symbol
         ):
+            if self._idempotency_key(target) != key_before_wait:
+                # The wait crossed into the new bar's admission window: rerunning this
+                # request would evaluate the new bar under the previous bar's key, and
+                # the next poll would evaluate it again under its own key.
+                return result
             observe_forming_candle_retry()
             logger.info(
                 "watcher_paper_forming_candle_retry",
@@ -1572,7 +1596,13 @@ class WatcherPaperRuntime:
         from app.schemas.common import Timeframe
 
         seconds = int(interval_timedelta(Timeframe(target.timeframe)).total_seconds())
-        closed = last_closed_interval_end(self._clock.now(), interval_seconds=seconds)
+        # A bar inside its source's admission window is not yet due: the key stays
+        # on the previous bar, which replays, instead of failing every poll.
+        delay = getattr(self._evidence_factory, "bar_close_settle_delay", None)
+        settle = delay(target.symbol, Timeframe(target.timeframe)) if callable(delay) else None
+        if not isinstance(settle, timedelta):
+            settle = timedelta(0)
+        closed = last_closed_interval_end(self._clock.now() - settle, interval_seconds=seconds)
         stamp = closed.strftime("%Y%m%dT%H%M%SZ")
         return f"watcher-paper:{target.policy_id}:{target.symbol}:{stamp}"
 
@@ -1737,6 +1767,7 @@ class WatcherPaperRuntime:
         from app.services.autonomous_trading import AutonomousMode
 
         candidate = discussion.candidate
+        mode: AutonomousMode | None = None
         if report.kill_switch_active or self._settings.global_kill_switch_active:
             proof = _proof(candidate, "blocked", "kill_switch_active")
         else:
@@ -1745,6 +1776,7 @@ class WatcherPaperRuntime:
                 session,
                 target.organization_id,
             )
+            mode = resolution.mode
             if resolution.refusal is not None:
                 proof = _proof(candidate, "blocked", resolution.refusal)
             elif resolution.mode is AutonomousMode.OFF:
@@ -1822,6 +1854,17 @@ class WatcherPaperRuntime:
             replayed=proof.replayed,
             paper_only=True,
         )
+        if (
+            mode is AutonomousMode.BLOFIN_DEMO
+            and proof.stage == "blocked"
+            and proof.reason_code in {"daily_loss_limit", "insufficient_daily_loss_allocation"}
+        ):
+            # The page says DEMO: internal paper refusals of the same budget are not paged.
+            from app.services.daily_loss_alert import page_daily_loss_limit_reached
+
+            page_daily_loss_limit_reached(
+                self._settings, organization_id=target.organization_id, now=self._clock.now()
+            )
         return replace(
             report,
             paper_loop_stage=proof.stage,
@@ -1844,12 +1887,15 @@ class WatcherPaperRuntime:
             return
         try:
             hook(report)
-        except Exception:
+        except Exception as exc:
             logger.warning(
                 "watcher_paper_notification_hook_failed",
                 organization_id=str(report.organization_id),
                 scan_scope=report.scan_scope,
                 reason_code=report.reason_code,
+                # The type and a redacted message, so a failing hook can be diagnosed.
+                error_type=type(exc).__name__,
+                error=redact_text(str(exc))[:200],
             )
 
     def _refresh_contract_book(self, config: WatchlistConfiguration) -> None:
@@ -2220,6 +2266,7 @@ class WatcherPaperRuntime:
                     automatic_telegram_delivery_enabled=bool(
                         self._settings.automatic_telegram_delivery_enabled
                     ),
+                    risk_model_v2_enabled=self._settings.risk_model_v2_enabled,
                     preserve_cycle=False,
                     autonomy_mode=autonomy_mode_token(resolution),
                     autonomous_internal_paper_db_enabled=db_enabled,
@@ -2268,6 +2315,76 @@ def _has_scan_authority(organization_id: Any) -> Any:
     )
 
 
+_REVIEW_EVERY = timedelta(minutes=10)
+_LAST_REVIEW: dict[str, datetime] = {}
+
+
+def _review_closed_demo_trades(
+    settings: Settings, session_factory: sessionmaker[Session], loop: object, now: datetime
+) -> None:
+    """Review closed bot trades from BloFin candles every 10 minutes; never raises."""
+
+    last = _LAST_REVIEW.get("at")
+    if last is not None and now - last < _REVIEW_EVERY:
+        return
+    _LAST_REVIEW["at"] = now
+    try:
+        from uuid import UUID
+
+        from app.services.trade_review import review_closed_demo_trades
+
+        fetch = _public_candle_fetcher(loop)
+        with session_factory() as session:
+            reviewed = review_closed_demo_trades(
+                session,
+                organization_id=UUID(settings.governed_blofin_demo_organization_id),
+                fetch_rows=fetch,
+                now=now,
+            )
+            session.commit()
+        if reviewed:
+            logger.info("demo_trade_reviews_written", count=reviewed)
+    except Exception:
+        logger.warning("demo_trade_review_failed", exc_info=True)
+    _review_sfp_spotter_outcomes(session_factory, loop, now)
+
+
+def _public_candle_fetcher(loop: object) -> Callable[[str, str, int], object]:
+    """Public BloFin ``/market/candles`` reads through the demo loop's client (no order call)."""
+
+    client = loop._get_provider()._client  # type: ignore[attr-defined]
+
+    def fetch(symbol: str, bar: str, limit: int) -> object:
+        return client.request(
+            "GET",
+            "/api/v1/market/candles",
+            params={"instId": symbol, "bar": bar, "limit": str(min(max(limit, 1), 1440))},
+        )
+
+    return fetch
+
+
+def _review_sfp_spotter_outcomes(
+    session_factory: sessionmaker[Session], loop: object, now: datetime
+) -> None:
+    """Simulate the planned trade of due SFP spotter setups; never raises, never orders.
+
+    Called right after the trade review, so it shares its 10-minute cadence.
+    """
+
+    try:
+        from app.services.sfp_spotter_outcome import review_spotter_outcomes
+
+        fetch = _public_candle_fetcher(loop)
+        with session_factory() as session:
+            reviewed = review_spotter_outcomes(session, fetch_rows=fetch, now=now)
+            session.commit()
+        if reviewed:
+            logger.info("sfp_spotter_outcomes_written", count=reviewed)
+    except Exception:
+        logger.warning("sfp_spotter_outcome_failed", exc_info=True)
+
+
 def reconcile_governed_demo_once(
     settings: Settings,
     session_factory: sessionmaker[Session],
@@ -2280,10 +2397,14 @@ def reconcile_governed_demo_once(
     recovering after a boot refusal, from the idle cycle (M7), so open demo
     positions keep their journal/lifecycle rows current either way. It reads
     the demo venue and writes lifecycle rows; it never places an order.
+    After a reconcile that read the venue for every pending command, it
+    queues the opt-in daily demo summary once per UTC day (database reads
+    only; sent on a background thread, never raises).
     """
 
     if not settings.governed_blofin_demo_enabled:
         return ()
+    started = clock.now()
     from app.runtime.canonical import (
         ProductionCanonicalRuntime,
         build_production_canonical_runtime,
@@ -2299,10 +2420,17 @@ def reconcile_governed_demo_once(
         )
     if not isinstance(runtime, ProductionCanonicalRuntime):
         return ()
+    loop = GovernedBloFinDemoLoop(runtime, settings, clock)
     with session_factory() as session:
-        recovered = GovernedBloFinDemoLoop(runtime, settings, clock).reconcile_pending(session)
+        recovered = loop.reconcile_pending(session)
     for reason in recovered:
         logger.info("governed_demo_reconciliation", reason_code=reason, paper_only=True)
+    _review_closed_demo_trades(settings, session_factory, loop, started)
+    from app.services.demo_daily_summary import VENUE_MISS_MARKERS, send_demo_daily_summary_if_due
+
+    if not any(marker in reason for reason in recovered for marker in VENUE_MISS_MARKERS):
+        # The cycle start time: only a reconcile that began after the window counts.
+        send_demo_daily_summary_if_due(settings, session_factory, now=started)
     return recovered
 
 

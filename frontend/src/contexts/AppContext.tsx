@@ -10,7 +10,8 @@ import {
   useState,
 } from "react";
 
-import { api, ApiError } from "@/lib/api";
+import { api } from "@/lib/api";
+import { friendlyError } from "@/lib/api/client";
 import type {
   HealthResponse,
   KillSwitchStatus,
@@ -19,8 +20,8 @@ import type {
 import { appConfig } from "@/lib/config";
 import { isAuthenticated } from "@/lib/auth/session";
 
-/** Health and kill-switch posture refresh cadence (~60 s, FP2-105). */
 export const POSTURE_REFRESH_INTERVAL_MS = 60_000;
+const KILL_SWITCH_REFRESH_INTERVAL_MS = 120_000;
 
 interface AppContextValue {
   health: HealthResponse | null;
@@ -62,6 +63,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const healthInFlightRef = useRef(false);
   const providersInFlightRef = useRef(false);
   const killSwitchInFlightRef = useRef(false);
+  const lastKillSwitchReadRef = useRef(-Infinity);
   const foregroundRefreshesRef = useRef(0);
 
   const runHealthRefresh = useCallback(
@@ -80,9 +82,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // verified — never keep presenting the old health snapshot as current
         // (FP2-101 class). Consumers render explicit "unverified" for null.
         setHealth(null);
-        setError(
-          err instanceof Error ? err.message : "Failed to load backend status",
-        );
+        setError(friendlyError(err));
       } finally {
         if (generation === healthGenerationRef.current) {
           healthInFlightRef.current = false;
@@ -122,7 +122,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setKillSwitchStatus(null);
         return;
       }
-      if (background && killSwitchInFlightRef.current) return;
+      const now = Date.now();
+      if (background && (
+        killSwitchInFlightRef.current ||
+        now - lastKillSwitchReadRef.current < KILL_SWITCH_REFRESH_INTERVAL_MS
+      )) return;
+      lastKillSwitchReadRef.current = now;
       const generation = ++killSwitchGenerationRef.current;
       killSwitchInFlightRef.current = true;
       try {
@@ -134,9 +139,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (generation !== killSwitchGenerationRef.current) return;
         // Read failures must not invent an inactive local state: keep the last
         // authoritative kill-switch state and surface an explicit error.
-        setKillSwitchError(
-          err instanceof Error ? err.message : "Failed to load kill switch",
-        );
+        setKillSwitchError(friendlyError(err));
       } finally {
         if (generation === killSwitchGenerationRef.current) {
           killSwitchInFlightRef.current = false;
@@ -160,8 +163,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       try {
         // Each source refreshes independently: a slow, failed, or hanging
-        // source never blocks or erases a successful sibling. Exactly one
-        // request per source is issued per refresh cycle.
+        // source never blocks or erases a successful sibling.
         await Promise.allSettled([
           runHealthRefresh({ background }),
           runProvidersRefresh({ background }),
@@ -190,23 +192,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // are silent (no global loading flicker) and never overlap.
   useEffect(() => {
     const refreshInBackground = () => {
+      if (document.visibilityState === "hidden") return;
       void runStatusRefresh({ background: true });
     };
-    const onVisibilityOrFocus = () => {
-      if (document.visibilityState === "hidden") return;
-      refreshInBackground();
-    };
 
+    // Hidden tabs skip polling to conserve the API rate limit. The
+    // visibilitychange handler refreshes as soon as the tab is shown again.
     const intervalId = window.setInterval(
       refreshInBackground,
       POSTURE_REFRESH_INTERVAL_MS,
     );
-    window.addEventListener("focus", onVisibilityOrFocus);
-    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+    window.addEventListener("focus", refreshInBackground);
+    document.addEventListener("visibilitychange", refreshInBackground);
     return () => {
       window.clearInterval(intervalId);
-      window.removeEventListener("focus", onVisibilityOrFocus);
-      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      window.removeEventListener("focus", refreshInBackground);
+      document.removeEventListener("visibilitychange", refreshInBackground);
     };
   }, [runStatusRefresh]);
 
@@ -237,13 +238,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await runHealthRefresh({ background: false });
         window.dispatchEvent(new Event("alphatrade:status-changed"));
       } catch (err) {
-        const message =
-          err instanceof ApiError
-            ? err.message
-            : err instanceof Error
-              ? err.message
-              : "Kill switch update failed";
-        setKillSwitchError(message);
+        setKillSwitchError(friendlyError(err, "Couldn't update. Try again."));
         throw err;
       } finally {
         setKillSwitchBusy(false);

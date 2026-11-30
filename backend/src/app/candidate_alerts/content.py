@@ -22,6 +22,7 @@ from app.candidate_alerts.contracts import (
 from app.candidate_alerts.projection import projection_note, projection_tag
 from app.market_contracts.enums import Finality
 from app.market_contracts.first_slice import FIRST_SLICE_PATTERN_NAME
+from app.services.display_names import strategy_label
 from app.signal_fusion.assessment import SetupAssessment
 from app.signal_fusion.candidate import Candidate
 from app.signal_fusion.enums import CandidateState, SetupAssessmentState
@@ -158,7 +159,7 @@ def strategy_display_name(key: str) -> str:
         # The suffix is an internal setup ID and is never rendered.
         return "Compiled setup"
     if any(ch.isupper() for ch in raw) and " " in raw:
-        return raw  # already a human display name
+        return strategy_label(raw)  # already a human name; never show its hash
     words = [w for w in normalized.replace(".", "_").split("_") if w]
     return " ".join(w.upper() if len(w) <= 3 else w.capitalize() for w in words) or "Strategy"
 
@@ -184,12 +185,10 @@ def render_strategy_alert_text(
     """The one Telegram alert layout shared by every strategy (current and future).
 
     Order: symbol, strategy, direction, entry, stop, target, timeframe, stage
-    (when present), HH:MM Europe/Berlin time labelled CET/CEST, a short
-    audit reference ``Ref:`` (first 8 chars of the id: the SFP setup_id for SFP
-    alerts, the candidate_id for Nested and every other strategy), PAPER marker,
-    then the Source line for borrowed-parameter scans. Full internal IDs,
-    strategy version, risk state and coverage stay in the stored payload/audit
-    data and are never rendered.
+    (when present), HH:MM Europe/Berlin time labelled CET/CEST, PAPER marker,
+    then the Source line for borrowed-parameter scans. ``reference`` is accepted
+    for callers but never rendered: IDs (even shortened), strategy version, risk
+    state and coverage stay in the stored payload/audit data.
     """
     stage_lines: tuple[str, ...] = ()
     if nested_stage:
@@ -204,7 +203,8 @@ def render_strategy_alert_text(
         )
     text = "\n".join(
         (
-            f"Symbol: {symbol}",
+            # "binance:usdm_futures:perpetual:BTCUSDT" reads as "BTCUSDT".
+            f"Symbol: {symbol.rsplit(':', 1)[-1]}",
             f"Strategy: {strategy_display_name(strategy)}",
             f"Direction: {direction}",
             *((reason,) if reason else ()),
@@ -217,7 +217,6 @@ def render_strategy_alert_text(
             f"Timeframe: {timeframe}",
             *stage_lines,
             f"Time: {_local_time_text(at)}",
-            *((f"Ref: {str(reference)[:8]}",) if reference is not None else ()),
             PAPER_MARKER,
             *projected,
         )

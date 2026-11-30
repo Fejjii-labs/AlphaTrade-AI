@@ -7,6 +7,17 @@ import type {
   ApprovalRequest,
   AuditRecord,
   AuthResponse,
+  LoginResponse,
+  TwoFactorLoginResponse,
+  TwoFactorConfirm,
+  TwoFactorDisableFactor,
+  TwoFactorRecoveryCodes,
+  TwoFactorSetup,
+  TwoFactorStatus,
+  MemoryNote,
+  MemoryNoteCategory,
+  MemoryNoteList,
+  MemoryProposalResult,
   HealthResponse,
   IngestDocumentResponse,
   FileImportPreview,
@@ -117,6 +128,7 @@ import type {
   AutonomousActivityView,
   AutonomousSettingsBounds,
   AutonomousStrategyStatsView,
+  DemoBotRiskSettings,
   RiskPolicyView,
   AutonomousTradingSettingsView,
   UserRiskSettings,
@@ -240,12 +252,52 @@ export const api = {
         body: JSON.stringify(body),
         auth: false,
       }),
-    login: (body: { email: string; password: string }) =>
-      apiFetch<AuthResponse>("/auth/login", {
+    login: (body: { email: string; password: string; device_token?: string }) =>
+      apiFetch<LoginResponse>("/auth/login", {
         method: "POST",
         body: JSON.stringify(body),
         auth: false,
       }),
+    loginTwoFactor: (body: {
+      pending_token: string;
+      code?: string;
+      recovery_code?: string;
+      remember_device?: boolean;
+    }) =>
+      apiFetch<TwoFactorLoginResponse>("/auth/login/two-factor", {
+        method: "POST",
+        body: JSON.stringify(body),
+        auth: false,
+      }),
+    twoFactor: {
+      status: () => apiFetch<TwoFactorStatus>("/auth/two-factor", { auth: true }),
+      setup: (password: string) =>
+        apiFetch<TwoFactorSetup>("/auth/two-factor/setup", {
+          method: "POST",
+          body: JSON.stringify({ password }),
+          auth: true,
+        }),
+      confirm: (code: string) =>
+        apiFetch<TwoFactorConfirm>("/auth/two-factor/confirm", {
+          method: "POST",
+          body: JSON.stringify({ code }),
+          auth: true,
+        }),
+      disable: (password: string, factor: TwoFactorDisableFactor) =>
+        apiFetch<MessageResponse>("/auth/two-factor/disable", {
+          method: "POST",
+          body: JSON.stringify({ password, ...factor }),
+          auth: true,
+        }),
+      regenerateRecoveryCodes: (code: string) =>
+        apiFetch<TwoFactorRecoveryCodes>("/auth/two-factor/recovery-codes", {
+          method: "POST",
+          body: JSON.stringify({ code }),
+          auth: true,
+        }),
+      revokeDevices: () =>
+        apiFetch<MessageResponse>("/auth/two-factor/devices/revoke", { method: "POST", auth: true }),
+    },
     refresh: (refresh_token: string) =>
       apiFetch<TokenPair>("/auth/refresh", {
         method: "POST",
@@ -382,6 +434,27 @@ export const api = {
     confirmProposal: generatedApi.confirmProposal,
     rejectProposal: generatedApi.rejectProposal,
     voiceConfig: (options?: { signal?: AbortSignal }) => generatedApi.agentVoiceConfig(options),
+    memory: {
+      list: () => apiFetch<MemoryNoteList>("/agent/memory", { auth: true }),
+      create: (body: { text: string; category?: MemoryNoteCategory }) =>
+        apiFetch<MemoryNote>("/agent/memory", { method: "POST", body: JSON.stringify(body), auth: true }),
+      propose: (conversationId: string) =>
+        apiFetch<MemoryProposalResult>("/agent/memory/propose", {
+          method: "POST",
+          body: JSON.stringify({ conversation_id: conversationId }),
+          auth: true,
+        }),
+      update: (id: string, body: { text?: string; category?: MemoryNoteCategory }) =>
+        apiFetch<MemoryNote>(`/agent/memory/${id}`, { method: "PATCH", body: JSON.stringify(body), auth: true }),
+      confirm: (id: string, text?: string) =>
+        apiFetch<MemoryNote>(`/agent/memory/${id}/confirm`, {
+          method: "POST",
+          body: JSON.stringify(text ? { text } : {}),
+          auth: true,
+        }),
+      reject: (id: string) => apiFetch<MemoryNote>(`/agent/memory/${id}/reject`, { method: "POST", auth: true }),
+      remove: (id: string) => apiFetch<void>(`/agent/memory/${id}`, { method: "DELETE", auth: true }),
+    },
   },
   conversations: {
     list: (params?: { strategy_id?: string; limit?: number; offset?: number }) =>
@@ -393,7 +466,7 @@ export const api = {
         auth: true,
       }),
     get: (id: string) => apiFetch<ConversationSummary>(`/conversations/${id}`, { auth: true }),
-    listMessages: (id: string, params?: { limit?: number; offset?: number }, options?: { signal?: AbortSignal }) =>
+    listMessages: (id: string, params?: { limit?: number; offset?: number; tail?: boolean }, options?: { signal?: AbortSignal }) =>
       apiFetch<PaginatedConversationMessages>(`/conversations/${id}/messages`, {
         query: params,
         auth: true,
@@ -645,7 +718,7 @@ export const api = {
         query: params,
         signal: options?.signal,
       }),
-    listTrades: (params?: { status?: string; source?: string; symbol?: string; limit?: number; offset?: number }) =>
+    listTrades: (params?: { status?: string; source?: string; symbol?: string; venue?: "blofin_demo"; limit?: number; offset?: number }) =>
       apiFetch<PaginatedCanonicalJournalTrades>("/journal/trades", { query: params }),
     importTrades: (body: JournalImportRequestBody) =>
       apiFetch<JournalImportResult>("/journal/trades/import", {
@@ -789,6 +862,8 @@ export const api = {
     listChunks: generatedApi.knowledgeChunks,
     ingest: generatedApi.knowledgeIngest,
     retryIndexing: generatedApi.knowledgeRetryIndexing,
+    deleteDocument: (id: string) =>
+      apiFetch<void>(`/knowledge/documents/${encodeURIComponent(id)}`, { method: "DELETE" }),
     search: (body: {
       query: string;
       top_k?: number;
@@ -1350,6 +1425,14 @@ export const api = {
       }),
   },
   riskPolicy: {
+    demoBotSettings: () =>
+      apiFetch<DemoBotRiskSettings>("/risk/policy/demo-bot-settings", { auth: true }),
+    updateDemoBotSettings: (body: DemoBotRiskSettings) =>
+      apiFetch<DemoBotRiskSettings>("/risk/policy/demo-bot-settings", {
+        method: "PUT",
+        body: JSON.stringify(body),
+        auth: true,
+      }),
     profile: (kind: "internal_paper" | "demo") =>
       apiFetch<RiskPolicyView>(`/risk/policy/profiles/${kind}`, { auth: true }),
   },

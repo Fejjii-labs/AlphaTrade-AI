@@ -230,6 +230,397 @@ def _drafts(history: list[dict[str, object]], **extra: object) -> object:
     return drafts_from_raw(**payload)  # type: ignore[arg-type]
 
 
+def _five_closes() -> dict:
+    """Synthetic demo-shaped reconciliation cases, not captured account evidence.
+
+    BloFin's wire shape: ``fee`` is negative when paid and ``realizedPnl`` is the
+    final result (price move + fee + fundingFee). Contract value is 1, so
+    ``closePositions`` (coins) equals the contract count.
+    """
+    bundle = {key: [] for key in ("positions", "history", "fills", "funding", "orders")}
+    opened = int((NOW - timedelta(days=2)).timestamp() * 1000)
+    closed = opened + 86400000
+    for index, (direction, prices) in enumerate(
+        (
+            ("long", (110,)),
+            ("long", (90,)),
+            ("short", (90,)),
+            ("long", (105, 110)),
+            ("long", (110,)),
+        )
+    ):
+        inst = ("BTC", "ETH", "SOL", "XRP", "ADA")[index] + "-USDT"
+        entry_side = "sell" if direction == "short" else "buy"
+        close_side = "buy" if direction == "short" else "sell"
+        # Only ADA pays funding (0.5, the bill below); every leg pays a 0.2 fee.
+        funding = Decimal("0.5") if inst == "ADA-USDT" else Decimal(0)
+        for leg, price in enumerate(prices):
+            gross = Decimal(price - 100) * (-1 if direction == "short" else 1)
+            net = gross - Decimal("0.2") - funding
+            bundle["history"].append(
+                {
+                    "historyId": f"five-h{index}-{leg}",
+                    "positionId": f"five-p{index}",
+                    "instId": inst,
+                    "positionSide": direction,
+                    "side": entry_side,
+                    "closePositions": "1",
+                    "maxPositions": str(len(prices)),
+                    "openAveragePrice": "100",
+                    "closeAveragePrice": str(price),
+                    "createTime": str(opened),
+                    "updateTime": str(closed + leg * 1000),
+                    "realizedPnl": str(net),
+                    "fee": "-0.2",
+                }
+            )
+            bundle["orders"].append(
+                {
+                    "orderId": f"five-close{index}-{leg}",
+                    "positionId": f"five-p{index}",
+                    "instId": inst,
+                    "side": close_side,
+                    "positionSide": direction,
+                    "createTime": str(closed + leg * 1000),
+                    "filledSize": "1",
+                    "averagePrice": str(price),
+                    "pnl": str(net),
+                    "fee": "-0.1",
+                }
+            )
+        bundle["orders"].append(
+            {
+                "orderId": f"five-open{index}",
+                "positionId": f"five-p{index}",
+                "instId": inst,
+                "side": entry_side,
+                "positionSide": direction,
+                "createTime": str(opened),
+                "filledSize": str(len(prices)),
+                "averagePrice": "100",
+                "pnl": "0",
+                "fee": str(Decimal("-0.1") * len(prices)),
+            }
+        )
+    bundle["funding"].append(
+        {
+            "billId": "five-funding",
+            "instId": "ADA-USDT",
+            "fundingFee": "-0.5",
+            "fundingTime": str(opened + 1000),
+        }
+    )
+    return bundle
+
+
+def _apply_five(session: Session, bundle: dict) -> object:
+    paths = _paths(bundle)
+    paths["/api/v1/market/instruments"] = [
+        {"instId": inst + "-USDT", "contractValue": "1", "settleCurrency": "USDT"}
+        for inst in ("BTC", "ETH", "SOL", "XRP", "ADA")
+    ]
+    report = BloFinDemoManualMirror(_Client(paths), now=NOW).apply(
+        session, organization_id=ORG, user_id=USER, settings=_settings()
+    )
+    session.commit()
+    return report
+
+
+def test_five_position_closes_reconcile_costs_partial_legs_and_all_dashboard_kpis(session):
+    from app.services.journal_performance_dashboard_service import (
+        JournalPerformanceDashboardService,
+    )
+
+    bundle = _five_closes()
+    _apply_five(session, bundle)
+    rows = _rows(session)
+    assert len(rows) == 5  # two closing legs are one position/trade
+    assert sorted(row.net_pnl for row in rows) == list(
+        map(Decimal, ("-10.2", "9.3", "9.8", "9.8", "14.6"))
+    )
+    partial = next(row for row in rows if row.symbol == "XRPUSDT")
+    assert partial.gross_pnl == Decimal("15") and partial.fees == Decimal("0.4")
+    assert {tag for tag in partial.tags if tag.startswith("blofin-history:")} == {
+        "blofin-history:five-h3-0",
+        "blofin-history:five-h3-1",
+    }
+    again = _apply_five(session, bundle)
+    assert again.created == 0 and len(_rows(session)) == 5
+    dashboard = JournalPerformanceDashboardService(session, settings=_settings()).compute(
+        organization_id=ORG, user_id=USER, timezone="UTC"
+    )
+    summary = dashboard.summary
+    assert summary.net_pnl == Decimal("33.3") and summary.expectancy == Decimal("6.66")
+    assert summary.win_rate == pytest.approx(0.8)
+    assert summary.profit_factor == pytest.approx(43.5 / 10.2)
+    assert summary.win_loss_ratio == pytest.approx((43.5 / 4) / 10.2)
+    assert dashboard.risk.winning_days == 1 and dashboard.risk.losing_days == 0
+    assert dashboard.days[0].net_pnl == Decimal("33.3")
+    account = DashboardDemoAccount(status="ok", message="fixture")
+    publish_mirror_performance(
+        account,
+        session=session,
+        tenant=TenantContext(USER, ORG, "mirror@test.example", MembershipRole.TRADER),
+        settings=_settings(),
+    )
+    assert account.performance.win_rate == Decimal("0.8")
+    assert account.performance.realized_pnl == Decimal("33.3")
+
+
+def test_resting_limit_entries_reconcile_by_position_id(session):
+    bundle = _five_closes()
+    for order in bundle["orders"]:
+        if order["pnl"] == "0":
+            order["createTime"] = str(int(order["createTime"]) - 60_000)
+    _apply_five(session, bundle)
+    rows = _rows(session)
+    assert [row.exit_reason for row in rows if row.net_pnl is None] == []
+    assert sorted(row.net_pnl for row in rows) == list(
+        map(Decimal, ("-10.2", "9.3", "9.8", "9.8", "14.6"))
+    )
+
+
+def test_conflicting_order_ids_do_not_withhold_blofin_pnl(session):
+    # Order history only links orders; BloFin positions-history owns P&L and fee.
+    bundle = _five_closes()
+    entries = [order for order in bundle["orders"] if order["pnl"] == "0"]
+    entries[1]["orderId"] = entries[0]["orderId"]
+    _apply_five(session, bundle)
+    rows = _rows(session)
+    assert sorted(row.net_pnl for row in rows) == list(
+        map(Decimal, ("-10.2", "9.3", "9.8", "9.8", "14.6"))
+    )
+
+
+def test_only_position_missing_blofin_pnl_is_withheld_with_a_short_reason(session):
+    bundle = _five_closes()
+    del bundle["history"][-1]["realizedPnl"]  # BloFin omitted P&L for the funding position
+    _apply_five(session, bundle)
+    rows = _rows(session)
+    bad = next(row for row in rows if row.symbol == "ADAUSDT")
+    assert bad.net_pnl is None and bad.exit_reason == "unverified:missing_blofin_pnl"
+    assert sum(row.net_pnl is not None for row in rows) == 4
+    account = DashboardDemoAccount(status="ok", message="fixture")
+    publish_mirror_performance(
+        account,
+        session=session,
+        tenant=TenantContext(USER, ORG, "mirror@test.example", MembershipRole.TRADER),
+        settings=_settings(),
+    )
+    assert account.performance.realized_pnl == Decimal("24")
+    assert account.performance.trade_count == 4 and account.performance.unresolved_round_trips == 1
+    assert account.performance.win_rate == Decimal("0.75")
+    assert account.model_dump(mode="json")["performance"]["mirror_trade_coverage"] == (
+        "4 of 5 trades verified"
+    )
+    from app.services.journal_performance_dashboard_service import (
+        JournalPerformanceDashboardService,
+    )
+
+    dashboard = JournalPerformanceDashboardService(session, settings=_settings()).compute(
+        organization_id=ORG, user_id=USER, timezone="UTC"
+    )
+    assert dashboard.model_dump(mode="json")["summary"]["pnl_trade_coverage"] == (
+        "4 of 5 trades verified"
+    )
+
+
+def test_positions_history_fee_is_used_without_entry_order_history(session):
+    bundle = _five_closes()
+    bundle["orders"] = [row for row in bundle["orders"] if row["side"] == "sell"]
+    _apply_five(session, bundle)
+    rows = _rows(session)
+    assert sorted(row.fees for row in rows) == list(map(Decimal, ("0.2",) * 4 + ("0.4",)))
+    assert all(row.net_pnl is not None for row in rows)
+
+
+def test_blofin_realized_pnl_is_stored_even_when_price_math_disagrees(session):
+    bundle = _five_closes()
+    for row in bundle["history"]:
+        if row["positionId"] == "five-p3":
+            row["realizedPnl"] = str(Decimal(row["realizedPnl"]) + Decimal("0.009"))
+    for row in bundle["orders"]:
+        if row["positionId"] == "five-p3" and row["side"] == "sell":
+            row["pnl"] = str(Decimal(row["pnl"]) + Decimal("0.009"))
+    _apply_five(session, bundle)
+    row = next(row for row in _rows(session) if row.symbol == "XRPUSDT")
+    assert row.gross_pnl == Decimal("15.018") and row.net_pnl == Decimal("14.618")
+    assert row.exit_reason == "closed"
+
+
+def test_recorded_venue_net_is_preserved_within_one_cent_rounding_tolerance(session):
+    # Price move 10 plus fee -0.2 is 9.8; BloFin's 9.805 is stored as is.
+    bundle = _five_closes()
+    bundle["history"][0]["realizedPnl"] = bundle["orders"][0]["pnl"] = "9.805"
+    _apply_five(session, bundle)
+    row = next(row for row in _rows(session) if row.symbol == "BTCUSDT")
+    assert row.net_pnl == Decimal("9.805") and row.fees == Decimal("0.2")
+    assert row.gross_pnl == Decimal("10.005") and row.exit_reason == "closed"
+
+
+def test_legacy_price_only_verification_does_not_claim_new_order_cost_proof(session):
+    _apply(session, _FIXTURE["long"])
+    row = _rows(session)[0]
+    row.tags = ["blofin-history:h-long", "pnl-verified"]
+    session.commit()
+    account = DashboardDemoAccount(status="ok", message="fixture")
+    publish_mirror_performance(
+        account,
+        session=session,
+        tenant=TenantContext(USER, ORG, "mirror@test.example", MembershipRole.TRADER),
+        settings=_settings(),
+    )
+    assert account.performance.realized_pnl is None
+
+
+def test_reused_position_id_in_a_later_lifetime_remains_a_separate_trade(session):
+    bundle = _five_closes()
+    opened = int(bundle["history"][0]["createTime"])
+    bundle["history"][0]["updateTime"] = bundle["orders"][0]["createTime"] = str(opened + 3600000)
+    history = {**bundle["history"][0], "historyId": "reused-history"}
+    offset = 7200000
+    history["createTime"] = str(int(history["createTime"]) + offset)
+    history["updateTime"] = str(int(history["updateTime"]) + offset)
+    bundle["history"].append(history)
+    for order in list(bundle["orders"]):
+        if order["positionId"] == "five-p0":
+            bundle["orders"].append(
+                {
+                    **order,
+                    "orderId": "reused-" + order["orderId"],
+                    "createTime": str(int(order["createTime"]) + offset),
+                }
+            )
+    _apply_five(session, bundle)
+    assert len(_rows(session)) == 6
+    assert (
+        sum(row.symbol == "BTCUSDT" and row.net_pnl == Decimal("9.8") for row in _rows(session))
+        == 2
+    )
+
+
+@pytest.mark.parametrize("source", [JournalTradeSource.MANUAL, JournalTradeSource.MANUAL_DEMO_TEST])
+def test_account_card_includes_a_verified_close_reconciled_into_an_existing_journal_row(
+    session, source
+):
+    original = JournalTrade(
+        organization_id=ORG,
+        user_id=USER,
+        source=source,
+        status=JournalTradeStatus.OPEN,
+        symbol="BTCUSDT",
+        timeframe="manual",
+        direction=TradeDirection.LONG,
+        entry_price=Decimal("100"),
+        size=Decimal("0.02"),
+        result=TradeResult.OPEN,
+    )
+    session.add(original)
+    session.commit()
+    _apply(session, _FIXTURE["long"])
+    assert _rows(session)[0].id == original.id and original.source is source
+    account = DashboardDemoAccount(status="ok", message="fixture")
+    publish_mirror_performance(
+        account,
+        session=session,
+        tenant=TenantContext(USER, ORG, "mirror@test.example", MembershipRole.TRADER),
+        settings=_settings(),
+    )
+    assert account.performance.trade_count == 1
+    assert account.performance.win_rate == Decimal("1")
+    assert account.performance.realized_pnl == Decimal("0.186")
+
+
+def test_replayed_funding_bills_do_not_double_charge(session):
+    bundle = _five_closes()
+    bundle["funding"] *= 2
+    _apply_five(session, bundle)
+    row = next(row for row in _rows(session) if row.symbol == "ADAUSDT")
+    assert row.funding == Decimal("0.5") and row.net_pnl == Decimal("9.3")
+
+
+def test_funding_shared_with_an_open_position_is_not_assigned_to_the_closed_one(session):
+    bundle = _five_closes()
+    history = bundle["history"][-1]
+    bundle["positions"] = [
+        {
+            "positionId": "another-ada",
+            "instId": "ADA-USDT",
+            "positionSide": "short",
+            "positions": "1",
+            "createTime": history["createTime"],
+            "averagePrice": "100",
+        }
+    ]
+    _apply_five(session, bundle)
+    row = next(
+        row
+        for row in _rows(session)
+        if row.symbol == "ADAUSDT" and row.status is JournalTradeStatus.CLOSED
+    )
+    # Funding is unknown (NULL). BloFin's realizedPnl already includes the
+    # funding it charged, so net is still stored; gross is net plus fees only.
+    assert row.funding is None and row.net_pnl == Decimal("9.3")
+    assert row.fees == Decimal("0.2") and row.gross_pnl == Decimal("9.5")
+    assert row.exit_reason == "closed"
+
+
+def test_conflicting_duplicate_history_identity_cannot_verify_economics(session):
+    bundle = _five_closes()
+    duplicate = {**bundle["history"][0], "realizedPnl": "500"}
+    bundle["history"].append(duplicate)
+    _apply_five(session, bundle)
+    row = next(row for row in _rows(session) if row.symbol == "BTCUSDT")
+    assert row.net_pnl is None
+
+
+def test_old_partial_slice_rows_are_consolidated_without_deleting_annotations(session):
+    bundle = _five_closes()
+    _apply_five(session, bundle)
+    session.add(
+        JournalTrade(
+            organization_id=ORG,
+            user_id=USER,
+            source=JournalTradeSource.BLOFIN_DEMO_MANUAL,
+            status=JournalTradeStatus.CLOSED,
+            symbol="XRPUSDT",
+            timeframe="manual",
+            direction=TradeDirection.LONG,
+            external_ref="blofin-demo-history:five-h3-1",
+            net_pnl=Decimal("9.8"),
+            result=TradeResult.WIN,
+            notes="keep legacy annotation",
+            tags=["blofin-history:five-h3-1", "pnl-verified"],
+        )
+    )
+    session.commit()
+    _apply_five(session, bundle)
+    rows = _rows(session)
+    assert sum(row.status is JournalTradeStatus.CLOSED for row in rows) == 5
+    legacy = next(row for row in rows if row.notes == "keep legacy annotation")
+    assert legacy.status is JournalTradeStatus.CANCELLED and legacy.net_pnl is None
+
+
+@pytest.mark.parametrize(
+    "field,value,reason",
+    [
+        ("pnl", "500", "closing_pnl_mismatch"),
+        ("fee", "8", "fee_mismatch"),
+        ("filledSize", "2", "incomplete_position_history"),
+    ],
+)
+def test_conflicting_order_evidence_does_not_override_blofin_pnl(session, field, value, reason):
+    del reason  # the order-side check no longer gates BloFin's figures
+    bundle = _five_closes()
+    bundle["orders"][0][field] = value
+    _apply_five(session, bundle)
+    rows = _rows(session)
+    btc = next(row for row in rows if row.symbol == "BTCUSDT")
+    assert btc.gross_pnl == Decimal("10") and btc.fees == Decimal("0.2")
+    assert btc.net_pnl == Decimal("9.8") and btc.exit_reason == "closed"
+    assert sum(row.net_pnl is not None for row in rows) == 5
+
+
 def test_long_matches_price_fee_and_paid_funding_and_ignores_fill_pnl(session: Session) -> None:
     report = _apply(session, _FIXTURE["long"])
     assert report.created == 1  # type: ignore[attr-defined]
@@ -255,7 +646,12 @@ def test_long_matches_price_fee_and_paid_funding_and_ignores_fill_pnl(session: S
     assert row.exit_reason == "closed"
 
 
-def test_short_stores_a_fee_rebate_and_funding_received(session: Session) -> None:
+def test_short_stores_a_positive_blofin_fee_as_a_rebate_and_funding_received(
+    session: Session,
+) -> None:
+    # BloFin reports a paid fee as negative, so a positive fee (0.003) is money
+    # received: the journal cost is -0.003. fundingFee +0.005 is funding received.
+    # realizedPnl 0.208 = price move 0.2 + fee 0.003 + funding 0.005.
     _apply(session, _FIXTURE["short"])
     row = _rows(session)[0]
     assert row.direction is TradeDirection.SHORT
@@ -267,7 +663,7 @@ def test_short_stores_a_fee_rebate_and_funding_received(session: Session) -> Non
     assert "pnl-verified" in row.tags
 
 
-def test_partial_close_keeps_one_row_per_slice_and_cancels_the_open_tracker(
+def test_partial_closes_update_one_position_row_and_cancel_the_open_tracker(
     session: Session,
 ) -> None:
     first = _apply(session, _FIXTURE["partial_open"])
@@ -280,20 +676,20 @@ def test_partial_close_keeps_one_row_per_slice_and_cancels_the_open_tracker(
     assert _money(closed.net_pnl) == Decimal("0.04900000")
 
     second = _apply(session, _FIXTURE["partial_flat"])
-    assert second.created == 1  # type: ignore[attr-defined]
+    assert second.created == 0  # type: ignore[attr-defined]
     rows = _rows(session)
-    assert len(rows) == 3
+    assert len(rows) == 2
     by_ref = {row.external_ref: row for row in rows}
     assert by_ref["blofin-demo-open:p-part:1792195200000"].status is JournalTradeStatus.CANCELLED
     assert by_ref["blofin-demo-open:p-part:1792195200000"].exit_reason == "flat_on_venue"
     assert by_ref["blofin-demo-open:p-part:1792195200000"].net_pnl is None
-    later = by_ref["blofin-demo-history:h-part-2"]
-    assert _money(later.gross_pnl) == Decimal("0.10000000")
+    later = by_ref["blofin-demo-history:h-part-1"]
+    assert _money(later.gross_pnl) == Decimal("0.15000000")
     assert _money(later.funding) == Decimal("0.00200000")
-    assert _money(later.net_pnl) == Decimal("0.09600000")
+    assert _money(later.net_pnl) == Decimal("0.14500000")
     again = _apply(session, _FIXTURE["partial_flat"])
     assert again.created == 0  # type: ignore[attr-defined]
-    assert len(_rows(session)) == 3
+    assert len(_rows(session)) == 2
 
 
 def test_rerun_is_idempotent_and_keeps_strategy_grade_and_notes(session: Session) -> None:
@@ -438,7 +834,9 @@ def test_reconciled_close_does_not_move_the_paper_daily_lock(session: Session) -
 
     bundle = copy.deepcopy(_FIXTURE["long"])
     bundle["history"][0]["closeAveragePrice"] = "90"
-    bundle["history"][0]["realizedPnl"] = "-0.2"
+    # Price move -0.2, fee -0.01 and funding -0.004: BloFin's final result.
+    bundle["history"][0]["realizedPnl"] = "-0.214"
+    bundle["orders"][-1]["pnl"] = "-0.214"
     bundle["history"][0]["updateTime"] = str(int(NOW.timestamp() * 1000))
     report = _apply(session, bundle)
     assert report.reconciled == 1 and report.created == 0  # type: ignore[attr-defined]
@@ -961,15 +1359,67 @@ def test_incomplete_history_cursor_writes_nothing(session: Session) -> None:
     assert _rows(session) == []
 
 
-def test_eth_doc_price_matches_and_bch_sell_example_does_not() -> None:
-    eth = _drafts(_FIXTURE["eth_doc"]["history"]).closed[0]  # type: ignore[attr-defined]
-    assert eth.price_matches is True
-    assert eth.verified is False
-    assert eth.gross_pnl is None
-    bch = _drafts(_FIXTURE["bch_doc"]["history"]).closed[0]  # type: ignore[attr-defined]
-    assert bch.price_matches is False
-    assert bch.verified is False
+def test_realized_pnl_is_stored_as_net_and_a_paid_fee_as_cost() -> None:
+    # realizedPnl is BloFin's final result; a paid fee arrives negative.
+    # Price matching is diagnostic only; BloFin's own figures are stored.
+    eth = _drafts(_FIXTURE["eth_net"]["history"]).closed[0]  # type: ignore[attr-defined]
+    assert eth.price_matches is True  # 0.7 price move - 0.190536 fee, no funding
+    assert eth.net_pnl == Decimal("0.509464") and eth.fees == Decimal("0.190536")
+    assert eth.funding == Decimal("0") and eth.gross_pnl == Decimal("0.7")
+    assert eth.size == Decimal("1") and eth.result is TradeResult.WIN
+    bch = _drafts(_FIXTURE["bch_mismatch"]["history"]).closed[0]  # type: ignore[attr-defined]
+    assert bch.price_matches is False  # the short's price move is +8.7
+    assert bch.net_pnl == Decimal("-9.2472") and bch.fees == Decimal("0.5472")
+    assert bch.gross_pnl == Decimal("-8.7") and bch.result is TradeResult.LOSS
+    assert bch.size == Decimal("2.9")  # closePositions is coins, not contracts
     assert bch.direction is TradeDirection.SHORT
+
+
+def test_real_blofin_tao_short_is_stored_with_blofin_net_fee_and_funding() -> None:
+    """BloFin demo TAO short, checked 2026-11-25: 180 coins, 178.72 -> 174.40.
+
+    realizedPnl 734.332363721 = price move 777.60 + fee -38.13696 + funding
+    bill fundingFee -5.130676279. Times are synthetic; the figures are BloFin's.
+    """
+    opened = NOW - timedelta(days=2)
+    row = {
+        "historyId": "tao-h",
+        "positionId": "tao-p",
+        "instId": "TAO-USDT",
+        "side": "sell",
+        "positionSide": "short",
+        "closePositions": "180",
+        "maxPositions": "180",
+        "openAveragePrice": "178.72",
+        "closeAveragePrice": "174.40",
+        "createTime": _ms(opened),
+        "updateTime": _ms(opened + timedelta(days=1)),
+        "leverage": "10",
+        "realizedPnl": "734.332363721",
+        "fee": "-38.13696",
+    }
+    bill = {
+        "billId": "tao-funding",
+        "instId": "TAO-USDT",
+        "fundingFee": "-5.130676279",
+        "fundingTime": _ms(opened + timedelta(hours=8)),
+    }
+    built = _drafts(
+        [row],
+        instruments=[{"instId": "TAO-USDT", "contractValue": "0.1", "settleCurrency": "USDT"}],
+        funding=[bill],
+    )
+    [draft] = built.closed  # type: ignore[attr-defined]
+    assert draft.direction is TradeDirection.SHORT
+    assert draft.price_matches is True
+    assert draft.verified is True and draft.exit_reason == "closed"
+    assert draft.size == Decimal("180")  # coins; contractValue does not scale it
+    assert draft.net_pnl == Decimal("734.33236372")
+    assert draft.fees == Decimal("38.13696")
+    assert draft.funding == Decimal("5.13067628")
+    assert draft.gross_pnl == Decimal("777.6")
+    assert draft.net_pnl == draft.gross_pnl - draft.fees - draft.funding
+    assert draft.result is TradeResult.WIN
 
 
 def test_annotation_rejects_other_sources_and_a_bad_grade(session: Session) -> None:
@@ -1073,7 +1523,7 @@ def test_annotation_allows_a_reconciled_manual_row(session: Session) -> None:
     assert blocked.value.details["reason"] == "annotation_source"
 
 
-def test_dashboard_publishes_only_when_every_closed_mirror_row_is_verified(
+def test_dashboard_publishes_verified_subset_with_unresolved_count(
     session: Session,
 ) -> None:
     tenant = TenantContext(USER, ORG, "mirror@test.example", MembershipRole.TRADER)
@@ -1100,6 +1550,7 @@ def test_dashboard_publishes_only_when_every_closed_mirror_row_is_verified(
     publish_mirror_performance(quiet, session=session, tenant=tenant, settings=_settings())
     assert quiet.performance.manual_mirror_status == "ready"
     assert quiet.performance.trade_count == 0
+    assert quiet.performance.mirror_trade_coverage == "0 of 0 trades verified"
     assert quiet.performance.realized_pnl == Decimal("0")
 
     _apply(session, _FIXTURE["long"])
@@ -1131,11 +1582,12 @@ def test_dashboard_publishes_only_when_every_closed_mirror_row_is_verified(
     session.commit()
     held = DashboardDemoAccount(status="ok", message="fixture")
     publish_mirror_performance(held, session=session, tenant=tenant, settings=_settings())
-    assert held.performance.manual_mirror_status == "withheld"
-    assert held.performance.win_rate is None
-    assert held.performance.realized_pnl is None
-    assert held.performance.trade_count is None
-    assert "fillPnl" in held.performance.manual_mirror_reason
+    assert held.performance.manual_mirror_status == "ready"
+    assert held.performance.win_rate == Decimal("1")
+    assert held.performance.realized_pnl == Decimal("0.186")
+    assert held.performance.trade_count == 1
+    assert held.performance.unresolved_round_trips == 1
+    assert "unreconciled trades excluded" in held.performance.manual_mirror_reason
 
 
 def test_create_and_generic_update_cannot_change_mirror_economics(session: Session) -> None:
@@ -1221,19 +1673,19 @@ def test_publish_ignores_a_hand_written_verified_net(session: Session) -> None:
     assert held.performance.win_rate is None
 
 
-def test_failed_cycle_withholds_even_when_older_rows_match(session: Session) -> None:
+def test_failed_cycle_preserves_saved_verified_subset(session: Session) -> None:
     _apply(session, _FIXTURE["long"])
     record_mirror_cycle(session, organization_id=ORG, user_id=USER, outcome="failed")
     session.commit()
     tenant = TenantContext(USER, ORG, "mirror@test.example", MembershipRole.TRADER)
     held = DashboardDemoAccount(status="ok", message="fixture")
     publish_mirror_performance(held, session=session, tenant=tenant, settings=_settings())
-    assert held.performance.manual_mirror_status == "withheld"
-    assert held.performance.trade_count is None
-    assert "page cap" in held.performance.manual_mirror_reason
+    assert held.performance.manual_mirror_status == "ready"
+    assert held.performance.trade_count == 1
+    assert "Latest mirror read incomplete" in held.performance.manual_mirror_reason
 
 
-def test_capped_fills_keep_positions_history_and_withhold(session: Session) -> None:
+def test_capped_fills_keep_positions_history_pnl(session: Session) -> None:
     bundle = _paths(_FIXTURE["long"])
     bundle["/api/v1/trade/fills-history"] = [
         {
@@ -1257,8 +1709,9 @@ def test_capped_fills_keep_positions_history_and_withhold(session: Session) -> N
     assert report.next_cursor is None
     row = _rows(session)[0]
     assert row.external_ref == "blofin-demo-history:h-long"
-    assert row.net_pnl is None
-    assert "pnl-unverified" in (row.tags or [])
+    # Fills never feed P&L, so a capped fills read keeps BloFin's figures.
+    assert _money(row.net_pnl) == Decimal("0.18600000")
+    assert "pnl-verified" in (row.tags or [])
     cycle = session.scalar(
         select(JournalTrade).where(JournalTrade.external_ref == "blofin-demo-mirror-cycle")
     )
@@ -1267,8 +1720,9 @@ def test_capped_fills_keep_positions_history_and_withhold(session: Session) -> N
     tenant = TenantContext(USER, ORG, "mirror@test.example", MembershipRole.TRADER)
     held = DashboardDemoAccount(status="ok", message="fixture")
     publish_mirror_performance(held, session=session, tenant=tenant, settings=_settings())
-    assert held.performance.manual_mirror_status == "withheld"
-    assert held.performance.realized_pnl is None
+    assert held.performance.manual_mirror_status == "ready"
+    assert "Latest mirror read incomplete" in held.performance.manual_mirror_reason
+    assert held.performance.realized_pnl == Decimal("0.186")
 
 
 def test_cycle_marker_cannot_be_rewritten_or_deleted(session: Session) -> None:
@@ -1306,25 +1760,29 @@ def test_cycle_marker_cannot_be_rewritten_or_deleted(session: Session) -> None:
     tenant = TenantContext(USER, ORG, "mirror@test.example", MembershipRole.TRADER)
     held = DashboardDemoAccount(status="ok", message="fixture")
     publish_mirror_performance(held, session=session, tenant=tenant, settings=_settings())
-    assert held.performance.manual_mirror_status == "withheld"
-    assert held.performance.realized_pnl is None
+    assert held.performance.manual_mirror_status == "ready"
+    assert held.performance.realized_pnl == Decimal("0.186")
+    assert "Latest mirror read incomplete" in held.performance.manual_mirror_reason
 
 
-def test_equal_close_times_leave_funding_unverified() -> None:
+def test_equal_close_times_leave_funding_unknown() -> None:
     base = dict(_FIXTURE["long"]["history"][0])
     second = dict(base)
     second["historyId"] = "h-same-close"
-    second["closePositions"] = "1"
-    second["maxPositions"] = "2"
-    second["realizedPnl"] = "0.1"
+    second["closePositions"] = "0.01"
+    second["maxPositions"] = "0.02"
+    second["realizedPnl"] = "0.09"  # price move 0.1 + fee -0.01
     built = _drafts([base, second], funding=_FIXTURE["long"]["funding"])
     closed = built.closed  # type: ignore[attr-defined]
-    assert len(closed) == 2
-    assert all(draft.verified is False for draft in closed)
+    assert len(closed) == 1
     assert all(draft.funding is None for draft in closed)
+    # BloFin's net (0.186 + 0.09) is kept; with funding unknown, gross is net + fees.
+    assert all(draft.net_pnl == Decimal("0.276") for draft in closed)
+    assert all(draft.fees == Decimal("0.02") for draft in closed)
+    assert all(draft.gross_pnl == Decimal("0.296") for draft in closed)
 
 
-def test_touching_positions_do_not_verify_a_shared_funding_bill() -> None:
+def test_touching_positions_do_not_assign_a_shared_funding_bill() -> None:
     left = dict(_FIXTURE["long"]["history"][0])
     left["positionId"] = "p-left"
     left["historyId"] = "h-left"
@@ -1346,7 +1804,6 @@ def test_touching_positions_do_not_verify_a_shared_funding_bill() -> None:
     closed = built.closed  # type: ignore[attr-defined]
     assert len(closed) == 2
     assert {draft.position_id for draft in closed} == {"p-left", "p-right"}
-    assert all(draft.verified is False for draft in closed)
     assert all(draft.funding is None for draft in closed)
 
 
@@ -1392,7 +1849,10 @@ def test_unparsed_history_and_funding_withhold_and_a_duplicate_does_not(
         }
     ]
     _apply(session, bad_fee)
-    assert _rows(session)[0].net_pnl is None
+    # An unparsed funding bill makes funding unknown, not BloFin's P&L.
+    assert _rows(session)[0].funding is None
+    assert _money(_rows(session)[0].net_pnl) == Decimal("0.18600000")
+    assert _money(_rows(session)[0].gross_pnl) == Decimal("0.19600000")
     session.refresh(cycle)
     assert cycle.tags == ["mirror-cycle:incomplete"]
 
@@ -1463,7 +1923,7 @@ def test_non_dict_position_keeps_the_open_tracker(session: Session) -> None:
     assert cycle.tags == ["mirror-cycle:incomplete"]
 
 
-def test_conflicting_instrument_metadata_withholds_the_cycle(session: Session) -> None:
+def test_conflicting_instrument_metadata_marks_the_cycle_incomplete(session: Session) -> None:
     bundle = _paths(_FIXTURE["long"])
     bundle["/api/v1/market/instruments"] = [
         *_FIXTURE["instruments"],
@@ -1476,7 +1936,8 @@ def test_conflicting_instrument_metadata_withholds_the_cycle(session: Session) -
         settings=_settings(),
     )
     session.commit()
-    assert _rows(session)[0].net_pnl is None
+    # Contract metadata never feeds P&L; BloFin's realizedPnl and fee stand.
+    assert _money(_rows(session)[0].net_pnl) == Decimal("0.18600000")
     cycle = session.scalar(
         select(JournalTrade).where(JournalTrade.external_ref == "blofin-demo-mirror-cycle")
     )
@@ -1771,8 +2232,8 @@ _OLD_ETH = {
     "createTime": _ms(datetime(2026, 10, 16, 20, tzinfo=UTC)),
     "updateTime": _ms(datetime(2026, 10, 17, 2, tzinfo=UTC)),
     "leverage": "2",
-    "realizedPnl": "1",
-    "fee": "0.01",
+    "realizedPnl": "0.99",
+    "fee": "-0.01",
 }
 
 
@@ -1820,6 +2281,29 @@ def test_new_close_reads_its_dependencies_from_its_open_and_keeps_older_rows(
 ) -> None:
     bundle = _paths(_FIXTURE["long"])
     bundle[_HISTORY_PATH] = [*bundle[_HISTORY_PATH], _OLD_ETH]
+    bundle["/api/v1/trade/orders-history"] = [
+        *bundle["/api/v1/trade/orders-history"],
+        {
+            "orderId": "eth-entry",
+            "positionId": "p-eth-old",
+            "instId": "ETH-USDT",
+            "createTime": _OLD_ETH["createTime"],
+            "side": "buy",
+            "filledSize": "1",
+            "fee": "-0.004",
+            "pnl": "0",
+        },
+        {
+            "orderId": "eth-close",
+            "positionId": "p-eth-old",
+            "instId": "ETH-USDT",
+            "createTime": _OLD_ETH["updateTime"],
+            "side": "sell",
+            "filledSize": "1",
+            "fee": "-0.006",
+            "pnl": "0.99",
+        },
+    ]
     client = _WindowClient(bundle)
     before_close = datetime(2026, 10, 17, 11, tzinfo=UTC)
     first = _mirror(session, client, before_close)
@@ -2138,7 +2622,7 @@ def test_incremental_dependency_cap_keeps_the_cursor_and_logs_incremental(
     assert client.served == 300
     capped = [e for e in logs if e["event"] == "blofin_demo_manual_mirror_page_cap"]
     assert [(e["endpoint"], e["mode"]) for e in capped] == [(_FILLS_PATH, "incremental")]
-    assert "pnl-unverified" in (_rows(session)[0].tags or [])
+    assert "pnl-verified" in (_rows(session)[0].tags or [])
 
 
 def test_an_uncapped_read_reports_no_capped_endpoint(session: Session) -> None:
@@ -2290,3 +2774,162 @@ def test_full_read_peak_holds_one_raw_page_not_every_page() -> None:
     # Holding every raw page would add served * page_extra (~10 MB) to the peak.
     # Projection per page keeps at most a page or two of unread fields alive.
     assert fat - lean < 3 * page_extra, (fat, lean, page_extra)
+
+
+class _ParamClient(_Client):
+    def __init__(self, bundle: dict[str, list[dict[str, object]]]) -> None:
+        super().__init__(bundle)
+        self.begins: dict[str, list[str]] = {}
+
+    def request(self, method: str, path: str, **kwargs: object) -> list[dict[str, object]]:
+        params = kwargs.get("params")
+        if isinstance(params, dict) and "begin" in params:
+            self.begins.setdefault(path, []).append(str(params["begin"]))
+        return super().request(method, path, **kwargs)  # type: ignore[arg-type]
+
+
+def test_import_start_at_skips_positions_opened_before_the_cutoff(session: Session) -> None:
+    # partial_open opens at 2026-10-17T00:00Z with one partial close and one open remainder.
+    cutoff = datetime(2026, 10, 17, 1, tzinfo=UTC)
+    client = _ParamClient(_paths(_FIXTURE["partial_open"]))  # type: ignore[arg-type]
+    report = BloFinDemoManualMirror(client, now=NOW).apply(
+        session,
+        organization_id=ORG,
+        user_id=USER,
+        settings=_settings(blofin_import_start_at=cutoff),
+    )
+    session.commit()
+    assert report.created == 0 and report.closed == 0 and report.opens == 0
+    assert _rows(session) == []
+    floor = str(int(cutoff.timestamp() * 1000))
+    assert client.begins and all(
+        int(begin) >= int(floor) for begins in client.begins.values() for begin in begins
+    )
+
+
+def test_import_start_at_before_the_open_keeps_the_position(session: Session) -> None:
+    report = _apply(
+        session,
+        _FIXTURE["partial_open"],
+        blofin_import_start_at=datetime(2026, 10, 17, tzinfo=UTC),
+    )
+    assert report.closed == 1 and report.opens == 1  # type: ignore[attr-defined]
+    assert len(_rows(session)) == 2
+
+
+_LONG_OPENED = datetime.fromtimestamp(1792195200, tz=UTC)
+
+
+def _bot_trade(session: Session, **overrides: object) -> JournalTrade:
+    """A governed BloFin demo trade journaled by the bot on the same account."""
+    values: dict[str, object] = {
+        "organization_id": ORG,
+        "user_id": USER,
+        "source": JournalTradeSource.PAPER_EXECUTION,
+        "status": JournalTradeStatus.CLOSED,
+        "symbol": "BTC-USDT",
+        "timeframe": "15m",
+        "direction": TradeDirection.LONG,
+        "entry_price": Decimal("100"),
+        "entry_time": _LONG_OPENED + timedelta(milliseconds=400),
+        "execution_lifecycle_id": uuid.uuid4(),
+        "result": TradeResult.OPEN,
+    }
+    values.update(overrides)
+    trade = JournalTrade(**values)
+    session.add(trade)
+    session.commit()
+    return trade
+
+
+def _mirrored(session: Session) -> list[JournalTrade]:
+    return [r for r in _rows(session) if r.source is JournalTradeSource.BLOFIN_DEMO_MANUAL]
+
+
+def test_bot_trade_position_is_not_mirrored_as_a_manual_trade(session: Session) -> None:
+    bot = _bot_trade(session)
+    report = _apply(session, _FIXTURE["long"])
+    assert report.created == 0  # type: ignore[attr-defined]
+    assert _mirrored(session) == []
+    assert session.get(JournalTrade, bot.id).status is JournalTradeStatus.CLOSED
+
+
+def test_bot_duplicate_mirrored_earlier_is_retired_not_deleted(session: Session) -> None:
+    _apply(session, _FIXTURE["long"])
+    (duplicate,) = _mirrored(session)
+    assert duplicate.net_pnl is not None
+    _bot_trade(session)
+    _apply(session, _FIXTURE["long"])
+    (retired,) = _mirrored(session)
+    assert retired.id == duplicate.id
+    assert retired.status is JournalTradeStatus.CANCELLED
+    assert retired.exit_reason == "bot_trade"
+    assert retired.net_pnl is None and retired.gross_pnl is None and retired.fees is None
+    assert "pnl-verified" not in (retired.tags or [])
+    # Idempotent: a later cycle leaves it as it is.
+    _apply(session, _FIXTURE["long"])
+    assert [r.exit_reason for r in _mirrored(session)] == ["bot_trade"]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"entry_time": _LONG_OPENED + timedelta(minutes=10)},
+        {"entry_price": Decimal("101")},
+        {"direction": TradeDirection.SHORT},
+        {"symbol": "ETH-USDT"},
+        {"execution_lifecycle_id": None},
+        {"source": JournalTradeSource.MANUAL},
+    ],
+)
+def test_a_manual_trade_is_still_mirrored_unless_it_matches_a_bot_entry(
+    session: Session, overrides: dict[str, object]
+) -> None:
+    _bot_trade(session, **overrides)
+    report = _apply(session, _FIXTURE["long"])
+    assert report.created == 1 or report.reconciled == 1  # type: ignore[attr-defined]
+    assert [r.status for r in _rows(session) if r.external_ref] == [JournalTradeStatus.CLOSED]
+
+
+def test_price_move_side_adds_the_fee_back_before_reading_the_direction() -> None:
+    from app.services.blofin_demo_manual_mirror import _price_move_side
+
+    # Long: price up 0.10 on 1 coin, fee -0.15 -> realizedPnl -0.05 (a net loss).
+    row = {
+        "openAveragePrice": "100",
+        "closeAveragePrice": "100.1",
+        "realizedPnl": "-0.05",
+        "fee": "-0.15",
+    }
+    assert _price_move_side(row) == "buy"
+    # Short: price down 0.10, same fee.
+    assert _price_move_side({**row, "closeAveragePrice": "99.9"}) == "sell"
+    assert _price_move_side({**row, "fee": None}) == "sell"  # no fee: realizedPnl sign as is
+
+
+def test_a_closed_bot_trade_gets_blofins_own_result(session: Session) -> None:
+    """Audit H-7: BloFin's realizedPnl, fee and funding land on the bot's trade."""
+
+    from app.services.blofin_demo_manual_mirror import BOT_PNL_TAG
+
+    bot = _bot_trade(session)
+    _apply(session, _FIXTURE["long"])
+    session.refresh(bot)
+    assert _mirrored(session) == []  # still no duplicate manual row
+    assert bot.net_pnl is not None and bot.fees is not None
+    assert bot.result in {TradeResult.WIN, TradeResult.LOSS, TradeResult.BREAKEVEN}
+    assert BOT_PNL_TAG in (bot.tags or [])
+
+
+def test_an_open_or_already_filled_bot_trade_is_left_alone(session: Session) -> None:
+    open_bot = _bot_trade(session, status=JournalTradeStatus.OPEN)
+    _apply(session, _FIXTURE["long"])
+    session.refresh(open_bot)
+    assert open_bot.net_pnl is None and open_bot.result is TradeResult.OPEN
+
+
+def test_a_bot_trade_with_a_result_is_never_overwritten(session: Session) -> None:
+    bot = _bot_trade(session, net_pnl=Decimal("12.34"), result=TradeResult.WIN)
+    _apply(session, _FIXTURE["long"])
+    session.refresh(bot)
+    assert bot.net_pnl == Decimal("12.34")
