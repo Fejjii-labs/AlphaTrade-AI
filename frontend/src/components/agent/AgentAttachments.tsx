@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { FileText, X } from "lucide-react";
 import { api } from "@/lib/api";
-import type { AgentAttachment, FileImportPreview } from "@/lib/api/types";
+import type { AgentAttachment, FileImportPreview, KnowledgeSuggestion } from "@/lib/api/types";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 
@@ -84,7 +84,7 @@ export function PendingAttachmentTray({
             </button>
           ) : null}
           {item.status === "ready" && item.attachment?.kind === "document" ? (
-            <SaveToKnowledge item={item.attachment} />
+            <KnowledgeSuggestionCard attachment={item.attachment} file={item.file} />
           ) : null}
           <button type="button" disabled={disabled}
             className="inline-flex h-8 w-8 items-center justify-center rounded-control text-text-secondary hover:bg-surface-2 disabled:opacity-50"
@@ -138,10 +138,14 @@ function StoredThumbnail({ item }: { item: AgentAttachment }) {
 }
 
 const KNOWLEDGE_CATEGORIES = [
-  ["risk_policy", "Risk policy"],
   ["trading_playbook", "Trading playbook"],
+  ["risk_policy", "Risk policy"],
   ["general_note", "General note"],
 ] as const;
+
+function categoryLabel(category: string): string {
+  return KNOWLEDGE_CATEGORIES.find(([value]) => value === category)?.[1] ?? "General note";
+}
 
 /** Save a chat document to Knowledge through the existing preview and approval flow. */
 export function SaveToKnowledge({ item }: { item: AgentAttachment }) {
@@ -213,6 +217,73 @@ export function SaveToKnowledge({ item }: { item: AgentAttachment }) {
           </Button>}
         <Button type="button" variant="ghost" disabled={busy} onClick={() => { setOpen(false); setPreview(null); }}>Cancel</Button>
       </div>
+    </div>
+  );
+}
+
+/** Fallback when the suggestion can't be loaded: the file name and the General note category. */
+function fallbackSuggestion(filename: string): KnowledgeSuggestion {
+  const title = filename.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+  return { title: title || "Untitled document", category: "general_note", summary: null };
+}
+
+/**
+ * Shown on an uploaded document in the composer tray: a suggested title, category and one-line summary,
+ * and one button that saves it. The click is the confirmation; the preview receipt is fetched behind it.
+ * Images never get this card.
+ */
+export function KnowledgeSuggestionCard({ attachment, file }: { attachment: AgentAttachment; file: File }) {
+  const [suggestion, setSuggestion] = useState<KnowledgeSuggestion | null>(null);
+  const [title, setTitle] = useState("");
+  const [category, setCategory] = useState<string>("general_note");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const apply = (value: KnowledgeSuggestion) => {
+      setSuggestion(value);
+      setTitle(value.title);
+      setCategory(value.category);
+    };
+    api.agent.suggestKnowledge(attachment.attachment_id, { signal: controller.signal })
+      .then(apply)
+      .catch(() => { if (!controller.signal.aborted) apply(fallbackSuggestion(attachment.filename)); });
+    return () => controller.abort();
+  }, [attachment.attachment_id, attachment.filename]);
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      const preview = await api.knowledge.previewFile(file, title.trim(), category);
+      await api.knowledge.importFile(file, title.trim(), category, preview.preview_receipt);
+      setSaved(categoryLabel(category));
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : "Couldn't save this file. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (saved) return <p className="text-caption text-success" role="status">Saved to Knowledge as {saved}.</p>;
+  if (!suggestion) return <p className="text-caption text-text-muted">Reading the document…</p>;
+  return (
+    <div className="mt-1 w-full space-y-2 text-sm" data-testid="agent-knowledge-suggestion">
+      {suggestion.summary ? <p className="text-text-secondary">{suggestion.summary}</p> : null}
+      <div className="flex flex-wrap gap-2">
+        <Input aria-label="Knowledge title" value={title} maxLength={255} className="min-w-0 flex-1"
+          onChange={(event) => setTitle(event.target.value)} />
+        <Select aria-label="Knowledge category" value={category} onChange={(event) => setCategory(event.target.value)}>
+          {KNOWLEDGE_CATEGORIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </Select>
+      </div>
+      {attachment.warnings?.map((warning) => <p key={warning} className="text-warning">{warning}</p>)}
+      {error ? <p role="alert" className="text-danger">{error}</p> : null}
+      <Button type="button" variant="outline" disabled={busy || !title.trim()} onClick={() => void save()}>
+        {busy ? "Saving…" : `Save to Knowledge as ${categoryLabel(category)}`}
+      </Button>
     </div>
   );
 }

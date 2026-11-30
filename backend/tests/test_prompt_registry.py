@@ -122,7 +122,7 @@ def test_only_the_interactive_prompt_was_bumped() -> None:
 
 
 # Prompts added after the move to files; they have no inline legacy snapshot.
-_ADDED_AFTER_MOVE = {"agent_memory_proposal"}
+_ADDED_AFTER_MOVE = {"agent_document_suggestion", "agent_memory_proposal"}
 
 
 def test_every_prompt_file_has_a_valid_header() -> None:
