@@ -5,6 +5,7 @@ import type { BrainDraftBinding, BrainFamily, BrainOverview, BrainSetup, SfpDraf
 import { apiFetch, apiFetchBlob } from "@/lib/api/client";
 import type {
   AgentAttachment,
+  KnowledgeSuggestion,
   ApprovalRequest,
   AuditRecord,
   AuthResponse,
@@ -442,6 +443,9 @@ export const api = {
     },
     deleteAttachment: (attachmentId: string) =>
       apiFetch<void>(`/agent/attachments/${encodeURIComponent(attachmentId)}`, { method: "DELETE" }),
+    suggestKnowledge: (attachmentId: string, options?: { signal?: AbortSignal }) =>
+      apiFetch<KnowledgeSuggestion>(`/agent/attachments/${encodeURIComponent(attachmentId)}/knowledge-suggestion`,
+        { method: "POST", signal: options?.signal }),
     attachmentContent: (attachmentId: string, options?: { signal?: AbortSignal }) =>
       apiFetchBlob(`/agent/attachments/${encodeURIComponent(attachmentId)}/content`, options),
     memory: {

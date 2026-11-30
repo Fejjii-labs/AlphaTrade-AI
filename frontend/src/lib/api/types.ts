@@ -1516,6 +1516,13 @@ export interface AgentAttachment {
   warnings?: string[];
 }
 
+/** Suggested Knowledge filing for an attached document (POST /agent/attachments/{id}/knowledge-suggestion). */
+export interface KnowledgeSuggestion {
+  title: string;
+  category: "trading_playbook" | "risk_policy" | "general_note";
+  summary?: string | null;
+}
+
 export interface FileImportPreview {
   filename: string;
   title: string;
