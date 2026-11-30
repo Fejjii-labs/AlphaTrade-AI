@@ -67,7 +67,7 @@ export function PendingAttachmentTray({
     <ul className="flex flex-wrap gap-2" aria-label="Attached files" data-testid="agent-pending-attachments">
       {items.map((item) => (
         <li key={item.key}
-          className="flex items-center gap-2 rounded-control border border-border-subtle bg-surface-0 p-1.5 pr-1 text-sm">
+          className="flex flex-wrap items-center gap-2 rounded-control border border-border-subtle bg-surface-0 p-1.5 pr-1 text-sm">
           {isImageFile(item.file) ? <LocalThumbnail file={item.file} />
             : <FileText className="h-5 w-5 shrink-0 text-text-secondary" aria-hidden="true" />}
           <span className="min-w-0">
@@ -82,6 +82,9 @@ export function PendingAttachmentTray({
               aria-label={`Retry ${item.file.name}`} onClick={() => onRetry(item.key)}>
               Retry
             </button>
+          ) : null}
+          {item.status === "ready" && item.attachment?.kind === "document" ? (
+            <SaveToKnowledge item={item.attachment} />
           ) : null}
           <button type="button" disabled={disabled}
             className="inline-flex h-8 w-8 items-center justify-center rounded-control text-text-secondary hover:bg-surface-2 disabled:opacity-50"

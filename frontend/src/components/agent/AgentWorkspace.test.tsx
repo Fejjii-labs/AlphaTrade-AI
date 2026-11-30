@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -1084,6 +1085,35 @@ describe("Agent workspace", () => {
     expect(await screen.findByText("Saved to Knowledge.")).toBeVisible();
     expect(apiMocks.importFile).toHaveBeenCalledWith(expect.any(File), "rules", "risk_policy", "receipt");
   });
+  it("offers Save to Knowledge on an uploaded document in the tray, never on an image or a failed upload", async () => {
+    apiMocks.uploadAttachment.mockResolvedValueOnce(documentAttachment);
+    apiMocks.attachmentContent.mockResolvedValue(new Blob(["My rules"], { type: "text/plain" }));
+    apiMocks.previewFile.mockResolvedValue({ title: "rules", extracted_text: "My rules", warnings: [], preview_receipt: "receipt" });
+    apiMocks.importFile.mockResolvedValue({ document_id: "44444444-4444-4444-8444-444444444444" });
+    render(<AgentWorkspace />);
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["x"], "rules.txt")] } });
+    const tray = await screen.findByTestId("agent-pending-attachments");
+    fireEvent.click(await within(tray).findByRole("button", { name: "Save to Knowledge" }));
+    expect(apiMocks.previewFile).not.toHaveBeenCalled();
+    fireEvent.click(within(tray).getByRole("button", { name: "Preview" }));
+    expect(await within(tray).findByLabelText("Extracted text")).toHaveValue("My rules");
+    expect(apiMocks.importFile).not.toHaveBeenCalled();
+    fireEvent.click(within(tray).getByRole("button", { name: "Confirm and save" }));
+    expect(await within(tray).findByText("Saved to Knowledge.")).toBeVisible();
+    expect(apiMocks.importFile).toHaveBeenCalledWith(expect.any(File), "rules", "general_note", "receipt");
+  });
+
+  it("does not offer Save to Knowledge for an image in the tray", async () => {
+    apiMocks.uploadAttachment.mockResolvedValueOnce({ ...documentAttachment, kind: "image" as const,
+      filename: "chart.png", content_type: "image/png" });
+    render(<AgentWorkspace />);
+    fireEvent.change(screen.getByLabelText("Attach files"),
+      { target: { files: [new File([new Uint8Array([137, 80, 78, 71])], "chart.png", { type: "image/png" })] } });
+    await screen.findByTestId("agent-pending-attachments");
+    await screen.findByText("1 KB");
+    expect(screen.queryByRole("button", { name: "Save to Knowledge" })).toBeNull();
+  });
+
   it("keeps the complete explanation and technical source references inside Sources", async () => {
     apiMocks.listMessages.mockResolvedValue({
       items: [
