@@ -316,20 +316,7 @@ class GovernedDemoPartialExitManager:
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """Place the BloFin backup stop if missing; move it only to tighten."""
 
-        venue: Any = self._venue
-        try:
-            trigger = venue.backup_trigger(stop)
-            current = venue.backup_stop()
-            if current is None:
-                venue.place_backup_stop(trigger)
-                return ("backup_stop",), ()
-            tpsl_id, resting = current
-            if (trigger > resting) if long else (trigger < resting):
-                venue.amend_backup_stop(tpsl_id, trigger)
-                return ("backup_stop_moved",), ()
-        except Exception:
-            return (), ("backup_stop_failed",)
-        return (), ()
+        return sync_backup_stop(self._venue, stop, long=long)
 
     def _hold_with_stop(
         self,
@@ -430,3 +417,78 @@ class GovernedDemoPartialExitManager:
                 )
             )
         return tuple(moves)
+
+
+def sync_backup_stop(
+    venue_port: object, stop: Decimal, *, long: bool
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Place the BloFin backup stop if missing; move it only to tighten."""
+
+    venue: Any = venue_port
+    try:
+        trigger = venue.backup_trigger(stop)
+        current = venue.backup_stop()
+        if current is None:
+            venue.place_backup_stop(trigger)
+            return ("backup_stop",), ()
+        tpsl_id, resting = current
+        if (trigger > resting) if long else (trigger < resting):
+            venue.amend_backup_stop(tpsl_id, trigger)
+            return ("backup_stop_moved",), ()
+    except Exception:
+        return (), ("backup_stop_failed",)
+    return (), ()
+
+
+def protect_unsplittable_position(
+    venue: DemoReduceOnlyVenue,
+    *,
+    command_id: UUID,
+    stop: Decimal,
+    long: bool,
+    owned: Decimal,
+    backup_stop: bool,
+) -> DemoStepReport:
+    """Audit H-3: a ladder entry that cannot be split still gets its stop.
+
+    No legs exist, so there are no targets and no stop moves: the whole position
+    is guarded at the plan's stop and nothing else. Same rules as ``step``:
+
+    - A crossed stop closes the whole held position (never more than ``owned``, the
+      recorded entry fills) with one reduce-only market
+      order on the closing side. The client id counts our earlier stop closes
+      (the ``step`` scheme), so a restart reuses an unaccepted id and a close
+      that is live blocks any second one.
+    - With ``backup_stop`` on and the stop not crossed, the whole-position BloFin
+      stop is placed at the plan's stop if missing. It never moves (the stop never
+      tightens), so a repeat cycle places nothing. Off: only the bot check runs.
+    - A failed read or place pages (``alerts``); it never raises.
+    """
+
+    prefix = GovernedDemoPartialExitManager.client_prefix(command_id)
+    close_side = "sell" if long else "buy"
+    try:
+        orders = venue.closing_orders(prefix)
+        if any(order.state in _IN_FLIGHT for order in orders):
+            return DemoStepReport("held", "close_in_flight")
+        held = venue.position_quantity()
+        held_quantity = held if long else -held
+        held_quantity = min(held_quantity, owned)
+        if held_quantity <= 0:
+            return DemoStepReport("closed")  # flat: the exit proof takes over
+        if _crossed(venue.mark_price(), stop, long=long):
+            attempt = sum(1 for order in orders if order.client_order_id.startswith(prefix + "x"))
+            client_id = GovernedDemoPartialExitManager.close_client_id(command_id, "x", attempt)
+            try:
+                venue.place_reduce_only_market(
+                    client_order_id=client_id, side=close_side, size=held_quantity
+                )
+            except Exception:
+                return DemoStepReport("managed", alerts=("close_place_failed",))
+            return DemoStepReport("managed", placed=(client_id,))
+    except Exception:
+        return DemoStepReport("held", "unavailable", alerts=("step_failed",))
+    if not backup_stop:
+        return DemoStepReport("managed")
+    placed, alerts = sync_backup_stop(venue, stop, long=long)
+    return DemoStepReport("managed", alerts=alerts, placed=placed)
