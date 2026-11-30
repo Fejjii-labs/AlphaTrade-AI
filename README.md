@@ -5,7 +5,9 @@
 <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white">
 <img alt="Next.js" src="https://img.shields.io/badge/Next.js-000000?logo=nextdotjs&logoColor=white">
 <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white">
-<img alt="AI agent" src="https://img.shields.io/badge/AI%20agent-RAG%20%7C%20vision%20%7C%20voice-8B5CF6">
+<img alt="AI agents" src="https://img.shields.io/badge/AI%20agents-RAG%20%7C%20vision%20%7C%20voice-8B5CF6">
+<img alt="Agentic engineering" src="https://img.shields.io/badge/agentic-engineering-F97316">
+<img alt="Evals" src="https://img.shields.io/badge/evals-agent%20%7C%20RAG%20%7C%20guardrails-10B981">
 <img alt="Telegram" src="https://img.shields.io/badge/Telegram-real--time%20alerts-26A5E4?logo=telegram&logoColor=white">
 </p>
 
@@ -186,15 +188,19 @@ flowchart LR
   AG -.->|"advice only"| N["Never places orders<br/>or changes settings"]
 ```
 
-## Engineering quality
+## How it's built: agentic engineering
+
+AlphaTrade AI was built with an **agentic engineering workflow**: several AI coding agents work in parallel on separate branches, and **every change is reviewed and tested before it ships**.
 
 | | |
 | --- | --- |
-| **Testing** | ~7,700 automated tests across backend and frontend, plus evaluation suites for the AI agent, retrieval and guardrails |
-| **Reliability** | 24/7 health monitoring with Telegram paging, automatic recovery of the trading worker, and rate-limit budgets for market data |
+| **AI evaluations** | Evaluation suites for the AI agent's answers, retrieval quality (RAG) and guardrails, run against curated datasets |
+| **Independent reviews** | Every change gets an independent review by a separate AI reviewer, focused on correctness and security, plus a full code and safety audit of the trading paths |
+| **Automated testing** | ~7,700 automated tests across backend and frontend, with CI gates on every change |
+| **Reliability** | 24/7 health monitoring with Telegram paging and automatic recovery of the trading worker |
 | **Security** | Two-factor sign-in, every record scoped to its owner, and secrets only in environment variables |
-| **Safety** | Layered checks before any order; real-money trading impossible to reach by configuration mistake |
-| **Traceability** | Every trade is linked from market data to setup, plan, order, fills and review |
+| **Safety by design** | Layered checks before any order; real money can't be reached by a configuration mistake |
+| **Traceability** | Every trade is linked from market data to setup, plan, order, fills and review; every AI answer is tied to a versioned prompt |
 
 ## Tech stack
 
