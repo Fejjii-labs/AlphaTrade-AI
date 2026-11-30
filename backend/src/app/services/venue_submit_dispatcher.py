@@ -548,7 +548,9 @@ class VenueSubmitDispatcher:
         )
         return effect
 
-    def fence_proven_unsent(self, *, command_id: uuid.UUID) -> VenueSubmitEffect:
+    def fence_proven_unsent(
+        self, *, command_id: uuid.UUID, release_reservation: bool = False
+    ) -> VenueSubmitEffect:
         """Fence an existing never-dispatched effect; no provider request or retry."""
         command = self._require_command(command_id)
         self._epochs.lock_epoch(
@@ -569,7 +571,10 @@ class VenueSubmitDispatcher:
         if effect.state != VenueSubmitEffectState.PROVEN_UNSENT:
             effect.fencing_token += 1
             self._block_before_dispatch(
-                command=command, effect=effect, now=_aware(self._clock()), release_reservation=False
+                command=command,
+                effect=effect,
+                now=_aware(self._clock()),
+                release_reservation=release_reservation,
             )
         return effect
 

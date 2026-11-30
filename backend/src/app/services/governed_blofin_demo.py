@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from uuid import UUID, uuid5
 
-from sqlalchemy import String, select
+from sqlalchemy import ColumnElement, String, and_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -47,6 +47,7 @@ from app.experiments.native_producer import BloFinNativeOutcomeProducer
 from app.market_contracts.enums import VenueId
 from app.providers.exchange.blofin_activity import BloFinActivityProvider
 from app.providers.exchange.demo_preflight import failure_diagnostics
+from app.providers.exchange.demo_reconciliation import venue_order_trace
 from app.providers.exchange.factory import build_blofin_client
 from app.providers.exchange.governed_blofin import (
     CONFIGURED_DEMO_MARGIN_ASSUMPTION,
@@ -153,7 +154,7 @@ from app.services.planned_reward_risk import PlannedRewardRiskError, planned_rew
 from app.services.risk.kill_switch import KillSwitchService
 from app.services.risk.settings_service import RiskSettingsService
 from app.services.safety_epoch import SafetyEpochService
-from app.services.venue_submit_dispatcher import VenueSubmitDispatcher
+from app.services.venue_submit_dispatcher import VENUE_ABSENCE_MARGIN, VenueSubmitDispatcher
 from app.signal_fusion.action_eligibility import (
     ActionEligibilityCommand,
     MarketActionEvidence,
@@ -2279,6 +2280,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 VenueSubmitEffectState.LEASED,
                 VenueSubmitEffectState.PROVEN_UNSENT,
             }:
+                if self._retire_orphaned_unsent(session, command, envelope.plan, effect):
+                    return "demo_orphan_retired"
                 return "demo_not_sent"
             if effect.reconciliation_disposition == "REJECTED":
                 return "demo_rejected"
@@ -2291,6 +2294,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             except Exception:
                 return self._ladder_without_entry_read(session, command, envelope.plan, effect)
             if evidence is None:
+                if self._retire_venue_absent(session, command, envelope.plan, effect):
+                    return "demo_venue_absent_retired"
                 return "demo_ambiguous_operator_hold"
             self._safety(session).lock_epoch(
                 organization_id=command.organization_id, account_id=command.account_id
@@ -2819,6 +2824,114 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             session.rollback()
             return "demo_reconcile_failed"
 
+    def _past_send_window(self, plan: PlanRevision) -> bool:
+        """True once no POST can still pass its final gate, plus the venue margin."""
+
+        return self._clock.now() > plan.valid_until + VENUE_ABSENCE_MARGIN
+
+    def _record_retirement(
+        self, session: Session, command: ExecutionCommand, plan: PlanRevision, *, action: str
+    ) -> None:
+        from app.schemas.audit import AuditRecordCreate
+        from app.schemas.common import AuditEventType
+
+        AuditService(session).record(
+            AuditRecordCreate(
+                request_id=f"reconcile-retire-{command.id}",
+                trace_id=f"reconcile-retire-{command.id}",
+                event_type=AuditEventType.DEMO_LIFECYCLE_RECONCILED,
+                resource_type="venue_submit_effect",
+                action=action,
+                user_id=command.user_id,
+                organization_id=command.organization_id,
+                resource_id=str(command.id),
+                metadata={
+                    "operator_job": "governed_demo_reconcile_pending",
+                    "plan_valid_until": plan.valid_until.isoformat(),
+                    "audit": "H-4",
+                },
+            )
+        )
+
+    def _retire_orphaned_unsent(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        effect: VenueSubmitEffect | None,
+    ) -> bool:
+        """Retire a created or leased command that never reached dispatch (audit H-4).
+
+        Past plan expiry plus margin no send can pass its gate. ``fence_proven_unsent``
+        refuses anything dispatch-authorized or uncertain, so a command that may have
+        posted is never retired. Never raises: a refusal keeps the command.
+        """
+
+        if effect is None or effect.state not in {
+            VenueSubmitEffectState.CREATED,
+            VenueSubmitEffectState.LEASED,
+        }:
+            return False
+        if not self._past_send_window(plan):
+            return False
+        try:
+            with session.begin_nested():
+                self._dispatcher(session).fence_proven_unsent(
+                    command_id=command.id, release_reservation=True
+                )
+                self._record_retirement(session, command, plan, action="retire_orphaned_unsent")
+            session.commit()
+        except Exception:
+            session.rollback()
+            logger.warning("demo_orphan_retire_refused command_id=%s", command.id, exc_info=True)
+            return False
+        return True
+
+    def _retire_venue_absent(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        effect: VenueSubmitEffect,
+    ) -> bool:
+        """Retire an ambiguous send BloFin has no trace of (audit H-4).
+
+        Only after plan expiry plus margin, and only when order detail, pending
+        orders and the complete order history all show no order for the client id.
+        Any unreadable read, found order or missing client keeps the command.
+        """
+
+        if effect.state is not VenueSubmitEffectState.SEND_AMBIGUOUS:
+            return False
+        if not self._past_send_window(plan):
+            return False
+        client = getattr(self._get_provider(), "_client", None)
+        if client is None:
+            return False
+        checked_at = self._clock.now()
+        try:
+            session.rollback()  # no transaction open across the venue reads
+            if (
+                venue_order_trace(
+                    client,
+                    inst_id=plan.execution_instrument,
+                    client_order_id=effect.client_order_id,
+                )
+                is not None
+            ):
+                return False
+            with session.begin_nested():
+                self._dispatcher(session).release_venue_absent_send(
+                    command_id=command.id, venue_checked_at=checked_at
+                )
+                self._record_retirement(session, command, plan, action="release_venue_absent_send")
+            session.commit()
+        except Exception:
+            session.rollback()
+            logger.warning("demo_venue_absent_retire_kept command_id=%s", command.id, exc_info=True)
+            return False
+        return True
+
     def reconcile_pending(self, session: Session) -> tuple[str, ...]:
         from app.experiments.models import ExperimentSampleRow
         from app.experiments.native_producer import ORIGIN
@@ -2887,15 +3000,20 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                     ),
                 )
                 .order_by(
-                    GovernedDemoLifecycleResolution.id.is_not(None), ExecutionCommand.created_at
+                    # Commands with fills or a sent order first; created, leased and
+                    # ambiguous ones that may be dead go last (audit H-4).
+                    _may_have_no_trade_expr(),
+                    GovernedDemoLifecycleResolution.id.is_not(None),
+                    ExecutionCommand.created_at,
                 )
                 .limit(RECONCILE_WINDOW)
             )
         )
         session.commit()
         if len(ids) >= RECONCILE_WINDOW:
-            # Newer commands wait while the window is full; say so (audit C-1).
+            # Newer commands wait while the window is full; say so (audit C-1, H-4).
             logger.warning("governed_demo_reconcile_window_full window=%s", RECONCILE_WINDOW)
+            _page_window_full(self._settings, session)
         if self._uses_demo_risk_v2():
             try:
                 equity = self._get_provider().read_demo_equity()
@@ -2926,6 +3044,64 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             logger.warning("stale_manual_demo_entry_reconciliation_failed", exc_info=True)
             stale = ()
         return governed + stale
+
+
+def _may_have_no_trade_expr() -> ColumnElement[bool]:
+    """True for a command with no fill and no sent order: sorts after live trades."""
+
+    return and_(
+        ~select(ExecutionFillFact.id)
+        .where(ExecutionFillFact.command_id == ExecutionCommand.id)
+        .exists(),
+        select(VenueSubmitEffect.id)
+        .where(
+            VenueSubmitEffect.command_id == ExecutionCommand.id,
+            VenueSubmitEffect.state.in_(
+                (
+                    VenueSubmitEffectState.CREATED,
+                    VenueSubmitEffectState.LEASED,
+                    VenueSubmitEffectState.SEND_AMBIGUOUS,
+                )
+            ),
+        )
+        .exists(),
+    )
+
+
+def _page_window_full(settings: Settings, session: Session) -> None:
+    """Telegram page: unresolved commands fill the window, so newer trades wait (audit H-4).
+
+    Uses the safety alert path; its per-key cooldown limits it to one page an hour.
+    Never changes the reconcile outcome.
+    """
+
+    try:
+        from app.services.paper_exit_monitor import ExitMonitorAlert
+        from app.services.safety_alerts import queue_safety_alert
+
+        queue_safety_alert(
+            session,
+            settings,
+            ExitMonitorAlert(
+                code="demo_reconcile_window_full",
+                severity="critical",
+                message=(
+                    "\u26a0\ufe0f Demo trades need a look: the bot is checking "
+                    f"{RECONCILE_WINDOW} unresolved trade records every cycle and newer "
+                    "trades may wait. Check open positions and stops on BloFin."
+                ),
+                fields={
+                    "dedup_key": (
+                        f"demo_reconcile_window_full:{settings.governed_blofin_demo_account_id}"
+                    ),
+                    "organization_id": settings.governed_blofin_demo_organization_id,
+                },
+                telegram_verbatim=True,
+                background=True,
+            ),
+        )
+    except Exception:
+        logger.warning("demo_reconcile_window_page_failed", exc_info=True)
 
 
 def _journal_trade(session: Session, command: ExecutionCommand) -> JournalTrade | None:
