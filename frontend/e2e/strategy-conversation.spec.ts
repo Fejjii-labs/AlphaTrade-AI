@@ -121,17 +121,20 @@ test.describe("Strategy Lab conversation", () => {
     const headers = { Authorization: `Bearer ${token}` };
     await installSharedE2ESession(page, request);
     await page.goto("/strategy-lab/new");
-    // /strategy-lab/new redirects to /agent?intent=strategy, which pre-opens this panel (M28).
-    // Clicking the summary would close it and hide "Strategy setup type".
-    await expect(page.getByTestId("agent-strategy-options")).toHaveJSProperty("open", true);
-    await page.getByLabel("Strategy setup type").selectOption("liquidity_sweep_reversal");
-    await page.getByLabel("Attach files", { exact: true }).setInputFiles({
-      name: "sweep-rules.txt", mimeType: "text/plain", buffer: Buffer.from(FIRST_SLICE_PREVIEW),
+    // The chat composer no longer has a strategy panel; the backend strategy.create action is
+    // still reachable, so drive it directly and open the resulting conversation.
+    await expect(page.getByTestId("agent-strategy-intent-hint")).toBeVisible();
+    const turn = await request.post(`${API_URL}/agent/turns`, {
+      headers: { ...headers, "Idempotency-Key": crypto.randomUUID() },
+      data: {
+        message: "Review these imported strategy rules.",
+        action: { name: "strategy.create",
+          arguments: { text: FIRST_SLICE_PREVIEW.slice(0, 4000), setup_type: "liquidity_sweep_reversal" } },
+      },
     });
-    await expect(page.getByTestId("agent-pending-attachments")).toContainText("sweep-rules.txt");
-    await expect(page.getByTestId("agent-pending-attachments")).not.toContainText("Uploading");
-    await page.getByLabel("Message", { exact: true }).fill("Review these imported strategy rules.");
-    await page.getByRole("button", { name: "Review strategy draft" }).click();
+    expect(turn.ok()).toBeTruthy();
+    const { conversation_id: draftConversationId } = (await turn.json()) as { conversation_id: string };
+    await page.goto(`/agent?conversation=${encodeURIComponent(draftConversationId)}`);
     const review = page.getByTestId("agent-strategy-draft");
     await expect(review).toBeVisible({ timeout: 60_000 });
     const conversationId = new URL(page.url()).searchParams.get("conversation");

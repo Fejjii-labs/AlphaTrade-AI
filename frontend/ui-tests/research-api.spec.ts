@@ -31,9 +31,15 @@ test("author a document through Agent, persist a bounded draft and retain an amb
   await expect(page.getByText(/Invalid API request/)).toBeVisible(); expect(agentRequests).toBe(0); expect(imports).toBe(0);
   await page.getByLabel("Message", { exact: true }).fill("Review this captured strategy for a bounded research draft.");
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
-  await page.getByText("Strategy options", { exact: true }).click();
-  await page.getByLabel("Strategy setup type").selectOption("manual_review");
-  await page.getByRole("button", { name: "Review strategy draft", exact: true }).click();
+  // The chat composer no longer has a strategy panel; the backend strategy.create action is
+  // still reachable, so drive it directly and open the resulting conversation.
+  const turn = await request.post(`${base}/agent/turns`, {
+    headers: { Authorization: `Bearer ${auth.token}`, "Idempotency-Key": crypto.randomUUID() },
+    data: { message: "Review this captured strategy for a bounded research draft.",
+      action: { name: "strategy.create", arguments: { text: JSON.stringify(auth.research_spec).slice(0, 4000), setup_type: "manual_review" } } },
+  });
+  expect(turn.ok()).toBe(true);
+  await page.goto(`/agent?conversation=${encodeURIComponent((await turn.json()).conversation_id)}`);
   const save = page.getByRole("button", { name: "Confirm and save strategy version" });
   await expect(save).toBeEnabled();
   expect(imports).toBe(0);
