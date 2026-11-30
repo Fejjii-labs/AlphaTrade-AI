@@ -40,6 +40,8 @@ Start here. There are about 200 documents in this folder. Most are dated design 
 | Monitoring | [Observability](observability.md) |
 | Tests and CI | [Local CI](ci-local.md) |
 | Code audit (26 Nov 2026) | [Audit](audits/audit_2026-11-26.md) |
+| Audit (1 Dec 2026): security, trading, UI, agent | [Audit index](audits/2026-12-01/README.md) |
+| Strategy refinement plan (1 Dec 2026) | [Plan](strategies/refinement_plan_2026-12-01.md) |
 | Diagrams (SVG + Mermaid sources) | [Diagrams](diagrams/README.md) |
 
 ## Presentation
