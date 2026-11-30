@@ -138,6 +138,7 @@ from app.services.partial_exits.demo import (
     DemoExitStore,
     DemoLadderPosition,
     GovernedDemoPartialExitManager,
+    protect_unsplittable_position,
 )
 from app.services.partial_exits.demo_wiring import (
     OPERATOR_HOLD_REASONS,
@@ -2620,6 +2621,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             return "demo_ladder_entry_open"  # a live entry remainder can still add size
         if isinstance(terms, LadderRefusal):
             self._arm_ladder_kill_switch(session, command, f"ladder unmanageable: {terms.reason}")
+            if evidence.fills:  # no fill, nothing of ours to guard
+                self._protect_unsplittable(session, command, plan, evidence)
             return "demo_ladder_unmanageable_operator_hold"
         _clear_ladder_stopped(command.id)  # the step runs again; a new stop pages again
         # The kill switch, pause and loss lock still let a crossed stop close
@@ -2689,6 +2692,56 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         if report.status == "closed":
             return "demo_ladder_flat_awaiting_exit_proof"
         return f"demo_ladder_{report.status}"
+
+    def _protect_unsplittable(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        evidence: DemoOrderEvidence,
+    ) -> None:
+        """Audit H-3: a fill that cannot be split into legs still gets its stop.
+
+        The entry carries no attached stop, so the whole position is guarded at the
+        plan's stop: the BloFin backup stop (flag on) and the bot's own check, which
+        closes the whole position reduce-only once the stop is crossed. The kill
+        switch is already armed; a crossed stop still closes under it, as in ``step``.
+        Runs every cycle and is idempotent. A failure pages.
+        """
+
+        try:
+            backup_stop = bool(getattr(self._settings, "governed_demo_ladder_backup_stop", False))
+            provider = self._get_provider()
+            venue = (
+                provider.partial_exit_venue(plan, entry_client_order_id=evidence.client_order_id)
+                if backup_stop
+                else provider.partial_exit_venue(plan)
+            )
+            report = protect_unsplittable_position(
+                venue,
+                command_id=command.id,
+                stop=plan.risk_and_exits.stop.value,
+                long=plan.side is EntrySide.BUY,
+                owned=sum((fill.quantity for fill in evidence.fills), Decimal("0")),
+                backup_stop=backup_stop,
+            )
+        except Exception:
+            logger.warning(
+                "demo_ladder_unsplittable_failed command_id=%s", command.id, exc_info=True
+            )
+            session.rollback()
+            _alert_ladder_problem(self._settings, session, command, plan, "step_failed")
+            return
+        for problem in report.alerts:
+            _alert_ladder_problem(self._settings, session, command, plan, problem)
+        logger.info(
+            "demo_ladder_unsplittable command_id=%s status=%s reason=%s placed=%s alerts=%s",
+            command.id,
+            report.status,
+            report.reason,
+            ",".join(report.placed),
+            ",".join(report.alerts),
+        )
 
     def _arm_ladder_kill_switch(
         self, session: Session, command: ExecutionCommand, detail: str
