@@ -536,6 +536,9 @@ class Settings(BaseSettings):
     )
     # Seconds between periodic paper_worker_health log lines while serving.
     paper_worker_health_log_seconds: float = Field(default=60.0, ge=1.0, le=3600.0)
+    # The Telegram intake component only pages after failing this long without a
+    # success. Polling blips last 1-2 minutes; every other component pages at 5 cycles.
+    paper_worker_telegram_failure_page_minutes: float = Field(default=10.0, ge=1.0, le=1440.0)
     watcher_paper_max_scopes_per_cycle: int = Field(default=20, ge=1, le=200)
     # Opt-in: evaluate approved SFP/Nested strategies on every enabled watchlist
     # symbol and on each WATCHER_SCAN_TIMEFRAMES entry, not only on the authored

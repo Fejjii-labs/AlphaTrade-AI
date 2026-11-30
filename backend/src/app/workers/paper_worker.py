@@ -26,7 +26,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import FrameType
 from typing import Protocol
 
@@ -190,6 +190,9 @@ class _Component:
         self.last_error = ""
         self.restart_count = 0
         self.consecutive_failures = 0
+        # Clock time of the first failure in the current streak; None while healthy.
+        self.failing_since: datetime | None = None
+        self.outage_paged = False
         self.cycles_completed = 0
         self.kill_switch_active = False
         self.thread: threading.Thread | None = None
@@ -230,7 +233,12 @@ class PaperWorkerSupervisor:
         monotonic: Callable[[], float] | None = None,
         watcher_idle_wait: Callable[[float, threading.Event], bool] | None = None,
         on_failing: Callable[[str, int, str], object] | None = None,
+        telegram_page_after_seconds: float = 600.0,
     ) -> None:
+        # Telegram intake polls a remote API, so blips are normal: it pages after
+        # failing this long, not after 5 cycles. Components that protect trades
+        # keep the cycle-count page.
+        self._telegram_page_after = timedelta(seconds=telegram_page_after_seconds)
         # Called (component, consecutive failures, safe error) at each escalation
         # streak, so a worker that is alive but failing pages someone (audit M-9).
         self._on_failing = on_failing
@@ -728,6 +736,17 @@ class PaperWorkerSupervisor:
             component.restart_count += 1
             component.consecutive_failures += 1
             streak = component.consecutive_failures
+            if component.failing_since is None:
+                component.failing_since = now
+            failing_for = now - component.failing_since
+            duration_paged = component.name == "telegram"
+            page_now = (
+                duration_paged
+                and not component.outage_paged
+                and failing_for >= self._telegram_page_after
+            )
+            if page_now:
+                component.outage_paged = True
         logger.error(
             "paper_worker_component_failed",
             component=component.name,
@@ -736,9 +755,15 @@ class PaperWorkerSupervisor:
             consecutive_failures=streak,
             paper_only=True,
         )
-        if streak in _FAILURE_ESCALATION_STREAKS or (
-            streak > _FAILURE_ESCALATION_STREAKS[-1]
-            and streak % _FAILURE_ESCALATION_STREAKS[-1] == 0
+        if page_now or (
+            not duration_paged
+            and (
+                streak in _FAILURE_ESCALATION_STREAKS
+                or (
+                    streak > _FAILURE_ESCALATION_STREAKS[-1]
+                    and streak % _FAILURE_ESCALATION_STREAKS[-1] == 0
+                )
+            )
         ):
             # Circuit-breaker signal (I7): a component failing every cycle is
             # not a blip. The loop also slows down (failure_backoff_interval).
@@ -787,6 +812,8 @@ class PaperWorkerSupervisor:
             component.last_heartbeat_at = now
             component.last_error = outcome.error[:120]
             component.consecutive_failures = 0
+            component.failing_since = None
+            component.outage_paged = False
             component.kill_switch_active = outcome.kill_switch_active
             component.cycles_completed += 1
             if outcome.record_scan:
@@ -1299,6 +1326,9 @@ def _build_armed_supervisor(
         on_failing=lambda name, streak, error: page_component_failing(
             watcher_settings, name, streak, error
         ),
+        telegram_page_after_seconds=(
+            watcher_settings.paper_worker_telegram_failure_page_minutes * 60.0
+        ),
     )
 
     # Audit M-4: the scan loop must see the stop on SIGTERM. ``stops`` also grows
@@ -1323,9 +1353,17 @@ def page_component_failing(settings: Settings, component: str, streak: int, erro
     what = {"watcher": "scanning and trade management", "telegram": "Telegram handling"}.get(
         component, component
     )
+    if component == "telegram":
+        minutes = settings.paper_worker_telegram_failure_page_minutes
+        headline = (
+            f"\u26a0\ufe0f The bot's {what} has been failing for at least {minutes:g} minutes "
+            f"({streak} cycles in a row)."
+        )
+    else:
+        headline = f"\u26a0\ufe0f The bot's {what} has failed {streak} cycles in a row."
     message = "\n".join(
         [
-            f"\u26a0\ufe0f The bot's {what} has failed {streak} cycles in a row.",
+            headline,
             f"Last error: {error[:120]}",
             "The worker is still running and retries with a longer wait. "
             "Open positions keep their BloFin stops.",
