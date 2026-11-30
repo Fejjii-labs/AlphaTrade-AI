@@ -31,6 +31,24 @@ from app.services.conversation_service import ConversationService
 
 logger = structlog.get_logger(__name__)
 
+# The capture model only sees the user's typed words, never the text of attached files
+# (the reply model reads those). Given "Please review the attached files." it can answer
+# with a clarification such as "I don't see any attached files. Could you upload them?",
+# which the chat then shows under the reply even though the files were read.
+_FILE_NOUN = r"(?:files?|documents?|docs?|pdfs?|attachments?|images?|screenshots?)"
+_ASKS_FOR_FILES = re.compile(
+    rf"\b(?:attach(?:ed|ments?)?|upload(?:ed)?|re-?send|re-?attach|share|provide|send|include)\b"
+    rf"[^.?!]{{0,80}}\b{_FILE_NOUN}\b"
+    rf"|\b(?:don'?t|do not|can'?t|cannot|couldn'?t|unable to|no|not)\b"
+    rf"[^.?!]{{0,40}}\b(?:see|find|have|receive|access|open|read)\b[^.?!]{{0,40}}\b{_FILE_NOUN}\b",
+    re.IGNORECASE,
+)
+
+
+def asks_for_files(text: str) -> bool:
+    """True when a capture question just asks the user to attach or upload files."""
+    return bool(_ASKS_FOR_FILES.search(text))
+
 
 def uploaded_text(session: Session, document_id: UUID, organization_id: UUID, user_id: UUID) -> str:
     doc = session.scalar(
@@ -126,6 +144,7 @@ class CaptureSnapshot:
     history: list[ConversationMessage]
     revisions: dict[UUID, int]
     content: dict[str, Any]
+    has_attachments: bool = False
 
 
 class CaptureService:
@@ -223,6 +242,9 @@ class CaptureService:
             history,
             {e.id: e.revision for e in candidates},
             content,
+            has_attachments=bool(
+                (message.payload or {}).get("interactive_agent", {}).get("attachments")
+            ),
         )
 
     def capture(self, **kwargs: Any) -> tuple[list[SavedEntry], CaptureStatus, str | None]:
@@ -278,6 +300,11 @@ class CaptureService:
                 ("saved" if any(not r.undone for r in rows) else "not_needed"),
                 None,
             )
+        if prepared.has_attachments and plan.clarification and asks_for_files(plan.clarification):
+            # The files were attached and read this turn: never ask the user to attach them.
+            # Nothing is saved from a plan that rested on the missing files.
+            logger.info("capture_file_request_dropped")
+            return [], "not_needed", None
         if plan.clarification or any(e.confidence < 0.8 for e in plan.entries):
             return (
                 [],
