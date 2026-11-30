@@ -463,7 +463,37 @@ class JournalTradeService:
             limit=limit,
             offset=offset,
         )
-        return [JournalTradeRead.model_validate(row) for row in rows], total
+        items = [JournalTradeRead.model_validate(row) for row in rows]
+        return self._with_version_strategy_labels(items), total
+
+    def _with_version_strategy_labels(
+        self, items: list[JournalTradeRead]
+    ) -> list[JournalTradeRead]:
+        """Bot trades store only ``strategy_version_id``; fill the missing label from the
+        version's strategy name (one query per page, same idea as the Stats tab).
+        Display only: nothing stored is changed."""
+
+        version_ids = {
+            item.strategy_version_id
+            for item in items
+            if item.strategy_version_id is not None and not (item.strategy_label or "").strip()
+        }
+        if not version_ids:
+            return items
+        names: dict[uuid.UUID, str] = {
+            row[0]: row[1]
+            for row in self._session.execute(
+                select(UserStrategyVersion.id, UserStrategy.name)
+                .join(UserStrategy, UserStrategy.id == UserStrategyVersion.strategy_id)
+                .where(UserStrategyVersion.id.in_(version_ids))
+            ).all()
+        }
+        return [
+            item.model_copy(update={"strategy_label": names[item.strategy_version_id]})
+            if item.strategy_version_id in names and not (item.strategy_label or "").strip()
+            else item
+            for item in items
+        ]
 
     def get(self, trade_id: uuid.UUID, *, organization_id: uuid.UUID) -> JournalTradeRead:
         row = self._get_row(trade_id, organization_id=organization_id)
