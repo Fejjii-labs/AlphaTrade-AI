@@ -132,6 +132,7 @@ def _publish_effective_flags(
         WorkerRuntimeWrite,
         publish_worker_runtime_state,
     )
+    from app.services.bot_settings_snapshot import snapshot_payload
     from app.services.worker_trading_scope import trading_scope_tokens
 
     publish_worker_runtime_state(
@@ -149,6 +150,7 @@ def _publish_effective_flags(
             risk_model_v2_enabled=settings.risk_model_v2_enabled,
             preserve_cycle=True,
             trading_scope=trading_scope_tokens(settings),
+            bot_settings=(snapshot_payload(settings),),
         ),
     )
 
