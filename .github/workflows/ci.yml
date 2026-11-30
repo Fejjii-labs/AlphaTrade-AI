@@ -159,10 +159,19 @@ jobs:
         run: |
           uv run ruff check . ../scripts/run_backend_focused.py
           uv run ruff format --check . ../scripts/run_backend_focused.py
+      - name: Mypy on the safety modules
+        # The list is [tool.mypy] files in backend/pyproject.toml (audit M-14). It runs
+        # here, in the manual job, and in scripts/ci-local.sh, not in the PR jobs, so
+        # it adds no hosted minutes to pull requests.
+        run: uv run mypy
       - name: Complete backend release acceptance
         # bash -e does not fail a pipeline when pytest fails and tee succeeds.
         shell: bash -eo pipefail {0}
         run: uv run pytest -o addopts= --timeout=300 --timeout-method=thread -rfE --durations=50 --junitxml=full-backend-junit.xml | tee full-backend-pytest.log
+      - name: Fail on unexpected skipped tests
+        # Same check as scripts/ci-local.sh --full: more skips than the baseline means a
+        # fixture, usually a PostgreSQL one, did not run (audit M-14).
+        run: bash ../scripts/ci-skip-guard.sh full-backend-pytest.log
       - name: Upload full backend pytest artifacts
         if: always()
         uses: actions/upload-artifact@v4

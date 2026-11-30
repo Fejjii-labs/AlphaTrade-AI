@@ -87,6 +87,13 @@ Guards in `--full`:
   tests are skipped than `CI_FULL_SKIP_BASELINE` (default 1, the count measured on
   this branch on 24 Nov). The log lists skipped tests (`-rs`), so a swapped
   skip can be spotted.
+  The check is `scripts/ci-skip-guard.sh`, shared with the hosted `backend-full`
+  job, so both gates use one rule.
+- **Mypy.** `uv run mypy` runs first, on the safety modules that pass strict
+  mypy today (`[tool.mypy] files` in `backend/pyproject.toml`; it also runs in
+  the focused target). Add a module to that list when it is clean. Not yet clean:
+  `core/exchange_readiness.py`, `providers/exchange/blofin_market_data.py` and
+  `services/autonomous_trading_settings_service.py`.
 - **One run per database.** Each test's fixture truncates tables and ends other
   sessions on the database. A second run on the same `alphatrade_test` fails
   with `psycopg.errors.AdminShutdown` setup errors. The gate refuses to start
@@ -99,6 +106,14 @@ Guards in `--full`:
 Dependencies come from `uv sync --locked --extra dev`, the only extra the
 backend defines. If your network needs the system certificate store, set
 `UV_SYSTEM_CERTS=1` (`UV_NATIVE_TLS` is deprecated).
+
+### Coverage (opt-in)
+
+Coverage is off by default. `CI_COVERAGE=1 make ci-full` runs the suite under
+`coverage run --source=app` and prints the report, saved to
+`.ci-local/backend-coverage.txt`. `coverage` is fetched for that run only
+(`uv run --with`), so the lockfile and dev extras do not change. It is a figure
+to read, not a gate. The focused target never measures coverage.
 
 ### Evidence in the PR body
 
@@ -117,7 +132,10 @@ relevant paths so an unrelated PR can still receive the existing check
 contexts. A push to a branch with an open PR can still trigger a PR synchronize
 run. The hosted full backend job (`backend-full`, the only new check name) runs
 only when `full_backend` is selected on a manual dispatch. A commit trailer
-never starts it, so recording local evidence spends no Actions minutes.
+never starts it, so recording local evidence spends no Actions minutes. That
+job also runs `uv run mypy` and the skip guard above. Neither adds a job, a
+trigger or a step to the pull-request jobs, so pull requests spend no extra
+Actions minutes.
 
 Hosted PR and manual runs can consume included Actions minutes. A zero-dollar
 Actions budget with usage stopped at the limit is an organization billing
