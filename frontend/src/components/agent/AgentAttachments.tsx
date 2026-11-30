@@ -20,7 +20,11 @@ export type PendingAttachment = {
   status: "uploading" | "ready" | "error";
   attachment?: AgentAttachment;
   error?: string;
+  /** True when the upload itself failed (not a client-side rejection), so it can be tried again. */
+  retryable?: boolean;
 };
+
+export const UPLOAD_FAILED_MESSAGE = "Couldn't read the file. Try again.";
 
 /** Client-side check before upload; the server repeats every check. */
 export function attachmentProblem(file: File): string | null {
@@ -56,8 +60,8 @@ function LocalThumbnail({ file }: { file: File }) {
 
 /** Composer tray: thumbnails for images, chips for documents, each removable. */
 export function PendingAttachmentTray({
-  items, onRemove, disabled,
-}: { items: PendingAttachment[]; onRemove: (key: string) => void; disabled?: boolean }) {
+  items, onRemove, onRetry, disabled,
+}: { items: PendingAttachment[]; onRemove: (key: string) => void; onRetry?: (key: string) => void; disabled?: boolean }) {
   if (items.length === 0) return null;
   return (
     <ul className="flex flex-wrap gap-2" aria-label="Attached files" data-testid="agent-pending-attachments">
@@ -72,6 +76,13 @@ export function PendingAttachmentTray({
               {item.status === "uploading" ? "Uploading…" : item.status === "error" ? item.error : formatSize(item.file.size)}
             </span>
           </span>
+          {item.status === "error" && item.retryable && onRetry ? (
+            <button type="button" disabled={disabled}
+              className="inline-flex h-8 items-center rounded-control px-2 text-caption text-text-secondary hover:bg-surface-2 disabled:opacity-50"
+              aria-label={`Retry ${item.file.name}`} onClick={() => onRetry(item.key)}>
+              Retry
+            </button>
+          ) : null}
           <button type="button" disabled={disabled}
             className="inline-flex h-8 w-8 items-center justify-center rounded-control text-text-secondary hover:bg-surface-2 disabled:opacity-50"
             aria-label={`Remove ${item.file.name}`} onClick={() => onRemove(item.key)}>

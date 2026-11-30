@@ -13,6 +13,7 @@ from typing import Any
 from uuid import UUID
 
 import jwt
+import structlog
 
 from app.core.config import Settings
 from app.core.errors import ServiceUnavailableError, ValidationAppError
@@ -33,6 +34,9 @@ _MEDIA_TYPES = {
 }
 PREVIEW_TTL = timedelta(minutes=10)
 _PARSER_SLOTS = threading.BoundedSemaphore(2)
+# A few files attached together queue for a slot instead of failing at once.
+PARSER_SLOT_WAIT_SECONDS = 15.0
+logger = structlog.get_logger(__name__)
 
 
 def normalize_filename(filename: str) -> tuple[str, str]:
@@ -54,7 +58,13 @@ def extract_file(content: bytes, *, filename: str, media_type: str | None) -> di
         allowed_types.add("text/plain")
     if (media_type or "").split(";", 1)[0].lower() not in allowed_types:
         raise ValidationAppError("The file type does not match its extension.")
-    if not _PARSER_SLOTS.acquire(blocking=False):
+    if not _PARSER_SLOTS.acquire(timeout=PARSER_SLOT_WAIT_SECONDS):
+        logger.warning(
+            "file_parse_slot_wait_timed_out",
+            wait_seconds=PARSER_SLOT_WAIT_SECONDS,
+            extension=extension,
+            byte_size=len(content),
+        )
         raise ServiceUnavailableError("File parsing is busy. Try the preview again shortly.")
     try:
         parsed = subprocess.run(

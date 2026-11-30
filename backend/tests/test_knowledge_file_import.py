@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import io
 import subprocess
+import threading
+import time
 import zipfile
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -13,6 +15,7 @@ from xml.sax.saxutils import escape
 import httpx
 import jwt
 import pytest
+import structlog
 from fastapi import FastAPI, Header
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
@@ -294,6 +297,7 @@ def test_parser_timeout_and_capacity_fail_without_waiting_or_leaking_content(mon
     monkeypatch.setattr(file_service.subprocess, "run", time_out)
     with pytest.raises(ValidationAppError, match="time limit"):
         preview()
+    monkeypatch.setattr(file_service, "PARSER_SLOT_WAIT_SECONDS", 0.05)
     assert file_service._PARSER_SLOTS.acquire(blocking=False)
     assert file_service._PARSER_SLOTS.acquire(blocking=False)
     try:
@@ -302,6 +306,32 @@ def test_parser_timeout_and_capacity_fail_without_waiting_or_leaking_content(mon
     finally:
         file_service._PARSER_SLOTS.release()
         file_service._PARSER_SLOTS.release()
+
+
+def test_parse_waits_for_a_free_slot_and_logs_when_the_wait_times_out(monkeypatch):
+    monkeypatch.setattr(file_service, "PARSER_SLOT_WAIT_SECONDS", 0.05)
+    assert file_service._PARSER_SLOTS.acquire(blocking=False)
+    assert file_service._PARSER_SLOTS.acquire(blocking=False)
+    with (
+        structlog.testing.capture_logs() as logs,
+        pytest.raises(ServiceUnavailableError, match="busy"),
+    ):
+        preview()
+    assert [entry["event"] for entry in logs] == ["file_parse_slot_wait_timed_out"]
+    assert TEXT not in str(logs)  # file content is never logged
+    # A slot freed during the wait lets the parse go ahead instead of failing.
+    monkeypatch.setattr(file_service, "PARSER_SLOT_WAIT_SECONDS", 5.0)
+    threading.Timer(0.2, file_service._PARSER_SLOTS.release).start()
+    try:
+        assert preview().extracted_characters > 0
+    finally:
+        file_service._PARSER_SLOTS.release()
+
+
+def test_parser_subprocess_starts_quickly():
+    started = time.perf_counter()
+    preview()
+    assert time.perf_counter() - started < 3.0
 
 
 @pytest.fixture
