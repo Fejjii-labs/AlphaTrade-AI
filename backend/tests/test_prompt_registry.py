@@ -82,10 +82,21 @@ _V3_MEMORY_PARAGRAPH = (
 )
 
 
-def test_interactive_prompt_v3_is_v2_plus_only_the_memory_edits() -> None:
+# v3 -> v4 (trading profile, 28 Nov 2026): one paragraph appended at the end.
+_V4_PROFILE = (
+    " When a Trading profile is supplied, use it to challenge the user's decision with "
+    'evidence: quote its figures with their sample size (for example "setups you rated '
+    'Skip averaged -0.6R over 12"), never compute or invent a figure it does not state, '
+    "and when it says too few to judge, say the sample is too small instead of drawing a "
+    "conclusion. Simulated SFP outcomes are not real fills. The profile describes past "
+    "decisions; it does not authorize a trade or change a rule."
+)
+
+
+def test_interactive_prompt_v4_is_v3_memory_edits_plus_the_profile_paragraph() -> None:
     record = load_prompt_record("interactive_agent_system")
     v1 = _legacy("interactive_agent_system")
-    assert record.version == 3
+    assert record.version == 4
     assert v1.count(_V1_CITATION) == 1
     v2 = v1.replace(_V1_CITATION, _V2_CITATION)
     assert hashlib.sha256(v2.encode("utf-8")).hexdigest() == (
@@ -93,8 +104,11 @@ def test_interactive_prompt_v3_is_v2_plus_only_the_memory_edits() -> None:
     )
     assert v2.count(_NO_SAVE_CLAIMS) == 1
     v3 = v2.replace(_NO_SAVE_CLAIMS, _NO_SAVE_CLAIMS + _V3_MEMORY_EXCEPTION) + _V3_MEMORY_PARAGRAPH
-    assert record.text == v3
-    assert record.sha256 == "f69b4bdab92a8a110ca1f6c6d473476f533a9a16156c0de2875566ff0992e5c8"
+    assert hashlib.sha256(v3.encode("utf-8")).hexdigest() == (
+        "f69b4bdab92a8a110ca1f6c6d473476f533a9a16156c0de2875566ff0992e5c8"
+    )
+    assert record.text == v3 + _V4_PROFILE
+    assert record.sha256 == "078a8cf4b6d77e19607e652e0c445dbf5db53b339d069852223771d9b11fdebf"
     assert "[K1]" in record.text and "never invent labels" in record.text
 
 
