@@ -13423,6 +13423,42 @@
         "title": "DocumentSourceType",
         "type": "string"
       },
+      "DocumentSuggestion": {
+        "additionalProperties": false,
+        "description": "What the trader sees: an editable suggestion, never a saved record.",
+        "properties": {
+          "category": {
+            "enum": [
+              "trading_playbook",
+              "risk_policy",
+              "general_note"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "category"
+        ],
+        "title": "DocumentSuggestion",
+        "type": "object"
+      },
       "DollarEquityPointSchema": {
         "additionalProperties": false,
         "properties": {
@@ -61880,6 +61916,55 @@
           }
         ],
         "summary": "Download one of your agent chat attachments",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/agent/attachments/{attachment_id}/knowledge-suggestion": {
+      "post": {
+        "description": "A suggestion only: nothing is saved to Knowledge here, and images get none.",
+        "operationId": "suggest_agent_attachment_knowledge_agent_attachments__attachment_id__knowledge_suggestion_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentSuggestion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Suggest a Knowledge title, category and summary for an attached document",
         "tags": [
           "agent"
         ]

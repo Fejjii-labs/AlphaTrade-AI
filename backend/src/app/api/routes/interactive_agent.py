@@ -32,6 +32,7 @@ from app.interactive_agent.contracts import (
     VoiceOutputRequest,
 )
 from app.interactive_agent.conversation import ModelConversationalResponder
+from app.interactive_agent.document_suggestion import DocumentSuggestion
 from app.interactive_agent.proposals import find_proposal
 from app.interactive_agent.service import InteractiveAgentService
 from app.interactive_agent.turn_contracts import TURN_CONFLICT_RESPONSES
@@ -47,6 +48,11 @@ attachments_router = APIRouter(prefix="/agent", tags=["agent"], route_class=Know
 _attachment_upload_rate_limit = Depends(
     tenant_rate_limit_dependency(
         "agent:attachment-upload", limit=60, window_seconds=3600, ip_limit=120, user_limit=60
+    )
+)
+_document_suggestion_rate_limit = Depends(
+    tenant_rate_limit_dependency(
+        "agent:document-suggestion", limit=60, window_seconds=3600, ip_limit=120, user_limit=60
     )
 )
 _knowledge_application_rate_limit = tenant_rate_limit_dependency(
@@ -381,6 +387,41 @@ def delete_agent_attachment(
     )
     session.commit()
     return Response(status_code=204)
+
+
+@router.post(
+    "/attachments/{attachment_id}/knowledge-suggestion",
+    response_model=DocumentSuggestion,
+    dependencies=[_document_suggestion_rate_limit],
+    summary="Suggest a Knowledge title, category and summary for an attached document",
+)
+def suggest_agent_attachment_knowledge(
+    attachment_id: uuid.UUID,
+    tenant: TraderDep,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> DocumentSuggestion:
+    """A suggestion only: nothing is saved to Knowledge here, and images get none."""
+    from app.core.errors import ValidationAppError
+    from app.interactive_agent.attachments import owned_attachment
+    from app.interactive_agent.document_suggestion import suggest_for_document
+
+    row = owned_attachment(
+        session, attachment_id, organization_id=tenant.organization_id, user_id=tenant.user_id
+    )
+    if row.kind != "document":
+        raise ValidationAppError("Only documents can be saved to Knowledge.")
+    filename, text = row.filename, row.extracted_text or ""
+    # Sync handler (threadpool): no transaction stays open while the model runs.
+    session.commit()
+    return suggest_for_document(
+        filename=filename,
+        text=text,
+        settings=settings,
+        organization_id=tenant.organization_id,
+        user_id=tenant.user_id,
+        resource_id=attachment_id,
+    )
 
 
 @router.get(

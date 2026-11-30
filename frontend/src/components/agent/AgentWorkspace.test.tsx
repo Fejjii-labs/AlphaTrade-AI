@@ -48,6 +48,7 @@ const apiMocks = vi.hoisted(() => ({
   ingest: vi.fn(),
   uploadAttachment: vi.fn(),
   attachmentContent: vi.fn(),
+  suggestKnowledge: vi.fn(),
   deleteAttachment: vi.fn(),
   killSwitchActive: false,
 }));
@@ -67,6 +68,7 @@ vi.mock("@/lib/api", () => ({
       rejectProposal: apiMocks.rejectProposal,
       uploadAttachment: apiMocks.uploadAttachment,
       attachmentContent: apiMocks.attachmentContent,
+      suggestKnowledge: apiMocks.suggestKnowledge,
       deleteAttachment: apiMocks.deleteAttachment,
     },
     positions: { list: apiMocks.listPositions },
@@ -97,6 +99,7 @@ describe("Agent workspace", () => {
     apiMocks.createConversation.mockResolvedValue({ id: "11111111-1111-4111-8111-111111111111" });
     apiMocks.attachmentContent.mockResolvedValue(new Blob(["x"], { type: "image/png" }));
     apiMocks.deleteAttachment.mockResolvedValue(undefined);
+    apiMocks.suggestKnowledge.mockResolvedValue({ title: "rules", category: "general_note", summary: null });
     apiMocks.getConversation.mockResolvedValue({ strategy_id: null });
     testParams = new URLSearchParams();
     apiMocks.listConversations.mockResolvedValue({
@@ -1085,25 +1088,55 @@ describe("Agent workspace", () => {
     expect(await screen.findByText("Saved to Knowledge.")).toBeVisible();
     expect(apiMocks.importFile).toHaveBeenCalledWith(expect.any(File), "rules", "risk_policy", "receipt");
   });
-  it("offers Save to Knowledge on an uploaded document in the tray, never on an image or a failed upload", async () => {
+  it("suggests a title, category and summary for an uploaded document and saves only on the button click", async () => {
     apiMocks.uploadAttachment.mockResolvedValueOnce(documentAttachment);
-    apiMocks.attachmentContent.mockResolvedValue(new Blob(["My rules"], { type: "text/plain" }));
-    apiMocks.previewFile.mockResolvedValue({ title: "rules", extracted_text: "My rules", warnings: [], preview_receipt: "receipt" });
+    apiMocks.suggestKnowledge.mockResolvedValue({
+      title: "Daily loss limit", category: "risk_policy", summary: "Stop trading after a 2% loss." });
+    apiMocks.previewFile.mockResolvedValue({ title: "Daily loss limit", extracted_text: "x", warnings: [], preview_receipt: "receipt" });
     apiMocks.importFile.mockResolvedValue({ document_id: "44444444-4444-4444-8444-444444444444" });
     render(<AgentWorkspace />);
     fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["x"], "rules.txt")] } });
     const tray = await screen.findByTestId("agent-pending-attachments");
-    fireEvent.click(await within(tray).findByRole("button", { name: "Save to Knowledge" }));
+    expect(await within(tray).findByText("Stop trading after a 2% loss.")).toBeVisible();
+    expect(apiMocks.suggestKnowledge).toHaveBeenCalledWith(documentAttachment.attachment_id, expect.anything());
+    expect(within(tray).getByLabelText("Knowledge title")).toHaveValue("Daily loss limit");
+    expect(within(tray).getByLabelText("Knowledge category")).toHaveValue("risk_policy");
+    // Nothing is previewed or saved until the click.
     expect(apiMocks.previewFile).not.toHaveBeenCalled();
-    fireEvent.click(within(tray).getByRole("button", { name: "Preview" }));
-    expect(await within(tray).findByLabelText("Extracted text")).toHaveValue("My rules");
     expect(apiMocks.importFile).not.toHaveBeenCalled();
-    fireEvent.click(within(tray).getByRole("button", { name: "Confirm and save" }));
-    expect(await within(tray).findByText("Saved to Knowledge.")).toBeVisible();
-    expect(apiMocks.importFile).toHaveBeenCalledWith(expect.any(File), "rules", "general_note", "receipt");
+    fireEvent.click(within(tray).getByRole("button", { name: "Save to Knowledge as Risk policy" }));
+    expect(await within(tray).findByText("Saved to Knowledge as Risk policy.")).toBeVisible();
+    expect(apiMocks.previewFile).toHaveBeenCalledWith(expect.any(File), "Daily loss limit", "risk_policy");
+    expect(apiMocks.importFile).toHaveBeenCalledWith(expect.any(File), "Daily loss limit", "risk_policy", "receipt");
   });
 
-  it("does not offer Save to Knowledge for an image in the tray", async () => {
+  it("lets the user change the suggested category before saving", async () => {
+    apiMocks.uploadAttachment.mockResolvedValueOnce(documentAttachment);
+    apiMocks.suggestKnowledge.mockResolvedValue({ title: "Notes", category: "general_note", summary: null });
+    apiMocks.previewFile.mockResolvedValue({ title: "Notes", extracted_text: "x", warnings: [], preview_receipt: "r2" });
+    apiMocks.importFile.mockResolvedValue({ document_id: "44444444-4444-4444-8444-444444444444" });
+    render(<AgentWorkspace />);
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["x"], "rules.txt")] } });
+    const tray = await screen.findByTestId("agent-pending-attachments");
+    expect(await within(tray).findByRole("button", { name: "Save to Knowledge as General note" })).toBeVisible();
+    fireEvent.change(within(tray).getByLabelText("Knowledge category"), { target: { value: "trading_playbook" } });
+    fireEvent.click(within(tray).getByRole("button", { name: "Save to Knowledge as Trading playbook" }));
+    await within(tray).findByText("Saved to Knowledge as Trading playbook.");
+    expect(apiMocks.importFile).toHaveBeenCalledWith(expect.any(File), "Notes", "trading_playbook", "r2");
+  });
+
+  it("falls back to the file name and General note when no suggestion can be made", async () => {
+    apiMocks.uploadAttachment.mockResolvedValueOnce(documentAttachment);
+    apiMocks.suggestKnowledge.mockRejectedValue(new Error("down"));
+    render(<AgentWorkspace />);
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["x"], "my_rules-v2.txt")] } });
+    const tray = await screen.findByTestId("agent-pending-attachments");
+    expect(await within(tray).findByRole("button", { name: "Save to Knowledge as General note" })).toBeVisible();
+    expect(within(tray).getByLabelText("Knowledge title")).toHaveValue("rules");
+    expect(apiMocks.importFile).not.toHaveBeenCalled();
+  });
+
+  it("does not suggest or offer Knowledge for an image", async () => {
     apiMocks.uploadAttachment.mockResolvedValueOnce({ ...documentAttachment, kind: "image" as const,
       filename: "chart.png", content_type: "image/png" });
     render(<AgentWorkspace />);
@@ -1111,7 +1144,10 @@ describe("Agent workspace", () => {
       { target: { files: [new File([new Uint8Array([137, 80, 78, 71])], "chart.png", { type: "image/png" })] } });
     await screen.findByTestId("agent-pending-attachments");
     await screen.findByText("1 KB");
-    expect(screen.queryByRole("button", { name: "Save to Knowledge" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Save to Knowledge/ })).toBeNull();
+    expect(apiMocks.suggestKnowledge).not.toHaveBeenCalled();
+    expect(apiMocks.previewFile).not.toHaveBeenCalled();
+    expect(apiMocks.importFile).not.toHaveBeenCalled();
   });
 
   it("keeps the complete explanation and technical source references inside Sources", async () => {
