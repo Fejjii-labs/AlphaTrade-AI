@@ -20,7 +20,102 @@ AlphaTrade helps discretionary crypto traders answer three questions: *Why is th
 - **Journal, analytics and learning.** Plans, fills and outcomes link into the Journal. Strategy changes go through validation and an explicit human promotion step.
 - **Grounded Agent.** The Agent answers from scoped records and sources and drafts structured actions. A separate Confirm request is needed before anything changes.
 
-The web app has seven primary destinations: **Dashboard**, **Autonomous** (bot limits, kill switch, leverage and per-strategy results), **Strategies**, **Trades** (the Journal, as a table of recorded trades), **Agent**, **Knowledge** and **Settings**.
+The web app has six destinations:
+
+| Page | What it's for |
+| --- | --- |
+| **Dashboard** | Account equity, performance KPIs, P&L calendar, equity curve |
+| **Trades** | Every recorded trade, by the bot or by hand, with stats by strategy, coin and source |
+| **Strategies** | Each strategy's rules in plain words, status per coin, and why setups weren't traded |
+| **Bot** | Strategy grid, scanner status, risk limits, kill switch |
+| **Agent** | Chat, Documents, Memory and Trading profile |
+| **Settings** | Account, two-factor sign-in, exchange connection, Telegram alerts with on/off switches |
+
+## What the demo bot trades
+
+> [!NOTE]
+> Snapshot of the staging configuration on 30 November 2026. Settings change as strategies are refined; [current status](docs/current_status.md) is the dated record.
+
+| Strategy | Idea | Charts | Risk per trade | Exits |
+| --- | --- | --- | --- | --- |
+| **Nested Continuation** | Join a trend on its 2nd or later continuation (stage N2+) | 30m and 1h on all coins; 15m on ETH, ZEC, TAO | 1% | Stepped: 15% at 0.75R, 50% at the next level, 20% at the one after, 15% trailed |
+| **D-line** | Trade a trendline break in the direction of the 4h trend | 1h | 1% | Same stepped ladder; stop beyond the structure, at least 1.5% away |
+| **SFP** (forward test) | Fade a sweep of a swing high or low | 1h | 0.25% | One target; the test switches itself off at −8R or if negative after 50 trades |
+
+Coins: BTC, ETH, ZEC, TAO, HYPE, long and short. The scanner re-checks every strategy about once a minute and confirms setups only on closed candles. Open trades are watched every few seconds, with a backup stop resting on BloFin.
+
+**Account guards:**
+
+- 5% daily loss stop: no new trades for the rest of the day.
+- 10% equity drop from the 00:00 UTC baseline arms the kill switch; only a human can clear it.
+- Isolated margin at 10x.
+- One position per coin.
+
+## How a trade happens
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant M as Binance USD-M<br/>(public candles + trades)
+  participant W as Watcher<br/>(paper worker)
+  participant R as Risk + eligibility
+  participant B as BloFin demo
+  participant J as Journal
+  participant T as Telegram
+  M->>W: candle closes (15m / 30m / 1h)
+  W->>W: run approved strategy rules on closed candles
+  W->>R: confirmed setup → immutable plan (entry, size, stop, targets)
+  R->>R: kill switch, daily stop, stage / stop-distance rules, fees vs risk
+  R->>M: fresh price read (≤ 10 s old)
+  R->>B: market entry + backup stop (reduce-only)
+  B-->>W: fills read back and verified
+  W->>T: "Trade opened" (coin, side, size, risk, R:R)
+  loop every few seconds
+    W->>B: manage stop and take-profit steps
+  end
+  B-->>J: closing fills, fees and P&L from BloFin
+  W->>T: "Trade closed" ($ P&L, R)
+  J->>J: automatic trade review (won / no follow-through / level broke…)
+```
+
+If any check fails, the bot records the reason ("why not traded") instead of trading. A refusal is never retried with looser rules.
+
+## The AI agent
+
+```mermaid
+flowchart LR
+  You(["You"]) --> Chat["Chat<br/>text, screenshots, PDFs"]
+  Chat --> Agent{{"Agent<br/>(LLM behind a model router)"}}
+  Docs["Documents<br/>playbook, risk rules, your thoughts<br/>(chunked + vector search)"] --> Agent
+  Mem["Memory<br/>your confirmed notes and rules"] --> Agent
+  Prof["Trading profile<br/>computed from your Take/Skip calls,<br/>hand trades and bot reviews"] --> Agent
+  Records[("Recorded trades,<br/>setups, settings")] --> Agent
+  Agent --> Answer["Answer with citations [K1]<br/>+ sample sizes, never invented numbers"]
+  Agent -.->|"drafts only, needs your Confirm"| Actions["Journal note / memory note"]
+```
+
+- **Chat:** discuss a trade, attach a chart or a PDF, ask why a setup was skipped.
+- **Documents:** reference material the agent searches and cites.
+- **Memory:** short rules about you, read in every conversation.
+- **Trading profile:** read-only statistics on your own decisions.
+- **No orders:** the agent can't place or change an order, a strategy or a setting.
+- **Prompt provenance:** every model call records the SHA-256 of its system prompt.
+
+## Research before rules
+
+Strategy changes are tested before they reach the bot:
+
+1. The bot's own detectors are replayed over **three years of Binance data** (Nov 2023 to Nov 2026).
+2. Fees and one position per coin are applied, and the trades are simulated on 1-minute candles.
+3. Settings are chosen on the first two years only, then scored once on a **blind year**.
+
+Results are reported in R (multiples of the amount risked):
+
+- [3-year backtest report](docs/strategies/backtest_report_2026-11-26.md)
+- [strategy spec](docs/strategies/strategy_spec_v1.md)
+- [SFP research rounds 1–3](docs/strategies/sfp_research_round3.md)
+
+Demo results are compared against these before anything is trusted. About 100 demo trades per strategy are needed before that comparison means anything.
 
 ## Architecture
 
@@ -54,8 +149,8 @@ See [docs/architecture.md](docs/architecture.md) for the trading loop, safety la
 | Web app | Next.js 15, React 19, TypeScript, Tailwind CSS, Recharts. Hosted on Vercel. |
 | API and worker | Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2 and Alembic, LangGraph, structlog. One Docker image runs both. |
 | Data | PostgreSQL (system of record), Redis (rate limiting, token denylist, optional market cache), Qdrant (knowledge vectors). |
-| AI | OpenAI-compatible LLM and embedding providers behind a model router. Mock providers for local use. |
-| Integrations | Binance and Bybit public market data, BloFin demo account and execution, Telegram. |
+| AI | OpenAI-compatible LLM and embedding providers behind a model router; image input for chat attachments; prompt registry with SHA-256 provenance on every call. Mock providers for local use. |
+| Integrations | Binance and Bybit public market data, BloFin demo account and execution, Telegram (alerts with per-message switches, Take/Skip buttons). |
 | Quality | Pytest, Ruff and mypy (backend); ESLint, TypeScript, Vitest and Playwright (frontend). GitHub Actions CI in [`ci.yml`](.github/workflows/ci.yml). |
 
 ## Quick start
@@ -119,9 +214,10 @@ docker-compose.yml     local stack: Postgres, Redis, Qdrant, API, web app
 
 | Topic | Guides |
 | --- | --- |
+| Strategies and research | [3-year backtest](docs/strategies/backtest_report_2026-11-26.md) · [Strategy spec](docs/strategies/strategy_spec_v1.md) · [SFP research](docs/strategies/sfp_research_round3.md) · [Governed BloFin demo execution](docs/governed_blofin_demo_execution.md) |
 | Architecture and design | [Architecture](docs/architecture.md) · [Diagrams](docs/diagrams/README.md) · [Market source contracts](docs/market_source_contracts.md) |
 | Trading workflow and risk | [Risk management](docs/risk_management.md) · [Paper exit monitor](docs/paper_exit_monitor.md) · [Autonomous BloFin demo execution](docs/autonomous_blofin_demo_execution.md) · [Manual BloFin demo acceptance](docs/manual_blofin_demo_acceptance.md) |
-| Agent and knowledge | [Agent workflow](docs/agent_workflow.md) · [Retrieval](docs/rag_system.md) |
+| Agent and knowledge | [Agent workflow](docs/agent_workflow.md) · [Retrieval](docs/rag_system.md) · [Trading profile](docs/agent_trading_profile.md) · [Two-factor sign-in](docs/auth_two_factor.md) |
 | Security and operations | [Security](docs/security.md) · [Deployment](docs/deployment.md) · [Observability](docs/observability.md) · [Evaluation](docs/evaluation.md) |
 | Status and limits | [Current status](docs/current_status.md) · [Limitations and roadmap](docs/limitations_roadmap.md) · [Reviewer evidence](docs/reviewer_evidence.md) |
 | Presentation | [Demo script](docs/demo_script.md) · [Presentation](docs/reviewer_presentation.md) · [Technical walkthrough](docs/interview_package.md) · [Technical Q&A](docs/technical_qa.md) |
