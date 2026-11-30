@@ -2933,3 +2933,103 @@ def test_a_bot_trade_with_a_result_is_never_overwritten(session: Session) -> Non
     _apply(session, _FIXTURE["long"])
     session.refresh(bot)
     assert bot.net_pnl == Decimal("12.34")
+
+
+def _bot_with_blofin_pnl(session: Session, **overrides: object) -> JournalTrade:
+    from app.services.blofin_demo_manual_mirror import BOT_PNL_TAG
+
+    values: dict[str, object] = {
+        "net_pnl": Decimal("9"),
+        "gross_pnl": Decimal("10"),
+        "fees": Decimal("1"),
+        "funding": Decimal("0"),
+        "result": TradeResult.WIN,
+        "tags": [BOT_PNL_TAG],
+    }
+    values.update(overrides)
+    return _bot_trade(session, **values)
+
+
+def _publish(session: Session) -> DashboardDemoAccount:
+    account = DashboardDemoAccount(status="ok", message="fixture")
+    publish_mirror_performance(
+        account,
+        session=session,
+        tenant=TenantContext(USER, ORG, "mirror@test.example", MembershipRole.TRADER),
+        settings=_settings(),
+    )
+    return account
+
+
+def test_headline_counts_bot_trades_with_blofin_pnl_when_no_hand_trade_exists(
+    session: Session,
+) -> None:
+    for net, result in (("9", TradeResult.WIN), ("-4", TradeResult.LOSS)):
+        _bot_with_blofin_pnl(
+            session,
+            net_pnl=Decimal(net),
+            gross_pnl=Decimal(net) + 1,
+            result=result,
+        )
+    performance = _publish(session).performance
+    assert performance.manual_mirror_status == "ready"
+    assert performance.trade_count == 2 and performance.win_rate == Decimal("0.5")
+    assert performance.realized_pnl == Decimal("5")
+    assert performance.mirror_trade_breakdown == "2 bot trades"
+
+
+def test_headline_combines_bot_and_verified_hand_trades_with_a_note(session: Session) -> None:
+    _apply(session, _FIXTURE["long"])
+    _bot_with_blofin_pnl(session)
+    performance = _publish(session).performance
+    assert performance.manual_mirror_status == "ready"
+    assert performance.trade_count == 2
+    assert performance.mirror_trade_breakdown == "1 bot + 1 hand trade"
+    assert performance.mirror_trade_coverage == "2 of 2 trades verified"
+
+
+def test_bot_trades_rescue_a_headline_that_unverified_hand_trades_withheld(
+    session: Session,
+) -> None:
+    session.add(
+        JournalTrade(
+            organization_id=ORG,
+            user_id=USER,
+            source=JournalTradeSource.BLOFIN_DEMO_MANUAL,
+            status=JournalTradeStatus.CLOSED,
+            symbol="ETHUSDT",
+            timeframe="manual",
+            direction=TradeDirection.LONG,
+            result=TradeResult.OPEN,
+            tags=["pnl-unverified"],
+            external_ref="blofin-demo-history:unverified",
+        )
+    )
+    session.commit()
+    assert _publish(session).performance.manual_mirror_status == "withheld"
+    _bot_with_blofin_pnl(session)
+    performance = _publish(session).performance
+    assert performance.manual_mirror_status == "ready"
+    assert performance.unresolved_round_trips == 1
+    assert performance.mirror_trade_breakdown == "1 bot trade"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"tags": []},  # no BloFin result written by the mirror
+        {"status": JournalTradeStatus.OPEN},
+        {"net_pnl": Decimal("8")},  # does not equal gross - fees - funding
+        {"fees": None},
+        {"result": TradeResult.LOSS},  # sign mismatch
+        {"execution_lifecycle_id": None},
+    ],
+)
+def test_unverified_bot_trades_stay_out_of_the_headline(
+    session: Session, overrides: dict[str, object]
+) -> None:
+    _bot_with_blofin_pnl(session, **overrides)
+    performance = _publish(session).performance
+    assert performance.manual_mirror_status == "withheld"
+    assert performance.win_rate is None and performance.realized_pnl is None
+    assert performance.mirror_trade_breakdown is None

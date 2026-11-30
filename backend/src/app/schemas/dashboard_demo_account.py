@@ -60,6 +60,8 @@ class DemoAccountPerformance(StrictModel):
     manual_mirror_reason: str = ""
     average_r: Decimal | None = None
     mirror_trade_coverage: str | None = None
+    # Who the headline counts, e.g. "7 bot + 1 hand trade". Null when none counted.
+    mirror_trade_breakdown: str | None = None
 
     @computed_field
     @property
