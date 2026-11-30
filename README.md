@@ -76,6 +76,7 @@ Both modes share the same **risk management, journal, dashboard, Telegram alerts
 - The bot's own strategy code is replayed on **3 years of market data**, with trading costs included.
 - Settings are chosen on two years and judged once on a **blind year**.
 - Weak ideas are caught early, before any money is at risk.
+- Example: a **higher-timeframe trend filter**, found in research and validated on three years of data, now guards the fastest strategy live.
 
 **📲 Real-time Telegram**
 - Trade opened and closed, a daily summary and a **monthly review with lessons**.
@@ -215,7 +216,6 @@ AlphaTrade AI was built with an **agentic engineering workflow**: several AI cod
 
 ## What's next
 
-- A **4h-trend filter** for the fastest strategy, already validated on three years of data.
 - Refining entries and stops from my own hand-marked chart examples.
 - **Real-money readiness**, only after each strategy has enough demo trades to confirm its backtest.
 
