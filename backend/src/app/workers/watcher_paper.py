@@ -1796,11 +1796,13 @@ class WatcherPaperRuntime:
                 if refusal:
                     proof = _proof(candidate, "blocked", refusal)
                 else:
+                    read_source = getattr(evidence, "market_source", None)
                     proof = GovernedBloFinDemoLoop(
                         runtime,  # type: ignore[arg-type]
                         self._settings,
                         self._clock,
                         experiment_context=context,
+                        market_source=read_source() if callable(read_source) else None,
                     ).continue_confirmed_setup(
                         session,
                         target=target,

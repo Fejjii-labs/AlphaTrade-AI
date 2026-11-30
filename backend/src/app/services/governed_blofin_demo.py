@@ -647,8 +647,11 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         provider: GovernedBloFinDemoProvider | None = None,
         experiment_context: GovernedExperimentContext | None = None,
         activity_provider: BloFinActivityProvider | None = None,
+        market_source: object | None = None,
     ) -> None:
-        super().__init__(runtime, settings, clock)
+        # The market source gives SFP, Nested and D-line a fresh evidence quote
+        # before the gate, exactly as on the internal paper loop.
+        super().__init__(runtime, settings, clock, market_source=market_source)
         self._provider = provider
         self._snapshot: DemoVenueSnapshot | None = None
         self._snapshot_request: dict[str, object] | None = None
@@ -702,6 +705,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             provider=self._provider,
             experiment_context=context,
             activity_provider=self._activity_provider,
+            market_source=self._market_source,
         )
         return loop.continue_confirmed_setup(
             session,
