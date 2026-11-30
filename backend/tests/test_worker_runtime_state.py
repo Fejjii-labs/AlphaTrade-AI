@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
@@ -207,6 +208,7 @@ def test_database_false_disarms_internal_paper_for_the_worker_cycle() -> None:
         _settings=settings,
         _eval_clock=SimpleNamespace(now=lambda: None),
         _clock=SimpleNamespace(now=lambda: None),
+        _stop=threading.Event(),  # the shutdown flag the loop checks (audit M-4)
     )
     continued = WatcherPaperRuntime._continue_paper_loop(
         runtime,  # type: ignore[arg-type]
