@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Literal, Protocol
 
 import httpx
+import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.telegram_activation.contracts import InboundSourceKind
@@ -16,6 +18,12 @@ from app.telegram_security.contracts import ChatType
 from app.telegram_security.hashing import hash_secret, secrets_equal
 
 _ALLOWED_CHAT = "private"
+
+logger = structlog.get_logger("telegram_activation.intake")
+
+# Bot tokens look like ``123456:ABC...``; scrub anything of that shape from text we keep.
+_TOKEN_SHAPE = re.compile(r"\d{5,}:[A-Za-z0-9_-]{10,}")
+_DESCRIPTION_MAX = 80
 
 ParserRejectionReason = Literal[
     "update_too_large",
@@ -140,14 +148,36 @@ class HttpTelegramUpdateSource:
                 timeout=self._timeout,
             )
         except Exception as exc:
-            raise TelegramActivationError(
-                "Telegram getUpdates failed.",
+            # Class name only: str(exc) and the URL can carry the bot token.
+            error_class = type(exc).__name__
+            logger.warning(
+                "telegram_getupdates_transport_failure",
                 reason="transport_failure",
-            ) from exc
+                error_class=error_class,
+            )
+            raise TelegramActivationError(
+                f"Telegram getUpdates failed ({error_class}).",
+                reason="transport_failure",
+            ) from None
         payload = _json_body(response)
         if not isinstance(payload, dict) or payload.get("ok") is not True:
+            http_status = getattr(response, "status_code", None)
+            error_code = payload.get("error_code") if isinstance(payload, dict) else None
+            description = self._safe_description(
+                payload.get("description") if isinstance(payload, dict) else None
+            )
+            logger.warning(
+                "telegram_getupdates_rejected",
+                reason="transport_rejected",
+                http_status=http_status if isinstance(http_status, int) else None,
+                telegram_error_code=error_code if isinstance(error_code, int) else None,
+                description=description,
+            )
             raise TelegramActivationError(
-                "Telegram getUpdates was rejected.",
+                "Telegram getUpdates was rejected "
+                f"(http {http_status if isinstance(http_status, int) else '?'}, "
+                f"error_code {error_code if isinstance(error_code, int) else '?'}"
+                f"{': ' + description if description else ''}).",
                 reason="transport_rejected",
             )
         result = payload.get("result")
@@ -161,6 +191,15 @@ class HttpTelegramUpdateSource:
             raw = json.dumps(item, separators=(",", ":")).encode("utf-8")
             parsed.append(parse_telegram_update(item, body_size=len(raw)))
         return tuple(parsed)
+
+    def _safe_description(self, value: object) -> str:
+        """Short, printable Telegram description with the token scrubbed out."""
+        if not isinstance(value, str):
+            return ""
+        text = value.replace(self._token, "[token]") if self._token else value
+        text = _TOKEN_SHAPE.sub("[token]", text)
+        text = "".join(ch if ch.isprintable() else " " for ch in text).strip()
+        return text[:_DESCRIPTION_MAX]
 
 
 def secret_matches(*, configured: str, presented: str | None) -> bool:
