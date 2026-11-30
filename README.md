@@ -219,6 +219,7 @@ docker-compose.yml     local stack: Postgres, Redis, Qdrant, API, web app
 | Trading workflow and risk | [Risk management](docs/risk_management.md) · [Paper exit monitor](docs/paper_exit_monitor.md) · [Autonomous BloFin demo execution](docs/autonomous_blofin_demo_execution.md) · [Manual BloFin demo acceptance](docs/manual_blofin_demo_acceptance.md) |
 | Agent and knowledge | [Agent workflow](docs/agent_workflow.md) · [Retrieval](docs/rag_system.md) · [Trading profile](docs/agent_trading_profile.md) · [Two-factor sign-in](docs/auth_two_factor.md) |
 | Security and operations | [Security](docs/security.md) · [Deployment](docs/deployment.md) · [Observability](docs/observability.md) · [Evaluation](docs/evaluation.md) |
+| Start here | [Documentation index](docs/README.md) |
 | Status and limits | [Current status](docs/current_status.md) · [Limitations and roadmap](docs/limitations_roadmap.md) · [Reviewer evidence](docs/reviewer_evidence.md) |
 | Presentation | [Demo script](docs/demo_script.md) · [Presentation](docs/reviewer_presentation.md) · [Technical walkthrough](docs/interview_package.md) · [Technical Q&A](docs/technical_qa.md) |
 
