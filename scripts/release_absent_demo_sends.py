@@ -40,35 +40,9 @@ def out(tag: str, payload: object) -> None:
 
 def _venue_has_order(client: Any, *, inst_id: str, client_order_id: str) -> str | None:
     """A reason when BloFin shows any trace of this order, else None."""
-    from app.providers.exchange.demo_reconciliation import history_rows
+    from app.providers.exchange.demo_reconciliation import venue_order_trace
 
-    detail = client.request(
-        "GET",
-        "/api/v1/trade/order-detail",
-        params={"instId": inst_id, "clientOrderId": client_order_id},
-        signed=True,
-    )
-    if detail not in (None, [], {}):
-        return "order_detail_found"
-    pending = client.request(
-        "GET",
-        "/api/v1/trade/orders-pending",
-        params={"instId": inst_id, "limit": "100"},
-        signed=True,
-    )
-    if not isinstance(pending, list) or len(pending) >= 100:
-        return "pending_orders_unreadable"  # a full page never proves absence
-    if any(isinstance(r, dict) and r.get("clientOrderId") == client_order_id for r in pending):
-        return "pending_order_found"
-    history = history_rows(
-        client,
-        endpoint="GET /api/v1/trade/orders-history",
-        cursor_field="orderId",
-        params={"instId": inst_id},
-    )
-    if any(r.get("clientOrderId") == client_order_id for r in history):
-        return "order_history_found"
-    return None
+    return venue_order_trace(client, inst_id=inst_id, client_order_id=client_order_id)
 
 
 def main(argv: list[str] | None = None) -> int:

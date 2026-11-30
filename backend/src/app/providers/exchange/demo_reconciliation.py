@@ -415,3 +415,39 @@ def reconcile_native(
         native_tpsl_id,
         configured,
     )
+
+
+def venue_order_trace(client: BloFinClient, *, inst_id: str, client_order_id: str) -> str | None:
+    """A reason when BloFin shows any trace of this client order id, else None.
+
+    None needs all three reads to succeed and be complete: order detail, pending
+    orders (a full page proves nothing) and the complete bounded order history.
+    An unreadable history raises, so an error never counts as absence.
+    """
+    detail = client.request(
+        "GET",
+        "/api/v1/trade/order-detail",
+        params={"instId": inst_id, "clientOrderId": client_order_id},
+        signed=True,
+    )
+    if detail not in (None, [], {}):
+        return "order_detail_found"
+    pending = client.request(
+        "GET",
+        "/api/v1/trade/orders-pending",
+        params={"instId": inst_id, "limit": "100"},
+        signed=True,
+    )
+    if not isinstance(pending, list) or len(pending) >= 100:
+        return "pending_orders_unreadable"  # a full page never proves absence
+    if any(isinstance(r, dict) and r.get("clientOrderId") == client_order_id for r in pending):
+        return "pending_order_found"
+    history = history_rows(
+        client,
+        endpoint="GET /api/v1/trade/orders-history",
+        cursor_field="orderId",
+        params={"instId": inst_id},
+    )
+    if any(r.get("clientOrderId") == client_order_id for r in history):
+        return "order_history_found"
+    return None
