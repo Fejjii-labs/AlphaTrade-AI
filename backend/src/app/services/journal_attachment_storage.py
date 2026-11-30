@@ -9,9 +9,17 @@ implementation and switching the factory — no service or schema change.
 
 from __future__ import annotations
 
+import uuid
 from abc import ABC, abstractmethod
+from typing import Protocol
 
-from app.db.models import JournalTradeAttachment
+
+class StoredAttachment(Protocol):
+    """Row shape the storage needs (journal trade and agent chat attachments)."""
+
+    id: uuid.UUID
+    storage_backend: str
+    content: bytes | None
 
 
 class AttachmentStorage(ABC):
@@ -20,28 +28,28 @@ class AttachmentStorage(ABC):
     backend: str
 
     @abstractmethod
-    def store(self, attachment: JournalTradeAttachment, content: bytes) -> None:
+    def store(self, attachment: StoredAttachment, content: bytes) -> None:
         """Attach ``content`` to the (not yet flushed) attachment row."""
 
     @abstractmethod
-    def retrieve(self, attachment: JournalTradeAttachment) -> bytes:
+    def retrieve(self, attachment: StoredAttachment) -> bytes:
         """Return the stored bytes for an attachment row."""
 
     @abstractmethod
-    def remove(self, attachment: JournalTradeAttachment) -> None:
+    def remove(self, attachment: StoredAttachment) -> None:
         """Release stored bytes before the row itself is deleted."""
 
 
 class DatabaseAttachmentStorage(AttachmentStorage):
-    """Default backend: bytes live in ``journal_trade_attachments.content``."""
+    """Default backend: bytes live in the attachment row's ``content`` column."""
 
     backend = "db"
 
-    def store(self, attachment: JournalTradeAttachment, content: bytes) -> None:
+    def store(self, attachment: StoredAttachment, content: bytes) -> None:
         attachment.storage_backend = self.backend
         attachment.content = content
 
-    def retrieve(self, attachment: JournalTradeAttachment) -> bytes:
+    def retrieve(self, attachment: StoredAttachment) -> bytes:
         if attachment.content is None:
             raise ValueError(
                 f"Attachment {attachment.id} has backend '{attachment.storage_backend}' "
@@ -49,7 +57,7 @@ class DatabaseAttachmentStorage(AttachmentStorage):
             )
         return bytes(attachment.content)
 
-    def remove(self, attachment: JournalTradeAttachment) -> None:
+    def remove(self, attachment: StoredAttachment) -> None:
         attachment.content = None
 
 

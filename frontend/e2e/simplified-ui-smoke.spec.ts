@@ -101,7 +101,6 @@ test("desktop/mobile five destinations and preview→Send retains a source witho
   const voice = page.getByRole("region", { name: "Voice conversation" });
   await expect(voice).toBeVisible();
   await expect(voice.getByRole("button", { name: "Record", exact: true })).toBeEnabled();
-  await expect(page.getByTestId("agent-attach-image")).toHaveCount(0);
   const title = `Agent import smoke ${Date.now()}`;
   const text =
     "Reference guidance: wait for a confirmed setup. This is proposed guidance.";
@@ -113,29 +112,18 @@ test("desktop/mobile five destinations and preview→Send retains a source witho
     )
       imports.push(r.url());
   });
-  await page
-    .getByRole("button", { name: "Attach document", exact: true })
-    .click();
-  await page
-    .locator('input[type="file"]')
-    .setInputFiles({
-      name: `${title}.txt`,
-      mimeType: "text/plain",
-      buffer: Buffer.from(text),
-    });
-  const preview = page.waitForResponse(
+  const uploaded = page.waitForResponse(
     (r) =>
-      new URL(r.url()).pathname === "/knowledge/files/preview" &&
+      new URL(r.url()).pathname === "/agent/attachments" &&
       r.request().method() === "POST",
   );
-  await page
-    .getByRole("button", { name: "Preview attachment", exact: true })
-    .click();
-  expect((await preview).ok()).toBe(true);
-  await expect(
-    page.getByLabel("Attachment preview", { exact: true }),
-  ).toHaveValue(text);
-  expect(imports).toHaveLength(0);
+  await page.getByLabel("Attach files", { exact: true }).setInputFiles({
+    name: `${title}.txt`,
+    mimeType: "text/plain",
+    buffer: Buffer.from(text),
+  });
+  expect((await uploaded).ok()).toBe(true);
+  await expect(page.getByTestId("agent-pending-attachments")).toContainText(`${title}.txt`);
   const listDocuments = async () => {
     const response = await request.get(
       `${API_URL}/knowledge/documents?limit=100`,
@@ -146,46 +134,32 @@ test("desktop/mobile five destinations and preview→Send retains a source witho
       items: { id: string; title: string }[];
     };
   };
-  expect((await listDocuments()).items.some((d) => d.title === title)).toBe(
-    false,
-  );
-  const imported = page.waitForResponse(
-    (r) =>
-      new URL(r.url()).pathname === "/knowledge/files/import" &&
-      r.request().method() === "POST",
-  );
   const turn = page.waitForResponse(
     (r) =>
       new URL(r.url()).pathname === "/agent/turns" &&
       r.request().method() === "POST",
   );
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  const source = await imported;
-  expect(source.ok()).toBe(true);
-  const stored = await source.json();
-  expect(stored.sql_chunks_stored).toBe(true);
   const response = await turn;
   expect(response.ok()).toBe(true);
   expect(await response.json()).toMatchObject({
     authority_mutated: false,
     execution_attempted: false,
-    capture_status: "failed",
-    saved_entries: [],
   });
-  // Mock reasoning is explicitly unavailable; source persistence is real.
-  await expect(page.getByTestId("saved-receipt")).toContainText(
-    "retained in this conversation",
-  );
+  // Chat files are read in the conversation; nothing is saved to Knowledge on send.
+  expect(imports).toHaveLength(0);
+  expect((await listDocuments()).items.some((d) => d.title === title)).toBe(false);
+  const attachments = page.getByTestId("agent-message-attachments").last();
+  await expect(attachments).toContainText(`${title}.txt`);
+  await attachments.getByRole("button", { name: "Save to Knowledge" }).click();
+  await page.getByLabel("Knowledge title").fill(title);
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(page.getByLabel("Extracted text", { exact: true })).toHaveValue(text);
+  expect(imports).toHaveLength(0);
+  await page.getByRole("button", { name: "Confirm and save" }).click();
+  await expect(page.getByText("Saved to Knowledge.")).toBeVisible();
   expect(imports).toHaveLength(1);
-  expect((await listDocuments()).items).toContainEqual(
-    expect.objectContaining({ id: stored.document_id, title }),
-  );
-  await page.reload();
-  await expect(page.getByTestId("agent-workspace")).toBeVisible();
-  await expect(page.getByTestId("saved-receipt")).toContainText("retained in this conversation");
-  await expect(page.getByRole("link", { name: "Open original document" })).toHaveAttribute(
-    "href", `/journal?tab=knowledge&document_id=${stored.document_id}`,
-  );
+  expect((await listDocuments()).items.some((d) => d.title === title)).toBe(true);
   for (const route of RETAINED) {
     await page.goto(route);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();

@@ -326,3 +326,17 @@ async function apiFetchOnce<T>(path: string, options: ApiFetchOptions = {}): Pro
 
   return body as T;
 }
+
+/** Authenticated binary download (attachment thumbnails and files). */
+export async function apiFetchBlob(path: string, options: { signal?: AbortSignal } = {}): Promise<Blob> {
+  if (accessTokenNeedsRefresh(getAccessToken())) await refreshAccessToken();
+  const token = getAccessToken();
+  const response = await fetchWithResilience(buildUrl(path), {
+    signal: options.signal,
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    credentials: fetchCredentials(),
+    cache: "no-store",
+  });
+  if (!response.ok) throw new ApiError(response.status === 404 ? "File not found." : "Couldn't load the file.", response.status, null);
+  return response.blob();
+}

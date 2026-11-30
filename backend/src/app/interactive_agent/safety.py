@@ -153,9 +153,12 @@ def capability_catalog(settings: Settings) -> AgentCapabilityCatalog:
         ),
         CapabilityDescriptor(
             capability=AgentCapability.SCREENSHOT_ANALYSIS,
-            status=CapabilityStatus.CONTRACT_ONLY,
+            status=CapabilityStatus.IMPLEMENTED,
             authority="none",
-            notes="No image is fetched or interpreted.",
+            notes=(
+                "Images attached to a chat message, and screenshots of a journal trade the "
+                "turn reads, go to the model as image input. Readings are not stored evidence."
+            ),
         ),
         CapabilityDescriptor(
             capability=AgentCapability.VOICE_IO,

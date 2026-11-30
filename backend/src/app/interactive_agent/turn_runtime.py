@@ -15,12 +15,14 @@ from app.agent_capture.service import CaptureService, CaptureSnapshot, uploaded_
 from app.core.config import Settings
 from app.core.errors import NotFoundError
 from app.db.models import ConversationMessage
+from app.interactive_agent.attachments import TurnAttachmentInputs
 from app.interactive_agent.chat_market import ChatMarketQuoteReader
 from app.interactive_agent.contracts import (
     PAYLOAD_KEY,
     RECORDED_EVIDENCE_LIMIT,
     AgentTurnRequest,
     AgentTurnResult,
+    ArtifactKind,
     KnowledgeHit,
     MarketQuoteView,
     TurnOperation,
@@ -163,6 +165,49 @@ def capture_in_phases(
     return (*result, model.last_usage)
 
 
+def _journal_trade_ids(body: AgentTurnRequest, result: AgentTurnResult) -> list[UUID]:
+    """The journal trade the user opened, plus journal trades this turn read."""
+    ids = [body.journal_trade_id] if body.journal_trade_id else []
+    for ref in result.connections:
+        if ref.artifact_kind is not ArtifactKind.JOURNAL_ENTRY:
+            continue
+        try:
+            trade_id = UUID(ref.record_id)
+        except ValueError:
+            continue
+        if trade_id not in ids:
+            ids.append(trade_id)
+    return ids
+
+
+def attach_turn_inputs(
+    session: Session,
+    settings: Settings,
+    reservation: TurnReservation,
+    body: AgentTurnRequest,
+    result: AgentTurnResult,
+    inputs: dict[str, Any],
+) -> TurnAttachmentInputs | None:
+    """Add attachment text to the deferred model inputs and plan its images (tenant-scoped)."""
+    from app.interactive_agent.attachments import plan_turn_attachments
+
+    trade_ids = _journal_trade_ids(body, result)
+    if not body.attachment_ids and not trade_ids:
+        return None
+    prepared = plan_turn_attachments(
+        session,
+        body.attachment_ids,
+        journal_trade_ids=trade_ids,
+        organization_id=reservation.organization_id,
+        user_id=reservation.user_id,
+        settings=settings,
+    )
+    if prepared.text:
+        inputs["attachment_text"] = prepared.text
+    result.limitations.extend(note for note in prepared.notes if note not in result.limitations)
+    return prepared
+
+
 def run_interactive(
     coordinator: TurnCoordinator,
     settings: Settings,
@@ -280,6 +325,15 @@ def run_interactive(
         )
         warnings = service.pending_reply_warnings
         references = service.supplied_references
+        attachment_plan = None
+        if deferred.inputs is not None:
+            attachment_plan = attach_turn_inputs(
+                session, settings, reservation, body, result, deferred.inputs
+            )
+        elif body.attachment_ids or body.journal_trade_id is not None:
+            from app.interactive_agent.attachments import ATTACHMENTS_NOT_READ
+
+            result.limitations.append(ATTACHMENTS_NOT_READ)
         if deferred.inputs is None:
             row = session.get(ConversationMessage, reservation.turn_id)
             assert row is not None
@@ -294,6 +348,17 @@ def run_interactive(
         session.commit()
         revision = transcript_revision(session, reservation.conversation_id)
     coordinator.transaction_ms.append((time.perf_counter() - prepare_started) * 1000)
+    if deferred.inputs is not None and attachment_plan is not None and attachment_plan.image_refs:
+        from app.interactive_agent.attachments import load_turn_images
+
+        # Encode image bytes after the conversation lock is released.
+        with coordinator.sessions() as session:
+            deferred.inputs["images"] = load_turn_images(
+                session,
+                attachment_plan.image_refs,
+                organization_id=reservation.organization_id,
+                user_id=reservation.user_id,
+            )
     if deferred.inputs is not None:
         if supplemental_facts:
             deferred.inputs["factual_context"] = (

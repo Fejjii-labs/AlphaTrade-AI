@@ -846,7 +846,7 @@ def test_agent_http_journal_confirm_and_capability_catalog(
         assert body["paper_safety"]["agent_can_enable_real_trading"] is False
         assert body["paper_safety"]["execution_mode"] == "paper"
         statuses = {item["capability"]: item["status"] for item in body["items"]}
-        assert statuses["screenshot_analysis"] == "contract_only"
+        assert statuses["screenshot_analysis"] == "implemented"
         assert statuses["voice_io"] == "contract_only"
         turned = client.post(
             "/agent/turns",

@@ -145,6 +145,24 @@ class AgentTurnRequest(StrictModel):
     action: ActionRequest | None = None
     analytics_filters: StrategyAnalyticsFilters | None = None
     source_document_id: UUID | None = None
+    # Uploads from POST /agent/attachments (images and documents) read with this message.
+    attachment_ids: list[UUID] = Field(default_factory=list, max_length=10)
+    # Journal trade whose screenshots the agent may read (opened from the Journal).
+    journal_trade_id: UUID | None = None
+
+
+class AgentAttachment(StrictModel):
+    """One uploaded chat attachment. Document text stays in this conversation."""
+
+    attachment_id: UUID
+    kind: Literal["image", "document"]
+    filename: str = Field(min_length=1, max_length=255)
+    content_type: str = Field(min_length=1, max_length=100)
+    size_bytes: int = Field(ge=0)
+    extracted_characters: int | None = Field(default=None, ge=0)
+    # Start of a document's text, for the strategy-draft action (which takes text only).
+    text_preview: str | None = Field(default=None, max_length=4000)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class ProposalDecisionRequest(StrictModel):

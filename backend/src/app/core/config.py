@@ -675,6 +675,19 @@ class Settings(BaseSettings):
     agent_voice_reasoning_model: str = Field(default="gpt-6.1-sol", min_length=1, max_length=80)
     agent_voice_reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
     agent_max_output_tokens: int = Field(default=25000, ge=1024, le=65536)
+    # Turns that carry images use this model; blank means agent_reasoning_model.
+    # Set it when the reasoning model does not accept image input.
+    agent_vision_model: str = Field(default="", max_length=80)
+    # Agent chat attachments (images and documents). Bytes are DB-backed like journal ones.
+    agent_attachment_image_max_bytes: int = Field(default=5_242_880, ge=1024, le=5_242_880)
+    agent_attachment_max_per_turn: int = Field(default=4, ge=1, le=10)
+    agent_attachment_text_max_chars: int = Field(default=40_000, ge=1000, le=200_000)
+    # Raw image bytes one turn may send to the model (user images + journal screenshots).
+    agent_turn_image_budget_bytes: int = Field(default=20_971_520, ge=1_048_576, le=41_943_040)
+    # Upload bytes one user may hold that are not yet sent with a message.
+    agent_attachment_unsent_max_bytes: int = Field(default=41_943_040, ge=1_048_576, le=209_715_200)
+    # Journal trade screenshots the agent may add when a turn reads that trade.
+    agent_journal_images_max: int = Field(default=3, ge=0, le=10)
     llm_tier_a_model: str = "gpt-6.1-sol"
     llm_tier_b_model: str = "gpt-6-luna"
     llm_tier_a_reasoning_effort: Literal["none", "low", "medium", "high", "xhigh", "max"] = "low"

@@ -10,6 +10,7 @@ import json
 import re
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 import structlog
 from sqlalchemy import select
@@ -31,6 +32,7 @@ from app.interactive_agent.actions import (
     LearningStatusInput,
     PaperExecutionExplanationInput,
 )
+from app.interactive_agent.attachments import bind_turn_attachments
 from app.interactive_agent.classify import TurnClassification, classify_turn
 from app.interactive_agent.contracts import (
     PAYLOAD_KEY,
@@ -194,6 +196,15 @@ class InteractiveAgentService:
         """Persist a turn and prepare proposals through bounded canonical authorities."""
         safety = paper_safety_contract(self._settings)
         classification = classify_turn(request.message)
+        if request.attachment_ids or request.journal_trade_id is not None:
+            if request.action is not None or request.source_document_id is not None:
+                raise ValidationAppError("Attachments cannot be combined with a tool action.")
+            # Attached images are read by the model; the contract-only path does not apply.
+            if classification.capability is AgentCapability.SCREENSHOT_ANALYSIS:
+                classification = classification.model_copy(
+                    update={"capability": AgentCapability.GENERAL_CONVERSATION}
+                )
+            classification = classification.model_copy(update={"screenshot_requested": False})
         # Ordinary capture later rewrites proposals into reads. Reject a
         # filter-bearing mutation or refusal first, or that rewrite would
         # answer it as a strategy-analytics read.
@@ -316,6 +327,18 @@ class InteractiveAgentService:
             for turn in self._conversations.history_turns(conversation)
             if turn.role == "user"
         ][-5:]
+        attachments = (
+            bind_turn_attachments(
+                self._session,
+                request.attachment_ids,
+                organization_id=organization_id,
+                user_id=user_id,
+                conversation_id=conversation.id,
+                max_per_turn=self._settings.agent_attachment_max_per_turn,
+            )
+            if request.attachment_ids
+            else []
+        )
         user_row = self._conversations.append_message(
             conversation=conversation,
             role=ConversationMessageRole.USER,
@@ -327,6 +350,12 @@ class InteractiveAgentService:
                     "source_document_id": str(request.source_document_id)
                     if request.source_document_id
                     else None,
+                    **({"attachments": attachments} if attachments else {}),
+                    **(
+                        {"journal_trade_id": str(request.journal_trade_id)}
+                        if request.journal_trade_id
+                        else {}
+                    ),
                     "capability": classification.capability.value,
                     "artifact_kinds": [kind.value for kind in classification.artifact_kinds],
                     "symbol": _context_token(request.symbol),
@@ -599,6 +628,10 @@ class InteractiveAgentService:
                 ),
                 query=request.message,
             )
+            # Only when notes exist, so responders without memory support still work.
+            memory_kwargs: dict[str, Any] = (
+                {"memory_context": memory_context} if memory_context else {}
+            )
             model_text = self._responder.compose(
                 organization_id=organization_id,
                 user_id=user_id,
@@ -606,8 +639,7 @@ class InteractiveAgentService:
                 message=request.message,
                 factual_context=factual,
                 history=history,
-                # Only when notes exist, so responders without memory support still work.
-                **({"memory_context": memory_context} if memory_context else {}),
+                **memory_kwargs,
             )
             if model_text != MODEL_REPLY_UNAVAILABLE:
                 marker_check = verify_source_markers(

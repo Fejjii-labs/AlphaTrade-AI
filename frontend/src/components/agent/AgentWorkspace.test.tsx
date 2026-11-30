@@ -45,6 +45,9 @@ const apiMocks = vi.hoisted(() => ({
   previewFile: vi.fn(),
   importFile: vi.fn(),
   ingest: vi.fn(),
+  uploadAttachment: vi.fn(),
+  attachmentContent: vi.fn(),
+  deleteAttachment: vi.fn(),
   killSwitchActive: false,
 }));
 
@@ -61,6 +64,9 @@ vi.mock("@/lib/api", () => ({
       turn: apiMocks.agentTurn,
       confirmProposal: apiMocks.confirmProposal,
       rejectProposal: apiMocks.rejectProposal,
+      uploadAttachment: apiMocks.uploadAttachment,
+      attachmentContent: apiMocks.attachmentContent,
+      deleteAttachment: apiMocks.deleteAttachment,
     },
     positions: { list: apiMocks.listPositions },
     strategies: { list: apiMocks.listStrategies, get: apiMocks.getStrategy },
@@ -77,12 +83,19 @@ vi.mock("@/contexts/AppContext", () => ({
   useAppContext: () => ({ killSwitchActive: apiMocks.killSwitchActive }),
 }));
 
+const documentAttachment = {
+  attachment_id: "55555555-5555-4555-8555-555555555555", kind: "document" as const,
+  filename: "rules.txt", content_type: "text/plain", size_bytes: 8, extracted_characters: 8, warnings: [],
+};
+
 describe("Agent workspace", () => {
   beforeEach(() => {
     testIdentity = { user: "00000000-0000-0000-0000-000000000002", organization: "00000000-0000-0000-0000-000000000001" };
     clearPendingTurns();
     sessionStorage.clear();
     apiMocks.createConversation.mockResolvedValue({ id: "11111111-1111-4111-8111-111111111111" });
+    apiMocks.attachmentContent.mockResolvedValue(new Blob(["x"], { type: "image/png" }));
+    apiMocks.deleteAttachment.mockResolvedValue(undefined);
     apiMocks.getConversation.mockResolvedValue({ strategy_id: null });
     testParams = new URLSearchParams();
     apiMocks.listConversations.mockResolvedValue({
@@ -467,23 +480,20 @@ describe("Agent workspace", () => {
     expect(screen.getByRole("button", { name: /Resume voice|Start conversation/ })).toBeEnabled();
   });
 
-  it("recovers an uncertain voice request exactly once after navigation and remount with original attachment/body/key", async () => {
-    const speech = interactiveVoice();
+  it("recovers an uncertain request exactly once after navigation and remount with original attachment/body/key", async () => {
     testParams = new URLSearchParams(`conversation=${agentTurnFixture.conversation_id}`);
     apiMocks.listMessages.mockResolvedValue({ items: [] });
-    apiMocks.previewFile.mockResolvedValue({ title: "rules", extracted_text: "Rules", warnings: [], preview_receipt: "receipt" });
-    apiMocks.importFile.mockResolvedValue({ document_id: "44444444-4444-4444-8444-444444444444" });
+    apiMocks.uploadAttachment.mockResolvedValue(documentAttachment);
     apiMocks.agentTurn.mockRejectedValueOnce(new Error("Response uncertain"));
     const first = render(<AgentWorkspace />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Record" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Attach document" }));
-    fireEvent.change(screen.getByLabelText("Attach document"), { target: { files: [new File(["Rules"], "rules.txt")] } });
-    fireEvent.click(screen.getByRole("button", { name: "Preview attachment" }));
-    await screen.findByLabelText("Attachment preview");
-    await beginConversationVoice();
-    await act(async () => speech.input().onComplete("Review rules"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Attach" })).toBeEnabled());
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["Rules"], "rules.txt")] } });
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Review rules" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByRole("button", { name: "Recover original request" });
     const original = apiMocks.agentTurn.mock.calls[0];
-    expect(original[0].source_document_id).toBe("44444444-4444-4444-8444-444444444444");
+    expect(original[0].attachment_ids).toEqual([documentAttachment.attachment_id]);
     testParams = new URLSearchParams("conversation=77777777-7777-4777-8777-777777777777");
     first.rerender(<AgentWorkspace />);
     await waitFor(() => expect(screen.queryByTestId("agent-turn-recovery")).toBeNull());
@@ -497,11 +507,10 @@ describe("Agent workspace", () => {
     expect(apiMocks.agentTurn).toHaveBeenCalledTimes(2);
     expect(apiMocks.agentTurn.mock.calls[1][0]).toEqual(original[0]);
     expect(apiMocks.agentTurn.mock.calls[1][1].headers).toEqual(original[1].headers);
-    expect(apiMocks.importFile).toHaveBeenCalledOnce();
+    expect(apiMocks.uploadAttachment).toHaveBeenCalledOnce();
     expect(screen.getByLabelText("Message")).toHaveValue("Separate typed draft");
     expect(screen.queryByTestId("agent-turn-recovery")).toBeNull();
   });
-
   it("a proven late acknowledgment for A clears the matching voice fence when returning from B", async () => {
     const speech = interactiveVoice();
     const id = agentTurnFixture.conversation_id;
@@ -816,34 +825,29 @@ describe("Agent workspace", () => {
     expect(screen.queryByTestId("agent-turn-recovery")).not.toBeInTheDocument();
   });
 
-  it("retains the attachment preview and imported reference after local rejection", async () => {
+  it("retains attached files after local rejection and sends their ids once valid", async () => {
     apiMocks.agentTurn.mockImplementation(agentTurn);
-    const documentId = "44444444-4444-4444-8444-444444444444";
-    apiMocks.previewFile.mockResolvedValue({ title: "rules", extracted_text: "My rules", warnings: [], preview_receipt: "receipt" });
-    apiMocks.importFile.mockResolvedValue({ document_id: documentId });
+    apiMocks.uploadAttachment.mockResolvedValue(documentAttachment);
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(agentTurnFixture)));
     vi.stubGlobal("fetch", fetchMock);
     render(<AgentWorkspace />);
     const file = new File(["My rules"], "rules.txt", { type: "text/plain" });
-    fireEvent.click(screen.getByRole("button", { name: "Attach document" }));
-    fireEvent.change(screen.getByLabelText("Attach document"), { target: { files: [file] } });
-    fireEvent.click(screen.getByRole("button", { name: "Preview attachment" }));
-    await screen.findByLabelText("Attachment preview");
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [file] } });
+    await screen.findByText("1 KB");
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "x".repeat(8001) } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByText(/Invalid API request/);
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(screen.getByLabelText("Attachment preview")).toHaveValue("My rules");
-    expect(screen.queryByTestId("agent-turn-recovery")).not.toBeInTheDocument();
+    expect(screen.getByText("rules.txt")).toBeVisible();
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Use my rules" } });
-    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByText(agentTurnFixture.reply);
-    expect(apiMocks.importFile).toHaveBeenCalledOnce();
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ message: "Use my rules", source_document_id: documentId });
+    expect(apiMocks.uploadAttachment).toHaveBeenCalledOnce();
+    expect(apiMocks.importFile).not.toHaveBeenCalled();
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      message: "Use my rules", attachment_ids: [documentAttachment.attachment_id],
+    });
   });
-
   it("retains a timed-out generated request across remount and only replays it on explicit recovery", async () => {
     apiMocks.agentTurn.mockImplementation(agentTurn);
     const fetchMock = vi.fn().mockImplementationOnce((_url, options: RequestInit) => new Promise((_resolve, reject) => {
@@ -972,61 +976,100 @@ describe("Agent workspace", () => {
     expect(apiMocks.confirmProposal).not.toHaveBeenCalled();
   });
 
-  it("previews an attachment before sending and passes only its persisted document reference", async () => {
+  it("uploads attached files, waits for the upload, and never saves them to Knowledge", async () => {
     apiMocks.agentTurn.mockResolvedValue({
       ...agentTurnFixture, user_message_id: "m1", assistant_message_id: "m2",
-      conversation_id: "11111111-1111-4111-8111-111111111111", capture_status: "failed", saved_entries: [],
-      capture_source_message_id: "m1", capture_error: "Capture failed; reply saved.",
+      conversation_id: "11111111-1111-4111-8111-111111111111",
     });
-    apiMocks.previewFile.mockResolvedValue({
-      title: "rules",
-      extracted_text: "Risk remains governed.",
-      warnings: [],
-      preview_receipt: "preview-receipt",
-    });
-    apiMocks.importFile.mockResolvedValue({ document_id: "44444444-4444-4444-8444-444444444444" });
+    let finishUpload!: (value: unknown) => void;
+    const image = { ...documentAttachment, attachment_id: "66666666-6666-4666-8666-666666666666",
+      kind: "image" as const, filename: "chart.png", content_type: "image/png" };
+    apiMocks.uploadAttachment.mockImplementation(() => new Promise((resolve) => { finishUpload = resolve; }));
     render(<AgentWorkspace />);
-    fireEvent.click(screen.getByRole("button", { name: "Attach document" }));
-    const file = new File(["Risk remains governed."], "rules.txt", {
-      type: "text/plain",
-    });
-    fireEvent.change(screen.getByLabelText("Attach document"), {
-      target: { files: [file] },
-    });
-    fireEvent.change(screen.getByLabelText("Message"), {
-      target: { value: "Use my rules" },
-    });
+    const file = new File([new Uint8Array([137, 80, 78, 71])], "chart.png", { type: "image/png" });
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [file] } });
+    expect(await screen.findByText("Uploading…")).toBeVisible();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Preview attachment" }));
-    expect(await screen.findByLabelText("Attachment preview")).toHaveValue(
-      "Risk remains governed.",
-    );
-    expect(apiMocks.importFile).not.toHaveBeenCalled();
+    await act(async () => finishUpload(image));
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() =>
       expect(apiMocks.agentTurn).toHaveBeenCalledWith(
-        {
-          message: "Use my rules",
-          conversation_id: undefined,
-          source_document_id: "44444444-4444-4444-8444-444444444444",
-        },
+        { message: "Please review the attached files.", conversation_id: undefined,
+          attachment_ids: [image.attachment_id] },
         { signal: expect.any(AbortSignal), headers: { "Idempotency-Key": expect.any(String) } },
       ),
     );
-    expect(apiMocks.importFile).toHaveBeenCalledWith(
-      file,
-      "rules",
-      "general_note",
-      "preview-receipt",
-    );
-    expect(apiMocks.confirmProposal).not.toHaveBeenCalled();
-    expect(await screen.findByText(/Source document retained in this conversation/)).toBeVisible();
-    expect(screen.getByRole("link", { name: "Open original document" })).toHaveAttribute(
-      "href", "/agent?tab=documents&document_id=44444444-4444-4444-8444-444444444444",
-    );
-    expect(screen.getByRole("alert")).toHaveTextContent("Capture failed");
+    expect(apiMocks.previewFile).not.toHaveBeenCalled();
+    expect(apiMocks.importFile).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByTestId("agent-pending-attachments")).toBeNull());
   });
 
+  it("drafts a strategy from an attached document's text without sending attachment ids", async () => {
+    apiMocks.agentTurn.mockResolvedValue({ ...agentTurnFixture, user_message_id: "m1", assistant_message_id: "m2" });
+    apiMocks.uploadAttachment.mockResolvedValue({ ...documentAttachment, text_preview: "Enter on the reclaim." });
+    render(<AgentWorkspace />);
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["x"], "rules.txt")] } });
+    await screen.findByText("1 KB");
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Draft this" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review strategy draft" }));
+    await waitFor(() => expect(apiMocks.agentTurn).toHaveBeenCalledOnce());
+    const body = apiMocks.agentTurn.mock.calls[0][0];
+    expect(body.attachment_ids).toBeUndefined();
+    expect(body.action.arguments.text).toBe("Enter on the reclaim.");
+  });
+
+  it("releases an uploaded file when it is removed before sending, including mid-upload", async () => {
+    let finish!: (value: unknown) => void;
+    apiMocks.uploadAttachment
+      .mockResolvedValueOnce(documentAttachment)
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    render(<AgentWorkspace />);
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["x"], "rules.txt")] } });
+    await screen.findByText("1 KB");
+    expect(screen.getByText(/Files are read with the message you send them with/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Remove rules.txt" }));
+    expect(apiMocks.deleteAttachment).toHaveBeenCalledWith(documentAttachment.attachment_id);
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["y"], "late.txt")] } });
+    await screen.findByText("Uploading…");
+    fireEvent.click(screen.getByRole("button", { name: "Remove late.txt" }));
+    await act(async () => finish({ ...documentAttachment, attachment_id: "77777777-7777-4777-8777-777777777777" }));
+    expect(apiMocks.deleteAttachment).toHaveBeenLastCalledWith("77777777-7777-4777-8777-777777777777");
+    expect(screen.queryByTestId("agent-pending-attachments")).toBeNull();
+  });
+
+  it("refuses unsupported files locally and lets the user remove them", async () => {
+    render(<AgentWorkspace />);
+    fireEvent.change(screen.getByLabelText("Attach files"), {
+      target: { files: [new File(["MZ"], "tool.exe", { type: "application/octet-stream" })] },
+    });
+    expect(await screen.findByText(/Use a PNG, JPEG or WebP image/)).toBeVisible();
+    expect(apiMocks.uploadAttachment).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Remove tool.exe" }));
+    expect(screen.queryByTestId("agent-pending-attachments")).toBeNull();
+  });
+
+  it("saves a chat document to Knowledge only after preview and explicit confirmation", async () => {
+    testParams = new URLSearchParams("conversation=11111111-1111-4111-8111-111111111111");
+    apiMocks.listMessages.mockResolvedValue({
+      items: [{ id: "m1", role: "user", content: "Read this", created_at: "2026-01-01",
+        payload: { interactive_agent: { attachments: [documentAttachment] } } }],
+      total: 1, limit: 100, offset: 0,
+    });
+    apiMocks.attachmentContent.mockResolvedValue(new Blob(["My rules"], { type: "text/plain" }));
+    apiMocks.previewFile.mockResolvedValue({ title: "rules", extracted_text: "My rules", warnings: [], preview_receipt: "receipt" });
+    apiMocks.importFile.mockResolvedValue({ document_id: "44444444-4444-4444-8444-444444444444" });
+    render(<AgentWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: "Save to Knowledge" }));
+    fireEvent.change(screen.getByLabelText("Knowledge category"), { target: { value: "risk_policy" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByLabelText("Extracted text")).toHaveValue("My rules");
+    expect(apiMocks.previewFile).toHaveBeenCalledWith(expect.any(File), "rules", "risk_policy");
+    expect(apiMocks.importFile).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm and save" }));
+    expect(await screen.findByText("Saved to Knowledge.")).toBeVisible();
+    expect(apiMocks.importFile).toHaveBeenCalledWith(expect.any(File), "rules", "risk_policy", "receipt");
+  });
   it("keeps the complete explanation and technical source references inside Sources", async () => {
     apiMocks.listMessages.mockResolvedValue({
       items: [
@@ -1084,8 +1127,8 @@ describe("Agent workspace", () => {
       screen.queryByTestId("agent-capability-boundary"),
     ).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Timeframe")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Attach document" }));
-    expect(screen.getByLabelText("Attach document")).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Attach" })).toBeEnabled();
+    expect(screen.getByLabelText("Attach files")).toHaveAttribute(
       "type",
       "file",
     );

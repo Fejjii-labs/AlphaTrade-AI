@@ -809,8 +809,12 @@ export interface components {
         AgentTurnRequest: {
             action?: components["schemas"]["ActionRequest"] | null;
             analytics_filters?: components["schemas"]["StrategyAnalyticsFilters"] | null;
+            /** Attachment Ids */
+            attachment_ids?: string[];
             /** Conversation Id */
             conversation_id?: string | null;
+            /** Journal Trade Id */
+            journal_trade_id?: string | null;
             /** Message */
             message: string;
             /** Source Document Id */

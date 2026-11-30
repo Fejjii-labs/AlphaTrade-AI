@@ -120,9 +120,7 @@ for (const viewport of [
     await page.getByRole("button", { name: "Talk to Agent" }).click();
     await expect(page.getByText("Interactive voice is unavailable. Continue typing.")).toBeVisible();
     await expect(page.getByLabel("Message", { exact: true })).toHaveValue("Remember to wait for confirmation.");
-    await page.getByRole("button", { name: "Attach document", exact: true }).click();
-    await expect(page.getByLabel("Attach document", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Close attachment" }).click();
+    await expect(page.getByRole("button", { name: "Attach", exact: true })).toBeEnabled();
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByText(agentTurnFixture.reply, { exact: true })).toBeVisible();
     await fits(page);

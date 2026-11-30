@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { onSessionCleared, sessionGeneration } from "@/lib/auth/session-events";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
-import { FileUp, Send } from "lucide-react";
+import { Paperclip, Send } from "lucide-react";
 import { MemorySuggestions } from "@/components/agent/MemorySuggestions";
 import { SavedReceipt } from "@/components/agent/SavedReceipt";
 import { useSearchParams } from "next/navigation";
@@ -18,6 +18,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 
 import { acknowledgedMessages, mergeProposals, proposalsFromMessages, reconcileMessages } from "./acknowledged-turn";
 import { AgentMessageContent } from "./AgentMessageContent";
+import {
+  ATTACHMENT_ACCEPT, MAX_ATTACHMENTS, MessageAttachments, PendingAttachmentTray, attachmentProblem,
+  messageAttachments, type PendingAttachment,
+} from "./AgentAttachments";
 import { VoiceConversationControls } from "./VoiceConversationControls";
 import { RealtimeVoiceControls } from "./RealtimeVoiceControls";
 import { ProposalCard } from "./ProposalCard";
@@ -25,7 +29,7 @@ import { useConversationViewport } from "./useConversationViewport";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input, Select, Textarea } from "@/components/ui/input";
+import { Select, Textarea } from "@/components/ui/input";
 import { formatDateTime, formatStrategyLabel } from "@/lib/format";
 import { api } from "@/lib/api";
 import type {
@@ -91,12 +95,16 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
   historyOpenRef.current = historyOpen;
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
   useFocusTrap(historyRef, historyOpen && mobile, closeHistory);
-  const [attached, setAttached] = useState<File | null>(null);
-  const [attachmentPreview, setAttachmentPreview] = useState<Awaited<
-    ReturnType<typeof api.knowledge.previewFile>
-  > | null>(null);
-  const [sourceDocumentId, setSourceDocumentId] = useState<string | null>(null);
-  const [previewBusy, setPreviewBusy] = useState(false);
+  const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([]);
+  const pendingKeys = useRef(new Set<string>());
+  pendingKeys.current = new Set(pendingFiles.map((item) => item.key));
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const uploading = pendingFiles.some((item) => item.status === "uploading");
+  const readyAttachments = pendingFiles.flatMap((item) => item.status === "ready" && item.attachment ? [item.attachment] : []);
+  const attached = pendingFiles.length > 0;
+  // Opened from a Journal trade: the first message may read that trade's screenshots.
+  const journalTradeId = params.get("journal_trade");
   const sendInFlight = useRef(false);
   const turnAbort = useRef<AbortController | null>(null);
   const turnConversation = useRef<string | null>(null);
@@ -144,7 +152,6 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
   const typedDrafts = useRef(new Map<string | null, string>());
   const draftScope = useRef<string | null>(null);
   const [setupType, setSetupType] = useState("htf_trend_pullback");
-  const [importOpen, setImportOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendOrigin, setSendOrigin] = useState<"text" | "voice" | null>(null);
   const [realtimeActive, setRealtimeActive] = useState(false);
@@ -229,9 +236,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
     setDecidingId(null);
     setDecisionErrors({});
     setDraft(typedDrafts.current.get(id) ?? (recoveryScope ? typedDraftFor(recoveryScope, id) : ""));
-    setAttached(null);
-    setAttachmentPreview(null);
-    setSourceDocumentId(null);
+    setPendingFiles([]);
     setSendError(null);
     setStrategyContext(null);
     setStrategyError(null);
@@ -417,7 +422,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
     strategyDraft = false,
     voice?: VoiceTurn & { signal: AbortSignal },
   ): Promise<VoiceTurnResult> {
-    const text = recovery?.body.message ?? (message.trim() || (attached ? "Please organize this document." : ""));
+    const text = recovery?.body.message ?? (message.trim() || (readyAttachments.length ? "Please review the attached files." : ""));
     if (!text || !sessionLive || !recoveryScope || sendInFlight.current ||
         (!recovery && pendingRef.current) || (!recovery && !conversationId && strategyId && !strategyContext) ||
         (messagesLoading && messages.length === 0) || (voice && voice.conversationId !== activeConversation.current))
@@ -440,24 +445,19 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
     setSendError(null);
     let request: PendingTurn | null = null;
     try {
-      let documentId = sourceDocumentId;
-      if (!recovery && attached && !documentId) {
-        if (!attachmentPreview) throw new Error("Preview the attachment before sending.");
-        const imported = await waitForAgent(api.knowledge.importFile(
-          attached, attached.name.replace(/\.[^.]+$/, ""), "general_note", attachmentPreview.preview_receipt,
-        ), controller.signal);
-        documentId = imported.document_id;
-        if (!isCurrent()) return { outcome: "rejected" };
-        setSourceDocumentId(documentId);
-      }
+      const sentAttachments = strategyDraft || recovery ? [] : readyAttachments;
+      // A strategy draft is a text action: it reads attached documents' text, not their ids.
+      const documentText = strategyDraft
+        ? readyAttachments.flatMap((item) => item.text_preview ? [item.text_preview] : []).join("\n\n")
+        : "";
       const body: TurnBody = recovery?.body ?? {
         message: text, strategy_id: strategyContext?.id,
         conversation_id: voice?.conversationId ?? conversationId ?? undefined,
-        source_document_id: strategyDraft ? undefined : documentId ?? undefined,
+        ...(sentAttachments.length ? { attachment_ids: sentAttachments.map((item) => item.attachment_id) } : {}),
+        ...(journalTradeId && !strategyDraft && !voice && !conversationId ? { journal_trade_id: journalTradeId } : {}),
         ...(strategyDraft ? { action: {
           name: strategyContext ? "strategy.refinement" : "strategy.create",
-          arguments: { text: (attachmentPreview?.extracted_text ?? text).slice(0, 4000),
-            ...(documentId ? { evidence_document_ids: [documentId] } : {}),
+          arguments: { text: (documentText || text).slice(0, 4000),
             ...(strategyContext ? { strategy_id: strategyContext.id } : { setup_type: setupType }) },
         } } : {}),
       };
@@ -476,7 +476,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
           throw new ApiError("API returned an invalid response.", 200, null);
         if (!isSameSession()) return { outcome: "uncertain" };
         const retained = reconcileMessages(retainedMessages.current.get(result.conversation_id) ?? [],
-          acknowledgedMessages(text, result, original.body.source_document_id ?? undefined));
+          acknowledgedMessages(text, result, original.body.source_document_id ?? undefined, sentAttachments));
         retainedMessages.current.set(result.conversation_id, retained);
         const capturePending = result.capture_status === "unavailable" && Boolean(result.capture_error?.includes("pending"));
         if (capturePending) persistPending(scope, { ...original, conversationId: result.conversation_id, state: "turn_capture" });
@@ -485,7 +485,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
         // Keep replies in their own conversation; a late A response cannot mutate B.
         if (mounted.current && (isCurrent() || activeConversation.current === result.conversation_id)) {
           if (isCurrent()) {
-            setAttached(null); setAttachmentPreview(null); setSourceDocumentId(null);
+            if (sentAttachments.length || documentText) setPendingFiles([]);
             if (source === "text") setDraft(current => current.trim() === text ? "" : current);
           }
           setLatest(result);
@@ -530,6 +530,44 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
         sendInFlight.current = false;
         if (mounted.current) { setSending(false); setSendOrigin(null); }
       }
+    }
+  }
+
+  function discardUpload(attachmentId: string) {
+    void api.agent.deleteAttachment(attachmentId).catch(() => undefined);
+  }
+
+  function removeAttachment(key: string) {
+    const item = pendingFiles.find((entry) => entry.key === key);
+    if (item?.attachment) discardUpload(item.attachment.attachment_id);
+    setPendingFiles((current) => current.filter((entry) => entry.key !== key));
+  }
+
+  function addFiles(list: FileList) {
+    const room = MAX_ATTACHMENTS - pendingFiles.length;
+    const files = Array.from(list).slice(0, Math.max(room, 0));
+    if (list.length > files.length) setSendError(`Attach at most ${MAX_ATTACHMENTS} files to one message.`);
+    const scope = recoveryScope;
+    for (const file of files) {
+      const key = crypto.randomUUID();
+      const problem = attachmentProblem(file);
+      setPendingFiles((current) => [...current, { key, file, status: problem ? "error" : "uploading", error: problem ?? undefined }]);
+      if (problem) continue;
+      void api.agent.uploadAttachment(file).then(
+        (attachment) => {
+          if (!mounted.current || currentScope.current !== scope || !pendingKeys.current.has(key)) {
+            // Removed (or left) while uploading: release the stored upload.
+            discardUpload(attachment.attachment_id);
+            return;
+          }
+          setPendingFiles((current) => current.map((item) => item.key === key ? { ...item, status: "ready", attachment } : item));
+        },
+        (error: unknown) => {
+          if (!mounted.current || currentScope.current !== scope) return;
+          const message = error instanceof Error ? error.message : "Upload failed.";
+          setPendingFiles((current) => current.map((item) => item.key === key ? { ...item, status: "error", error: message } : item));
+        },
+      );
     }
   }
 
@@ -686,9 +724,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
             setLatest(null);
             setProposals([]);
             setSendError(null);
-            setAttached(null);
-            setAttachmentPreview(null);
-            setSourceDocumentId(null);
+            setPendingFiles([]);
           }}
         >
           New conversation
@@ -854,6 +890,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                         {formatDateTime(message.created_at)}
                       </p>
                       <AgentMessageContent message={message} />
+                      {message.role === "user" ? <MessageAttachments items={messageAttachments(message.payload)} /> : null}
                       {message.role === "assistant" && capture ? (
                         <SavedReceipt
                           capture={capture}
@@ -931,14 +968,53 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                   event.preventDefault();
                   void sendMessage();
                 }}
+                onDragOver={(event) => {
+                  if (!Array.from(event.dataTransfer?.types ?? []).includes("Files")) return;
+                  event.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+                }}
+                onDrop={(event) => {
+                  if (!event.dataTransfer?.files?.length) return;
+                  event.preventDefault();
+                  setDragging(false);
+                  addFiles(event.dataTransfer.files);
+                }}
               >
+                {dragging ? (
+                  <p className="rounded-control border border-dashed border-border p-3 text-center text-sm text-text-secondary">
+                    Drop images or documents to attach them
+                  </p>
+                ) : null}
                 <Textarea
                   aria-label="Message"
                   className="min-h-20 resize-y"
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}
                   placeholder="Ask about a paper trade, a rule, or a journal note."
+                  onPaste={(event) => {
+                    const files = event.clipboardData?.files;
+                    if (files?.length) {
+                      event.preventDefault();
+                      addFiles(files);
+                    }
+                  }}
                 />
+                {journalTradeId && !conversationId ? (
+                  <p className="text-caption text-text-muted" data-testid="agent-journal-trade-hint">
+                    Your first message includes the screenshots attached to this Journal trade (up to 3). Name the trade
+                    in your message for its recorded details.
+                  </p>
+                ) : null}
+                <PendingAttachmentTray items={pendingFiles} disabled={sending}
+                  onRemove={removeAttachment} />
+                {pendingFiles.length > 0 ? (
+                  <p className="text-caption text-text-muted">
+                    Files are read with the message you send them with. Attach them again to discuss them later.
+                  </p>
+                ) : null}
                 <div className="flex flex-wrap items-center gap-2 [&_button]:h-11">
                   <Button
                     type="submit"
@@ -946,8 +1022,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                       !sessionLive || sending || Boolean(pending) ||
                       Boolean(!conversationId && strategyId && !strategyContext) ||
                       (messagesLoading && messages.length === 0) ||
-                      (!draft.trim() && !attached) ||
-                      (Boolean(attached) && !attachmentPreview)
+                      (!draft.trim() && readyAttachments.length === 0) || uploading
                     }
                   >
                     <Send className="h-4 w-4" aria-hidden="true" />
@@ -956,13 +1031,24 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                   <Button
                     type="button"
                     variant="outline"
-                    aria-expanded={importOpen}
-                    aria-controls="agent-document-import"
-                    onClick={() => setImportOpen((open) => !open)}
+                    disabled={!sessionLive || sending || pendingFiles.length >= MAX_ATTACHMENTS}
+                    onClick={() => fileInput.current?.click()}
                   >
-                    <FileUp className="h-4 w-4" aria-hidden="true" />
-                    {importOpen ? "Close attachment" : "Attach document"}
+                    <Paperclip className="h-4 w-4" aria-hidden="true" />
+                    Attach
                   </Button>
+                  <input
+                    ref={fileInput}
+                    type="file"
+                    multiple
+                    hidden
+                    aria-label="Attach files"
+                    accept={ATTACHMENT_ACCEPT}
+                    onChange={(event) => {
+                      if (event.target.files?.length) addFiles(event.target.files);
+                      event.target.value = "";
+                    }}
+                  />
                   <RealtimeVoiceControls
                     conversationId={conversationId} sessionKey={recoveryScope} contextKey={voiceContextKey}
                     authenticated={Boolean(recoveryScope) && sessionLive}
@@ -984,7 +1070,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                   ) : null}
                   <div className="flex flex-wrap gap-2 py-2">
                     <Button type="button" variant="outline"
-                      disabled={!sessionLive || sending || realtimeActive || Boolean(pending) || (!draft.trim() && !attachmentPreview) || Boolean(strategyError) || Boolean(!conversationId && strategyId && !strategyContext)}
+                      disabled={!sessionLive || sending || realtimeActive || Boolean(pending) || (!draft.trim() && !readyAttachments.some((item) => item.text_preview)) || uploading || Boolean(strategyError) || Boolean(!conversationId && strategyId && !strategyContext)}
                       onClick={() => void sendMessage(draft, "text", undefined, true)}>
                       Review strategy draft
                     </Button>
@@ -1004,7 +1090,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                   disabled={realtimeActive || (sending && sendOrigin !== "voice") ||
                     Boolean(pending && pending.origin !== "voice") ||
                     Boolean(!conversationId && strategyId && !strategyContext) ||
-                    (messagesLoading && messages.length === 0) || (Boolean(attached) && !attachmentPreview)}
+                    (messagesLoading && messages.length === 0) || uploading}
                   typedDraft={draft}
                   onTypedDraftChange={setDraft}
                   transport={voiceTransport}
@@ -1021,87 +1107,6 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                   </p>
                 ) : null}
               </form>
-              {importOpen && (
-                <section
-                  id="agent-document-import"
-                  className="space-y-3 border-t border-border-subtle pt-3"
-                  aria-label="Attachment"
-                >
-                  <Input
-                    aria-label="Attach document"
-                    type="file"
-                    accept=".txt,.md,.docx,.pdf"
-                    disabled={sending || previewBusy}
-                    onChange={(event) => {
-                      setAttached(event.target.files?.[0] ?? null);
-                      setAttachmentPreview(null);
-                      setSourceDocumentId(null);
-                    }}
-                  />
-                  {attached && (
-                    <>
-                      <p className="text-sm">{attached.name}</p>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={sending || previewBusy}
-                        onClick={async () => {
-                          setPreviewBusy(true);
-                          setSendError(null);
-                          try {
-                            setAttachmentPreview(
-                              await api.knowledge.previewFile(
-                                attached,
-                                attached.name.replace(/\.[^.]+$/, ""),
-                                "general_note",
-                              ),
-                            );
-                          } catch (error) {
-                            setSendError(
-                              error instanceof Error
-                                ? error.message
-                                : "Attachment preview failed",
-                            );
-                          } finally {
-                            setPreviewBusy(false);
-                          }
-                        }}
-                      >
-                        Preview attachment
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() => {
-                          setAttached(null);
-                          setAttachmentPreview(null);
-                          setSourceDocumentId(null);
-                        }}
-                      >
-                        Remove attachment
-                      </Button>
-                    </>
-                  )}
-                  {attachmentPreview && (
-                    <details open>
-                      <summary className="text-sm">
-                        Review extracted content
-                      </summary>
-                      <Textarea
-                        aria-label="Attachment preview"
-                        readOnly
-                        value={attachmentPreview.extracted_text}
-                        rows={8}
-                      />
-                      {attachmentPreview.warnings.map((w) => (
-                        <p key={w} className="text-sm text-warning">
-                          {w}
-                        </p>
-                      ))}
-                    </details>
-                  )}
-                </section>
-              )}
             </CardContent>
           </Card>
           {messages.length > 0 && viewport.away ? <Button type="button"

@@ -47,7 +47,7 @@ async function installSpeech(page: Page, supported = true) {
 
 async function installApi(page: Page, uncertainFirst = false) {
   const turns: { body: Record<string, unknown>; key: string }[] = [];
-  const counts = { creations: 0, imports: 0, forbidden: 0, history: 0 };
+  const counts = { creations: 0, imports: 0, uploads: 0, forbidden: 0, history: 0 };
   await page.context().addCookies([{ name: "alphatrade_session", value: "1", url: "http://127.0.0.1:3000" }]);
   await page.addInitScript(() => sessionStorage.setItem("alphatrade_access_token", "voice-fixture-only"));
   await page.route("http://localhost:8000/**", async route => {
@@ -70,6 +70,10 @@ async function installApi(page: Page, uncertainFirst = false) {
             assistant_message_id: `33333333-3333-4333-8333-${String(n).padStart(12, "0")}`,
             reply: `Acknowledged spoken reply ${n}.` } });
         }
+      } else if (pathname === "/agent/attachments") {
+        counts.uploads++;
+        await route.fulfill({ json: { attachment_id: documentId, kind: "document", filename: "rules.txt",
+          content_type: "text/plain", size_bytes: 5, extracted_characters: 5, text_preview: "Rules", warnings: [] } });
       } else if (pathname === "/knowledge/files/preview") {
         await route.fulfill({ json: { title: "rules", extracted_text: "Rules", warnings: [], preview_receipt: "fixture-receipt" } });
       } else if (pathname === "/knowledge/files/import") {
@@ -189,10 +193,8 @@ test("uncertain speech reloads with the exact attachment/body/key and recovers o
   await installSpeech(page);
   const { turns, counts } = await installApi(page, true);
   await page.goto(`/agent?conversation=${FIXTURE_UUID}`);
-  await page.getByRole("button", { name: "Attach document", exact: true }).click();
-  await page.getByLabel("Attach document", { exact: true }).setInputFiles({ name: "rules.txt", mimeType: "text/plain", buffer: Buffer.from("Rules") });
-  await page.getByRole("button", { name: "Preview attachment" }).click();
-  await expect(page.getByLabel("Attachment preview")).toBeVisible();
+  await page.getByLabel("Attach files", { exact: true }).setInputFiles({ name: "rules.txt", mimeType: "text/plain", buffer: Buffer.from("Rules") });
+  await expect(page.getByTestId("agent-pending-attachments")).not.toContainText("Uploading");
   await begin(page);
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Draft retained through recovery reload");
   await page.evaluate(() => window.__voiceTest.finish("Review original rules"));
@@ -211,8 +213,9 @@ test("uncertain speech reloads with the exact attachment/body/key and recovers o
   await expect(page.getByTestId("agent-thread")).toContainText("Acknowledged spoken reply 2.");
   expect(turns).toHaveLength(2);
   expect(turns[1]).toEqual(turns[0]);
-  expect(turns[0].body.source_document_id).toBe(documentId);
-  expect(counts.imports).toBe(1);
+  expect(turns[0].body.attachment_ids).toEqual([documentId]);
+  expect(counts.uploads).toBe(1);
+  expect(counts.imports).toBe(0);
   expect(counts.forbidden).toBe(0);
   await expect(draft).toHaveValue("Keep recovery draft");
   await expect(page.getByRole("button", { name: "Recover original request" })).toHaveCount(0);
