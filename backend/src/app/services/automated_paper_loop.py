@@ -150,8 +150,8 @@ class AutomatedPaperLoop:
         # None keeps env-only checks for direct callers. The worker passes a
         # bool so approval re-reads the owner switch.
         self._paper_switch_enforced = internal_paper_db_enabled is not None
-        # When set, an SFP fill replaces the scan quote with a fresh aggTrades
-        # read. Tests that already supply a fixture quote leave this empty.
+        # When set, an SFP, Nested or D-line fill replaces the scan quote with a
+        # fresh aggTrades read. Tests that supply a fixture quote leave this empty.
         self._market_source = market_source
 
     def continue_confirmed_setup(
@@ -174,7 +174,7 @@ class AutomatedPaperLoop:
         killed = self._kill_switch_refusal(candidate, kill_switch_active=kill_switch_active)
         if killed is not None:
             return killed
-        assembled, fresh_failed = self._fresh_sfp_fill_evidence(assembled, policy)
+        assembled, fresh_failed = self._fresh_fill_evidence(assembled, policy)
         if fresh_failed:
             return _proof(candidate, "skipped", "stale_evidence")
         stopped = self._preface(
@@ -278,31 +278,40 @@ class AutomatedPaperLoop:
             return _proof(candidate, "skipped", refusal)
         return None
 
-    def _fresh_sfp_fill_evidence(
+    def _fresh_fill_evidence(
         self,
         assembled: AssembledCanonicalEvidence,
         policy: ExecutableStrategyPolicy,
     ) -> tuple[AssembledCanonicalEvidence, bool]:
-        """SFP fills and their action receipts ignore the 10s quote cache.
+        """SFP, Nested and D-line fills and their action receipts skip the 10s quote cache.
 
-        Returns the original assembly when this is not an SFP fill, no market
-        source was supplied, or the caller has not built a policy yet. The
-        second value is True only when the fresh aggTrades read fails closed.
-        A missing policy must not look like that failure. The caller runs this
-        only after the kill switch has already refused.
+        The scan quote is read once per assembly, possibly from the 10s public
+        quote cache, so a later scope of the same symbol can carry a quote that
+        is already older than ``_QUOTE_FRESH_SECONDS`` when the evidence gate
+        runs. One fresh aggTrades read here replaces it.
+
+        Returns the original assembly when the family is not SFP, Nested or
+        D-line, no market source was supplied, or the caller has not built a
+        policy yet. The second value is True only when the fresh aggTrades read
+        fails closed. A missing policy must not look like that failure. The
+        caller runs this only after the kill switch has already refused.
         """
 
         from app.market_contracts.errors import MarketContractError
+        from app.schemas.nested_continuation import NestedContinuationSpec
+        from app.strategy_brain.dline.live import DlineLiveSpec
         from app.strategy_brain.sfp.contracts import SfpSpec
 
         authored = getattr(policy, "authored_spec", None)
-        if self._market_source is None or not isinstance(authored, SfpSpec):
+        if self._market_source is None or not isinstance(
+            authored, (SfpSpec, NestedContinuationSpec, DlineLiveSpec)
+        ):
             return assembled, False
         try:
-            from app.evidence_pipeline.current_price import bind_paper_sfp_fill_quote
+            from app.evidence_pipeline.current_price import bind_paper_fill_quote
 
             return (
-                bind_paper_sfp_fill_quote(
+                bind_paper_fill_quote(
                     assembled,
                     self._market_source,  # type: ignore[arg-type]
                     evaluated_at=self._clock.now(),

@@ -7,9 +7,9 @@ end-time bucket) and current-price quotes (per instrument). Concurrent
 identical misses share one loader. Failures are shared with waiters and are
 not stored.
 
-Internal paper SFP fills and the eligibility receipt that records the fill
-price do not use this cache. They take a fresh aggTrades read at fill time
-and do not write the result back. See ``load_paper_sfp_fill_quote``.
+Paper and demo fills (SFP, Nested, D-line) and the eligibility receipt that
+records the fill price do not use this cache. They take a fresh aggTrades read
+at fill time and do not write the result back. See ``load_paper_fill_quote``.
 
 Instrument probes also bypass the kline cache
 (``use_public_kline_cache=False``). A previous good payload must not hide a
