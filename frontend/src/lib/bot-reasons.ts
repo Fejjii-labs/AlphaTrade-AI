@@ -52,6 +52,7 @@ const SKIP: Record<string, string> = {
   nested_timeframe_disabled_on_demo: "Timeframe not traded",
   dline_timeframe_disabled_on_demo: "Timeframe not traded",
   nested_stage_below_minimum_on_demo: "Stage below the minimum",
+  nested_against_4h_trend: "Against the 4h trend",
   sfp_execution_plan_not_authorized: "SFP trading is off",
   dline_requires_demo_data_mode: "D-line trading is off",
   dline_requires_demo_partial_exits: "D-line trading is off",

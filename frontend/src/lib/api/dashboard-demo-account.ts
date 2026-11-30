@@ -30,6 +30,7 @@ export interface DashboardDemoAccount {
     manual_mirror_status?: "disabled" | "withheld" | "ready";
     manual_mirror_reason?: string;
     mirror_trade_coverage?: string | null;
+    mirror_trade_breakdown?: string | null;
     average_r?: string | null;
   };
   read_only: true;

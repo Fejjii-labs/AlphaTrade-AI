@@ -11073,6 +11073,17 @@
             "title": "Manual Test Trades",
             "type": "integer"
           },
+          "mirror_trade_breakdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mirror Trade Breakdown"
+          },
           "mirror_trade_coverage": {
             "anyOf": [
               {

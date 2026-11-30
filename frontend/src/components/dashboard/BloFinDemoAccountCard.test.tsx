@@ -522,6 +522,41 @@ it("shows mirrored win rate while activity sync stays disabled", async () => {
   expect(screen.queryByText(/wins/)).not.toBeInTheDocument();
 });
 
+it("shows who the verified headline counts, e.g. bot and hand trades", async () => {
+  latest.mockResolvedValue(account({
+    can_refresh: false,
+    performance: {
+      status: "unavailable",
+      currency: "USDT",
+      gross_pnl: null,
+      fees: null,
+      funding: null,
+      net_pnl: null,
+      verified_closed_trades: 0,
+      unresolved_trades: 0,
+      manual_test_trades: 0,
+      strategy_closed_trades: null,
+      coverage: "Manual coverage is separate.",
+      activity_sync_status: "disabled",
+      manual_mirror_status: "ready",
+      manual_mirror_reason: "BloFin demo journal positions.",
+      mirror_trade_breakdown: "7 bot + 1 hand trade",
+      win_rate: "0.6250",
+      trade_count: 8,
+      wins: 5,
+      losses: 3,
+      realized_pnl: "12.5",
+    },
+  }));
+  render(<BloFinDemoAccountCard />);
+  await waitFor(() => {
+    expect(screen.getByTestId("dashboard-win-rate")).toHaveTextContent("62.5%");
+  });
+  expect(screen.getByTestId("dashboard-win-rate")).toHaveTextContent("7 bot + 1 hand trade");
+  expect(screen.getByTestId("dashboard-pnl")).toHaveTextContent("7 bot + 1 hand trade");
+  expect(screen.queryByText(/Withheld/)).not.toBeInTheDocument();
+});
+
 it("does not pair a ready mirror with the activity fillPnl withhold sentence", async () => {
   latest.mockResolvedValue(account({
     can_refresh: false,

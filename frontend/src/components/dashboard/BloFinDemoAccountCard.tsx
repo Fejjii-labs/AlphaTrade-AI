@@ -49,6 +49,7 @@ export function BloFinDemoAccountCard({
   const showWinRate =
     winRate != null &&
     (mirrorReady || (activityStatus === "ready" && mirrorStatus !== "withheld"));
+  const breakdown = performance?.mirror_trade_breakdown ?? null;
   const realizedPnl = hideHeadline ? null : performance?.realized_pnl;
   const notYet = activityDisabled && !mirrorReady;
   const quietEmpty = status === "inactive" || status === "not_synced";
@@ -140,7 +141,7 @@ export function BloFinDemoAccountCard({
           <TradingMetric
             label="Win rate"
             value={showWinRate ? winRate : "—"}
-            note={showWinRate ? null : notYet ? "Not available yet" : "Withheld"}
+            note={showWinRate ? breakdown : notYet ? "Not available yet" : "Withheld"}
             testId="dashboard-win-rate"
           />
           <TradingMetric
@@ -152,7 +153,7 @@ export function BloFinDemoAccountCard({
                   ? "Not available yet"
                   : "Withheld"
                 : mirrorReady
-                  ? null
+                  ? breakdown
                   : "Fees not included"
             }
             testId="dashboard-pnl"

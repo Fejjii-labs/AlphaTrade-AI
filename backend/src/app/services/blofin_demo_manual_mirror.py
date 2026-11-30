@@ -2294,6 +2294,44 @@ def _verified_row(row: JournalTrade) -> bool:
     )
 
 
+def _verified_bot_row(row: JournalTrade) -> bool:
+    """A bot trade counts only with BloFin's own result written by this mirror.
+
+    Same arithmetic and result rules as ``_verified_row``: stored net must equal
+    realizedPnl - fee - funding, and the win/loss must match its sign. The
+    ``blofin-realized-pnl`` tag is reserved, so only the mirror can set it.
+    """
+    net = _formula_net(row)
+    if net is None or _money(row.net_pnl or Decimal("0")) != net:
+        return False
+    if net > 0:
+        expected = TradeResult.WIN
+    elif net < 0:
+        expected = TradeResult.LOSS
+    else:
+        expected = TradeResult.BREAKEVEN
+    return (
+        row.status is JournalTradeStatus.CLOSED
+        and row.source is JournalTradeSource.PAPER_EXECUTION
+        and row.execution_lifecycle_id is not None
+        and BOT_PNL_TAG in (row.tags or [])
+        and row.result is expected
+    )
+
+
+def _breakdown(bot: int, hand: int) -> str:
+    """Short composition note, e.g. ``7 bot + 1 hand trade``."""
+    parts = []
+    if bot:
+        parts.append(f"{bot} bot")
+    if hand:
+        parts.append(f"{hand} hand")
+    if not parts:
+        return ""
+    # The noun follows the last count: "7 bot + 1 hand trade", "2 bot trades".
+    return " + ".join(parts) + (" trade" if (hand or bot) == 1 else " trades")
+
+
 def publish_mirror_performance(
     account: DashboardDemoAccount,
     *,
@@ -2329,8 +2367,26 @@ def publish_mirror_performance(
     rows = [row for row in rows if row.external_ref != _CYCLE_REF]
     verified = [row for row in rows if _verified_row(row)]
     unverified_count = len(rows) - len(verified)
+    bot_rows = [
+        row
+        for row in session.scalars(
+            select(JournalTrade).where(
+                JournalTrade.organization_id == tenant.organization_id,
+                JournalTrade.user_id == tenant.user_id,
+                JournalTrade.source == JournalTradeSource.PAPER_EXECUTION,
+                JournalTrade.status == JournalTradeStatus.CLOSED,
+                JournalTrade.execution_lifecycle_id.is_not(None),
+            )
+        ).all()
+        if _verified_bot_row(row)
+    ]
+    hand_count = len(verified)
+    verified = [*verified, *bot_rows]
     performance.unresolved_round_trips = unverified_count
-    performance.mirror_trade_coverage = f"{len(verified)} of {len(rows)} trades verified"
+    performance.mirror_trade_coverage = (
+        f"{len(verified)} of {len(verified) + unverified_count} trades verified"
+    )
+    performance.mirror_trade_breakdown = _breakdown(len(bot_rows), hand_count) or None
     if not cycle_marker_ok(cycle) and not verified:
         performance.manual_mirror_status = "withheld"
         performance.manual_mirror_reason = (
