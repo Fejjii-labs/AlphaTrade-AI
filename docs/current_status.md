@@ -1,6 +1,35 @@
 # Current status and evidence
 
-**Refreshed:** November 27, 2026 (top section). Older sections below are kept as dated evidence; the October 24 section was refreshed October 24, 2026, 22:50 Europe/Berlin. **Repository:** [Fejjii-labs/AlphaTrade-AI](https://github.com/Fejjii-labs/AlphaTrade-AI) (moved from `Fejjii/AlphaTrade-AI`; older links below point at the original repository and are kept as historical evidence).
+**Refreshed:** November 30, 2026 (top section). Older sections below are kept as dated evidence; the October 24 section was refreshed October 24, 2026, 22:50 Europe/Berlin. **Repository:** [Fejjii-labs/AlphaTrade-AI](https://github.com/Fejjii-labs/AlphaTrade-AI) (moved from `Fejjii/AlphaTrade-AI`; older links below point at the original repository and are kept as historical evidence).
+
+## Status as of November 30, 2026
+
+Checked on Render staging and BloFin demo on November 30, 2026.
+
+- **Strategies on demo** (staging settings, 30 Nov):
+
+| Strategy | Charts | Risk | Notes |
+| --- | --- | --- | --- |
+| Nested | 30m, 1h (all 5 coins); 15m (ETH, ZEC, TAO) | 1% | Stage N2+; stepped exits; backup stop on BloFin |
+| D-line | 1h | 1% | Minimum stop 1.5%; D-line 30m switched off on 30 Nov |
+| SFP | 1h | 0.25% | Forward test since 28 Nov; stops itself at −8R, or if negative after 50 trades |
+
+- **Trading list:** 46 strategies.
+- **Scanner:** checks every strategy about every 60–70 s and confirms setups on closed candles.
+- **Worker memory:** about 280 MB of 512 MB.
+- **Bot trades so far:** 7, all on 25–26 Nov:
+  - 4 Nested 15m (3 wins).
+  - 3 D-line 30m (1 win).
+  - Net +$7.6k on the demo account.
+  - None since 27 Nov: first 1h-only, then rule refusals.
+- **Merged on 29–30 Nov:**
+  - alert on/off switches (#573);
+  - the Agent's trading profile (#574);
+  - images and documents in Agent chat (#575);
+  - a fresh fill price for Nested and D-line, which fixed setups skipped as stale (#576);
+  - stop management keeps running for stepped-exit trades (audit H-3, #577).
+- **Research added 30 Nov:** Nested 15m by coin over three years. The blind year is negative on all five coins. Without BTC and HYPE, and with the 4h trend only, it's +11.9R over three years. The 4h-trend filter is being built.
+- **Open audit items:** M-2, M-4 and M-14 (medium).
 
 ## Status as of November 27, 2026
 

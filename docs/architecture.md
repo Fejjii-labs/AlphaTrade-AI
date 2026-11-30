@@ -2,7 +2,7 @@
 
 AlphaTrade connects preparation, governed paper execution and review in a modular application. The web interface and Agent make the workflow understandable; application services preserve the facts and control actions.
 
-**Source inspected:** main `c5a46c99468e024f4659bb6549b19f3d0b76c748`, November 7, 2026. [Current status](current_status.md) separates implemented paths, supplied deployment observations and demonstrated behavior.
+**Source inspected:** main `8a18b35d`, November 30, 2026 (earlier sections were first written against `c5a46c99`, November 7). [Current status](current_status.md) separates implemented paths, supplied deployment observations and demonstrated behavior.
 
 ## At a glance
 
@@ -197,6 +197,62 @@ The Agent reads exact recorded trade/assessment lineage for historical questions
 The conversational responder requests `GENERAL_AGENT_SYNTHESIS` through ModelRouter, whose Tier A default is `gpt-6.1-sol`. Base (`LLM_MODEL`) and Tier B default to `gpt-6-luna`; embedding default is `text-embedding-3-small`. These are configuration defaults, not observed deployed model identities. Local mock providers and hosted fail-closed providers have different policies. The earlier LangGraph `/chat/message` path remains a compatibility surface.
 
 Sending a turn stores conversation records and supported drafts; it does not apply the proposed domain mutation. Confirm/Reject are separate requests. Confirmation revalidates ownership, exact content and action-specific state, then calls the supported domain service. A knowledge-save confirmation does not authorize trading; strategy drafting does not confer canonical lifecycle approval. Browser dictation/playback uses the same text flow; backend voice/image-analysis contracts remain unimplemented.
+
+## The demo bot's strategy loop
+
+```mermaid
+flowchart TD
+  subgraph Worker["Paper worker (one process, separate threads)"]
+    Scan["Watcher cycle, about every 60 s<br/>every enabled strategy × coin"] --> Closed{"New closed candle<br/>on this chart?"}
+    Closed -->|no| Track["Track forming setups<br/>(watch / partial match)"]
+    Closed -->|yes| Detect["Detector: Nested · D-line · SFP"]
+    Detect -->|confirmed| Gates["Rules: stage N2+, min stop, R:R, fees vs risk,<br/>kill switch, daily stop, one position per coin"]
+    Gates -->|refused| Why["Record the reason<br/>(Strategies → why not traded)"]
+    Gates -->|allowed| Fresh["Fresh price read for the fill"]
+    Fresh --> Send["BloFin demo: market entry<br/>+ backup stop (reduce-only)"]
+    Exit["Exit manager, every few seconds"] --> Ladder["TP1 / TP2 / TP3 / trailed runner<br/>stop only tightens"]
+    Health["Health + memory watchdog"] -.-> Scan
+  end
+  Send --> Exit
+  Ladder --> Journal[("Journal + BloFin-verified P&L")]
+  Journal --> Review["Automatic trade review"]
+  Journal --> Tele["Telegram: opened / closed / daily summary"]
+```
+
+Each strategy family has its own gates on top of the shared risk checks: Nested trades stage N2 and later only; D-line needs a stop at least 1.5% away and 2R to TP2; SFP runs as a 0.25%-risk forward test that switches itself off. Which charts each family trades is a server setting (`GOVERNED_DEMO_*_TIMEFRAMES`), so a change is one setting plus enabling the matching strategies, with no deploy of new code.
+
+## The Agent: chat, documents, memory and trading profile
+
+```mermaid
+flowchart LR
+  subgraph Inputs["What the Agent reads, per turn"]
+    Facts["Stored facts<br/>trades, setups, approvals, settings"]
+    Know["Knowledge passages<br/>(Qdrant vector search, cited as [K1])"]
+    Mem["Memory notes<br/>(confirmed by the user, max 50)"]
+    Prof["Trading profile<br/>(computed in code, with sample sizes)"]
+    Att["Attachments on this message<br/>images → model image input;<br/>PDF / DOCX / MD / TXT → extracted text"]
+  end
+  Inputs --> Router["Model router<br/>prompt registry: id, version, SHA-256"]
+  Router --> Reply["Plain-language reply<br/>+ Stored evidence panel"]
+  Reply -.->|"draft"| Confirm{"User confirms?"}
+  Confirm -->|yes| Save["Journal note / memory note saved"]
+  Confirm -->|no| Nothing["Nothing changes"]
+```
+
+- **Untrusted inputs:** uploaded documents and attachments are treated as untrusted reference data. They can't grant authority, and their text is fenced off from the instructions.
+- **Image checks:** image types are detected from the file's bytes, not its name.
+- **Storage limits:** unsent uploads are deleted after 24 hours, and each user has a byte quota.
+- **No orders:** the Agent never places or changes an order, a strategy or a setting.
+
+## Operations
+
+- **Health check:**
+  - The worker reports its health every few minutes and pages Telegram if scanning stops or a part keeps failing.
+  - An hourly automated health check reads the logs and may restart the worker once. It opens fix pull requests but never merges them.
+- **Retention:**
+  - Scan data is kept about 24 hours, unconverted setups 7 days, and audit logs 90 days (unless referenced).
+  - Trades, the Journal, strategies, knowledge and memory are kept.
+- **Request budget:** Binance requests share a budget with room reserved for candle reads, so a busy cycle can't starve the data a decision needs.
 
 ## Persistent data and proposed learning
 
