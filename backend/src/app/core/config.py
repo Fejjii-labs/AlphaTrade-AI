@@ -353,6 +353,13 @@ class Settings(BaseSettings):
         default_factory=lambda: ["30m", "1h"]
     )
     governed_demo_nested_min_stage: Literal["N1", "N2", "N3", "N4_PLUS"] = "N2"
+    # Nested trades only with the 4h trend on these trigger timeframes (comma list; empty =
+    # off). Trend = last closed 4h candle's close vs the EMA-50 of 4h closes, as in
+    # research/backtests/bt3y_common.py: a long needs close above, a short below; an
+    # unknown trend (too few candles or no read) skips. Reason: nested_against_4h_trend.
+    governed_demo_nested_htf_trend_timeframes: Annotated[list[str], NoDecode] = Field(
+        default_factory=list
+    )
     # Stepped exits for Nested/SFP on the BloFin demo (strategy spec v1): families
     # listed here trade TP1 (~1R, 15%, then break-even) / TP2 50% at the structure
     # target / TP3 20% at the next structure / 15% runner. Off (empty) by default;
@@ -1019,6 +1026,7 @@ class Settings(BaseSettings):
     @field_validator(
         "governed_demo_dline_timeframes",
         "governed_demo_nested_timeframes",
+        "governed_demo_nested_htf_trend_timeframes",
         "governed_demo_ladder_families",
         mode="before",
     )
