@@ -1207,7 +1207,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         dline = isinstance(dline_spec, DlineLiveSpec)
         structure_ladder = self._structure_ladder_enabled(policy)
         dline_refusal = self._dline_refusal(policy) or self._nested_refusal(
-            policy, assembled, candidate.direction
+            policy, assembled, getattr(candidate, "direction", None)
         )
         if dline_refusal is not None:
             return dline_refusal
