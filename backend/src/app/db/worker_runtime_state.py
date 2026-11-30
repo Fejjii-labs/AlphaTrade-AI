@@ -15,6 +15,9 @@ WORKER_EFFECTIVE_COMPONENT = "paper_worker_effective"
 # the JSON ``watchlist`` column for its ``family:timeframe`` tokens, so no
 # migration was needed (services/worker_trading_scope.py).
 WORKER_SCOPE_COMPONENT = "paper_worker_scope"
+# A third row: the worker's effective bot settings as one JSON string in the same
+# ``watchlist`` column (services/bot_settings_snapshot.py).
+WORKER_BOT_SETTINGS_COMPONENT = "paper_worker_bot_settings"
 
 
 class WorkerRuntimeStateRow(Base):

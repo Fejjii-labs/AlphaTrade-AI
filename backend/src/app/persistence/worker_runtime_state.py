@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.worker_runtime_state import (
+    WORKER_BOT_SETTINGS_COMPONENT,
     WORKER_EFFECTIVE_COMPONENT,
     WORKER_SCOPE_COMPONENT,
     WorkerRuntimeStateRow,
@@ -56,6 +57,8 @@ class WorkerRuntimeWrite:
     # ``family:timeframe`` tokens (services/worker_trading_scope.py). None
     # leaves the scope row untouched; an empty tuple reports no scope.
     trading_scope: tuple[str, ...] | None = None
+    # One JSON string (services/bot_settings_snapshot.py). None leaves the row untouched.
+    bot_settings: tuple[str, ...] | None = None
 
 
 def publish_worker_runtime_state(
@@ -79,6 +82,26 @@ def publish_worker_runtime_state(
             _apply_snapshot(row, snapshot)
         if snapshot.trading_scope is not None:
             _publish_scope(session, snapshot, lock=lock)
+        if snapshot.bot_settings is not None:
+            _publish_bot_settings(session, snapshot, lock=lock)
+
+
+def _publish_bot_settings(session: Session, snapshot: WorkerRuntimeWrite, *, lock: bool) -> None:
+    payload = list(snapshot.bot_settings or ())
+    row = session.get(WorkerRuntimeStateRow, WORKER_BOT_SETTINGS_COMPONENT, with_for_update=lock)
+    if row is None:
+        session.add(
+            WorkerRuntimeStateRow(
+                component=WORKER_BOT_SETTINGS_COMPONENT,
+                worker_id=snapshot.worker_id[:80],
+                heartbeat_at=snapshot.heartbeat_at,
+                watchlist=payload,
+            )
+        )
+        return
+    row.worker_id = snapshot.worker_id[:80]
+    row.heartbeat_at = snapshot.heartbeat_at
+    row.watchlist = payload
 
 
 def _publish_scope(session: Session, snapshot: WorkerRuntimeWrite, *, lock: bool) -> None:
