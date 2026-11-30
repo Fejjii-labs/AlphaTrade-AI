@@ -848,6 +848,20 @@ describe("Agent workspace", () => {
       message: "Use my rules", attachment_ids: [documentAttachment.attachment_id],
     });
   });
+  it("shows a plain message when an upload fails and retries it from the tray", async () => {
+    apiMocks.uploadAttachment
+      .mockRejectedValueOnce(new Error("File parsing is busy. Try the preview again shortly."))
+      .mockResolvedValueOnce(documentAttachment);
+    render(<AgentWorkspace />);
+    const file = new File(["My rules"], "rules.txt", { type: "text/plain" });
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [file] } });
+    await screen.findByText("Couldn't read the file. Try again.");
+    expect(screen.queryByText(/busy/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry rules.txt" }));
+    await screen.findByText("1 KB");
+    expect(screen.queryByText("Couldn't read the file. Try again.")).not.toBeInTheDocument();
+    expect(apiMocks.uploadAttachment).toHaveBeenCalledTimes(2);
+  });
   it("retains a timed-out generated request across remount and only replays it on explicit recovery", async () => {
     apiMocks.agentTurn.mockImplementation(agentTurn);
     const fetchMock = vi.fn().mockImplementationOnce((_url, options: RequestInit) => new Promise((_resolve, reject) => {

@@ -19,7 +19,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { acknowledgedMessages, mergeProposals, proposalsFromMessages, reconcileMessages } from "./acknowledged-turn";
 import { AgentMessageContent } from "./AgentMessageContent";
 import {
-  ATTACHMENT_ACCEPT, MAX_ATTACHMENTS, MessageAttachments, PendingAttachmentTray, attachmentProblem,
+  ATTACHMENT_ACCEPT, MAX_ATTACHMENTS, MessageAttachments, PendingAttachmentTray, UPLOAD_FAILED_MESSAGE, attachmentProblem,
   messageAttachments, type PendingAttachment,
 } from "./AgentAttachments";
 import { VoiceConversationControls } from "./VoiceConversationControls";
@@ -553,22 +553,34 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
       const problem = attachmentProblem(file);
       setPendingFiles((current) => [...current, { key, file, status: problem ? "error" : "uploading", error: problem ?? undefined }]);
       if (problem) continue;
-      void api.agent.uploadAttachment(file).then(
-        (attachment) => {
-          if (!mounted.current || currentScope.current !== scope || !pendingKeys.current.has(key)) {
-            // Removed (or left) while uploading: release the stored upload.
-            discardUpload(attachment.attachment_id);
-            return;
-          }
-          setPendingFiles((current) => current.map((item) => item.key === key ? { ...item, status: "ready", attachment } : item));
-        },
-        (error: unknown) => {
-          if (!mounted.current || currentScope.current !== scope) return;
-          const message = error instanceof Error ? error.message : "Upload failed.";
-          setPendingFiles((current) => current.map((item) => item.key === key ? { ...item, status: "error", error: message } : item));
-        },
-      );
+      startUpload(key, file, scope);
     }
+  }
+
+  function startUpload(key: string, file: File, scope: typeof recoveryScope) {
+    void api.agent.uploadAttachment(file).then(
+      (attachment) => {
+        if (!mounted.current || currentScope.current !== scope || !pendingKeys.current.has(key)) {
+          // Removed (or left) while uploading: release the stored upload.
+          discardUpload(attachment.attachment_id);
+          return;
+        }
+        setPendingFiles((current) => current.map((item) => item.key === key ? { ...item, status: "ready", attachment } : item));
+      },
+      () => {
+        if (!mounted.current || currentScope.current !== scope) return;
+        setPendingFiles((current) => current.map((item) => item.key === key
+          ? { ...item, status: "error", error: UPLOAD_FAILED_MESSAGE, retryable: true } : item));
+      },
+    );
+  }
+
+  function retryUpload(key: string) {
+    const item = pendingFiles.find((entry) => entry.key === key);
+    if (!item || item.status !== "error" || !item.retryable) return;
+    setPendingFiles((current) => current.map((entry) => entry.key === key
+      ? { ...entry, status: "uploading", error: undefined, retryable: false } : entry));
+    startUpload(key, item.file, recoveryScope);
   }
 
   async function sendMessage(message = draft, source: "text" | "voice" = "text", recovery?: PendingTurn, strategyDraft = false): Promise<boolean> {
@@ -1009,7 +1021,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                   </p>
                 ) : null}
                 <PendingAttachmentTray items={pendingFiles} disabled={sending}
-                  onRemove={removeAttachment} />
+                  onRemove={removeAttachment} onRetry={retryUpload} />
                 {pendingFiles.length > 0 ? (
                   <p className="text-caption text-text-muted">
                     Files are read with the message you send them with. Attach them again to discuss them later.
