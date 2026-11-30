@@ -1019,18 +1019,18 @@ describe("Agent workspace", () => {
     await waitFor(() => expect(screen.queryByTestId("agent-pending-attachments")).toBeNull());
   });
 
-  it("drafts a strategy from an attached document's text without sending attachment ids", async () => {
+  it("sends a message with an attached document as a normal turn: attachment ids, no strategy action", async () => {
     apiMocks.agentTurn.mockResolvedValue({ ...agentTurnFixture, user_message_id: "m1", assistant_message_id: "m2" });
     apiMocks.uploadAttachment.mockResolvedValue({ ...documentAttachment, text_preview: "Enter on the reclaim." });
     render(<AgentWorkspace />);
     fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["x"], "rules.txt")] } });
     await screen.findByText("1 KB");
-    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Draft this" } });
-    fireEvent.click(screen.getByRole("button", { name: "Review strategy draft" }));
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Turn this into a strategy" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(apiMocks.agentTurn).toHaveBeenCalledOnce());
     const body = apiMocks.agentTurn.mock.calls[0][0];
-    expect(body.attachment_ids).toBeUndefined();
-    expect(body.action.arguments.text).toBe("Enter on the reclaim.");
+    expect(body.attachment_ids).toEqual([documentAttachment.attachment_id]);
+    expect(body.action).toBeUndefined();
   });
 
   it("releases an uploaded file when it is removed before sending, including mid-upload", async () => {
@@ -1339,18 +1339,20 @@ describe("Agent workspace", () => {
     expect(screen.queryByTestId("agent-proposals")).not.toBeInTheDocument();
   });
 
-  it("pre-expands strategy options for the ?intent=strategy redirect target", async () => {
+  it("has no Strategy options panel, and only the ?intent=strategy link adds a plain-words hint", async () => {
     testParams = new URLSearchParams("intent=strategy");
     render(<AgentWorkspace />);
-    const options = await screen.findByTestId("agent-strategy-options");
-    expect(options).toHaveAttribute("open");
-    expect(screen.getByTestId("agent-strategy-intent-hint")).toHaveTextContent("New strategy");
-    expect(screen.getByRole("button", { name: "Review strategy draft" })).toBeVisible();
+    expect(await screen.findByTestId("agent-strategy-intent-hint")).toHaveTextContent("New strategy");
+    expect(screen.queryByText("Strategy options")).toBeNull();
+    expect(screen.queryByTestId("agent-strategy-options")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Review strategy draft" })).toBeNull();
+    expect(screen.queryByLabelText("Strategy setup type")).toBeNull();
     cleanup();
     testParams = new URLSearchParams();
     render(<AgentWorkspace />);
-    expect(await screen.findByTestId("agent-strategy-options")).not.toHaveAttribute("open");
-    expect(screen.queryByTestId("agent-strategy-intent-hint")).not.toBeInTheDocument();
+    await screen.findByLabelText("Message");
+    expect(screen.queryByTestId("agent-strategy-intent-hint")).toBeNull();
+    expect(screen.queryByText("Strategy options")).toBeNull();
   });
 
   it("shows a failed proposal decision on its card, not in the composer", async () => {

@@ -29,7 +29,7 @@ import { useConversationViewport } from "./useConversationViewport";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Select, Textarea } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/input";
 import { formatDateTime, formatStrategyLabel } from "@/lib/format";
 import { api } from "@/lib/api";
 import type {
@@ -151,7 +151,6 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
   draftRef.current = draft;
   const typedDrafts = useRef(new Map<string | null, string>());
   const draftScope = useRef<string | null>(null);
-  const [setupType, setSetupType] = useState("htf_trend_pullback");
   const [sending, setSending] = useState(false);
   const [sendOrigin, setSendOrigin] = useState<"text" | "voice" | null>(null);
   const [realtimeActive, setRealtimeActive] = useState(false);
@@ -419,7 +418,6 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
     message = draft,
     source: "text" | "voice" = "text",
     recovery?: PendingTurn,
-    strategyDraft = false,
     voice?: VoiceTurn & { signal: AbortSignal },
   ): Promise<VoiceTurnResult> {
     const text = recovery?.body.message ?? (message.trim() || (readyAttachments.length ? "Please review the attached files." : ""));
@@ -445,21 +443,12 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
     setSendError(null);
     let request: PendingTurn | null = null;
     try {
-      const sentAttachments = strategyDraft || recovery ? [] : readyAttachments;
-      // A strategy draft is a text action: it reads attached documents' text, not their ids.
-      const documentText = strategyDraft
-        ? readyAttachments.flatMap((item) => item.text_preview ? [item.text_preview] : []).join("\n\n")
-        : "";
+      const sentAttachments = recovery ? [] : readyAttachments;
       const body: TurnBody = recovery?.body ?? {
         message: text, strategy_id: strategyContext?.id,
         conversation_id: voice?.conversationId ?? conversationId ?? undefined,
         ...(sentAttachments.length ? { attachment_ids: sentAttachments.map((item) => item.attachment_id) } : {}),
-        ...(journalTradeId && !strategyDraft && !voice && !conversationId ? { journal_trade_id: journalTradeId } : {}),
-        ...(strategyDraft ? { action: {
-          name: strategyContext ? "strategy.refinement" : "strategy.create",
-          arguments: { text: (documentText || text).slice(0, 4000),
-            ...(strategyContext ? { strategy_id: strategyContext.id } : { setup_type: setupType }) },
-        } } : {}),
+        ...(journalTradeId && !voice && !conversationId ? { journal_trade_id: journalTradeId } : {}),
       };
       // A locally rejected complete body never becomes an ambiguous saved request.
       if (!agentTurnRequest(body)) throw new ApiError("Invalid API request. Check the supplied fields.", 0, null);
@@ -485,7 +474,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
         // Keep replies in their own conversation; a late A response cannot mutate B.
         if (mounted.current && (isCurrent() || activeConversation.current === result.conversation_id)) {
           if (isCurrent()) {
-            if (sentAttachments.length || documentText) setPendingFiles([]);
+            if (sentAttachments.length) setPendingFiles([]);
             if (source === "text") setDraft(current => current.trim() === text ? "" : current);
           }
           setLatest(result);
@@ -583,14 +572,14 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
     startUpload(key, item.file, recoveryScope);
   }
 
-  async function sendMessage(message = draft, source: "text" | "voice" = "text", recovery?: PendingTurn, strategyDraft = false): Promise<boolean> {
-    return (await runTurn(message, source, recovery, strategyDraft)).outcome === "acknowledged";
+  async function sendMessage(message = draft, source: "text" | "voice" = "text", recovery?: PendingTurn): Promise<boolean> {
+    return (await runTurn(message, source, recovery)).outcome === "acknowledged";
   }
 
   const voiceRun = useRef(runTurn);
   voiceRun.current = runTurn;
   const voiceTransport = useMemo(() => createAgentVoiceTransport(recoveryScope ?? "", (request, recovery) =>
-    voiceRun.current(request.transcript, "voice", recovery, false, request)), [recoveryScope]);
+    voiceRun.current(request.transcript, "voice", recovery, request)), [recoveryScope]);
 
   function retainRealtimeTurn(key: string, body: TurnBody): boolean {
     if (!sessionLive || !recoveryScope || currentScope.current !== recoveryScope ||
@@ -1072,27 +1061,11 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                   />
                 </div>
 
-                <details className="text-sm" open={strategyIntent || undefined} data-testid="agent-strategy-options">
-                  <summary className="min-h-11 cursor-pointer content-center text-text-secondary">Strategy options</summary>
-                  {strategyIntent ? (
-                    <p className="text-caption text-text-muted" data-testid="agent-strategy-intent-hint">
-                      New strategy: describe the setup in the message box, then choose Review strategy draft. It stays a
-                      draft until you confirm it.
-                    </p>
-                  ) : null}
-                  <div className="flex flex-wrap gap-2 py-2">
-                    <Button type="button" variant="outline"
-                      disabled={!sessionLive || sending || realtimeActive || Boolean(pending) || (!draft.trim() && !readyAttachments.some((item) => item.text_preview)) || uploading || Boolean(strategyError) || Boolean(!conversationId && strategyId && !strategyContext)}
-                      onClick={() => void sendMessage(draft, "text", undefined, true)}>
-                      Review strategy draft
-                    </Button>
-                    {!strategyContext ? <Select aria-label="Strategy setup type" value={setupType}
-                      onChange={event => setSetupType(event.target.value)}>
-                      {['htf_trend_pullback', 'liquidity_sweep_reversal', 'countertrend_short_build', 'passive_level_order', 'profit_protection', 'green_day_guard', 'mental_capital_guard', 'nested_continuation', 'sfp', 'manual_review'].map(type =>
-                        <option key={type} value={type}>{type.replaceAll('_', ' ')}</option>)}
-                    </Select> : null}
-                  </div>
-                </details>
+                {strategyIntent ? (
+                  <p className="text-sm text-text-muted" data-testid="agent-strategy-intent-hint">
+                    New strategy: describe the setup in your message. The agent will ask if anything is unclear.
+                  </p>
+                ) : null}
                 {/* One mic: browser dictation only when live voice is not known to be available. */}
                 {liveVoice !== true ? <VoiceConversationControls
                   conversationId={conversationId}
