@@ -46,7 +46,11 @@ agent as it was on 7 October.
 
 Count: 0 critical, 4 high, 9 medium, 8 low.
 
-Local test run: the agent-related backend tests were still running on a private database when this version was committed. The result will be added in a follow-up commit.
+Local test run: 92 agent-related backend test files, on a private database.
+About 1,270 tests passed and 3 failed (counts read from the progress output). Two failures are migration
+tests that refuse any database name other than `alphatrade_test` (L-6). The third,
+`test_agent_live_integration.py::test_large_saved_note_lookup_reaches_playback`,
+timed out on a one-second wait in four runs out of four (L-8).
 
 ---
 
@@ -306,6 +310,9 @@ Three separate defects in one feature.
   `backend/tests/test_execution_account_registration.py:44` and
   `backend/tests/test_paper_stats_mvp.py:40` require `alphatrade_test`. Two agents
   on one machine cannot run the full gate at the same time without two servers.
+  `backend/tests/test_knowledge_file_migration.py:45` and
+  `backend/tests/test_knowledge_indexing_migration.py:32` also assert the name; both
+  failed in my run for that reason alone.
 - **L-7. Chunking cuts long paragraphs mid-word.**
   `backend/src/app/rag/text_processing.py:85-95`. Each PDF page becomes one
   paragraph, so most PDF chunks are hard cuts. Page numbers are not stored.
@@ -313,7 +320,11 @@ Three separate defects in one feature.
   `backend/tests/test_demo_daily_summary.py:313, 494` (sleep, then assert nothing
   was sent), `backend/tests/test_dashboard_load_perf.py:73` (wall-clock limit),
   `backend/tests/test_dline_live_wiring.py:517-526` (assertions after an early
-  return). Not re-read by me.
+  return). Not re-read by me. Seen by me:
+  `backend/tests/test_agent_live_integration.py:486` waits one second of wall-clock
+  time for a voice turn; `test_large_saved_note_lookup_reaches_playback` failed on
+  it four times out of four in my container. Whether it also fails on the standard
+  database and a normal machine is **UNVERIFIED**; I did not find the cause.
 
 ---
 
