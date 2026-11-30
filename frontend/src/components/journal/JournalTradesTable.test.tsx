@@ -76,6 +76,22 @@ describe("JournalTradesTable", () => {
     expect(within(open).getByText("No strategy")).toBeInTheDocument();
   });
 
+  it("shows a readable label for a bot trade whose strategy name came from its version", () => {
+    const bot = {
+      ...base,
+      id: "t-bot",
+      symbol: "BTCUSDT",
+      direction: "short" as const,
+      timeframe: "15m",
+      strategy_label: "Nested BTCUSDT short 15m 49ae657c4173",
+    };
+    render(<JournalTradesTable trades={[bot]} onOpen={() => {}} />);
+    const row = screen.getByTestId("data-table-row-t-bot");
+    expect(within(row).getByText("Nested · BTC short · 15m")).toBeInTheDocument();
+    expect(within(row).queryByText("No strategy")).not.toBeInTheDocument();
+    expectNoIdentifiers();
+  });
+
   it("links every row to its journal page with a 44px target and remembers before navigation", () => {
     const onOpen = vi.fn();
     render(<JournalTradesTable trades={trades} onOpen={onOpen} />);
