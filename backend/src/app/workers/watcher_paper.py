@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.candidate_alerts.nested import NestedAlertSummary
 from app.candidate_alerts.sfp import SfpAlertSummary
 from app.core.config import Environment, ExecutionMode, Settings
+from app.core.shutdown import ShutdownRequestedError, interruptible_reads
 from app.guardrails.redaction import redact_text
 from app.market_contracts.enums import VenueId
 from app.market_contracts.evidence_diagnostics import DiagnosticReason
@@ -763,9 +764,17 @@ class WatcherPaperRuntime:
                 else tuple(dict.fromkeys(t.symbol for t in targets))
             )
             for symbol in ordered:
+                if self._stop.is_set():
+                    break
                 selected = [target for target in targets if target.symbol == symbol]
                 read_market = False
                 for target in selected:
+                    if self._stop.is_set():
+                        # Audit M-4: after SIGTERM no further scope is scanned, so
+                        # no new entry can start. Trade management (the reconcile
+                        # step above, the exit monitor) is not gated by this.
+                        logger.info("watcher_paper_cycle_stopped_early", worker_id=self._worker_id)
+                        break
                     scan = self._scan_one(session, target)
                     scans.append(scan)
                     created += len(scan.candidate_ids)
@@ -1150,6 +1159,28 @@ class WatcherPaperRuntime:
             ):
                 self._notify_scan(report)
             return report
+        except ShutdownRequestedError:
+            if session is not None:
+                session.rollback()
+            logger.info(
+                "watcher_paper_scan_interrupted",
+                worker_id=self._worker_id,
+                scan_scope=target.scan_scope,
+                symbol=target.symbol,
+            )
+            return WatcherPaperScanReport(
+                organization_id=target.organization_id,
+                scan_scope=target.scan_scope,
+                symbol=target.symbol,
+                status="blocked",
+                reason_code="shutting_down",
+                replayed=False,
+                published=False,
+                candidate_ids=(),
+                kill_switch_active=False,
+                user_id=target.user_id,
+                nested_strategy=target.fusion_policy_version == NESTED_KIND,
+            )
         except Exception:
             if session is not None:
                 session.rollback()
@@ -1244,7 +1275,8 @@ class WatcherPaperRuntime:
         read_count = getattr(self._evidence_factory, "read_count", lambda _symbol: 0)
         reads_before = read_count(target.symbol)
         # Before the key: a bounded wait can make the just-closed bar due.
-        self._wait_for_closed_bar(target.symbol)
+        with interruptible_reads(self._stop):
+            self._wait_for_closed_bar(target.symbol)
         policy = self._materialize_policy(target)
         request = ScanRequest(
             organization_id=target.organization_id,
@@ -1281,11 +1313,12 @@ class WatcherPaperRuntime:
             ),
             side_effects=self._side_effects,
         )
-        result = self._run_worker_with_forming_retry(
-            orchestrator,
-            request=request,
-            target=target,
-        )
+        with interruptible_reads(self._stop):
+            result = self._run_worker_with_forming_retry(
+                orchestrator,
+                request=request,
+                target=target,
+            )
         if result.fencing_token is not None:
             self._held_fencing_tokens[target.scan_scope] = result.fencing_token
             self._held_fencing_tokens.move_to_end(target.scan_scope)
@@ -1513,9 +1546,13 @@ class WatcherPaperRuntime:
             held_fencing_token=held,
         )
         key_before_wait = self._idempotency_key(target)
-        if self._should_retry_after_forming_candle(result) and self._wait_for_closed_bar(
-            target.symbol
-        ):
+        try:
+            retry = self._should_retry_after_forming_candle(result) and self._wait_for_closed_bar(
+                target.symbol
+            )
+        except ShutdownRequestedError:
+            return result  # keep the first result so its lease token is still recorded
+        if retry:
             if self._idempotency_key(target) != key_before_wait:
                 # The wait crossed into the new bar's admission window: rerunning this
                 # request would evaluate the new bar under the previous bar's key, and
@@ -1749,6 +1786,10 @@ class WatcherPaperRuntime:
                 paper_loop_stage="blocked",
                 paper_loop_reason="market_projection_observation_only",
             )
+        if self._stop.is_set():
+            # Audit M-4: checked once, before anything is sent. Never between an
+            # entry and its protection: this call is not interrupted once begun.
+            return replace(report, paper_loop_stage="blocked", paper_loop_reason="shutting_down")
         discussion = report.discussion
         runtime = self._canonical_runtime
         if session is None or discussion is None or runtime is None or self._settings is None:

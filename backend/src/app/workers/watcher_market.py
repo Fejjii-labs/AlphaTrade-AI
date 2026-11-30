@@ -10,13 +10,14 @@ from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from time import monotonic, sleep
+from time import monotonic
 
 import httpx
 import structlog
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.core.shutdown import sleep
 from app.evidence_pipeline.assembler import FirstSliceEvidenceAssembler
 from app.evidence_pipeline.setup_lifetime import SetupLifetimeStore
 from app.evidence_pipeline.watcher_port import AssemblingWatcherScanEvidence

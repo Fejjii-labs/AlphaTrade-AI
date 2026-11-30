@@ -20,6 +20,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 import structlog
 
+from app.core.shutdown import sleep as interruptible_sleep
 from app.market_contracts.adapters.binance_rest_gate import (
     AGGTRADES_PATH,
     BinanceRestGate,
@@ -206,7 +207,7 @@ class ReadOnlyHttpGetClient:
         self._timeout_seconds = timeout_seconds
         self._fail_fast_rate_limits = fail_fast_rate_limits
         self._deadline_monotonic = deadline_monotonic
-        self._sleep = sleeper if sleeper is not None else time.sleep
+        self._sleep = sleeper if sleeper is not None else interruptible_sleep
         self._progress_interval_seconds = max(progress_interval_seconds, 0.01)
         self._budget = budget or SlidingWeightBudget(
             limit=weight_per_minute,
