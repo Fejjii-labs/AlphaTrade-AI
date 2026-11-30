@@ -564,3 +564,80 @@ def test_additive_migration_roundtrip_preserves_existing_records(monkeypatch):
             == "immutable native evidence"
         )
     engine.dispose()
+
+
+def attached_source(session, text):
+    """A user message that carried an uploaded file, as the turn service stores it."""
+    service = ConversationService(session)
+    conversation = service.get_or_create(
+        organization_id=ORG_A, user_id=USER_A, conversation_id=None
+    )
+    row = service.append_message(
+        conversation=conversation,
+        role=ConversationMessageRole.USER,
+        content=text,
+        payload={
+            "interactive_agent": {
+                "attachments": [
+                    {
+                        "attachment_id": str(uuid4()),
+                        "kind": "document",
+                        "filename": "rules.pdf",
+                        "content_type": "application/pdf",
+                        "size_bytes": 10,
+                    }
+                ]
+            }
+        },
+    )
+    session.flush()
+    return conversation, row
+
+
+FILE_REQUESTS = [
+    "I don't see any attached files. Could you upload them?",
+    "No attached document came through; please re-send the PDF.",
+    "Could you attach the file you mentioned?",
+    "I can't open the attachment. Please upload it again.",
+]
+
+
+@pytest.mark.parametrize("question", FILE_REQUESTS)
+def test_a_request_to_upload_files_is_dropped_when_files_were_attached(capture_db, question):
+    factory, settings = capture_db
+    with factory() as session:
+        conversation, row = attached_source(session, "Please review the attached files.")
+        model = FixtureModel(CapturePlan(entries=[], clarification=question))
+        entries, status, clarification = capture(session, settings, model, conversation, row)
+    assert (entries, status, clarification) == ([], "not_needed", None)
+
+
+def test_a_file_request_does_not_save_entries_it_rested_on(capture_db):
+    factory, settings = capture_db
+    with factory() as session:
+        conversation, row = attached_source(session, "Please review the attached files.")
+        model = FixtureModel(
+            CapturePlan(entries=[suggestion(row.content)], clarification=FILE_REQUESTS[0])
+        )
+        entries, status, clarification = capture(session, settings, model, conversation, row)
+        assert (entries, status, clarification) == ([], "not_needed", None)
+        assert session.scalar(select(func.count()).select_from(AgentSavedEntry)) == 0
+
+
+def test_a_real_clarification_is_kept_even_when_files_were_attached(capture_db):
+    factory, settings = capture_db
+    question = "A rule for future trades or a reflection?"
+    with factory() as session:
+        conversation, row = attached_source(session, "I always wait for a close, see my notes.")
+        model = FixtureModel(CapturePlan(entries=[], clarification=question))
+        _entries, status, clarification = capture(session, settings, model, conversation, row)
+    assert (status, clarification) == ("clarification", question)
+
+
+def test_the_same_question_is_kept_when_nothing_was_attached(capture_db):
+    factory, settings = capture_db
+    with factory() as session:
+        conversation, row = source(session, "Please review the attached files.")
+        model = FixtureModel(CapturePlan(entries=[], clarification=FILE_REQUESTS[0]))
+        _entries, status, clarification = capture(session, settings, model, conversation, row)
+    assert (status, clarification) == ("clarification", FILE_REQUESTS[0])
