@@ -66,6 +66,7 @@ from app.schemas.common import (
     MembershipRole,
     PaperAlertSeverity,
     PaperAlertType,
+    Timeframe,
     TradeDirection,
 )
 from app.schemas.execution_protocol import (
@@ -1034,7 +1035,10 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         )
 
     def _nested_refusal(
-        self, policy: object, assembled: AssembledCanonicalEvidence | None = None
+        self,
+        policy: object,
+        assembled: AssembledCanonicalEvidence | None = None,
+        direction: TradeDirection | None = None,
     ) -> str | None:
         """Nested trades on demo only on the configured timeframes and stages.
 
@@ -1062,7 +1066,42 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         stage = events[-1].stage
         if stage not in order or minimum not in order or order.index(stage) < order.index(minimum):
             return "nested_stage_below_minimum_on_demo"
-        return None
+        return self._nested_trend_refusal(spec, assembled, direction or spec.direction)
+
+    def _nested_trend_refusal(
+        self, spec: object, assembled: AssembledCanonicalEvidence, direction: TradeDirection
+    ) -> str | None:
+        """Optional 4h-trend filter (GOVERNED_DEMO_NESTED_HTF_TREND_TIMEFRAMES, default off).
+
+        On a listed trigger timeframe a confirmed Nested setup trades only with the 4h
+        trend. The trend comes from one Binance 4h read through the bot's market source
+        (cached per coin until the next 4h close); no read, or too few candles, is an
+        unknown trend and skips.
+        """
+        from app.services.nested_htf_trend import TREND_READ_BARS, htf_trend, trend_allows
+
+        listed = getattr(self._settings, "governed_demo_nested_htf_trend_timeframes", [])
+        trigger = getattr(getattr(spec, "trigger_timeframe", None), "value", None)
+        if not listed or trigger not in {str(tf).strip() for tf in listed}:
+            return None
+        trend = 0
+        source = self._market_source
+        if source is not None:
+            from app.evidence_pipeline.canonical import timeframe_identity
+            from app.market_contracts.errors import MarketContractError
+
+            try:
+                series = source.fetch_closed_ohlcv(  # type: ignore[attr-defined]
+                    identity=timeframe_identity(assembled.identity, Timeframe.H4),
+                    instrument=assembled.identity.instrument,
+                    timeframe=Timeframe.H4,
+                    min_final_bars=TREND_READ_BARS,
+                    evaluated_at=assembled.evaluated_at,
+                )
+                trend = htf_trend([float(bar.close) for bar in series.bars])
+            except MarketContractError:
+                trend = 0
+        return None if trend_allows(trend, direction) else "nested_against_4h_trend"
 
     def _dline_refusal(self, policy: object) -> str | None:
         """D-line trades only under demo data mode with demo partial exits (its ladder).
@@ -1167,7 +1206,9 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         dline_spec = getattr(policy, "authored_spec", None)
         dline = isinstance(dline_spec, DlineLiveSpec)
         structure_ladder = self._structure_ladder_enabled(policy)
-        dline_refusal = self._dline_refusal(policy) or self._nested_refusal(policy, assembled)
+        dline_refusal = self._dline_refusal(policy) or self._nested_refusal(
+            policy, assembled, getattr(candidate, "direction", None)
+        )
         if dline_refusal is not None:
             return dline_refusal
         # Read structure with the same ATR floor, without changing the evidence
