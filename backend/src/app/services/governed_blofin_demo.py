@@ -29,6 +29,7 @@ from app.db.models import (
     BotRiskSettings,
     ExecutionAccount,
     ExecutionCommand,
+    ExecutionFillFact,
     ExecutionProjection,
     ExecutionReceipt,
     GovernedDemoLifecycleResolution,
@@ -49,6 +50,7 @@ from app.providers.exchange.demo_preflight import failure_diagnostics
 from app.providers.exchange.factory import build_blofin_client
 from app.providers.exchange.governed_blofin import (
     CONFIGURED_DEMO_MARGIN_ASSUMPTION,
+    DemoFill,
     DemoOrderEvidence,
     DemoVenueSnapshot,
     GovernedBloFinDemoProvider,
@@ -2245,7 +2247,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                     plan=envelope.plan, client_order_id=client_order_id
                 )
             except Exception:
-                return "demo_reconciliation_unavailable"
+                return self._ladder_without_entry_read(session, command, envelope.plan, effect)
             if evidence is None:
                 return "demo_ambiguous_operator_hold"
             self._safety(session).lock_epoch(
@@ -2304,6 +2306,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                     demo_native_tpsl_id=evidence.native_tpsl_id,
                 )
             exit_unavailable = False
+            liquidation_hold: str | None = None
             if evidence.fills:
                 projection = session.scalar(
                     select(ExecutionProjection).where(
@@ -2360,7 +2363,12 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                             protected=evidence.protected,
                         )
                         session.commit()
-                        return liquidation_reason
+                        # Audit H-3: the hold is about margin, not the bot's exits. A
+                        # stepped-exit trade still gets its exit proof and stop step,
+                        # which only reduce the position (stop only while armed).
+                        if not self._ladder_managed(envelope.plan):
+                            return liquidation_reason
+                        liquidation_hold = liquidation_reason
                 try:
                     exit_evidence = self._get_provider().reconcile_exit(
                         plan=envelope.plan, entry=evidence
@@ -2375,6 +2383,12 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                         ),
                         source="demo_protection",
                     )
+                    if self._ladder_managed(envelope.plan):
+                        # Audit H-3: no step on a position the bot cannot explain, but
+                        # say so once; the BloFin backup stop is left in place.
+                        _page_ladder_stopped(
+                            self._settings, session, command, envelope.plan, "position_lineage"
+                        )
                     session.commit()
                     return "demo_position_lineage_operator_hold"
                 except Exception:
@@ -2417,6 +2431,9 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                         return "demo_exit_projection_operator_hold"
                 # A ladder entry has no attached TP/SL; the bot manages its exits.
                 ladder_reason = self._manage_demo_ladder(session, command, envelope.plan, evidence)
+                if liquidation_hold is not None:
+                    session.commit()  # The liquidation disposition stays the record.
+                    return liquidation_hold
                 if ladder_reason is not None:
                     effect.reconciliation_disposition = (
                         "DEMO_LADDER_" + (ladder_reason.removeprefix("demo_ladder_").upper()[:68])
@@ -2459,6 +2476,51 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 )
             session.commit()
             return reason
+
+    def _ladder_managed(self, plan: PlanRevision) -> bool:
+        """The bot, not an attached BloFin TP/SL, manages this plan's exits."""
+
+        # Without fills a ladder plan reads as a LadderRefusal, any other plan as None.
+        return partial_exits_enabled(self._settings, BLOFIN_DEMO_VENUE) and (
+            demo_entry_terms(plan, ()) is not None
+        )
+
+    def _ladder_without_entry_read(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        effect: VenueSubmitEffect,
+    ) -> str:
+        """Audit H-3: an unreadable entry order does not stop a stepped-exit trade's exits.
+
+        A finished entry's recorded fills cannot change, so the stop and target
+        step runs from them; the step reads the BloFin position itself and holds
+        on any mismatch. Recorded fills without a finished entry cannot size the
+        exits safely: no step and one page. Nothing here touches the backup stop.
+        """
+
+        reason = "demo_reconciliation_unavailable"
+        if not self._ladder_managed(plan):
+            return reason
+        logger.warning("demo_entry_read_failed command_id=%s", command.id, exc_info=True)
+        fills, status = _recorded_entry(session, command, plan, effect)
+        if status is None:
+            if fills:
+                _page_ladder_stopped(self._settings, session, command, plan, "entry_unreadable")
+            session.commit()
+            return reason
+        recorded = DemoOrderEvidence(
+            order_id="",
+            client_order_id=effect.client_order_id,
+            status=status,
+            fills=fills,
+            protected=False,
+            protection_status="unavailable",
+        )
+        self._manage_demo_ladder(session, command, plan, recorded)
+        session.commit()
+        return reason
 
     def _demo_ladder_hold(self, session: Session, command: ExecutionCommand) -> str | None:
         from app.db.models import AccountRiskAccountingState
@@ -2518,6 +2580,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         if isinstance(terms, LadderRefusal):
             self._arm_ladder_kill_switch(session, command, f"ladder unmanageable: {terms.reason}")
             return "demo_ladder_unmanageable_operator_hold"
+        _clear_ladder_stopped(command.id)  # the step runs again; a new stop pages again
         # The kill switch, pause and loss lock still let a crossed stop close
         # (the manager blocks targets only); any other hold touches no venue.
         hold = self._demo_ladder_hold(session, command)
@@ -2934,6 +2997,83 @@ _LADDER_PROBLEMS = {
     "step_failed": "the bot could not run its exit check (stop and targets) this cycle",
 }
 
+# Audit H-3: problems that stop the bot's own stop and target steps for a trade.
+_LADDER_STOPPED = {
+    "position_lineage": (
+        "BloFin's position differs from the bot's own fills, so the bot stopped its stop "
+        "and target steps for this trade and armed the kill switch"
+    ),
+    "entry_unreadable": (
+        "the bot cannot read this trade's entry order on BloFin, so it stopped its stop "
+        "and target steps for this trade"
+    ),
+}
+_STOPPED_PAGED: set[tuple[UUID, str]] = set()
+
+
+def _page_ladder_stopped(
+    settings: Settings,
+    session: Session,
+    command: ExecutionCommand,
+    plan: PlanRevision,
+    problem: str,
+) -> None:
+    """One page per trade and problem, not one per cycle, while the steps stay stopped."""
+
+    if (command.id, problem) in _STOPPED_PAGED:
+        return
+    _STOPPED_PAGED.add((command.id, problem))
+    _alert_ladder_problem(settings, session, command, plan, problem)
+
+
+def _clear_ladder_stopped(command_id: UUID) -> None:
+    for problem in _LADDER_STOPPED:
+        _STOPPED_PAGED.discard((command_id, problem))
+
+
+def _recorded_entry(
+    session: Session, command: ExecutionCommand, plan: PlanRevision, effect: VenueSubmitEffect
+) -> tuple[tuple[DemoFill, ...], str | None]:
+    """Entry fills already recorded for this command, and the entry's final status.
+
+    The status is None unless the record proves the entry finished: filled to
+    the plan quantity, or cancelled after a partial fill. Exit sizing uses only
+    quantity and price; reported fees are not needed and are not invented.
+    """
+
+    facts = session.scalars(
+        select(ExecutionFillFact).where(
+            ExecutionFillFact.command_id == command.id,
+            ExecutionFillFact.venue_source == "blofin_demo",
+        )
+    ).all()
+    fills = tuple(
+        sorted(
+            (
+                DemoFill(
+                    fact.source_fill_identity,
+                    fact.quantity,
+                    fact.price,
+                    fact.occurred_at,
+                    Decimal("0"),
+                )
+                for fact in facts
+            ),
+            key=lambda fill: (fill.occurred_at, fill.identity),
+        )
+    )
+    projection = session.scalar(
+        select(ExecutionProjection).where(ExecutionProjection.receipt_id == effect.receipt_id)
+    )
+    filled = sum((fill.quantity for fill in fills), Decimal("0"))
+    if not fills or projection is None or projection.filled_quantity != filled:
+        return fills, None
+    if filled == plan.quantity.value:
+        return fills, "filled"
+    if projection.state is ExecutionReceiptState.PARTIALLY_FILLED_CANCELLED:
+        return fills, "canceled"
+    return fills, None
+
 
 def _alert_ladder_problem(
     settings: Settings,
@@ -2945,12 +3085,21 @@ def _alert_ladder_problem(
     """Telegram page for a stepped-exit trade whose protection failed (audit H-2).
 
     Sent after commit; repeated every 15 minutes while the same problem continues.
+    A problem that stops the steps (audit H-3) is sent once, by ``_page_ladder_stopped``.
     Never changes the reconcile outcome.
     """
 
-    detail = _LADDER_PROBLEMS.get(problem)
+    detail = _LADDER_PROBLEMS.get(problem) or _LADDER_STOPPED.get(problem)
     if detail is None:
         return
+    if problem in _LADDER_STOPPED:
+        footer = (
+            "Any BloFin backup stop is left in place. Check the position on BloFin."
+            if getattr(settings, "governed_demo_ladder_backup_stop", False)
+            else "There is no BloFin backup stop for this trade. Check the position on BloFin."
+        )
+    else:
+        footer = "The bot keeps managing the trade. If this repeats, check the position on BloFin."
     try:
         from app.services.demo_trade_telegram import _coin
         from app.services.paper_exit_monitor import ExitMonitorAlert
@@ -2962,7 +3111,7 @@ def _alert_ladder_problem(
             [
                 f"\u26a0\ufe0f Demo trade needs a look: {trade}",
                 f"Problem: {detail}.",
-                "The bot keeps managing the trade. If this repeats, check the position on BloFin.",
+                footer,
             ]
         )
         queue_safety_alert(
