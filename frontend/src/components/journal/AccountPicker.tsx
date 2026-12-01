@@ -3,11 +3,14 @@
 import { useCallback } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { api } from "@/lib/api";
 import type { LiveMirrorStatus } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
 import {
+  ACCOUNT_VIEW_OPTIONS,
+  type AccountView,
   JOURNAL_ACCOUNT_OPTIONS,
   type JournalAccount,
 } from "@/lib/journal-account";
@@ -73,5 +76,29 @@ export function LiveMirrorStatusLine() {
       Live mirror: {STATUS_TEXT[data.state]}
       {data.updated_at ? ` · ${formatDateTime(data.updated_at)}` : ""}
     </p>
+  );
+}
+
+/** Demo · Bot · Real money tabs at the top of Dashboard and Trades. */
+export function AccountTabs({
+  value,
+  onChange,
+}: {
+  value: AccountView | null;
+  onChange: (next: AccountView) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2" data-testid="account-tabs">
+      <SegmentedControl
+        aria-label="Account"
+        value={(value ?? "") as AccountView}
+        onChange={onChange}
+        options={ACCOUNT_VIEW_OPTIONS.map((option) => ({
+          ...option,
+          tone: option.value === "real_money" ? "default" : "demo",
+        }))}
+      />
+      {value === "real_money" ? <RealMoneyBadge /> : null}
+    </div>
   );
 }

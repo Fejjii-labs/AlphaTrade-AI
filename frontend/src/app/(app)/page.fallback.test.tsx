@@ -75,7 +75,7 @@ afterEach(() => {
 describe("Trader dashboard unavailable sources", () => {
   it("renders unavailable figures instead of zeros", () => {
     render(<DashboardPage />);
-    fireEvent.click(screen.getByRole("radio", { name: "Paper" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Other views" }), { target: { value: "paper" } });
     expect(screen.getByTestId("dashboard-equity")).toHaveTextContent(
       UNAVAILABLE,
     );

@@ -62,7 +62,7 @@ it("gates simulator requests on the Paper venue and renders sections while a slo
   ];
   for (const fn of simulatorSources) expect(fn).not.toHaveBeenCalled();
   expect(api.journal.statistics).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("radio", { name: "Paper" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Other views" }), { target: { value: "paper" } });
   for (const fn of simulatorSources) expect(fn).toHaveBeenCalledTimes(1);
   // Fast sections render while the watcher is still in flight.
   await waitFor(() =>

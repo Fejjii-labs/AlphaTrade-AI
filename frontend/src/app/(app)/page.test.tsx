@@ -210,7 +210,7 @@ describe("Trader dashboard", () => {
   });
   it("shows paper value, pnl, win rate, positions, and trader watcher status", () => {
     render(<DashboardPage />);
-    fireEvent.click(screen.getByRole("radio", { name: "Paper" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Other views" }), { target: { value: "paper" } });
     expect(screen.getByTestId("dashboard-equity")).toHaveTextContent(
       formatCurrency("1000.50"),
     );
@@ -239,7 +239,7 @@ describe("Trader dashboard", () => {
   it("does not present an unmeasured win rate as zero", () => {
     asyncState.data = dashboardData({ portfolio: okSource(portfolio(0, 0)) });
     render(<DashboardPage />);
-    fireEvent.click(screen.getByRole("radio", { name: "Paper" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Other views" }), { target: { value: "paper" } });
     expect(screen.getByTestId("dashboard-win-rate")).toHaveTextContent(
       UNAVAILABLE,
     );
@@ -263,7 +263,7 @@ describe("Trader dashboard", () => {
       }),
     });
     render(<DashboardPage />);
-    fireEvent.click(screen.getByRole("radio", { name: "Paper" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Other views" }), { target: { value: "paper" } });
     expect(screen.getByTestId("dashboard-open-count")).toHaveTextContent("3");
     expect(screen.getByTestId("dashboard-daily-status")).toHaveTextContent(
       "Unavailable",
@@ -283,7 +283,7 @@ describe("Trader dashboard", () => {
       screen.queryByTestId("dashboard-strategy-performance"),
     ).not.toBeInTheDocument();
     expect(screen.queryByText("ETHUSDT")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: "Paper" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Other views" }), { target: { value: "paper" } });
     expect(
       screen.queryByTestId("dashboard-demo-account"),
     ).not.toBeInTheDocument();
@@ -307,7 +307,7 @@ describe("Trader dashboard", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
     expect(screen.getByTestId("dashboard-demo-account")).toBeInTheDocument();
     expect(screen.queryByText(/unavailable:/i)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: "Paper" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Other views" }), { target: { value: "paper" } });
     expect(screen.getByTestId("dashboard-equity")).toHaveTextContent("Loading…");
     expect(screen.getByTestId("dashboard-equity")).not.toHaveTextContent(UNAVAILABLE);
   });
@@ -333,7 +333,7 @@ describe("Trader dashboard", () => {
     expect(strip).toHaveTextContent("Loss limit reached");
     expect(strip).not.toHaveTextContent(/display only|trades remaining/);
     expect(strip).not.toHaveTextContent("Europe/Paris");
-    fireEvent.click(screen.getByRole("radio", { name: "Paper" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Other views" }), { target: { value: "paper" } });
     expect(screen.getByTestId("dashboard-status-strip")).toHaveTextContent("Paused");
     expect(screen.getByTestId("dashboard-status-strip")).toHaveTextContent("Locked");
   });

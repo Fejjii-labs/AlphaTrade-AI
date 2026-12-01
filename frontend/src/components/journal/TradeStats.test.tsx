@@ -68,13 +68,24 @@ it("filters by family, coin, timeframe and direction, and sorts", async () => {
   expect(bySymbol.getAllByText(/USDT$/).map((n) => n.textContent)).toEqual(["ETHUSDT", "BTCUSDT"]);
 });
 
-it("sends no account for the default demo view and says nothing about real money", async () => {
+it("defaults to the bot, sends no account and says nothing about real money", async () => {
   render(<TradeStats />);
   await screen.findByRole("region", { name: "By strategy" });
   for (const call of vi.mocked(api.journal.statistics).mock.calls) {
     expect(call[0]).not.toHaveProperty("account");
+    expect(call[0]).toMatchObject({ source: "paper_execution" });
   }
   expect(screen.queryByTestId("real-money-badge")).not.toBeInTheDocument();
+});
+
+it("shows only my own demo trades on the Demo tab", async () => {
+  render(<TradeStats account="demo" />);
+  await screen.findByRole("region", { name: "By strategy" });
+  for (const call of vi.mocked(api.journal.statistics).mock.calls) {
+    expect(call[0]).toMatchObject({ source: "blofin_demo_manual" });
+    expect(call[0]).not.toHaveProperty("account");
+  }
+  expect(screen.getByTestId("stats-scope")).toHaveTextContent("My trades (BloFin demo)");
 });
 
 it("asks only for the real-money account, labelled, when it is picked", async () => {
@@ -88,5 +99,5 @@ it("asks only for the real-money account, labelled, when it is picked", async ()
   expect(calls.some((q) => q?.source === "paper_execution" || q?.source === "blofin_demo_manual")).toBe(false);
   expect(screen.getByTestId("real-money-badge")).toBeInTheDocument();
   expect(await screen.findByTestId("live-mirror-status")).toHaveAttribute("data-state", "incomplete");
-  expect(screen.getByRole("combobox", { name: "Stats source" })).toHaveDisplayValue("My real-money trades");
+  expect(screen.getByTestId("stats-scope")).toHaveTextContent("My real-money trades");
 });

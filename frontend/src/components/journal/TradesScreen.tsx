@@ -14,9 +14,15 @@ import { savedEntries } from "@/lib/api/saved-entries";
 import { onSessionCleared, sessionGeneration } from "@/lib/auth/session-events";
 import type { CanonicalJournalTradeListItem } from "@/lib/api/types";
 import { isBloFinDemoTrade } from "@/lib/journal-activity";
-import { parseJournalAccount, REAL_MONEY_SOURCE, type JournalAccount } from "@/lib/journal-account";
+import {
+  type AccountView,
+  isAccountView,
+  REAL_MONEY_SOURCE,
+  rememberAccountView,
+  storedAccountView,
+} from "@/lib/journal-account";
 
-import { AccountPicker, LiveMirrorStatusLine } from "./AccountPicker";
+import { AccountTabs, LiveMirrorStatusLine } from "./AccountPicker";
 import { BloFinFills, BloFinSyncLine } from "./BloFinSyncLine";
 import { SavedEntryDetail } from "./JournalKnowledgeWorkspace";
 import { JournalReturnLink, journalReturnKey } from "./JournalReturnLink";
@@ -24,12 +30,16 @@ import { JournalTradesTable } from "./JournalTradesTable";
 import { NewDemoOrder } from "./NewDemoOrder";
 import { TradeStats } from "./TradeStats";
 
-// Bot executions, my mirrored BloFin trades, and orders placed from the app (all BloFin demo).
-const TRADE_SOURCES = ["paper_execution", "blofin_demo_manual", "manual_demo_test"] as const;
+// Per tab, all on the BloFin demo account: the bot's executions, or my own trades (mirrored
+// hand trades and orders placed from the app).
+const TAB_SOURCES = {
+  bot: ["paper_execution"],
+  demo: ["blofin_demo_manual", "manual_demo_test"],
+} as const;
 const TRADE_LIMIT = 200;
 
-function accountQuery(account: JournalAccount, lead: "?" | "&" = "?"): string {
-  return account === "demo" ? "" : `${lead}account=${account}`;
+function accountQuery(account: AccountView, lead: "?" | "&" = "?"): string {
+  return `${lead}account=${account}`;
 }
 
 function tradeTime(t: CanonicalJournalTradeListItem): number {
@@ -56,11 +66,15 @@ function TradesContent() {
   const stats = params.get("tab") === "stats";
   const savedId = params.get("saved");
   const query = params.get("q") ?? "";
-  const account = parseJournalAccount(params.get("account"));
+  const param = params.get("account");
+  // The URL tab wins; otherwise the tab this browser used last (read after mount).
+  const [stored, setStored] = useState<AccountView | null>(null);
+  useEffect(() => setStored(storedAccountView()), []);
+  const account: AccountView | null = isAccountView(param) ? param : stored;
   const realMoney = account === "real_money";
 
   const loadTrades = useCallback(async () => {
-    if (stats || savedId) return null;
+    if (stats || savedId || account === null) return null;
     if (realMoney) {
       // Read-only mirror of my hand trades on the live account; never mixed with demo or bot.
       const page = await api.journal.listTrades({
@@ -71,10 +85,10 @@ function TradesContent() {
       return newestFirst(page.items.filter((t) => t.entry_time && t.status !== "cancelled"));
     }
     const pages = await Promise.all(
-      TRADE_SOURCES.map((source) => api.journal.listTrades({ source, venue: "blofin_demo", limit: TRADE_LIMIT })),
+      TAB_SOURCES[account].map((source) => api.journal.listTrades({ source, venue: "blofin_demo", limit: TRADE_LIMIT })),
     );
     return newestFirst(pages.flatMap((page) => page.items).filter(isBloFinDemoTrade));
-  }, [stats, savedId, realMoney]);
+  }, [stats, savedId, account, realMoney]);
   const loadNotes = useCallback(
     () => stats || savedId
       ? Promise.resolve(null)
@@ -115,20 +129,27 @@ function TradesContent() {
 
   return (
     <div className="page-sections" data-testid="trades-screen">
-      <PageHeader title="Trades" actions={realMoney ? null : <NewDemoOrder />} />
+      <PageHeader title="Trades" actions={account === "demo" ? <NewDemoOrder /> : null} />
+      {savedId ? null : (
+        <AccountTabs
+          value={account}
+          onChange={(next) => {
+            rememberAccountView(next);
+            setStored(next);
+            setParam("account", next);
+          }}
+        />
+      )}
       <LinkTabs
         aria-label="Trades views"
         activeId={stats ? "stats" : "trades"}
         items={[
-          { id: "trades", label: "Trades", href: `/journal${accountQuery(account)}` },
-          { id: "stats", label: "Stats", href: `/journal?tab=stats${accountQuery(account, "&")}` },
+          { id: "trades", label: "Trades", href: account ? `/journal${accountQuery(account)}` : "/journal" },
+          { id: "stats", label: "Stats", href: account ? `/journal?tab=stats${accountQuery(account, "&")}` : "/journal?tab=stats" },
         ]}
       />
-      {savedId ? null : (
-        <AccountPicker value={account} onChange={(next) => setParam("account", next === "demo" ? "" : next)} />
-      )}
       {stats ? (
-        <TradeStats account={account} />
+        account ? <TradeStats key={account} account={account} /> : <p role="status">Loading stats…</p>
       ) : savedId ? (
         <>
           <JournalReturnLink />
@@ -149,7 +170,7 @@ function TradesContent() {
             value={query}
             onChange={(e) => setParam("q", e.target.value)}
           />
-          {loading ? (
+          {loading || account === null ? (
             <p role="status">Loading trades…</p>
           ) : trades == null ? (
             <p role="alert">Trades unavailable.</p>

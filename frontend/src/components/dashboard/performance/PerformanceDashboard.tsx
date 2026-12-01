@@ -83,6 +83,7 @@ export function PerformanceDashboard({
   now,
   refreshKey = 0,
   scope: controlledScope,
+  source: fixedSource,
   timezone,
 }: {
   /** Injected for deterministic tests; defaults to the current time. */
@@ -93,6 +94,8 @@ export function PerformanceDashboard({
    * hides its own scope picker so one control drives every dashboard block.
    */
   scope?: JournalDashboardScope;
+  /** Source chosen by the page-level account tab. When set, the source picker is hidden. */
+  source?: JournalTradeSource;
   /**
    * Resolved day-bucket zone from the page (risk settings → browser → UTC).
    * `null` = still resolving (no request yet); omitted = browser zone.
@@ -121,7 +124,7 @@ export function PerformanceDashboard({
     scope: JournalDashboardScope;
     value: JournalTradeSource | "";
   }>({ scope, value: "" });
-  const source = sourceState.scope === scope ? sourceState.value : "";
+  const source = fixedSource ?? (sourceState.scope === scope ? sourceState.value : "");
   const setSource = (value: JournalTradeSource | "") => setSourceState({ scope, value });
   const defaultCustom = useMemo(() => rangeParams("30d", today), [today]);
   const todayIso = defaultCustom.date_to ?? null;
@@ -214,7 +217,7 @@ export function PerformanceDashboard({
           </label>
             </>
           )}
-          {scope === "demo" && !sample ? (
+          {scope === "demo" && !sample && !fixedSource ? (
             <SegmentedControl
               aria-label="Trade source"
               value={source}

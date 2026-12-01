@@ -23,7 +23,7 @@ import {
   STRATEGY_FAMILIES,
   totalsOf,
 } from "@/lib/strategy-stats";
-import type { JournalAccount } from "@/lib/journal-account";
+import type { AccountView } from "@/lib/journal-account";
 import { cn } from "@/lib/utils";
 
 import { LiveMirrorStatusLine, RealMoneyBadge } from "./AccountPicker";
@@ -173,28 +173,28 @@ function StrategyBreakdown({ buckets, filters }: { buckets: JournalStatsBucket[]
   );
 }
 
-// Only the bot and my own BloFin demo trades; backtest, imported and other sources stay out.
-const STATS_SOURCES = {
-  paper_execution: "Bot",
-  blofin_demo_manual: "My BloFin trades",
-} as const satisfies Partial<Record<JournalTradeSource, string>>;
-// Real-money account: only my hand trades on the live BloFin account (read-only mirror).
-const REAL_MONEY_STATS_SOURCES: Record<string, string> = { blofin_live_manual: "My real-money trades" };
+// One source per account tab; backtest, imported and other sources stay out.
+const TAB_SOURCE: Record<AccountView, JournalTradeSource> = {
+  bot: "paper_execution",
+  demo: "blofin_demo_manual",
+  real_money: "blofin_live_manual",
+};
+const TAB_TITLE: Record<AccountView, string> = {
+  bot: "Bot trades (BloFin demo)",
+  demo: "My trades (BloFin demo)",
+  real_money: "My real-money trades (live BloFin, read-only)",
+};
 
-/** Trades → Stats: results for the picked source, then by source, strategy and symbol. */
-export function TradeStats({ account = "demo" }: { account?: JournalAccount }) {
-  const options: Record<string, string> = account === "real_money" ? REAL_MONEY_STATS_SOURCES : STATS_SOURCES;
-  const [picked, setSource] = useState<string>("paper_execution");
-  const source = (picked in options ? picked : Object.keys(options)[0]) as JournalTradeSource;
+/** Trades → Stats for one account tab: overall, then by strategy and symbol. */
+export function TradeStats({ account = "bot" }: { account?: AccountView }) {
+  const source = TAB_SOURCE[account];
   const [filters, setFilters] = useState<Filters>({ family: ALL, coin: ALL, timeframe: ALL, direction: ALL, sort: "net" });
   const loader = useCallback(async () => {
-    // The demo view sends no account parameter, so its requests are unchanged.
-    const accountParam = account === "real_money" ? { account } : {};
-    const scoped = { source, ...accountParam };
-    const [strategy, symbol, bySource] = await Promise.allSettled([
+    // Real money must be asked for explicitly; demo and bot send no account parameter.
+    const scoped = { source, ...(account === "real_money" ? { account } : {}) };
+    const [strategy, symbol] = await Promise.allSettled([
       api.journal.statistics({ group_by: "strategy", ...scoped }),
       api.journal.statistics({ group_by: "symbol", ...scoped }),
-      api.journal.statistics({ group_by: "source", ...accountParam }),
     ]);
     const byStrategy = strategy.status === "fulfilled" ? strategy.value : null;
     const bySymbol = symbol.status === "fulfilled" ? symbol.value : null;
@@ -202,32 +202,14 @@ export function TradeStats({ account = "demo" }: { account?: JournalAccount }) {
       overall: (byStrategy ?? bySymbol)?.overall ?? null,
       byStrategy: byStrategy?.buckets ?? null,
       bySymbol: bySymbol?.buckets ?? null,
-      bySource:
-        bySource.status === "fulfilled"
-          ? bySource.value.buckets
-              .filter((b) => b.key in options)
-              .map((b) => ({ ...b, label: options[b.key] }))
-          : null,
     };
-  }, [source, account, options]);
+  }, [source, account]);
   const { data, loading } = useAsyncData(loader, [loader]);
   const picker = (
-    <label className="inline-flex flex-wrap items-center gap-2 text-sm text-text-secondary">
-      Source
+    <p className="flex flex-wrap items-center gap-2 text-sm text-text-secondary" data-testid="stats-scope">
       {account === "real_money" ? <RealMoneyBadge /> : null}
-      <select
-        aria-label="Stats source"
-        value={source}
-        onChange={(event) => setSource(event.target.value)}
-        className="min-h-11 rounded-control border border-border bg-surface-1 px-2 text-sm text-text-primary"
-      >
-        {Object.keys(options).map((option) => (
-          <option key={option} value={option}>
-            {options[option]}
-          </option>
-        ))}
-      </select>
-    </label>
+      {TAB_TITLE[account]}
+    </p>
   );
   if (loading)
     return (
@@ -263,7 +245,6 @@ export function TradeStats({ account = "demo" }: { account?: JournalAccount }) {
         <Stat label="Avg R" value={m.average_r == null ? null : m.average_r.toFixed(2)} />
       </StatStrip>
       <StatsFilters filters={filters} onChange={setFilters} strategies={data.byStrategy} symbols={data.bySymbol} />
-      <Breakdown title="By source" buckets={data.bySource && sortBuckets(data.bySource, filters.sort)} />
       <StrategyBreakdown buckets={data.byStrategy} filters={filters} />
       <Breakdown
         title="By symbol"

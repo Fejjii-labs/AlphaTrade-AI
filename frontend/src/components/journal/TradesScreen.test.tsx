@@ -25,6 +25,7 @@ const snapshot = (over: Partial<BloFinSyncSnapshotItem> = {}) => ({
 }) as BloFinSyncSnapshotItem;
 
 beforeEach(() => {
+  window.localStorage.clear();
   identity = { user: { id: "reader-1" }, organization: { id: activityOrganization } };
   for (const key of [...params.keys()]) params.delete(key);
   vi.mocked(readNativeActivity).mockReset().mockResolvedValue(activityPage());
@@ -48,26 +49,39 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-it("lists bot and my BloFin demo trades, newest first, without simulator rows or the activity wall", async () => {
+it("defaults to the Bot tab and lists only bot trades on BloFin demo, newest first", async () => {
   render(<JournalPage />);
   const table = await screen.findByTestId("journal-trades-table");
   expect(screen.getByRole("heading", { level: 1, name: "Trades" })).toBeInTheDocument();
+  const tabs = within(screen.getByRole("radiogroup", { name: "Account" }));
+  expect(tabs.getAllByRole("radio").map((r) => r.textContent)).toEqual(["Demo", "Bot", "Real money"]);
+  expect(tabs.getByRole("radio", { name: "Bot" })).toHaveAttribute("aria-checked", "true");
   const rows = within(table).getAllByRole("row").slice(1);
   expect(rows.map((r) => within(r).getAllByRole("cell")[1]!.textContent)).toEqual([
-    expect.stringContaining("SOLUSDT"),
     expect.stringContaining("ETHUSDT"),
     expect.stringContaining("ZECUSDT"),
   ]);
-  // Bot and own trades together, each marked in the "By" column.
-  expect(rows.map((r) => within(r).getAllByRole("cell")[3]!.textContent)).toEqual(["Mine", "Bot", "Bot"]);
+  expect(rows.map((r) => within(r).getAllByRole("cell")[3]!.textContent)).toEqual(["Bot", "Bot"]);
   expect(screen.queryByText(/SIMULATED/)).not.toBeInTheDocument();
+  expect(screen.queryByText("SOLUSDT")).not.toBeInTheDocument();
   expect(api.journal.listTrades).toHaveBeenCalledWith({ source: "paper_execution", venue: "blofin_demo", limit: 200 });
-  expect(api.journal.listTrades).toHaveBeenCalledWith({ source: "blofin_demo_manual", venue: "blofin_demo", limit: 200 });
+  expect(api.journal.listTrades).not.toHaveBeenCalledWith(expect.objectContaining({ source: "blofin_demo_manual" }));
   expect(screen.queryByText(/History coverage/)).not.toBeInTheDocument();
-  expect(screen.queryByText(/Historical records/)).not.toBeInTheDocument();
   expect(screen.getByTestId("blofin-sync-line")).toHaveTextContent("BloFin · Synced 2 min ago");
   // Fills load only when expanded.
   expect(readNativeActivity).not.toHaveBeenCalled();
+});
+
+it("lists only my own BloFin demo trades on the Demo tab", async () => {
+  params.set("account", "demo");
+  render(<JournalPage />);
+  const table = await screen.findByTestId("journal-trades-table");
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows.map((r) => within(r).getAllByRole("cell")[1]!.textContent)).toEqual([expect.stringContaining("SOLUSDT")]);
+  expect(rows.map((r) => within(r).getAllByRole("cell")[3]!.textContent)).toEqual(["Mine"]);
+  expect(api.journal.listTrades).toHaveBeenCalledWith({ source: "blofin_demo_manual", venue: "blofin_demo", limit: 200 });
+  expect(api.journal.listTrades).toHaveBeenCalledWith({ source: "manual_demo_test", venue: "blofin_demo", limit: 200 });
+  expect(api.journal.listTrades).not.toHaveBeenCalledWith(expect.objectContaining({ source: "paper_execution" }));
 });
 
 it("shows fills with contracts and their coin amount when expanded", async () => {
@@ -118,7 +132,7 @@ it("clears the list when the authenticated user changes", async () => {
   expect(screen.queryByText("ETHUSDT")).not.toBeInTheDocument();
 });
 
-it("shows Trades and Stats as URL tabs; Stats offers only Bot and My BloFin trades", async () => {
+it("shows Trades and Stats as URL tabs that keep the account; Stats follows the account tab", async () => {
   const metrics = (over: Record<string, unknown> = {}) => ({
     trade_count: 4, wins: 3, losses: 1, breakeven: 0, win_rate: 0.75, pnl_sample_count: 4,
     net_pnl_total: "42.5", gross_pnl_total: "45", expectancy: null, average_winner: null, average_loser: null,
@@ -142,8 +156,8 @@ it("shows Trades and Stats as URL tabs; Stats offers only Bot and My BloFin trad
   render(<JournalPage />);
   const tabs = screen.getByRole("navigation", { name: "Trades views" });
   expect([...tabs.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href"), a.getAttribute("aria-current")])).toEqual([
-    ["Trades", "/journal", "page"],
-    ["Stats", "/journal?tab=stats", null],
+    ["Trades", "/journal?account=bot", "page"],
+    ["Stats", "/journal?tab=stats&account=bot", null],
   ]);
   cleanup();
   vi.mocked(api.journal.listTrades).mockClear();
@@ -151,19 +165,18 @@ it("shows Trades and Stats as URL tabs; Stats offers only Bot and My BloFin trad
   render(<JournalPage />);
   const stats = await screen.findByTestId("trade-stats");
   expect(screen.getByRole("link", { name: "Stats" })).toHaveAttribute("aria-current", "page");
-  const picker = screen.getByRole("combobox", { name: "Stats source" });
-  expect([...picker.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["Bot", "My BloFin trades"]);
+  expect(screen.getByTestId("stats-scope")).toHaveTextContent("Bot trades (BloFin demo)");
   expect(stats).toHaveTextContent("Win rate75.0%");
   expect(stats).toHaveTextContent("Net P&L+42.50");
-  const bySource = within(screen.getByRole("region", { name: "By source" }));
-  fireEvent.click(bySource.getByRole("button", { name: /By source/ }));
-  expect(bySource.getByText("Bot")).toBeInTheDocument();
-  expect(bySource.queryByText(/Backtest/i)).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "By source" })).not.toBeInTheDocument();
   expect(within(screen.getByRole("region", { name: "By symbol" })).getByText("-3.00")).toHaveClass("text-negative");
   expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "strategy", source: "paper_execution" });
   vi.mocked(api.journal.statistics).mockClear();
-  fireEvent.change(picker, { target: { value: "blofin_demo_manual" } });
-  await waitFor(() => expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "strategy", source: "blofin_demo_manual" }));
+  cleanup();
+  params.set("account", "demo");
+  render(<JournalPage />);
+  await screen.findByTestId("trade-stats");
+  expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "strategy", source: "blofin_demo_manual" });
   expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "symbol", source: "blofin_demo_manual" });
   expect(api.journal.listTrades).not.toHaveBeenCalled();
 });
@@ -175,7 +188,8 @@ it("says Stats are unavailable instead of showing zeros", async () => {
   expect(await screen.findByText("Stats unavailable.")).toBeInTheDocument();
 });
 
-it("offers New demo order in the Trades header on both tabs", async () => {
+it("offers New demo order on the Demo tab only, on both Trades and Stats", async () => {
+  params.set("account", "demo");
   render(<JournalPage />);
   expect(screen.getByRole("button", { name: "New demo order" })).toBeInTheDocument();
   cleanup();
@@ -183,6 +197,13 @@ it("offers New demo order in the Trades header on both tabs", async () => {
   params.set("tab", "stats");
   render(<JournalPage />);
   expect(screen.getByRole("button", { name: "New demo order" })).toBeInTheDocument();
+  cleanup();
+  for (const account of ["bot", "real_money"]) {
+    params.set("account", account);
+    render(<JournalPage />);
+    expect(screen.queryByRole("button", { name: "New demo order" })).not.toBeInTheDocument();
+    cleanup();
+  }
 });
 
 it("opens a saved note from ?saved= with a way back", async () => {
@@ -204,19 +225,16 @@ it("renders trades even if saved notes are still loading", async () => {
   expect(savedEntries.list).toHaveBeenCalledTimes(1);
 });
 
-it("defaults to the demo account and shows the account choice", async () => {
+it("remembers the last account tab when the link has none", async () => {
+  window.localStorage.setItem("alphatrade.account-view", "demo");
   render(<JournalPage />);
   await screen.findByTestId("journal-trades-table");
-  const picker = screen.getByRole("combobox", { name: "Account" });
-  expect(picker).toHaveValue("demo");
-  expect(within(picker).getAllByRole("option").map((o) => o.textContent)).toEqual([
-    "Demo (bot + manual)",
-    "Real money (manual)",
-  ]);
-  expect(screen.queryByTestId("real-money-badge")).not.toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: "Demo" })).toHaveAttribute("aria-checked", "true");
+  expect(api.journal.listTrades).toHaveBeenCalledWith({ source: "blofin_demo_manual", venue: "blofin_demo", limit: 200 });
   for (const call of vi.mocked(api.journal.listTrades).mock.calls) {
     expect(call[0]).not.toHaveProperty("account");
   }
+  window.localStorage.clear();
 });
 
 it("shows only the read-only live mirror, with a Real money badge, for the real-money account", async () => {
@@ -234,7 +252,7 @@ it("shows only the read-only live mirror, with a Real money badge, for the real-
   expect(within(table).getByText("BTCUSDT")).toBeInTheDocument();
   expect(within(table).getByTestId("real-money-badge")).toHaveTextContent("Real money");
   expect(screen.queryByText("LEAKUSDT")).not.toBeInTheDocument();
-  expect(screen.getByRole("combobox", { name: "Account" })).toHaveValue("real_money");
+  expect(screen.getByRole("radio", { name: "Real money" })).toHaveAttribute("aria-checked", "true");
   expect(api.journal.listTrades).toHaveBeenCalledWith({
     source: "blofin_live_manual",
     account: "real_money",
