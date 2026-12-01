@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readNativeActivity } from "@/lib/api/blofin-activity";
 import { demoAccountApi, type DashboardDemoAccount } from "@/lib/api/dashboard-demo-account";
@@ -18,9 +18,9 @@ const performanceInstances = vi.hoisted(() => ({ next: 0 }));
 vi.mock("./performance/PerformanceDashboard", async () => {
   const { useState } = await import("react");
   return {
-    PerformanceDashboard: ({ scope }: { scope?: string }) => {
+    PerformanceDashboard: ({ scope, source }: { scope?: string; source?: string }) => {
       const [instance] = useState(() => (performanceInstances.next += 1));
-      return <span data-testid="performance-instance" data-scope={scope}>{instance}</span>;
+      return <span data-testid="performance-instance" data-scope={scope} data-source={source ?? ""}>{instance}</span>;
     },
   };
 });
@@ -42,7 +42,10 @@ beforeEach(() => {
   vi.mocked(readNativeActivity).mockReset().mockResolvedValue(activityPage());
   vi.mocked(demoAccountApi.latest).mockReset().mockResolvedValue(account);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+});
 
 describe("Dashboard native integration", () => {
   it("shows simplified native activity and keeps internal simulator records out of BloFin", async () => {
@@ -52,7 +55,7 @@ describe("Dashboard native integration", () => {
     expect(screen.queryByTestId("native-activity-statistics")).not.toBeInTheDocument();
     expect(screen.queryByText("History coverage & age")).not.toBeInTheDocument();
     expect(screen.queryByText(/SIMULATED/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: "Paper" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Other views" }), { target: { value: "paper" } });
     expect(screen.queryByTestId("native-activity")).not.toBeInTheDocument();
     expect(screen.getByText(/SIMULATED/)).toBeInTheDocument();
     expect(demoAccountApi.refresh).not.toHaveBeenCalled();
@@ -88,12 +91,11 @@ describe("Dashboard native integration", () => {
     expect(screen.getAllByRole("radiogroup")).toHaveLength(1);
     expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "demo");
     await screen.findByTestId("native-activity-row");
-    fireEvent.click(screen.getByRole("radio", { name: "Paper" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Other views" }), { target: { value: "paper" } });
     expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "paper");
     expect(screen.queryByTestId("native-activity")).not.toBeInTheDocument();
     expect(screen.getByText("Internal simulator")).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Other trade scopes" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Other")).not.toBeInTheDocument();
   });
 
   it("shows an alerts link in the status strip instead of the Attention and Daily Review cards", () => {
@@ -114,32 +116,37 @@ describe("Dashboard native integration", () => {
     expect(screen.queryByText(/Journal performance, BloFin demo account/)).not.toBeInTheDocument();
   });
 
-  it("disables Real unless real trading is verifiably enabled", () => {
-    const { rerender } = render(<TraderDashboardView data={data} posture={describeSafetyPosture("paper", false)} />);
-    expect(screen.getByRole("radio", { name: "Real" })).toBeDisabled();
-    expect(screen.queryByText(/Real is unavailable/)).not.toBeInTheDocument();
-    rerender(<TraderDashboardView data={data} posture={describeSafetyPosture("paper", null)} realTradingEnabled={null} />);
-    expect(screen.getByRole("radio", { name: "Real" })).toBeDisabled();
-    rerender(<TraderDashboardView data={data} posture={describeSafetyPosture("paper", true)} realTradingEnabled />);
-    expect(screen.getByRole("radio", { name: "Real" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("radio", { name: "Real" }));
-    expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "real");
-    expect(screen.getByTestId("dashboard-venue-no-account")).toHaveTextContent("Real trades");
+  it("shows Demo, Bot and Real money tabs, defaulting to Bot", async () => {
+    window.localStorage.clear();
+    render(<TraderDashboardView data={data} posture={describeSafetyPosture("paper", false)} />);
+    const tabs = within(screen.getByRole("radiogroup", { name: "Account" }));
+    expect(tabs.getAllByRole("radio").map((r) => r.textContent)).toEqual(["Demo", "Bot", "Real money"]);
+    expect(tabs.getByRole("radio", { name: "Bot" })).toHaveAttribute("aria-checked", "true");
+    const perf = () => screen.getByTestId("performance-instance");
+    expect(perf()).toHaveAttribute("data-scope", "demo");
+    expect(perf()).toHaveAttribute("data-source", "paper_execution");
+    fireEvent.click(tabs.getByRole("radio", { name: "Demo" }));
+    expect(perf()).toHaveAttribute("data-source", "blofin_demo_manual");
+    // The demo account card and activity belong to both the Demo and Bot tabs.
+    await screen.findByTestId("native-activity-row");
+    fireEvent.click(tabs.getByRole("radio", { name: "Real money" }));
+    expect(perf()).toHaveAttribute("data-scope", "real_money");
+    // The last tab is remembered for the next visit.
+    expect(window.localStorage.getItem("alphatrade.account-view")).toBe("real_money");
   });
 
   it("keeps real money out of the demo view and shows it only when picked", async () => {
     render(<TraderDashboardView data={data} posture={describeSafetyPosture("paper", false)} />);
     await screen.findByTestId("native-activity-row");
-    expect(screen.getByRole("combobox", { name: "Account" })).toHaveValue("demo");
     expect(screen.queryByTestId("dashboard-real-money")).not.toBeInTheDocument();
     expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "demo");
-    fireEvent.change(screen.getByRole("combobox", { name: "Account" }), { target: { value: "real_money" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Real money" }));
     const real = screen.getByTestId("dashboard-real-money");
     expect(real).toHaveTextContent("Real money");
     expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "real_money");
     // The demo account card and activity are not shown beside real-money figures.
     expect(screen.queryByTestId("native-activity")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole("combobox", { name: "Account" }), { target: { value: "demo" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Demo" }));
     expect(screen.queryByTestId("dashboard-real-money")).not.toBeInTheDocument();
     expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "demo");
   });

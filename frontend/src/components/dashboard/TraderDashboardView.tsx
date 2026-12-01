@@ -10,13 +10,16 @@ import { onSessionCleared, sessionGeneration } from "@/lib/auth/session-events";
 import { AttentionBadge } from "./AttentionCard";
 import { DailyStatusStrip, type KillSwitchDisplay } from "./DailyStatusStrip";
 import { BloFinDemoAccountCard } from "./BloFinDemoAccountCard";
-import { AccountPicker, LiveMirrorStatusLine, RealMoneyBadge } from "@/components/journal/AccountPicker";
-import type { JournalAccount } from "@/lib/journal-account";
+import { AccountTabs, LiveMirrorStatusLine, RealMoneyBadge } from "@/components/journal/AccountPicker";
+import {
+  type AccountView,
+  rememberAccountView,
+  storedAccountView,
+} from "@/lib/journal-account";
 import { PerformanceDashboard } from "./performance/PerformanceDashboard";
 import {
   DEFAULT_SCOPE,
   SCOPE_LABELS,
-  SCOPE_OPTIONS,
 } from "./performance/performance-model";
 
 import {
@@ -36,7 +39,6 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataNumber } from "@/components/ui/data-number";
 import { PageHeader } from "@/components/ui/page-header";
-import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { SafetyPostureDisplay } from "@/components/workflows/safetyPostureDisplay";
 import type { SourceResult } from "@/components/workflows/sourceResult";
 import {
@@ -68,36 +70,7 @@ export type TraderDashboardData = {
 /** One venue for the whole page: performance, account card and activity. */
 export type DashboardVenue = JournalDashboardScope;
 
-export function DashboardVenueControl({
-  value,
-  onChange,
-  realTradingEnabled,
-}: {
-  value: DashboardVenue;
-  onChange: (next: DashboardVenue) => void;
-  realTradingEnabled: boolean | null | undefined;
-}) {
-  // Real is only selectable when the runtime posture verifiably enables it;
-  // false or unverified keeps it disabled.
-  const realDisabled = realTradingEnabled !== true;
-  return (
-    <div
-      className="flex flex-wrap items-center gap-3 text-sm"
-      data-testid="dashboard-venue-control"
-    >
-      <span className="text-text-secondary">Venue</span>
-      <SegmentedControl
-        aria-label="Dashboard venue"
-        value={value}
-        onChange={onChange}
-        options={SCOPE_OPTIONS.map((option) => ({
-          ...option,
-          disabled: option.value === "real" && realDisabled,
-        }))}
-      />
-    </div>
-  );
-}
+const DEFAULT_TAB: AccountView = "bot";
 
 function SectionEmpty({ title }: { title: string }) {
   return <EmptyState title={title} className="py-6" />;
@@ -111,7 +84,6 @@ export function TraderDashboardView({
   demoRefreshKey = 0,
   venue: controlledVenue,
   onVenueChange,
-  realTradingEnabled = false,
   killSwitch,
 }: {
   data: TraderDashboardData;
@@ -134,13 +106,19 @@ export function TraderDashboardView({
   const [ownVenue, setOwnVenue] = useState<DashboardVenue>(DEFAULT_SCOPE);
   const venue = controlledVenue ?? ownVenue;
   const setVenue = onVenueChange ?? setOwnVenue;
-  // Demo = configured BloFin demo account; Paper = internal simulator history.
-  // The account choice is separate from the venue: real money is a read-only mirror of my
-  // hand trades on the live account, and never part of the demo or paper views.
-  const [account, setAccount] = useState<JournalAccount>("demo");
-  const realMoney = account === "real_money";
+  // Demo / Bot / Real money tabs. Demo and Bot are the BloFin demo account (my trades or the
+  // bot's); Real money is the read-only mirror of my live trades. "Other → Paper simulator"
+  // keeps the internal simulator view (venue "paper"); the tab is then null.
+  const [tab, setTab] = useState<AccountView | null>(DEFAULT_TAB);
+  useEffect(() => setTab(storedAccountView()), []);
+  const chooseTab = (next: AccountView) => {
+    rememberAccountView(next);
+    setTab(next);
+    setVenue("demo");
+  };
+  const realMoney = tab === "real_money" && venue !== "paper";
   const demo = venue === "demo" && !realMoney;
-  const simulator = venue === "paper" && !realMoney;
+  const simulator = venue === "paper";
   const winRate = portfolioWinRate(data.portfolio);
   const expectancy = portfolioExpectancy(data.portfolio);
   const closedByStrategy = closedStrategyRows(data.portfolio);
@@ -217,13 +195,24 @@ export function TraderDashboardView({
         alerts={<AttentionBadge key={`attention-${accountContext}`} />}
       />
 
-      <DashboardVenueControl
-        value={venue}
-        onChange={setVenue}
-        realTradingEnabled={realTradingEnabled}
-      />
-
-      <AccountPicker value={account} onChange={setAccount} />
+      <div className="flex flex-wrap items-center gap-3" data-testid="dashboard-venue-control">
+        <AccountTabs value={simulator ? null : tab} onChange={chooseTab} />
+        <label className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
+          Other
+          <select
+            aria-label="Other views"
+            value={simulator ? "paper" : ""}
+            onChange={(event) => {
+              if (event.target.value === "paper") setVenue("paper");
+              else setVenue("demo");
+            }}
+            className="min-h-9 rounded-control border border-border bg-surface-1 px-2 text-xs text-text-primary"
+          >
+            <option value="">—</option>
+            <option value="paper">Paper simulator</option>
+          </select>
+        </label>
+      </div>
       {realMoney ? (
         <section aria-label="Real money" className="page-sections" data-testid="dashboard-real-money">
           <p className="flex flex-wrap items-center gap-2 text-sm text-text-secondary">
@@ -243,6 +232,7 @@ export function TraderDashboardView({
           key={`performance-${accountContext}`}
           refreshKey={demoRefreshKey}
           scope={venue}
+          source={demo ? (tab === "demo" ? "blofin_demo_manual" : "paper_execution") : undefined}
           timezone={dayZone}
         />
       )}
