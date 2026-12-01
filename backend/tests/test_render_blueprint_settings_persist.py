@@ -153,6 +153,7 @@ OPERATOR: dict[str, str] = {
     "BLOFIN_LIVE_READONLY_API_PASSPHRASE": "blofin_live_readonly_api_passphrase",
     "BLOFIN_LIVE_JOURNAL_ENABLED": "blofin_live_journal_enabled",
     "BLOFIN_LIVE_JOURNAL_ORGANIZATION_ID": "blofin_live_journal_organization_id",
+    "BLOFIN_LIVE_ALLOW_UNBOUND_KEY": "blofin_live_allow_unbound_key",
     "DATABASE_DISK_LIMIT_MB": "database_disk_limit_mb",
 }
 
@@ -186,6 +187,7 @@ _OFF_WHEN_UNSET = {
     "governed_demo_partial_exits_enabled",
     "blofin_demo_manual_mirror_enabled",
     "blofin_live_journal_enabled",
+    "blofin_live_allow_unbound_key",
 }
 
 

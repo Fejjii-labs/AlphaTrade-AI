@@ -299,5 +299,7 @@ services:
         sync: false
       - key: BLOFIN_LIVE_JOURNAL_ORGANIZATION_ID
         sync: false
+      - key: BLOFIN_LIVE_ALLOW_UNBOUND_KEY
+        sync: false
       - key: DATABASE_DISK_LIMIT_MB
         sync: false

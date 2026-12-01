@@ -100,9 +100,19 @@ the key is created, not detected at runtime.
 
 1. In BloFin: Profile → API Management → Create API Key (live account, not demo).
 2. Permissions: tick **Read** only. Leave **Trade** and **Transfer** unticked.
-3. Bind the key to the worker's **outbound IPs** (Render dashboard → the paper worker → Connect →
-   Outbound IPs). This is required: a key with no IP bound is refused at runtime, and BloFin also
-   expires keys with no IP bound after 90 days.
+3. IP binding. BloFin accepts single IPs only (up to 20, separated by spaces). Render's worker
+   egress is shared `/24` ranges (Render dashboard → the paper worker → Connect → Outbound), which
+   BloFin cannot bind. Two choices:
+   - **Bound (default).** Send the live reads through a static-IP proxy and bind its IPs. A key
+     with no IP bound is refused at runtime unless the opt-in below is set. (Proxy support is
+     not built yet.)
+   - **Unbound (owner decision, 2026-12-01).** Leave the IP box empty and set
+     `BLOFIN_LIVE_ALLOW_UNBOUND_KEY=true`. The key is accepted when every other rule holds, and
+     each check logs `blofin_live_key_unbound`. BloFin expires an unbound key after **90 days**:
+     the journal then stops with a `key_check_rejected` page. Create a new key, update the three
+     `BLOFIN_LIVE_READONLY_*` values, and set a reminder about 80 days ahead. A leaked unbound
+     Read-only key exposes balances and history from any address, but cannot trade or withdraw.
+     Leave **Transfer unticked**: the key-info response cannot show it.
 4. Save the API key, secret and passphrase somewhere safe. The secret is shown once.
 5. Do not reuse your demo key or the `BLOFIN_READONLY_*` key.
 
@@ -123,6 +133,7 @@ Set on the paper worker (declared with `sync: false` in `render.yaml`; values ar
 - `BLOFIN_LIVE_READONLY_API_SECRET`
 - `BLOFIN_LIVE_READONLY_API_PASSPHRASE`
 - `BLOFIN_LIVE_JOURNAL_ORGANIZATION_ID` (your organization id)
+- `BLOFIN_LIVE_ALLOW_UNBOUND_KEY` (`true` only for a key with no IP bound; default off)
 - `BLOFIN_LIVE_JOURNAL_ENABLED` (`true` to turn it on)
 
 Optional: `BLOFIN_LIVE_JOURNAL_INTERVAL_SECONDS` (default 300) and

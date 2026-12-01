@@ -172,3 +172,46 @@ def test_transient_failure_fails_closed_without_paging() -> None:
     outcome = _cycle(client, alerts)()
     assert (outcome.status, outcome.error) == ("degraded", "key_check_unavailable")
     assert alerts == [] and client.calls == [("GET", "/api/v1/user/query-apikey")]
+
+
+@pytest.mark.parametrize(
+    ("payload", "reason"),
+    [
+        ({"readOnly": 1}, None),
+        ({"readOnly": 1, "ips": []}, None),
+        ({"readOnly": 1, "ips": ["1.2.3.4"]}, None),
+        # The opt-in relaxes the IP rule only. Everything else still refuses.
+        ({"readOnly": 1, "ips": [""]}, "key_not_ip_bound"),
+        ({"readOnly": 1, "ips": "1.2.3.4"}, "key_not_ip_bound"),
+        ({"readOnly": 0}, "key_not_read_only"),
+        ({"readOnly": 1, "trade": True}, "key_trade_permission"),
+        ({"readOnly": 1, "transfer": 1}, "key_transfer_permission"),
+        ({"readOnly": 1, "withdraw": True}, "key_withdraw_permission"),
+        ({"ips": []}, "key_permission_unclear"),
+    ],
+)
+def test_unbound_opt_in_relaxes_only_the_ip_rule(payload: Any, reason: str | None) -> None:
+    assert live_key_refusal(payload, allow_unbound=True) == reason
+
+
+def test_unbound_key_is_refused_by_default_and_accepted_with_the_opt_in() -> None:
+    from app.workers.blofin_live_journal import BloFinLiveJournalCycle
+
+    unbound = {"uid": "x", "readOnly": 1, "ips": []}
+    alerts: list[str] = []
+    default = _cycle(_KeyClient(unbound), alerts)
+    assert default._key_refusal(_KeyClient(unbound)) == "key_not_ip_bound"
+    assert alerts == ["key_not_ip_bound"]
+    assert Settings(_env_file=None, environment="local").blofin_live_allow_unbound_key is False
+
+    accepted: list[str] = []
+    opted = BloFinLiveJournalCycle(
+        _settings(blofin_live_allow_unbound_key=True),
+        clock=lambda: NOW,
+        session_factory=_Session,
+        alert=lambda _s, reason, _n: accepted.append(reason),
+    )
+    assert opted._key_refusal(_KeyClient(unbound)) is None
+    assert accepted == []
+    # Read+Trade is still refused with the opt-in on.
+    assert opted._key_refusal(_KeyClient({"readOnly": 0, "ips": []})) == "key_not_read_only"
