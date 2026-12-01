@@ -36,3 +36,19 @@ it("warns when there are fewer than 30 closed trades", () => {
   render(<PerformanceKpiCards summary={summary(0)} />);
   expect(screen.queryByTestId("performance-small-sample")).not.toBeInTheDocument();
 });
+
+it("adds a liquidations card and a net P&L line without them, only when there are liquidations", () => {
+  render(
+    <PerformanceKpiCards
+      summary={{ ...summary(40), net_pnl: "-8500", liquidation_count: 4, net_pnl_excluding_liquidations: "120" }}
+    />,
+  );
+  expect(screen.getByTestId("kpi-liquidations")).toHaveTextContent("4");
+  expect(screen.getByTestId("kpi-net-pnl")).toHaveTextContent(/[-−]8500/);
+  expect(screen.getByTestId("kpi-net-pnl-excl-liquidations")).toHaveTextContent("excl. liquidations");
+  expect(screen.getByTestId("kpi-win-rate")).toHaveTextContent("50.0%");
+  cleanup();
+  render(<PerformanceKpiCards summary={{ ...summary(40), liquidation_count: 0 }} />);
+  expect(screen.queryByTestId("kpi-liquidations")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("kpi-net-pnl-excl-liquidations")).not.toBeInTheDocument();
+});

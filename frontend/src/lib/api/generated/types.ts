@@ -4048,6 +4048,11 @@ export interface components {
                 [key: string]: number;
             };
             /**
+             * Liquidation Count
+             * @default 0
+             */
+            liquidation_count?: number;
+            /**
              * Losses
              * @default 0
              */
@@ -4074,6 +4079,8 @@ export interface components {
             missing_fields?: {
                 [key: string]: number;
             };
+            /** Net Pnl Excluding Liquidations */
+            net_pnl_excluding_liquidations?: string | null;
             /** Net Pnl Total */
             net_pnl_total?: string | null;
             /**

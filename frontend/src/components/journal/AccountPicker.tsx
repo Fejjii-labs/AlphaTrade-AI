@@ -24,6 +24,15 @@ export function RealMoneyBadge() {
   );
 }
 
+/** Small marker for a trade BloFin liquidated. */
+export function LiquidatedBadge() {
+  return (
+    <Badge variant="danger" data-testid="liquidated-badge">
+      Liquidated
+    </Badge>
+  );
+}
+
 /** Account choice for trade lists and stats. Defaults to the existing demo view. */
 export function AccountPicker({
   value,

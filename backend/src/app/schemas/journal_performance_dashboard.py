@@ -67,6 +67,10 @@ class JournalDashboardSummary(StrictModel):
     # one classifier (net-PnL sign when recorded, else the recorded result).
     win_rate: float | None = None
     net_pnl: Decimal | None = None
+    # Liquidated closes. Net P&L, win rate and the other figures still include them; the
+    # exclusion figure is set only when the count is above 0.
+    liquidation_count: int = 0
+    net_pnl_excluding_liquidations: Decimal | None = None
     gross_profit: Decimal | None = None
     gross_loss: Decimal | None = None  # negative or zero
     profit_factor: float | None = None  # None without losing trades

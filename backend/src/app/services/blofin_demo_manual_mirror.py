@@ -81,6 +81,11 @@ from app.schemas.common import (
 )
 from app.schemas.dashboard_demo_account import DashboardDemoAccount
 from app.security.tenant import TenantContext
+from app.services.journal_liquidation import (
+    LIQUIDATION_EXIT_REASON,
+    LIQUIDATION_RATIO_THRESHOLD,
+    LIQUIDATION_TAG,
+)
 from app.services.risk.mirror_economics import RECONCILED_TAG, exact_prefix
 
 logger = structlog.get_logger("services.blofin_demo_manual_mirror")
@@ -135,6 +140,7 @@ _ROW_FIELDS = (
     "historyId",
     "instId",
     "leverage",
+    "liquidationPositions",
     "maxPositions",
     "openAveragePrice",
     "orderId",
@@ -143,6 +149,7 @@ _ROW_FIELDS = (
     "positions",
     "pnl",
     "realizedPnl",
+    "realizedPnlRatio",
     "reduceOnly",
     "settleCurrency",
     "side",
@@ -365,6 +372,7 @@ class MirrorDraft:
     price_matches: bool
     order_ids: tuple[str, ...]
     open_tracker: bool
+    liquidated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -447,6 +455,29 @@ class _Slice:
     target: Decimal | None = None
     order_ids: tuple[str, ...] = ()
     side_source: str = "side"
+    # BloFin realizedPnlRatio (P&L / margin) and liquidationPositions, as reported.
+    pnl_ratio: Decimal | None = None
+    liquidation_positions: Decimal | None = None
+
+
+def _slice_liquidated(sliver: _Slice) -> bool:
+    """Liquidation size reported, or this close lost its whole margin (ratio <= -1)."""
+    if sliver.liquidation_positions is not None and sliver.liquidation_positions > 0:
+        return True
+    return sliver.pnl_ratio is not None and sliver.pnl_ratio <= LIQUIDATION_RATIO_THRESHOLD
+
+
+def _group_liquidated(group: list[_Slice]) -> bool:
+    """A position is liquidated when any slice reports liquidated size, or its final close
+    (a liquidation closes whatever is left, so it is always the last slice) lost the margin.
+    An earlier partial close with a deep ratio is a manual close, not a liquidation."""
+    ordered = sorted(group, key=lambda item: (item.closed_at, item.history_id))
+    if any(
+        item.liquidation_positions is not None and item.liquidation_positions > 0
+        for item in ordered
+    ):
+        return True
+    return bool(ordered) and _slice_liquidated(ordered[-1])
 
 
 def _money(value: Decimal) -> Decimal:
@@ -714,6 +745,8 @@ def _parse_slices_detailed(
                 settle=meta.settle if meta else None,
                 side_conflict=conflict,
                 side_source=_side_source(row),
+                pnl_ratio=_decimal(row.get("realizedPnlRatio")),
+                liquidation_positions=_decimal(row.get("liquidationPositions")),
             )
         )
     return slices, skipped_rows, incomplete
@@ -945,6 +978,9 @@ def _draft_from_slice(sliver: _Slice) -> MirrorDraft:
     reason = "closed" if sliver.contracts == sliver.max_contracts else "partially_closed"
     if not verified:
         reason = "unverified"
+    liquidated = _slice_liquidated(sliver)
+    if liquidated:
+        reason = LIQUIDATION_EXIT_REASON
     return MirrorDraft(
         external_ref=f"blofin-demo-history:{sliver.history_id}",
         position_id=sliver.position_id,
@@ -972,6 +1008,7 @@ def _draft_from_slice(sliver: _Slice) -> MirrorDraft:
         price_matches=price_matches,
         order_ids=sliver.order_ids,
         open_tracker=False,
+        liquidated=liquidated,
     )
 
 
@@ -1027,6 +1064,7 @@ def _position_draft(
         )
     )
     size = _money(quantity)
+    liquidated = _group_liquidated(group)
     return replace(
         drafts[0],
         history_ids=tuple(item.history_id for item in group),
@@ -1043,9 +1081,14 @@ def _position_draft(
         result=result,
         verified=net is not None,
         order_ids=order_ids,
-        exit_reason=f"unverified:{reason}"
-        if reason
-        else ("closed" if quantity == first.max_contracts else "partially_closed"),
+        exit_reason=LIQUIDATION_EXIT_REASON
+        if liquidated
+        else (
+            f"unverified:{reason}"
+            if reason
+            else ("closed" if quantity == first.max_contracts else "partially_closed")
+        ),
+        liquidated=liquidated,
     )
 
 
@@ -1415,7 +1458,7 @@ def _tags(draft: MirrorDraft, existing: list[str], *, reconciled: bool) -> list[
         for tag in existing
         if isinstance(tag, str)
         and not tag.startswith("blofin-")
-        and tag not in {_VERIFIED, _UNVERIFIED}
+        and tag not in {_VERIFIED, _UNVERIFIED, LIQUIDATION_TAG}
     ]
     mirror = [f"blofin-history:{item}" for item in draft.history_ids]
     mirror.append(
@@ -1431,6 +1474,8 @@ def _tags(draft: MirrorDraft, existing: list[str], *, reconciled: bool) -> list[
         mirror = [tag for tag in mirror if tag != _UNVERIFIED]
     if reconciled:
         mirror.append(RECONCILED_TAG)
+    if draft.liquidated:
+        mirror.append(LIQUIDATION_TAG)
     return kept + mirror
 
 
@@ -2270,7 +2315,9 @@ def _without_verified_economics(built: BuildResult) -> BuildResult:
             gross_pnl=None,
             net_pnl=None,
             result=TradeResult.OPEN,
-            exit_reason="unverified:history_read_incomplete",
+            exit_reason=LIQUIDATION_EXIT_REASON
+            if draft.liquidated
+            else "unverified:history_read_incomplete",
             verified=False,
             planned_risk=None,
         )

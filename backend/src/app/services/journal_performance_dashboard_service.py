@@ -90,6 +90,7 @@ from app.schemas.journal_performance_dashboard import (
     JournalPerformanceDashboardResponse,
 )
 from app.schemas.journal_statistics import SampleConfidence
+from app.services.journal_liquidation import is_liquidation_exit
 from app.services.journal_statistics_service import _confidence
 
 _ZERO = Decimal("0")
@@ -374,9 +375,11 @@ def summarize(rows: list[JournalTradeStatsRow]) -> JournalDashboardSummary:
     losses = sum(1 for r in results if r == TradeResult.LOSS)
     breakeven = sum(1 for r in results if r == TradeResult.BREAKEVEN)
     pnls = [row.net_pnl for row in rows if row.net_pnl is not None]
+    liquidations = sum(1 for row in rows if is_liquidation_exit(row.exit_reason))
     if not pnls:
         return JournalDashboardSummary(
             trade_count=len(rows),
+            liquidation_count=liquidations,
             wins=wins,
             losses=losses,
             breakeven=breakeven,
@@ -406,6 +409,19 @@ def summarize(rows: list[JournalTradeStatsRow]) -> JournalDashboardSummary:
         breakeven=breakeven,
         win_rate=_ratio(wins, wins + losses),
         net_pnl=net_pnl,
+        liquidation_count=liquidations,
+        net_pnl_excluding_liquidations=(
+            sum(
+                (
+                    row.net_pnl
+                    for row in rows
+                    if row.net_pnl is not None and not is_liquidation_exit(row.exit_reason)
+                ),
+                _ZERO,
+            )
+            if liquidations
+            else None
+        ),
         gross_profit=gross_profit,
         gross_loss=gross_loss,
         profit_factor=float(gross_profit / -gross_loss) if gross_loss < 0 else None,

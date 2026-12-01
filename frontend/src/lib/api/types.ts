@@ -4600,6 +4600,10 @@ export interface JournalTradeStatsMetrics {
   win_rate: number | null;
   pnl_sample_count: number;
   net_pnl_total: string | null;
+  /** Liquidated closes. Every other figure still includes them. */
+  liquidation_count?: number;
+  /** Set only when liquidation_count is above 0. */
+  net_pnl_excluding_liquidations?: string | null;
   gross_pnl_total: string | null;
   expectancy: string | null;
   average_winner: string | null;
@@ -4720,6 +4724,10 @@ export interface JournalDashboardSummary {
   breakeven: number;
   win_rate: number | null;
   net_pnl: string | null;
+  /** Liquidated closes. Every other figure still includes them. */
+  liquidation_count?: number;
+  /** Set only when liquidation_count is above 0. */
+  net_pnl_excluding_liquidations?: string | null;
   gross_profit: string | null;
   gross_loss: string | null;
   profit_factor: number | null;

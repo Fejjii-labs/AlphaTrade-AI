@@ -20650,6 +20650,11 @@
             ],
             "title": "Gross Profit"
           },
+          "liquidation_count": {
+            "default": 0,
+            "title": "Liquidation Count",
+            "type": "integer"
+          },
           "losses": {
             "default": 0,
             "title": "Losses",
@@ -20666,6 +20671,18 @@
               }
             ],
             "title": "Net Pnl"
+          },
+          "net_pnl_excluding_liquidations": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl Excluding Liquidations"
           },
           "pnl_pending_count": {
             "default": 0,
@@ -25202,6 +25219,11 @@
             ],
             "title": "Gross Pnl Total"
           },
+          "liquidation_count": {
+            "default": 0,
+            "title": "Liquidation Count",
+            "type": "integer"
+          },
           "losses": {
             "default": 0,
             "title": "Losses",
@@ -25216,6 +25238,18 @@
             "default": 0,
             "title": "Mfe Sample Count",
             "type": "integer"
+          },
+          "net_pnl_excluding_liquidations": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl Excluding Liquidations"
           },
           "net_pnl_total": {
             "anyOf": [
@@ -50067,6 +50101,11 @@
             "title": "Invalid Fields",
             "type": "object"
           },
+          "liquidation_count": {
+            "default": 0,
+            "title": "Liquidation Count",
+            "type": "integer"
+          },
           "losses": {
             "default": 0,
             "title": "Losses",
@@ -50118,6 +50157,18 @@
             },
             "title": "Missing Fields",
             "type": "object"
+          },
+          "net_pnl_excluding_liquidations": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl Excluding Liquidations"
           },
           "net_pnl_total": {
             "anyOf": [

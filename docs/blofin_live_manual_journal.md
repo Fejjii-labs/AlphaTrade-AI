@@ -60,7 +60,38 @@ Backfill windows never write the cycle marker; only the current read does. If th
 longer than the current window (an outage), the windows between the last good read and the current
 window are queued the same way, so no period is left unread.
 
+The backfill re-reads existing rows and rewrites them from BloFin's fields, so a worker restart also
+puts the liquidation label (below) on rows mirrored before it existed, as far back as the backfill
+window (default 90 days).
+
 The Real money views show the marker: last read finished / some trades withheld / failed / page limit.
+
+## Liquidations
+
+A closed position is marked **liquidated** in the journal: `exit_reason` is `liquidation` and the row
+gets the tag `liquidation`. Trades → Stats and the Dashboard KPIs then show a **Liquidations** count
+and **Net P&L excluding liquidations** next to the normal Net P&L, only when the count is above 0.
+Win rate, profit factor and every other figure still include the liquidations. The Trades list shows
+a "Liquidated" badge on those rows.
+
+How it is detected, and why. BloFin does not flag liquidations reliably in positions-history. On the
+live account (rows from 9-12 Nov 2026, read-only), `liquidationPositions` was "0" on all 19 rows,
+including four rows the owner confirmed were liquidations (BEAT, HBAR, NATGAS and RAVE on 10 Nov,
+about -$8,600 together). `realizedPnlRatio` (realized P&L as a share of the position's margin) was
+-6.59, -2.34, -3.03 and -1.36 on those four; no other row was at or below -1 (the rest ranged from
+-0.24 to +0.73). In isolated margin a loss of 100% or more of the margin is only possible through
+liquidation (a ratio below -1 means margin had been added). So a position is liquidated when:
+
+- `liquidationPositions` is above 0 on any of its closing slices, or
+- `realizedPnlRatio` is at or below -1 on its **final** closing slice. A liquidation closes whatever
+  is left, so it is always the last slice; an earlier partial close with a deep ratio is a manual
+  close and does not mark the position.
+
+The label is recomputed from BloFin's fields on every read and rewritten on existing rows, so a row
+that stops matching loses it. Limits: the ratio rule is an inference from one measured account in
+isolated margin, not a BloFin-documented liquidation flag. A position closed by hand after losing
+more than its margin (only possible with added margin) would also be labelled. Rows BloFin no longer
+returns in positions-history cannot be re-labelled.
 
 ## Safety guards
 
