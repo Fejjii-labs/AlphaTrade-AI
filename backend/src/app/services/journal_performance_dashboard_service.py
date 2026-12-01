@@ -111,6 +111,8 @@ _NOT_REAL = VenueRequirement.NOT_REAL_VENUE
 # - MANUAL: hand-logged trades; the mirror may reconcile one with a BloFin demo
 #   close (external ref ``blofin-demo-…``), which makes it demo. Otherwise it is
 #   real only with a recorded exchange and no paper evidence; else paper.
+# - BLOFIN_LIVE_MANUAL: read-only mirror of hand trades on the live BloFin account
+#   (exchange BLOFIN_LIVE, real money). Real scope only.
 # - BACKTEST / IMPORTED / SYSTEM: backtest journal, CSV/backfill import, system.
 SCOPE_RULES: Final[Mapping[JournalDashboardScope, tuple[SourceVenueRule, ...]]] = {
     JournalDashboardScope.DEMO: (
@@ -123,6 +125,7 @@ SCOPE_RULES: Final[Mapping[JournalDashboardScope, tuple[SourceVenueRule, ...]]] 
         SourceVenueRule(frozenset({_S.MANUAL}), _NOT_REAL),
     ),
     JournalDashboardScope.REAL: (SourceVenueRule(frozenset({_S.MANUAL}), _REAL),),
+    JournalDashboardScope.REAL_MONEY: (SourceVenueRule(frozenset({_S.BLOFIN_LIVE_MANUAL}), _ANY),),
     JournalDashboardScope.BACKTEST: (SourceVenueRule(frozenset({_S.BACKTEST}), _ANY),),
     JournalDashboardScope.IMPORTED: (SourceVenueRule(frozenset({_S.IMPORTED}), _ANY),),
     JournalDashboardScope.SYSTEM: (SourceVenueRule(frozenset({_S.SYSTEM}), _ANY),),
@@ -134,6 +137,9 @@ SCOPE_LABELS: Final[Mapping[JournalDashboardScope, str]] = {
         "Paper trades (paper execution, validation, and manual trades without a real venue)"
     ),
     JournalDashboardScope.REAL: "Real trades (manually logged, real exchange recorded)",
+    JournalDashboardScope.REAL_MONEY: (
+        "Real money (read-only mirror of manual trades on the live BloFin account)"
+    ),
     JournalDashboardScope.BACKTEST: "Backtest trades (simulated history)",
     JournalDashboardScope.IMPORTED: "Imported trades",
     JournalDashboardScope.SYSTEM: "System trades",
@@ -327,6 +333,7 @@ def classify(row: JournalTradeStatsRow) -> TradeResult | None:
 _VENUE_BACKED: Final = frozenset(
     {
         JournalTradeSource.BLOFIN_DEMO_MANUAL,
+        JournalTradeSource.BLOFIN_LIVE_MANUAL,
         JournalTradeSource.MANUAL_DEMO_TEST,
         JournalTradeSource.PAPER_EXECUTION,
     }

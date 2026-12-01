@@ -23,6 +23,7 @@ from app.db.models import (
 )
 from app.repositories.base import SQLAlchemyRepository
 from app.schemas.common import (
+    JournalAccountScope,
     JournalEntryMethod,
     JournalTradeSource,
     JournalTradeStatus,
@@ -166,6 +167,18 @@ def blofin_demo_venue_clause() -> ColumnElement[bool]:
     )
 
 
+def account_scope_clause(account: JournalAccountScope) -> ColumnElement[bool]:
+    """Keep real-money hand trades apart from everything else. Never NULL.
+
+    ``DEMO`` (the default everywhere) is every row except the live mirror's
+    source, so no existing demo, paper or bot figure can include a real-money
+    trade. ``REAL_MONEY`` is only the live mirror's rows.
+    """
+    if account is JournalAccountScope.REAL_MONEY:
+        return JournalTrade.source == JournalTradeSource.BLOFIN_LIVE_MANUAL
+    return JournalTrade.source != JournalTradeSource.BLOFIN_LIVE_MANUAL
+
+
 PAPER_VENUE = "PAPER_INTERNAL"
 PAPER_EXCHANGE_PREFIX = "PAPER"
 
@@ -250,10 +263,14 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
         user_strategy_id: uuid.UUID | None = None,
         setup_id: uuid.UUID | None = None,
         blofin_demo_only: bool = False,
+        account: JournalAccountScope = JournalAccountScope.DEMO,
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[JournalTrade], int]:
-        filters = [JournalTrade.organization_id == organization_id]
+        filters = [
+            JournalTrade.organization_id == organization_id,
+            account_scope_clause(account),
+        ]
         if user_id is not None:
             filters.append(JournalTrade.user_id == user_id)
         if source is not None:
@@ -384,6 +401,8 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
             JournalTrade.entry_time.is_not(None),
             JournalTrade.exit_time.is_not(None),
             JournalTrade.entry_price.is_not(None),
+            # Replay never writes excursions onto real-money mirror rows.
+            account_scope_clause(JournalAccountScope.DEMO),
         ]
         if symbol is not None:
             filters.append(JournalTrade.symbol == symbol)
@@ -423,6 +442,7 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
         strategy_version_id: uuid.UUID | None = None,
         date_from: datetime | None = None,
         date_to: datetime | None = None,
+        account: JournalAccountScope | None = JournalAccountScope.DEMO,
     ) -> list[ColumnElement[bool]]:
         """Shared WHERE clauses for the statistics row and rule-check scans.
 
@@ -437,6 +457,8 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
             JournalTrade.user_id == user_id,
             JournalTrade.status == JournalTradeStatus.CLOSED,
         ]
+        if account is not None:
+            filters.append(account_scope_clause(account))
         if sources is not None:
             filters.append(JournalTrade.source.in_(tuple(sources)))
         elif source is not None:
@@ -477,6 +499,7 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
         strategy_version_id: uuid.UUID | None = None,
         date_from: datetime | None = None,
         date_to: datetime | None = None,
+        account: JournalAccountScope = JournalAccountScope.DEMO,
         max_rows: int,
     ) -> tuple[list[JournalTradeStatsRow], bool]:
         """Fetch a bounded, deterministic projection of closed trades.
@@ -500,6 +523,7 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
             strategy_version_id=strategy_version_id,
             date_from=date_from,
             date_to=date_to,
+            account=account,
         )
         effective_time = _effective_time()
         stmt = (
@@ -539,6 +563,8 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
             user_id=user_id,
             date_from=date_from,
             date_to=date_to,
+            # The dashboard scope rules below decide which accounts are in view.
+            account=None,
         )
         filters.append(scope_rules_clause(rules))
         effective_time = _effective_time()
@@ -597,6 +623,7 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
         strategy_version_id: uuid.UUID | None = None,
         date_from: datetime | None = None,
         date_to: datetime | None = None,
+        account: JournalAccountScope = JournalAccountScope.DEMO,
     ) -> list[tuple[uuid.UUID, RuleComplianceStatus]]:
         """Distinct (journal_trade_id, rule status) pairs for the same trade scope.
 
@@ -617,6 +644,7 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
             strategy_version_id=strategy_version_id,
             date_from=date_from,
             date_to=date_to,
+            account=account,
         )
         stmt = (
             select(JournalTradeRuleCheck.journal_trade_id, JournalTradeRuleCheck.status)

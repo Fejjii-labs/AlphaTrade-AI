@@ -2920,6 +2920,8 @@ export interface SetupEvidenceResponse {
 }
 
 export type JournalComparisonParams = {
+  /** Account the figures are about. Server default: demo. */
+  account?: "demo" | "real_money";
   strategy_id?: string;
   strategy_version_id?: string;
   setup_id?: string;
@@ -4570,7 +4572,8 @@ export type JournalTradeSource =
   | "backtest"
   | "imported"
   | "system"
-  | "blofin_demo_manual";
+  | "blofin_demo_manual"
+  | "blofin_live_manual";
 
 export type MarketRegime =
   | "trending_up"
@@ -4668,6 +4671,8 @@ export type JournalStatsParams = {
   strategy_version_id?: string;
   rule_compliance?: TradeRuleCompliance;
   execution_actor?: ExecutionActor;
+  /** Account the figures are about. Server default: demo. */
+  account?: "demo" | "real_money";
   date_from?: string;
   date_to?: string;
   limit?: number;
@@ -4680,7 +4685,20 @@ export type JournalStatsParams = {
 // --------------------------------------------------------------------------
 
 /** Account scope; exactly one per response, never mixed. Server default: demo. */
-export type JournalDashboardScope = "demo" | "paper" | "real" | "backtest" | "imported" | "system";
+export type JournalDashboardScope =
+  | "demo"
+  | "paper"
+  | "real"
+  | "real_money"
+  | "backtest"
+  | "imported"
+  | "system";
+
+/** Latest read state of the read-only live (real-money) journal mirror. */
+export type LiveMirrorStatus = {
+  state: "ok" | "incomplete" | "failed" | "page_cap" | "never";
+  updated_at: string | null;
+};
 
 export type JournalPerformanceDashboardParams = {
   date_from?: string;

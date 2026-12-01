@@ -107,6 +107,8 @@ _COOLDOWN_SECONDS = {
     "worker_memory_watchdog_repeat": 900,
     "worker_unclean_exit": 900,
     "blofin_demo_mirror_page_cap": 6 * 3600,
+    "blofin_live_window_skipped": 6 * 3600,
+    "blofin_live_key_refused": 6 * 3600,  # paged once per refusal reason, then every 6 h
     "database_storage_high": 6 * 3600,
     "worker_component_failing": 1800,
     "account_equity_stop_sweep_stale": 900,
@@ -120,6 +122,7 @@ TELEGRAM_SAFETY_MANDATORY_CODES: frozenset[str] = frozenset(
         "kill_switch_activated",
         "demo_trade_protection_failed",
         "demo_reconcile_window_full",
+        "blofin_live_key_refused",
         "backfill_loss",
         "stale_live_loss",
         "account_equity_stop_sweep_stale",
@@ -141,6 +144,7 @@ TELEGRAM_SAFETY_DEFAULT_CODES: frozenset[str] = frozenset(
         "worker_unclean_exit",
         "daily_loss_limit_reached",
         "blofin_demo_mirror_page_cap",
+        "blofin_live_window_skipped",
         "database_storage_high",
         "worker_component_failing",
         # The owner's Take/Skip rating on a confirmed SFP setup (the bot trades it on demo).
@@ -223,6 +227,8 @@ _HEADLINES: dict[str, str] = {
     "worker_memory_watchdog_repeat": "⚠️ The bot restarted to free memory",
     "worker_unclean_exit": "⚠️ The bot restarted unexpectedly",
     "blofin_demo_mirror_page_cap": "⚠️ BloFin history read limit reached",
+    "blofin_live_key_refused": "⚠️ Live BloFin journal key refused",
+    "blofin_live_window_skipped": "⚠️ Live BloFin journal skipped a window",
     "stop_hit": "🛑 Stop hit",
     "tp_hit": "🎯 Take-profit hit",
 }

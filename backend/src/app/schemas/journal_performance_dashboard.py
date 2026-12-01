@@ -27,6 +27,8 @@ class JournalDashboardScope(StrEnum):
     DEMO = "demo"
     PAPER = "paper"
     REAL = "real"
+    # Only the read-only mirror of manual trades on the live BloFin account.
+    REAL_MONEY = "real_money"
     BACKTEST = "backtest"
     IMPORTED = "imported"
     SYSTEM = "system"

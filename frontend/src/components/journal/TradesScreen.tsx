@@ -14,7 +14,9 @@ import { savedEntries } from "@/lib/api/saved-entries";
 import { onSessionCleared, sessionGeneration } from "@/lib/auth/session-events";
 import type { CanonicalJournalTradeListItem } from "@/lib/api/types";
 import { isBloFinDemoTrade } from "@/lib/journal-activity";
+import { parseJournalAccount, REAL_MONEY_SOURCE, type JournalAccount } from "@/lib/journal-account";
 
+import { AccountPicker, LiveMirrorStatusLine } from "./AccountPicker";
 import { BloFinFills, BloFinSyncLine } from "./BloFinSyncLine";
 import { SavedEntryDetail } from "./JournalKnowledgeWorkspace";
 import { JournalReturnLink, journalReturnKey } from "./JournalReturnLink";
@@ -25,6 +27,10 @@ import { TradeStats } from "./TradeStats";
 // Bot executions, my mirrored BloFin trades, and orders placed from the app (all BloFin demo).
 const TRADE_SOURCES = ["paper_execution", "blofin_demo_manual", "manual_demo_test"] as const;
 const TRADE_LIMIT = 200;
+
+function accountQuery(account: JournalAccount, lead: "?" | "&" = "?"): string {
+  return account === "demo" ? "" : `${lead}account=${account}`;
+}
 
 function tradeTime(t: CanonicalJournalTradeListItem): number {
   return new Date(t.exit_time ?? t.entry_time ?? 0).getTime() || 0;
@@ -50,14 +56,25 @@ function TradesContent() {
   const stats = params.get("tab") === "stats";
   const savedId = params.get("saved");
   const query = params.get("q") ?? "";
+  const account = parseJournalAccount(params.get("account"));
+  const realMoney = account === "real_money";
 
   const loadTrades = useCallback(async () => {
     if (stats || savedId) return null;
+    if (realMoney) {
+      // Read-only mirror of my hand trades on the live account; never mixed with demo or bot.
+      const page = await api.journal.listTrades({
+        source: REAL_MONEY_SOURCE,
+        account: "real_money",
+        limit: TRADE_LIMIT,
+      });
+      return newestFirst(page.items.filter((t) => t.entry_time && t.status !== "cancelled"));
+    }
     const pages = await Promise.all(
       TRADE_SOURCES.map((source) => api.journal.listTrades({ source, venue: "blofin_demo", limit: TRADE_LIMIT })),
     );
     return newestFirst(pages.flatMap((page) => page.items).filter(isBloFinDemoTrade));
-  }, [stats, savedId]);
+  }, [stats, savedId, realMoney]);
   const loadNotes = useCallback(
     () => stats || savedId
       ? Promise.resolve(null)
@@ -98,17 +115,20 @@ function TradesContent() {
 
   return (
     <div className="page-sections" data-testid="trades-screen">
-      <PageHeader title="Trades" actions={<NewDemoOrder />} />
+      <PageHeader title="Trades" actions={realMoney ? null : <NewDemoOrder />} />
       <LinkTabs
         aria-label="Trades views"
         activeId={stats ? "stats" : "trades"}
         items={[
-          { id: "trades", label: "Trades", href: "/journal" },
-          { id: "stats", label: "Stats", href: "/journal?tab=stats" },
+          { id: "trades", label: "Trades", href: `/journal${accountQuery(account)}` },
+          { id: "stats", label: "Stats", href: `/journal?tab=stats${accountQuery(account, "&")}` },
         ]}
       />
+      {savedId ? null : (
+        <AccountPicker value={account} onChange={(next) => setParam("account", next === "demo" ? "" : next)} />
+      )}
       {stats ? (
-        <TradeStats />
+        <TradeStats account={account} />
       ) : savedId ? (
         <>
           <JournalReturnLink />
@@ -122,7 +142,7 @@ function TradesContent() {
         </>
       ) : (
         <>
-          <BloFinSyncLine onSynced={() => void reload()} />
+          {realMoney ? <LiveMirrorStatusLine /> : <BloFinSyncLine onSynced={() => void reload()} />}
           <Input
             aria-label="Search trades"
             placeholder="Search coin or strategy"
@@ -136,7 +156,7 @@ function TradesContent() {
           ) : (
             <JournalTradesTable trades={visible ?? []} onOpen={remember} />
           )}
-          <BloFinFills />
+          {realMoney ? null : <BloFinFills />}
           {notes?.items.length ? (
             <details className="text-sm" data-testid="saved-notes">
               <summary className="min-h-11 cursor-pointer py-2 text-text-secondary">Notes ({notes.items.length})</summary>

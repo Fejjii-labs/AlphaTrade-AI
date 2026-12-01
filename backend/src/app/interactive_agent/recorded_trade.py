@@ -292,6 +292,10 @@ def _select_trade(
         filters.append(JournalTrade.source == JournalTradeSource.PAPER_EXECUTION)
     if inputs.trade_origin:
         filters.append(JournalTrade.source == JournalTradeSource(inputs.trade_origin))
+    elif inputs.journal_trade_id is None:
+        # A bare 'my last trade' is the demo/bot view. A real-money trade is read only
+        # when asked for by id or origin, and the answer then names the account.
+        filters.append(JournalTrade.source != JournalTradeSource.BLOFIN_LIVE_MANUAL)
     if inputs.execution_venue:
         # Require the immutable plan venue too when linked; never infer venue from
         # a same-market trade, account execution_mode=PAPER, or narrative text.
@@ -430,11 +434,37 @@ def _journal_target_evidence(
     return "; ".join(details) or "none recorded", targets if complete else None
 
 
+def _read_real_money_trade(trade: JournalTrade) -> RecordedTradeRead:
+    """A mirrored hand trade on the live BloFin account. Real money; never the bot."""
+    evidence = _Evidence()
+    figures = (
+        f"entry {trade.entry_price}; exit {trade.exit_price}; size {trade.size}; "
+        f"fees {trade.fees}; funding {trade.funding}; net P&L {trade.net_pnl}"
+    )
+    evidence.add(
+        trade.id,
+        "Journal",
+        "Account: REAL MONEY (a hand trade on the live BloFin account, mirrored read-only; "
+        f"not the demo bot). {trade.symbol} {trade.direction.value}; status "
+        f"{trade.status.value}; {figures}. Figures are BloFin's own; a missing figure means "
+        "BloFin has not reported it or it is not verified.",
+        journal=True,
+    )
+    summary = (
+        f"Real-money manual trade (live BloFin account): {trade.symbol} "
+        f"{trade.direction.value} — {trade.status.value}. Net P&L: "
+        f"{trade.net_pnl if trade.net_pnl is not None else 'not verified yet'}."
+    )
+    return _finish(summary, evidence)
+
+
 def _read_lineage(session: Session, trade: JournalTrade) -> RecordedTradeRead:
     if trade.source == JournalTradeSource.MANUAL_DEMO_TEST:
         from app.interactive_agent.manual_demo_evidence import read_manual_journal
 
         return read_manual_journal(session, trade)
+    if trade.source == JournalTradeSource.BLOFIN_LIVE_MANUAL:
+        return _read_real_money_trade(trade)
     evidence = _Evidence()
     journal_targets, normalized_targets = _journal_target_evidence(trade.planned_targets, evidence)
     evidence.add(

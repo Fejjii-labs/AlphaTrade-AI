@@ -81,7 +81,7 @@ from app.schemas.common import (
 )
 from app.schemas.dashboard_demo_account import DashboardDemoAccount
 from app.security.tenant import TenantContext
-from app.services.risk.mirror_economics import MIRROR_REF_PREFIX, RECONCILED_TAG, exact_prefix
+from app.services.risk.mirror_economics import RECONCILED_TAG, exact_prefix
 
 logger = structlog.get_logger("services.blofin_demo_manual_mirror")
 
@@ -165,6 +165,75 @@ _READY = (
     "realizedPnl, which already includes BloFin's fee and funding. "
     "Positions whose P&L BloFin has not reported yet are excluded."
 )
+
+
+@dataclass(frozen=True, slots=True)
+class MirrorAccount:
+    """Which BloFin account a mirror run writes for. Everything account-specific.
+
+    The demo account keeps its historical identifiers byte for byte. The live
+    account (real money, hand trades only) uses its own source, exchange value
+    and ref prefixes, so no demo query, cap or statistic can pick its rows up.
+    """
+
+    key: str
+    exchange: str
+    source: JournalTradeSource
+    ref_prefix: str
+    history_prefix: str
+    open_prefix: str
+    cycle_ref: str
+    lock_salt: str
+    log_prefix: str
+    enabled_setting: str
+    # Demo only: match hand-entered open rows and skip bot-owned entries.
+    reconciles_manual_rows: bool
+    honors_import_floor: bool
+
+
+DEMO_ACCOUNT = MirrorAccount(
+    key="demo",
+    exchange="BLOFIN_DEMO",
+    source=JournalTradeSource.BLOFIN_DEMO_MANUAL,
+    ref_prefix="blofin-demo-",
+    history_prefix="blofin-demo-history:",
+    open_prefix="blofin-demo-open:",
+    cycle_ref="blofin-demo-mirror-cycle",
+    lock_salt="blofin-demo-journal",
+    log_prefix="blofin_demo_manual_mirror",
+    enabled_setting="blofin_demo_manual_mirror_enabled",
+    reconciles_manual_rows=True,
+    honors_import_floor=True,
+)
+LIVE_ACCOUNT = MirrorAccount(
+    key="live",
+    exchange="BLOFIN_LIVE",
+    source=JournalTradeSource.BLOFIN_LIVE_MANUAL,
+    ref_prefix="blofin-live-",
+    history_prefix="blofin-live-history:",
+    open_prefix="blofin-live-open:",
+    cycle_ref="blofin-live-mirror-cycle",
+    lock_salt="blofin-live-journal",
+    log_prefix="blofin_live_manual_mirror",
+    enabled_setting="blofin_live_journal_enabled",
+    reconciles_manual_rows=False,
+    honors_import_floor=False,
+)
+CYCLE_REFS = frozenset({DEMO_ACCOUNT.cycle_ref, LIVE_ACCOUNT.cycle_ref})
+
+
+def _for_account(draft: MirrorDraft, account: MirrorAccount) -> MirrorDraft:
+    """Rewrite the demo-shaped ref the pure builders emit to this account's prefix."""
+    if account is DEMO_ACCOUNT:
+        return draft
+    ref = draft.external_ref
+    for old, new in (
+        (DEMO_ACCOUNT.history_prefix, account.history_prefix),
+        (DEMO_ACCOUNT.open_prefix, account.open_prefix),
+    ):
+        if ref.startswith(old):
+            return replace(draft, external_ref=new + ref[len(old) :])
+    raise ValueError("unexpected mirror ref shape")
 
 
 class _HistoryClient(Protocol):
@@ -1125,6 +1194,7 @@ def drafts_from_raw(
     orders: list[dict[str, Any]],
     window_begin: datetime,
     window_end: datetime,
+    account: MirrorAccount = DEMO_ACCOUNT,
 ) -> BuildResult:
     """Build journal drafts. ``fillPnl`` never feeds P&L; it only marks closing fills."""
     del window_end
@@ -1154,10 +1224,15 @@ def drafts_from_raw(
             conflicting_order_ids.add(oid)
     return BuildResult(
         closed=tuple(
-            _position_draft(group, slices, orders, conflicting_order_ids, positions, window_begin)
+            _for_account(
+                _position_draft(
+                    group, slices, orders, conflicting_order_ids, positions, window_begin
+                ),
+                account,
+            )
             for group in groups.values()
         ),
-        opens=tuple(opens),
+        opens=tuple(_for_account(draft, account) for draft in opens),
         skipped=len(skipped_rows) + open_skipped,
         history_incomplete=history_incomplete,
         funding_incomplete=funding_incomplete,
@@ -1455,15 +1530,21 @@ def _claim_manual(row: JournalTrade, draft: MirrorDraft, *, user_id: uuid.UUID) 
     return _same_money(row.size, draft.size)
 
 
-def _apply_venue(row: JournalTrade, draft: MirrorDraft, *, fresh: bool) -> None:
+def _apply_venue(
+    row: JournalTrade,
+    draft: MirrorDraft,
+    *,
+    fresh: bool,
+    account: MirrorAccount = DEMO_ACCOUNT,
+) -> None:
     if fresh:
         row.symbol = draft.symbol
-        row.exchange = "BLOFIN_DEMO"
+        row.exchange = account.exchange
         row.timeframe = "manual"
         row.direction = draft.direction
         row.market_regime = MarketRegime.UNKNOWN
         row.entry_method = JournalEntryMethod.AUTO
-        row.source = JournalTradeSource.BLOFIN_DEMO_MANUAL
+        row.source = account.source
         row.tags = []
         row.planned_targets = []
     # A lifecycle-backed book already counts this entry. Keep the time, size,
@@ -1515,13 +1596,17 @@ def _should_recompute(row: JournalTrade, draft: MirrorDraft) -> bool:
     return stored <= fetched
 
 
-def journal_mirror_lock_key(organization_id: uuid.UUID) -> int:
-    """Signed 64-bit advisory lock key for one org's demo-mirror journal writes."""
-    digest = hashlib.sha256(f"blofin-demo-journal:{organization_id}".encode()).digest()
+def journal_mirror_lock_key(
+    organization_id: uuid.UUID, account: MirrorAccount = DEMO_ACCOUNT
+) -> int:
+    """Signed 64-bit advisory lock key for one org's mirror journal writes."""
+    digest = hashlib.sha256(f"{account.lock_salt}:{organization_id}".encode()).digest()
     return int.from_bytes(digest[:8], "big", signed=True)
 
 
-def lock_journal_mirror(session: Session, organization_id: uuid.UUID) -> None:
+def lock_journal_mirror(
+    session: Session, organization_id: uuid.UUID, account: MirrorAccount = DEMO_ACCOUNT
+) -> None:
     """Live cycle: wait for the per-org mirror lock (held until the transaction ends).
 
     The A7b backfill apply takes the same key with a try-lock, so the two never
@@ -1531,7 +1616,7 @@ def lock_journal_mirror(session: Session, organization_id: uuid.UUID) -> None:
         return
     session.execute(
         text("SELECT pg_advisory_xact_lock(:key)"),
-        {"key": journal_mirror_lock_key(organization_id)},
+        {"key": journal_mirror_lock_key(organization_id, account)},
     )
 
 
@@ -1558,7 +1643,12 @@ class BloFinDemoManualMirror:
         cursor: dict[str, datetime] | None = None,
         page_pause_seconds: float = 0.0,
         wait: Callable[[float], bool] = _sleep,
+        account: MirrorAccount = DEMO_ACCOUNT,
+        record_cycle: bool = True,
     ) -> None:
+        self._account = account
+        # Live backfill windows must not overwrite the marker of the current read.
+        self._record_cycle = record_cycle
         self._client = client
         self._now = now
         # Previous ``ok`` read ends. None (first run, restart) reads seven days.
@@ -1580,9 +1670,10 @@ class BloFinDemoManualMirror:
         """Write journal rows. Flag off performs no venue read and no write."""
         if settings.enable_real_trading or settings.execution_mode is not ExecutionMode.PAPER:
             raise ExchangeDemoInactiveError("BloFin manual mirror stays paper-only.")
-        if not settings.blofin_demo_manual_mirror_enabled:
+        if not getattr(settings, self._account.enabled_setting):
             return MirrorReport(True, 0, 0, 0, 0, 0)
-        self._require_internal_read_pin(organization_id=organization_id, settings=settings)
+        if self._account is DEMO_ACCOUNT:
+            self._require_internal_read_pin(organization_id=organization_id, settings=settings)
         self._retry = _PageRetry(
             settings.blofin_demo_manual_mirror_page_retries,
             settings.blofin_demo_manual_mirror_page_retry_backoff_seconds,
@@ -1591,6 +1682,8 @@ class BloFinDemoManualMirror:
         self._max_pages = settings.blofin_demo_manual_mirror_max_pages
         begin, end, _begin_ms, end_ms = _window(self._now)
         import_start = settings.blofin_import_start_at
+        if not self._account.honors_import_floor:
+            import_start = None
         if import_start is not None and import_start > begin:
             begin = min(import_start, end)
         overlap = timedelta(seconds=settings.blofin_demo_manual_mirror_overlap_seconds)
@@ -1642,6 +1735,7 @@ class BloFinDemoManualMirror:
             orders=orders,
             window_begin=deps_begin,
             window_end=end,
+            account=self._account,
         )
         if import_start is not None:
             built = _opened_since(built, import_start)
@@ -1687,7 +1781,10 @@ class BloFinDemoManualMirror:
             built = _without_verified_economics(built)
         elif funding_capped:
             built = _without_funding(built)
-        lock_journal_mirror(session, organization_id)
+        if self._account is DEMO_ACCOUNT:
+            lock_journal_mirror(session, organization_id)
+        else:
+            lock_journal_mirror(session, organization_id, self._account)
         report = self._persist(session, built, organization_id=organization_id, user_id=user_id)
         if backfill is not None:
             filled = self._persist(
@@ -1703,17 +1800,24 @@ class BloFinDemoManualMirror:
             outcome = "incomplete"
         else:
             outcome = "ok"
-        record_mirror_cycle(
-            session,
-            organization_id=organization_id,
-            user_id=user_id,
-            outcome=outcome,
-        )
+        if self._record_cycle:
+            record_mirror_cycle(
+                session,
+                organization_id=organization_id,
+                user_id=user_id,
+                outcome=outcome,
+                account=self._account,
+            )
         if outcome == "ok":
             report = replace(report, next_cursor=dict.fromkeys(_CURSOR, end))
         elif capped_endpoints:
             report = replace(report, capped_endpoints=capped_endpoints)
         return report
+
+    def _sources(self) -> tuple[JournalTradeSource, ...]:
+        if self._account is DEMO_ACCOUNT:
+            return _MIRROR_SOURCES
+        return (self._account.source,)
 
     def _backfill_pending(
         self,
@@ -1738,8 +1842,8 @@ class BloFinDemoManualMirror:
                 .where(
                     JournalTrade.organization_id == organization_id,
                     JournalTrade.user_id == user_id,
-                    JournalTrade.source.in_(_MIRROR_SOURCES),
-                    exact_prefix(JournalTrade.external_ref, "blofin-demo-history:"),
+                    JournalTrade.source.in_(self._sources()),
+                    exact_prefix(JournalTrade.external_ref, self._account.history_prefix),
                     JournalTrade.status == JournalTradeStatus.CLOSED,
                     JournalTrade.net_pnl.is_(None),
                     JournalTrade.exit_time.is_not(None),
@@ -1786,6 +1890,7 @@ class BloFinDemoManualMirror:
             # No funding is read here, so funding stays unknown (NULL).
             window_begin=before,
             window_end=before,
+            account=self._account,
         )
         return replace(
             built,
@@ -1886,8 +1991,8 @@ class BloFinDemoManualMirror:
                     JournalTrade.organization_id == organization_id,
                     JournalTrade.user_id == user_id,
                     or_(
-                        exact_prefix(JournalTrade.external_ref, MIRROR_REF_PREFIX),
-                        JournalTrade.source.in_(_MIRROR_SOURCES),
+                        exact_prefix(JournalTrade.external_ref, self._account.ref_prefix),
+                        JournalTrade.source.in_(self._sources()),
                     ),
                 )
             ).all()
@@ -1902,7 +2007,13 @@ class BloFinDemoManualMirror:
             )
             if when is not None
         ]
-        bots = _bot_entries(session, organization_id, since=min(entry_times, default=None))
+        account = self._account
+        # A hand trade on the live account is never matched to a demo bot entry.
+        bots = (
+            _bot_entries(session, organization_id, since=min(entry_times, default=None))
+            if account.reconciles_manual_rows
+            else []
+        )
 
         def bot_owned(draft: MirrorDraft) -> bool:
             return _bot_owned(
@@ -1926,13 +2037,17 @@ class BloFinDemoManualMirror:
                 if _fill_bot_pnl(session, bot, draft):
                     updated += 1
                 continue
-            claimed = [row for row in rows if _claim_manual(row, draft, user_id=user_id)]
+            claimed = (
+                [row for row in rows if _claim_manual(row, draft, user_id=user_id)]
+                if account.reconciles_manual_rows
+                else []
+            )
             target = by_ref.get(draft.external_ref)
             siblings = [
                 row
                 for row in rows
-                if row.source is JournalTradeSource.BLOFIN_DEMO_MANUAL
-                and (row.external_ref or "").startswith("blofin-demo-history:")
+                if row.source is account.source
+                and (row.external_ref or "").startswith(account.history_prefix)
                 and (
                     _history_ids(row) & set(draft.history_ids)
                     or (
@@ -1951,7 +2066,7 @@ class BloFinDemoManualMirror:
                 reconciled += 1
             elif target is None and len(claimed) > 1:
                 logger.warning(
-                    "blofin_demo_manual_mirror_ambiguous",
+                    f"{account.log_prefix}_ambiguous",
                     position_id=draft.position_id,
                 )
                 ambiguous += 1
@@ -1960,13 +2075,13 @@ class BloFinDemoManualMirror:
                 target = JournalTrade(
                     organization_id=organization_id,
                     user_id=user_id,
-                    source=JournalTradeSource.BLOFIN_DEMO_MANUAL,
+                    source=account.source,
                     status=JournalTradeStatus.CLOSED,
                     symbol=draft.symbol,
                     timeframe="manual",
                     direction=draft.direction,
                 )
-                _apply_venue(target, draft, fresh=True)
+                _apply_venue(target, draft, fresh=True, account=account)
                 session.add(target)
                 rows.append(target)
                 by_ref[draft.external_ref] = target
@@ -1975,7 +2090,7 @@ class BloFinDemoManualMirror:
                 same_ref = target.external_ref == draft.external_ref
                 if same_ref and not _should_recompute(target, draft):
                     continue
-                _apply_venue(target, draft, fresh=False)
+                _apply_venue(target, draft, fresh=False, account=account)
                 by_ref[draft.external_ref] = target
                 updated += 1
             for sibling in siblings:
@@ -1999,18 +2114,18 @@ class BloFinDemoManualMirror:
                 target = JournalTrade(
                     organization_id=organization_id,
                     user_id=user_id,
-                    source=JournalTradeSource.BLOFIN_DEMO_MANUAL,
+                    source=account.source,
                     status=JournalTradeStatus.OPEN,
                     symbol=draft.symbol,
                     timeframe="manual",
                     direction=draft.direction,
                 )
-                _apply_venue(target, draft, fresh=True)
+                _apply_venue(target, draft, fresh=True, account=account)
                 session.add(target)
                 by_ref[draft.external_ref] = target
                 created += 1
             else:
-                _apply_venue(target, draft, fresh=False)
+                _apply_venue(target, draft, fresh=False, account=account)
                 updated += 1
             opens_written += 1
         for row in list(by_ref.values()):
@@ -2019,7 +2134,7 @@ class BloFinDemoManualMirror:
             if not built.positions_complete:
                 break
             ref = row.external_ref or ""
-            if not ref.startswith("blofin-demo-open:") or ref in open_refs:
+            if not ref.startswith(account.open_prefix) or ref in open_refs:
                 continue
             if row.status is JournalTradeStatus.CANCELLED:
                 continue
@@ -2031,7 +2146,7 @@ class BloFinDemoManualMirror:
         for row in rows:
             # Rows mirrored before this check existed: retire them, never delete.
             if (
-                row.source is not JournalTradeSource.BLOFIN_DEMO_MANUAL
+                row.source is not account.source
                 or row.user_id != user_id
                 or (
                     row.status is JournalTradeStatus.CANCELLED
@@ -2058,12 +2173,12 @@ class BloFinDemoManualMirror:
             for skipped in built.skipped_rows:
                 reasons[skipped.reason] = reasons.get(skipped.reason, 0) + 1
             logger.warning(
-                "blofin_demo_manual_mirror_rows_skipped",
+                f"{account.log_prefix}_rows_skipped",
                 skipped_rows=len(built.skipped_rows),
                 reasons=dict(sorted(reasons.items())),
             )
         logger.info(
-            "blofin_demo_manual_mirror_applied",
+            f"{account.log_prefix}_applied",
             created=created,
             updated=updated,
             reconciled=reconciled,
@@ -2158,7 +2273,7 @@ def _cycle_tags(tags: object) -> set[str]:
 
 
 def cycle_marker_locked(row: JournalTrade) -> bool:
-    return (row.external_ref or "") == _CYCLE_REF
+    return (row.external_ref or "") in CYCLE_REFS
 
 
 def cycle_tags_rewritten(before: object, after: object) -> bool:
@@ -2171,6 +2286,7 @@ def record_mirror_cycle(
     organization_id: uuid.UUID,
     user_id: uuid.UUID,
     outcome: str,
+    account: MirrorAccount = DEMO_ACCOUNT,
 ) -> None:
     """Remember the latest mirror read. A failed read must not look ready."""
     tag = {
@@ -2185,29 +2301,29 @@ def record_mirror_cycle(
         select(JournalTrade).where(
             JournalTrade.organization_id == organization_id,
             JournalTrade.user_id == user_id,
-            JournalTrade.external_ref == _CYCLE_REF,
+            JournalTrade.external_ref == account.cycle_ref,
         )
     )
     if row is None:
         occupied = session.scalar(
             select(JournalTrade.id).where(
                 JournalTrade.organization_id == organization_id,
-                JournalTrade.external_ref == _CYCLE_REF,
+                JournalTrade.external_ref == account.cycle_ref,
                 JournalTrade.user_id != user_id,
             )
         )
         if occupied is not None:
-            logger.warning("blofin_demo_manual_mirror_cycle_owner_mismatch")
+            logger.warning(f"{account.log_prefix}_cycle_owner_mismatch")
             return
         row = JournalTrade(
             organization_id=organization_id,
             user_id=user_id,
-            source=JournalTradeSource.BLOFIN_DEMO_MANUAL,
+            source=account.source,
             status=JournalTradeStatus.CANCELLED,
             symbol="MIRROR",
             timeframe="manual",
             direction=TradeDirection.LONG,
-            external_ref=_CYCLE_REF,
+            external_ref=account.cycle_ref,
             result=TradeResult.OPEN,
         )
         session.add(row)
@@ -2227,11 +2343,36 @@ def record_mirror_cycle(
     session.flush()
 
 
+def live_mirror_status(
+    session: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID
+) -> tuple[str, datetime | None]:
+    """State of the stored live cycle marker for one owner: (state, updated_at)."""
+    row = session.scalar(
+        select(JournalTrade).where(
+            JournalTrade.organization_id == organization_id,
+            JournalTrade.user_id == user_id,
+            JournalTrade.external_ref == LIVE_ACCOUNT.cycle_ref,
+        )
+    )
+    if row is None:
+        return "never", None
+    tags = _cycle_tags(row.tags)
+    for tag, state in (
+        (_CYCLE_OK, "ok"),
+        ("mirror-cycle:incomplete", "incomplete"),
+        (_CYCLE_PAGE_CAP, "page_cap"),
+        (_CYCLE_FAILED, "failed"),
+    ):
+        if tags == {tag}:
+            return state, row.updated_at
+    return "failed", row.updated_at
+
+
 def annotation_allowed(row: JournalTrade) -> bool:
     """Hand-mirrored rows, and AlphaTrade rows this mirror has already closed."""
     if cycle_marker_locked(row):
         return False
-    if row.source is JournalTradeSource.BLOFIN_DEMO_MANUAL:
+    if row.source in {JournalTradeSource.BLOFIN_DEMO_MANUAL, JournalTradeSource.BLOFIN_LIVE_MANUAL}:
         return True
     ref = row.external_ref or ""
     reconciled = row.source in {JournalTradeSource.MANUAL_DEMO_TEST, JournalTradeSource.MANUAL}
@@ -2247,7 +2388,10 @@ def strategy_group_key(
     """Group a hand-mirrored trade by its tagged label when no strategy id is set."""
     if strategy_id is not None:
         return str(strategy_id)
-    if source is not JournalTradeSource.BLOFIN_DEMO_MANUAL:
+    if source not in {
+        JournalTradeSource.BLOFIN_DEMO_MANUAL,
+        JournalTradeSource.BLOFIN_LIVE_MANUAL,
+    }:
         return None
     label = (strategy_label or "").strip()
     return label or None

@@ -90,6 +90,7 @@ _EXECUTION_ACTOR_BY_SOURCE: Final[dict[JournalTradeSource, ExecutionActor]] = {
     JournalTradeSource.PAPER_EXECUTION: ExecutionActor.HUMAN,
     JournalTradeSource.MANUAL_DEMO_TEST: ExecutionActor.HUMAN,
     JournalTradeSource.BLOFIN_DEMO_MANUAL: ExecutionActor.HUMAN,
+    JournalTradeSource.BLOFIN_LIVE_MANUAL: ExecutionActor.HUMAN,
     JournalTradeSource.PAPER_VALIDATION: ExecutionActor.SYSTEM,
     JournalTradeSource.BACKTEST: ExecutionActor.SYSTEM,
     JournalTradeSource.SYSTEM: ExecutionActor.SYSTEM,
@@ -107,6 +108,7 @@ _COMPARISON_COHORTS: Final[
                 JournalTradeSource.PAPER_EXECUTION,
                 JournalTradeSource.MANUAL_DEMO_TEST,
                 JournalTradeSource.BLOFIN_DEMO_MANUAL,
+                JournalTradeSource.BLOFIN_LIVE_MANUAL,
             }
         ),
     ),
@@ -130,6 +132,7 @@ _SCORECARD_ACTORS: Final[tuple[tuple[ExecutionActor, frozenset[JournalTradeSourc
                 JournalTradeSource.PAPER_EXECUTION,
                 JournalTradeSource.MANUAL_DEMO_TEST,
                 JournalTradeSource.BLOFIN_DEMO_MANUAL,
+                JournalTradeSource.BLOFIN_LIVE_MANUAL,
             }
         ),
     ),
@@ -184,6 +187,7 @@ class JournalStatisticsService:
             strategy_version_id=filters.strategy_version_id,
             date_from=filters.date_from,
             date_to=filters.date_to,
+            account=filters.account,
             max_rows=self._max_rows,
         )
         compliance_by_trade = self._load_compliance(
@@ -272,6 +276,7 @@ class JournalStatisticsService:
             strategy_version_id=filters.strategy_version_id,
             date_from=filters.date_from,
             date_to=filters.date_to,
+            account=filters.account,
             max_rows=self._max_rows,
         )
         compliance_by_trade = self._load_comparison_compliance(
@@ -371,6 +376,7 @@ class JournalStatisticsService:
             strategy_version_id=filters.strategy_version_id,
             date_from=filters.date_from,
             date_to=filters.date_to,
+            account=filters.account,
         )
         return _compliance_map_from_pairs(pairs)
 
@@ -398,6 +404,7 @@ class JournalStatisticsService:
             strategy_version_id=filters.strategy_version_id,
             date_from=filters.date_from,
             date_to=filters.date_to,
+            account=filters.account,
         )
         return _compliance_map_from_pairs(pairs)
 

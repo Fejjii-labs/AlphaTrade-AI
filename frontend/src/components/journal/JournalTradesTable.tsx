@@ -3,7 +3,10 @@ import Link from "next/link";
 import { DataNumber } from "@/components/ui/data-number";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import type { CanonicalJournalTradeListItem } from "@/lib/api/types";
+import { isRealMoneyTrade } from "@/lib/journal-account";
 import { formatDateTime, formatMonetary, formatPrice, formatStrategyLabel, UNAVAILABLE } from "@/lib/format";
+
+import { RealMoneyBadge } from "./AccountPicker";
 
 type Trade = CanonicalJournalTradeListItem;
 
@@ -12,6 +15,7 @@ const SOURCE_NAMES: Partial<Record<NonNullable<Trade["source"]>, string>> = {
   blofin_demo_manual: "Mine",
   // Orders I placed from the app are mine too.
   manual_demo_test: "Mine",
+  blofin_live_manual: "Mine",
 };
 
 export function tradeSourceName(source: Trade["source"]): string {
@@ -42,7 +46,10 @@ function columns(onOpen: () => void): Array<DataTableColumn<Trade>> {
       className: "min-w-28",
       cell: (t) => (
         <span className="flex flex-col">
-          <span className="font-medium">{t.symbol}</span>
+          <span className="flex flex-wrap items-center gap-1.5 font-medium">
+            {t.symbol}
+            {isRealMoneyTrade(t) ? <RealMoneyBadge /> : null}
+          </span>
           <span className="text-caption text-text-muted">{t.strategy_label ? formatStrategyLabel(t.strategy_label) : "No strategy"}</span>
         </span>
       ),

@@ -200,7 +200,8 @@ def test_empty_view_lists_no_strategies_and_zero_totals(client: TestClient) -> N
     assert body["strategies"] == []
     assert body["unattributed"]["closed_trades"] == 0
     assert body["unattributed"]["win_rate"] is None
-    assert body["excluded_sources"] == ["backtest"]
+    # The real-money live mirror is never counted in the bot/demo strategy totals.
+    assert sorted(body["excluded_sources"]) == ["backtest", "blofin_live_manual"]
     assert "backtest" not in body["counted_sources"]
     assert "paper_execution" in body["counted_sources"]
 
@@ -388,8 +389,12 @@ def test_trade_sources_are_an_explicit_allowlist() -> None:
         "backtest",
         "imported",
         "system",
+        "blofin_live_manual",
     }
-    assert set(EXCLUDED_SOURCES) == {JournalTradeSource.BACKTEST}
+    assert set(EXCLUDED_SOURCES) == {
+        JournalTradeSource.BACKTEST,
+        JournalTradeSource.BLOFIN_LIVE_MANUAL,
+    }
     assert not set(COUNTED_SOURCES) & set(EXCLUDED_SOURCES)
 
 

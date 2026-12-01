@@ -999,6 +999,18 @@ def build_paper_worker_supervisor(settings: Settings) -> PaperWorkerSupervisor:
             poll_seconds=float(settings.blofin_demo_snapshot_sync_seconds),
             request_stop=snapshot.request_stop,
         )
+    if settings.blofin_live_journal_enabled and not settings_are_disarmed_paper_worker(settings):
+        # Read-only mirror of hand trades on the live account. GET only; its
+        # own gates and key check run inside the cycle and default closed.
+        from app.workers.blofin_live_journal import BloFinLiveJournalCycle
+
+        live_journal = BloFinLiveJournalCycle(settings.model_copy(deep=True))
+        supervisor.attach_auxiliary(
+            "blofin_live_journal",
+            live_journal,
+            poll_seconds=float(settings.blofin_live_journal_interval_seconds),
+            request_stop=live_journal.request_stop,
+        )
     # Attached only after the disarmed check. A disarmed worker does not open
     # PostgreSQL or public candles when PAPER_EXIT_MONITOR_ENABLED is true.
     if settings.paper_exit_monitor_enabled and not settings_are_disarmed_paper_worker(settings):

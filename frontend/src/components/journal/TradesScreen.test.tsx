@@ -203,3 +203,47 @@ it("renders trades even if saved notes are still loading", async () => {
   expect(await screen.findByTestId("journal-trades-table")).toBeInTheDocument();
   expect(savedEntries.list).toHaveBeenCalledTimes(1);
 });
+
+it("defaults to the demo account and shows the account choice", async () => {
+  render(<JournalPage />);
+  await screen.findByTestId("journal-trades-table");
+  const picker = screen.getByRole("combobox", { name: "Account" });
+  expect(picker).toHaveValue("demo");
+  expect(within(picker).getAllByRole("option").map((o) => o.textContent)).toEqual([
+    "Demo (bot + manual)",
+    "Real money (manual)",
+  ]);
+  expect(screen.queryByTestId("real-money-badge")).not.toBeInTheDocument();
+  for (const call of vi.mocked(api.journal.listTrades).mock.calls) {
+    expect(call[0]).not.toHaveProperty("account");
+  }
+});
+
+it("shows only the read-only live mirror, with a Real money badge, for the real-money account", async () => {
+  params.set("account", "real_money");
+  vi.spyOn(api.journal, "liveMirrorStatus").mockResolvedValue({ state: "failed", updated_at: "2026-12-01T10:00:00Z" });
+  vi.mocked(api.journal.listTrades).mockImplementation(async (query) => {
+    const items =
+      query?.source === "blofin_live_manual"
+        ? [trade({ id: "live-1", symbol: "BTCUSDT", source: "blofin_live_manual", exchange: "BLOFIN_LIVE", execution_lifecycle_id: null })]
+        : [trade({ id: "leak", symbol: "LEAKUSDT" })];
+    return { items, total: items.length, limit: 200, offset: 0 };
+  });
+  render(<JournalPage />);
+  const table = await screen.findByTestId("journal-trades-table");
+  expect(within(table).getByText("BTCUSDT")).toBeInTheDocument();
+  expect(within(table).getByTestId("real-money-badge")).toHaveTextContent("Real money");
+  expect(screen.queryByText("LEAKUSDT")).not.toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "Account" })).toHaveValue("real_money");
+  expect(api.journal.listTrades).toHaveBeenCalledWith({
+    source: "blofin_live_manual",
+    account: "real_money",
+    limit: 200,
+  });
+  expect(api.journal.listTrades).not.toHaveBeenCalledWith(expect.objectContaining({ venue: "blofin_demo" }));
+  // The last read state is shown, so stale figures are visible.
+  expect(await screen.findByTestId("live-mirror-status")).toHaveAttribute("data-state", "failed");
+  expect(screen.getByTestId("live-mirror-status")).toHaveTextContent("Last read failed");
+  // Demo-only controls stay out of the real-money view.
+  expect(screen.queryByTestId("blofin-sync-line")).not.toBeInTheDocument();
+});

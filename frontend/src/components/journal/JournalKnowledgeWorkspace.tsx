@@ -8,6 +8,7 @@ import { JournalReturnLink, journalReturnKey } from "./JournalReturnLink";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { LinkTabs } from "@/components/ui/link-tabs";
 import { PageHeader } from "@/components/ui/page-header";
+import { AccountPicker } from "./AccountPicker";
 import { NewDemoOrder } from "./NewDemoOrder";
 import { JournalTradesTable } from "./JournalTradesTable";
 import { TradeStats } from "./TradeStats";
@@ -25,6 +26,7 @@ import {
 } from "@/lib/api/saved-entries";
 import { formatDateTime } from "@/lib/format";
 import { isAlphaTradeBloFinExecution } from "@/lib/journal-activity";
+import { isRealMoneyTrade, parseJournalAccount, REAL_MONEY_SOURCE } from "@/lib/journal-account";
 import { NativeActivity } from "@/components/activity/NativeActivity";
 import { onSessionCleared, sessionGeneration } from "@/lib/auth/session-events";
 
@@ -178,6 +180,8 @@ function JournalWorkspaceContent() {
   const page = Math.max(0, Number(params.get("page")) || 0);
   const sourcePage = Math.max(0, Number(params.get("source_page")) || 0);
   const chunkPage = Math.max(0, Number(params.get("chunk_page")) || 0);
+  const account = parseJournalAccount(params.get("account"));
+  const realMoney = account === "real_money";
   const loader = useCallback(async () => {
     // The Stats tab reads its own statistics; skip the list reads.
     if (stats) return { entries: [], entryTotal: 0, sourceTotal: 0, trades: [], documents: [], linked: null, chunks: null };
@@ -206,7 +210,9 @@ function JournalWorkspaceContent() {
         }),
         knowledge
           ? Promise.resolve(null)
-          : api.journal.listTrades({ limit: 50, offset: sourcePage * 50 }),
+          : realMoney
+            ? api.journal.listTrades({ source: REAL_MONEY_SOURCE, account: "real_money", limit: 50, offset: sourcePage * 50 })
+            : api.journal.listTrades({ limit: 50, offset: sourcePage * 50 }),
         knowledge
           ? api.knowledge.listDocuments({ limit: 50, offset: sourcePage * 50 })
           : Promise.resolve(null),
@@ -250,8 +256,10 @@ function JournalWorkspaceContent() {
     page,
     sourcePage,
     chunkPage,
+    realMoney,
   ]);
   const { data, loading, reload } = useAsyncData(loader, [
+    realMoney,
     stats,
     knowledge,
     category,
@@ -316,7 +324,9 @@ function JournalWorkspaceContent() {
     else q.delete("chunk_page");
     router.replace(`${pathname}?${q}`, { scroll: false });
   }
-  const native = data?.trades?.filter(isAlphaTradeBloFinExecution);
+  const native = realMoney
+    ? data?.trades?.filter((t) => isRealMoneyTrade(t) && Boolean(t.entry_time) && t.status !== "cancelled")
+    : data?.trades?.filter(isAlphaTradeBloFinExecution);
   const visibleTrades = native?.filter((t) =>
     `${t.symbol} ${t.direction} ${t.strategy_label ?? ""}`
       .toLowerCase()
@@ -342,7 +352,7 @@ function JournalWorkspaceContent() {
         title={knowledge ? "Knowledge" : "Trades"}
         actions={
           <>
-            {!knowledge ? <NewDemoOrder /> : null}
+            {!knowledge && !realMoney ? <NewDemoOrder /> : null}
             <Link
               href="/agent"
               className={cn(
@@ -360,14 +370,17 @@ function JournalWorkspaceContent() {
           aria-label="Trades views"
           activeId={stats ? "stats" : "trades"}
           items={[
-            { id: "trades", label: "Trades", href: "/journal" },
-            { id: "stats", label: "Stats", href: "/journal?tab=stats" },
+            { id: "trades", label: "Trades", href: realMoney ? "/journal?account=real_money" : "/journal" },
+            { id: "stats", label: "Stats", href: realMoney ? "/journal?tab=stats&account=real_money" : "/journal?tab=stats" },
           ]}
         />
       ) : null}
-      {stats ? <TradeStats /> : <>
-      {savedId || documentId ? <JournalReturnLink /> : null}
       {!knowledge && !savedId && !documentId ? (
+        <AccountPicker value={account} onChange={(next) => filter("account", next === "demo" ? "" : next)} />
+      ) : null}
+      {stats ? <TradeStats account={account} /> : <>
+      {savedId || documentId ? <JournalReturnLink /> : null}
+      {!knowledge && !savedId && !documentId && !realMoney ? (
         <NativeActivity />
       ) : null}
       <div

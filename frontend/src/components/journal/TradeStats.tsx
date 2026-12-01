@@ -23,7 +23,10 @@ import {
   STRATEGY_FAMILIES,
   totalsOf,
 } from "@/lib/strategy-stats";
+import type { JournalAccount } from "@/lib/journal-account";
 import { cn } from "@/lib/utils";
+
+import { LiveMirrorStatusLine, RealMoneyBadge } from "./AccountPicker";
 
 function signedMoney(value: string | null | undefined): string | null {
   if (value == null) return null;
@@ -175,18 +178,23 @@ const STATS_SOURCES = {
   paper_execution: "Bot",
   blofin_demo_manual: "My BloFin trades",
 } as const satisfies Partial<Record<JournalTradeSource, string>>;
-type StatsSource = keyof typeof STATS_SOURCES;
+// Real-money account: only my hand trades on the live BloFin account (read-only mirror).
+const REAL_MONEY_STATS_SOURCES: Record<string, string> = { blofin_live_manual: "My real-money trades" };
 
 /** Trades → Stats: results for the picked source, then by source, strategy and symbol. */
-export function TradeStats() {
-  const [source, setSource] = useState<StatsSource>("paper_execution");
+export function TradeStats({ account = "demo" }: { account?: JournalAccount }) {
+  const options: Record<string, string> = account === "real_money" ? REAL_MONEY_STATS_SOURCES : STATS_SOURCES;
+  const [picked, setSource] = useState<string>("paper_execution");
+  const source = (picked in options ? picked : Object.keys(options)[0]) as JournalTradeSource;
   const [filters, setFilters] = useState<Filters>({ family: ALL, coin: ALL, timeframe: ALL, direction: ALL, sort: "net" });
   const loader = useCallback(async () => {
-    const scoped = { source };
+    // The demo view sends no account parameter, so its requests are unchanged.
+    const accountParam = account === "real_money" ? { account } : {};
+    const scoped = { source, ...accountParam };
     const [strategy, symbol, bySource] = await Promise.allSettled([
       api.journal.statistics({ group_by: "strategy", ...scoped }),
       api.journal.statistics({ group_by: "symbol", ...scoped }),
-      api.journal.statistics({ group_by: "source" }),
+      api.journal.statistics({ group_by: "source", ...accountParam }),
     ]);
     const byStrategy = strategy.status === "fulfilled" ? strategy.value : null;
     const bySymbol = symbol.status === "fulfilled" ? symbol.value : null;
@@ -197,24 +205,25 @@ export function TradeStats() {
       bySource:
         bySource.status === "fulfilled"
           ? bySource.value.buckets
-              .filter((b) => b.key in STATS_SOURCES)
-              .map((b) => ({ ...b, label: STATS_SOURCES[b.key as StatsSource] }))
+              .filter((b) => b.key in options)
+              .map((b) => ({ ...b, label: options[b.key] }))
           : null,
     };
-  }, [source]);
+  }, [source, account, options]);
   const { data, loading } = useAsyncData(loader, [loader]);
   const picker = (
     <label className="inline-flex flex-wrap items-center gap-2 text-sm text-text-secondary">
       Source
+      {account === "real_money" ? <RealMoneyBadge /> : null}
       <select
         aria-label="Stats source"
         value={source}
-        onChange={(event) => setSource(event.target.value as StatsSource)}
+        onChange={(event) => setSource(event.target.value)}
         className="min-h-11 rounded-control border border-border bg-surface-1 px-2 text-sm text-text-primary"
       >
-        {(Object.keys(STATS_SOURCES) as StatsSource[]).map((option) => (
+        {Object.keys(options).map((option) => (
           <option key={option} value={option}>
-            {STATS_SOURCES[option]}
+            {options[option]}
           </option>
         ))}
       </select>
@@ -238,6 +247,7 @@ export function TradeStats() {
   return (
     <div className="page-sections" data-testid="trade-stats">
       {picker}
+      {account === "real_money" ? <LiveMirrorStatusLine /> : null}
       <StatStrip label="Overall">
         <Stat label="Trades" value={String(m.trade_count)} />
         <Stat label="Win rate" value={m.win_rate == null ? null : formatPercent(m.win_rate)} />

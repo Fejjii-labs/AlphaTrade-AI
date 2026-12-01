@@ -29,6 +29,7 @@ import type {
   JournalImportBatch,
   JournalImportRequestBody,
   JournalImportResult,
+  LiveMirrorStatus,
   JournalPerformanceDashboardParams,
   JournalPerformanceDashboardResponse,
   JournalStatsParams,
@@ -732,7 +733,7 @@ export const api = {
         query: params,
         signal: options?.signal,
       }),
-    listTrades: (params?: { status?: string; source?: string; symbol?: string; venue?: "blofin_demo"; limit?: number; offset?: number }) =>
+    listTrades: (params?: { status?: string; source?: string; symbol?: string; venue?: "blofin_demo"; account?: "demo" | "real_money"; limit?: number; offset?: number }) =>
       apiFetch<PaginatedCanonicalJournalTrades>("/journal/trades", { query: params }),
     importTrades: (body: JournalImportRequestBody) =>
       apiFetch<JournalImportResult>("/journal/trades/import", {
@@ -744,6 +745,7 @@ export const api = {
     getImport: (id: string) => apiFetch<JournalImportBatch>(`/journal/imports/${id}`),
     comparison: (params?: JournalComparisonParams) =>
       apiFetch<JournalComparisonResponse>("/journal/comparison", { query: params }),
+    liveMirrorStatus: () => apiFetch<LiveMirrorStatus>("/journal/live-mirror-status"),
     setupEvidence: (params?: SetupEvidenceParams) =>
       apiFetch<SetupEvidenceResponse>("/journal/setup-evidence", { query: params }),
   },

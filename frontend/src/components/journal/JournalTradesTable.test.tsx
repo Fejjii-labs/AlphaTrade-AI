@@ -111,3 +111,13 @@ describe("JournalTradesTable", () => {
     expect(screen.getByTestId("data-table").parentElement).toHaveClass("overflow-x-auto");
   });
 });
+
+describe("JournalTradesTable real-money badge", () => {
+  it("badges live mirror rows only", () => {
+    const live: CanonicalJournalTradeListItem = { ...base, id: "t-live", source: "blofin_live_manual", exchange: "BLOFIN_LIVE" };
+    render(<JournalTradesTable trades={[base, live]} onOpen={() => {}} />);
+    expect(within(screen.getByTestId("data-table-row-t-live")).getByTestId("real-money-badge")).toHaveTextContent("Real money");
+    expect(within(screen.getByTestId("data-table-row-t-win")).queryByTestId("real-money-badge")).not.toBeInTheDocument();
+    cleanup();
+  });
+});

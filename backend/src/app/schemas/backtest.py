@@ -18,6 +18,7 @@ from app.schemas.common import (
     BacktestRecommendation,
     BacktestRunStatus,
     BacktestSplitLabel,
+    JournalAccountScope,
     JournalEntryMethod,
     JournalTradeSource,
     MarketRegime,
@@ -315,6 +316,7 @@ class JournalComparisonFilters(StrictModel):
     market_regime: MarketRegime | None = None
     entry_method: JournalEntryMethod | None = None
     source: JournalTradeSource | None = None
+    account: JournalAccountScope = JournalAccountScope.DEMO
 
 
 class JournalComparisonCohortResult(StrictModel):

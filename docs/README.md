@@ -19,7 +19,7 @@ Start here. There are about 200 documents in this folder. Most are dated design 
 | Risk rules, kill switch, daily stops | [Risk management](risk_management.md) · [Paper exit monitor](paper_exit_monitor.md) |
 | Research | [3-year backtest](strategies/backtest_report_2026-11-26.md) · [1-year backtest](strategies/backtest_report_2026-11.md) · SFP rounds [1](strategies/sfp_research_round1.md), [2](strategies/sfp_research_round2.md), [3](strategies/sfp_research_round3.md) |
 | Telegram alerts | [Alerts](alerts.md) · [Notification policy](telegram_notification_policy_v2.md) |
-| Journal and trade review | [Trades journal (BloFin demo)](blofin_demo_trades_journal.md) |
+| Journal and trade review | [Trades journal (BloFin demo)](blofin_demo_trades_journal.md) · [Demo hand-trade mirror](blofin_demo_manual_mirror.md) · [Live manual-trade journal (read-only, real money)](blofin_live_manual_journal.md) |
 
 ## AI agent
 

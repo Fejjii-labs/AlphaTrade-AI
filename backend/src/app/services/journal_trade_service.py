@@ -55,6 +55,7 @@ from app.schemas.audit import AuditRecordCreate
 from app.schemas.common import (
     ActorType,
     AuditEventType,
+    JournalAccountScope,
     JournalEntryMethod,
     JournalTradeSource,
     JournalTradeStatus,
@@ -86,18 +87,22 @@ from app.services.canonical_serialization import canonical_sha256
 from app.services.journal_sfp_details import is_sfp_trade
 from app.services.risk.mirror_economics import (
     HISTORY_REF_PREFIX,
+    LIVE_MIRROR_REF_PREFIX,
     client_mirror_ref,
     client_reserved_tag,
 )
 
 _REQUEST_TAG = "journal-trades-api"
+_MIRROR_SOURCES = frozenset(
+    {JournalTradeSource.BLOFIN_DEMO_MANUAL, JournalTradeSource.BLOFIN_LIVE_MANUAL}
+)
 _GRADE = re.compile(r"^(?:[A-D][+-]?|F)$")
 
 
 def _reject_client_mirror_ref(value: object) -> None:
     if client_mirror_ref(value):
         raise ValidationAppError(
-            "A blofin-demo- external ref is written only by the read-only mirror.",
+            "A blofin-demo- or blofin-live- external ref is written only by the read-only mirror.",
             details={"reason": "mirror_ref_immutable"},
         )
 
@@ -211,9 +216,9 @@ class JournalTradeService:
         organization_id: uuid.UUID,
         user_id: uuid.UUID,
     ) -> JournalTradeRead:
-        if data.source is JournalTradeSource.BLOFIN_DEMO_MANUAL:
+        if data.source in _MIRROR_SOURCES:
             raise ValidationAppError(
-                "A BloFin demo hand-trade row is written only by the read-only mirror.",
+                "A BloFin hand-trade row is written only by the read-only mirror.",
                 details={"reason": "mirror_source_immutable"},
             )
         _reject_client_mirror_ref(data.external_ref)
@@ -448,6 +453,7 @@ class JournalTradeService:
         user_strategy_id: uuid.UUID | None = None,
         setup_id: uuid.UUID | None = None,
         blofin_demo_only: bool = False,
+        account: JournalAccountScope = JournalAccountScope.DEMO,
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[JournalTradeRead], int]:
@@ -460,6 +466,7 @@ class JournalTradeService:
             user_strategy_id=user_strategy_id,
             setup_id=setup_id,
             blofin_demo_only=blofin_demo_only,
+            account=account,
             limit=limit,
             offset=offset,
         )
@@ -593,7 +600,7 @@ class JournalTradeService:
                 "The hand-trade mirror cycle marker cannot be edited here.",
                 details={"reason": "mirror_cycle_immutable"},
             )
-        if row.source is JournalTradeSource.BLOFIN_DEMO_MANUAL:
+        if row.source in _MIRROR_SOURCES:
             _reject_mirror_venue_edit(row, updates)
         if row.execution_lifecycle_id is not None:
             blocked = sorted(key for key in updates if key in VENUE_FACT_FIELDS)
@@ -725,7 +732,7 @@ class JournalTradeService:
         history_ref = isinstance(row.external_ref, str) and row.external_ref.startswith(
             HISTORY_REF_PREFIX
         )
-        if row.source is JournalTradeSource.BLOFIN_DEMO_MANUAL or history_ref:
+        if row.source in _MIRROR_SOURCES or history_ref:
             raise ValidationAppError(
                 "Venue facts on a mirrored BloFin demo trade cannot be corrected here.",
                 details={"reason": "mirror_venue_immutable"},
@@ -769,6 +776,14 @@ class JournalTradeService:
             raise ValidationAppError(
                 "The hand-trade mirror cycle marker cannot be deleted here.",
                 details={"reason": "mirror_cycle_immutable"},
+            )
+        if (
+            ref.startswith(LIVE_MIRROR_REF_PREFIX)
+            or row.source is JournalTradeSource.BLOFIN_LIVE_MANUAL
+        ):
+            raise ValidationAppError(
+                "A mirrored real-money BloFin trade cannot be deleted here.",
+                details={"reason": "mirror_row_immutable"},
             )
         if ref.startswith("blofin-demo-history:"):
             raise ValidationAppError(

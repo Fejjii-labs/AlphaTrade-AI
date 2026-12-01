@@ -496,10 +496,24 @@ class JournalTradeSource(StrEnum):
     PAPER_EXECUTION = "paper_execution"
     MANUAL_DEMO_TEST = "manual_demo_test"
     BLOFIN_DEMO_MANUAL = "blofin_demo_manual"
+    # Hand trades on the owner's LIVE BloFin account, mirrored read-only. Real money.
+    BLOFIN_LIVE_MANUAL = "blofin_live_manual"
     PAPER_VALIDATION = "paper_validation"
     BACKTEST = "backtest"
     IMPORTED = "imported"
     SYSTEM = "system"
+
+
+class JournalAccountScope(StrEnum):
+    """Which account a trade list or stats view is about.
+
+    ``demo`` is the BloFin demo account plus the internal paper bot (the
+    pre-existing view, and the default everywhere). ``real_money`` is the
+    owner's hand trades on the live BloFin account, mirrored read-only.
+    """
+
+    DEMO = "demo"
+    REAL_MONEY = "real_money"
 
 
 class JournalTradeStatus(StrEnum):
