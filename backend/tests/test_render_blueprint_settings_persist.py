@@ -147,6 +147,12 @@ OPERATOR: dict[str, str] = {
     "GOVERNED_DEMO_LADDER_BREAKEVEN": "governed_demo_ladder_breakeven",
     "GOVERNED_DEMO_LADDER_BACKUP_STOP": "governed_demo_ladder_backup_stop",
     "BLOFIN_DEMO_MANUAL_MIRROR_ENABLED": "blofin_demo_manual_mirror_enabled",
+    # Live read-only manual journal (real money, GET-only). Keys only; all default off.
+    "BLOFIN_LIVE_READONLY_API_KEY": "blofin_live_readonly_api_key",
+    "BLOFIN_LIVE_READONLY_API_SECRET": "blofin_live_readonly_api_secret",
+    "BLOFIN_LIVE_READONLY_API_PASSPHRASE": "blofin_live_readonly_api_passphrase",
+    "BLOFIN_LIVE_JOURNAL_ENABLED": "blofin_live_journal_enabled",
+    "BLOFIN_LIVE_JOURNAL_ORGANIZATION_ID": "blofin_live_journal_organization_id",
     "DATABASE_DISK_LIMIT_MB": "database_disk_limit_mb",
 }
 
@@ -179,6 +185,7 @@ _OFF_WHEN_UNSET = {
     "governed_demo_sfp_enabled",
     "governed_demo_partial_exits_enabled",
     "blofin_demo_manual_mirror_enabled",
+    "blofin_live_journal_enabled",
 }
 
 

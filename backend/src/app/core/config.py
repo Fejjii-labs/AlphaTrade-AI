@@ -613,6 +613,21 @@ class Settings(BaseSettings):
     # demo-only sync accept a read+trade demo key when the venue reports no
     # withdraw/transfer permission; requests stay GET-only.
     blofin_demo_allow_trade_capable_sync_key: bool = False
+    # --- BloFin LIVE read-only manual journal (real money; GET-only, never trades) ---
+    # Separate credentials from BLOFIN_READONLY_*. All default off/empty; nothing is
+    # read or called while they are unset. Env names: BLOFIN_LIVE_READONLY_API_KEY,
+    # BLOFIN_LIVE_READONLY_API_SECRET, BLOFIN_LIVE_READONLY_API_PASSPHRASE,
+    # BLOFIN_LIVE_JOURNAL_ENABLED, BLOFIN_LIVE_JOURNAL_ORGANIZATION_ID.
+    blofin_live_readonly_api_key: str = Field(default="", repr=False)
+    blofin_live_readonly_api_secret: str = Field(default="", repr=False)
+    blofin_live_readonly_api_passphrase: str = Field(default="", repr=False)
+    blofin_live_journal_enabled: bool = False
+    blofin_live_journal_organization_id: str = ""
+    # Mirror cadence. Tuning (page cap, retries, overlap, pacing) reuses the
+    # BLOFIN_DEMO_MANUAL_MIRROR_* values.
+    blofin_live_journal_interval_seconds: int = Field(default=300, ge=60, le=3600)
+    # First read after a worker start walks back this many days in 6-day windows.
+    blofin_live_journal_backfill_days: int = Field(default=90, ge=7, le=365)
     blofin_sync_max_positions: int = Field(default=50, ge=1, le=200)
     blofin_sync_max_balances: int = Field(default=50, ge=1, le=200)
     # Env name: BLOFIN_IMPORT_START_AT (ISO 8601 with a UTC offset). Clean-start
@@ -1329,6 +1344,15 @@ class Settings(BaseSettings):
         remains fail-closed even if a future caller bypasses Settings validators.
         """
         return False
+
+    @property
+    def blofin_live_readonly_configured(self) -> bool:
+        """All three live read-only credentials present (booleans only, never values)."""
+        return bool(
+            self.blofin_live_readonly_api_key.strip()
+            and self.blofin_live_readonly_api_secret.strip()
+            and self.blofin_live_readonly_api_passphrase.strip()
+        )
 
     @property
     def blofin_readonly_configured(self) -> bool:

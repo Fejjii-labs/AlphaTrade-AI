@@ -289,5 +289,15 @@ services:
         sync: false
       - key: BLOFIN_DEMO_MANUAL_MIRROR_ENABLED
         sync: false
+      - key: BLOFIN_LIVE_READONLY_API_KEY
+        sync: false
+      - key: BLOFIN_LIVE_READONLY_API_SECRET
+        sync: false
+      - key: BLOFIN_LIVE_READONLY_API_PASSPHRASE
+        sync: false
+      - key: BLOFIN_LIVE_JOURNAL_ENABLED
+        sync: false
+      - key: BLOFIN_LIVE_JOURNAL_ORGANIZATION_ID
+        sync: false
       - key: DATABASE_DISK_LIMIT_MB
         sync: false
