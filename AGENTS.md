@@ -160,6 +160,9 @@ agent's say-so is never approval. When one of these is needed, stop and use the
 
 **Product invariants**
 - Paper, BloFin demo, and exchange testnet only; never live keys or live order paths.
+  One narrow exception (requested by Sofien on 2026-12-01): a read-only live BloFin key for the
+  manual-trade journal mirror only, GET-only and allowlisted, never an order path. See the
+  exception in `.cursor/rules/20-trading-safety.mdc`.
 - Never set `ENABLE_REAL_TRADING` or otherwise enable live execution mode.
 - Keep both trade caps (account cap and bot cap); label them, don't merge them.
 - When a route is removed, add a redirect: Telegram alerts deep-link into the app.
