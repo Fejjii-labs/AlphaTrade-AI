@@ -39,6 +39,8 @@ logger = structlog.get_logger("workers.blofin_live_journal")
 
 _BACKOFF_CAP_SECONDS = 900
 _WINDOW_STEP = timedelta(days=6)  # 7-day mirror window, one day of overlap
+_WINDOW_SPAN = timedelta(days=7)
+_WINDOW_RETRIES = 3  # per backfill window, then page once and move on
 
 
 def live_owner_pin(settings: Settings) -> uuid.UUID | None:
@@ -107,8 +109,11 @@ class BloFinLiveJournalCycle:
         self._paged: set[str] = set()
         self._cursor: dict[str, datetime] | None = None
         self._full_read_at: datetime | None = None
-        # Backfill windows still to read (oldest first); None until the first read.
-        self._backfill: list[datetime] | None = None
+        # End of the last current read that finished ok. None until the first one.
+        self._last_ok_end: datetime | None = None
+        # Backfill window ends still to read, newest first.
+        self._queue: list[datetime] = []
+        self._window_failures: dict[datetime, int] = {}
 
     def request_stop(self) -> None:
         self._stop.set()
@@ -242,6 +247,8 @@ class BloFinLiveJournalCycle:
         user_id: uuid.UUID,
         at: datetime,
         cursor: dict[str, datetime] | None,
+        *,
+        record_cycle: bool = True,
     ) -> Any:
         from app.services.blofin_demo_manual_mirror import LIVE_ACCOUNT, BloFinDemoManualMirror
 
@@ -252,26 +259,38 @@ class BloFinLiveJournalCycle:
             page_pause_seconds=self.settings.blofin_demo_manual_mirror_page_pause_seconds,
             wait=self._stop.wait,
             account=LIVE_ACCOUNT,
+            record_cycle=record_cycle,
         ).apply(session, organization_id=org, user_id=user_id, settings=self.settings)
         session.commit()
         return report
 
+    def _backfill_ends(self, now: datetime, horizon: datetime) -> list[datetime]:
+        """Window ends, newest first, that extend the current window back to ``horizon``.
+
+        The current read covers ``[now - 7d, now]``. Window k ends ``6 * k`` days
+        before ``now`` (one day of overlap) and the list stops once the windows reach
+        ``horizon``.
+        """
+        ends: list[datetime] = []
+        k = 1
+        while now - _WINDOW_STEP * (k - 1) - _WINDOW_SPAN > horizon:
+            ends.append(now - _WINDOW_STEP * k)
+            k += 1
+        return ends
+
     def _mirror(
         self, session: Any, client: Any, org: uuid.UUID, user_id: uuid.UUID, now: datetime
     ) -> bool:
-        """Backfill windows (first reads), then the normal incremental read."""
-        if self._backfill is None:
-            steps = -(-self.settings.blofin_live_journal_backfill_days // 6)
-            self._backfill = [now - _WINDOW_STEP * k for k in range(steps, 0, -1)]
-        while self._backfill:
-            if self._stop.is_set():
-                return False
-            report = self._run(session, client, org, user_id, self._backfill[0], None)
-            if getattr(report, "next_cursor", None) is None:
-                self._alert_cap(report)
-                return False  # incomplete window: retry it next interval, in order
-            self._backfill.pop(0)
-        started = now
+        """Current window first, then backfill. True when the current read finished ok."""
+        if self._last_ok_end is None:
+            horizon = now - timedelta(days=self.settings.blofin_live_journal_backfill_days)
+            self._queue = self._backfill_ends(now, horizon)
+        elif now - self._last_ok_end > _WINDOW_STEP:
+            # A long outage: the normal read only reaches seven days back, so queue the
+            # windows between the last good read and that reach. Nothing is left unread.
+            queued = set(self._queue)
+            horizon = self._last_ok_end - timedelta(days=1)
+            self._queue += [e for e in self._backfill_ends(now, horizon) if e not in queued]
         held = self._cursor
         full_at = self._full_read_at
         full_due = (
@@ -281,17 +300,79 @@ class BloFinLiveJournalCycle:
             <= (now - full_at).total_seconds()
             < self.settings.blofin_demo_manual_mirror_full_reread_seconds
         )
-        report = self._run(
-            session, client, org, user_id, now, None if full_due else dict(held or {})
-        )
+        try:
+            report = self._run(
+                session, client, org, user_id, now, None if full_due else dict(held or {})
+            )
+        except Exception as exc:
+            session.rollback()
+            logger.warning("blofin_live_journal_current_read_failed", error_type=type(exc).__name__)
+            self._record_failed_cycle()
+            self._arm_backoff(now)
+            return False
         next_cursor = getattr(report, "next_cursor", None)
         if next_cursor is None:
             self._alert_cap(report)
-            return False
-        self._cursor = next_cursor
-        if full_due:
-            self._full_read_at = started
-        return True
+            ok = False
+        else:
+            ok = True
+            self._cursor = next_cursor
+            self._last_ok_end = now
+            if full_due:
+                self._full_read_at = now
+        self._drain_backfill(session, client, org, user_id)
+        return ok
+
+    def _drain_backfill(
+        self, session: Any, client: Any, org: uuid.UUID, user_id: uuid.UUID
+    ) -> None:
+        """Oldest data last. An incomplete window is done (its verified rows are written);
+        only a raised error or a page cap is retried, a bounded number of times."""
+        while self._queue and not self._stop.is_set():
+            end = self._queue[0]
+            try:
+                report = self._run(session, client, org, user_id, end, None, record_cycle=False)
+                retry = getattr(report, "next_cursor", None) is None and bool(
+                    getattr(report, "capped_endpoints", ())
+                )
+            except Exception as exc:
+                session.rollback()
+                logger.warning("blofin_live_backfill_window_failed", error_type=type(exc).__name__)
+                retry = True
+            if not retry:
+                self._queue.pop(0)
+                self._window_failures.pop(end, None)
+                continue
+            failures = self._window_failures.get(end, 0) + 1
+            self._window_failures[end] = failures
+            if failures < _WINDOW_RETRIES:
+                return  # try this window again next interval
+            logger.error("blofin_live_backfill_window_skipped", window_end=end.isoformat())
+            self._alert_window_skipped(end)
+            self._queue.pop(0)
+            self._window_failures.pop(end, None)
+
+    def _alert_window_skipped(self, end: datetime) -> None:
+        from app.services.paper_exit_monitor import ExitMonitorAlert
+        from app.services.safety_alerts import deliver_safety_alert
+
+        alert = ExitMonitorAlert(
+            code="blofin_live_window_skipped",
+            severity="warning",
+            message=(
+                "The live BloFin journal gave up on one history window after repeated "
+                "failures. Older real-money trades in it may be missing."
+            ),
+            fields={
+                "component": "blofin_live_journal",
+                "reason": end.date().isoformat(),
+                "dedup_key": "blofin_live_window_skipped",
+            },
+        )
+        try:
+            deliver_safety_alert(self.settings, alert, now=self._clock())
+        except Exception as exc:
+            logger.warning("blofin_live_window_alert_failed", error_type=type(exc).__name__)
 
     def _alert_cap(self, report: Any) -> None:
         capped = getattr(report, "capped_endpoints", ())

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from datetime import timedelta
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from sqlalchemy import select
@@ -380,62 +382,198 @@ def test_dashboard_scope_puts_live_rows_only_in_the_real_scope(session: Session)
 
 # --- Worker cycle -------------------------------------------------------------------------
 
+LIVE_KEYS = {
+    "blofin_live_readonly_api_key": "k",
+    "blofin_live_readonly_api_secret": "s",
+    "blofin_live_readonly_api_passphrase": "p",
+    "blofin_live_journal_organization_id": str(ORG),
+    "blofin_demo_manual_mirror_page_pause_seconds": 0,
+}
 
-def test_worker_cycle_checks_the_key_first_then_backfills_in_order_and_mirrors(
-    session: Session,
-) -> None:
+
+class _LiveClient(_Client):
+    """The fixture client, with a read-only, IP-bound key."""
+
+    def request(self, method: str, path: str, **kwargs: Any) -> Any:
+        if path == "/api/v1/user/query-apikey":
+            self.calls.append((method, path))
+            return {"readOnly": 1, "uid": "x", "ips": ["203.0.113.7"]}
+        return super().request(method, path, **kwargs)
+
+
+def _owner(session: Session) -> None:
     from app.db.models import Membership
     from app.schemas.common import MembershipRole
-    from app.workers.blofin_live_journal import BloFinLiveJournalCycle
 
     session.add(Membership(user_id=USER, organization_id=ORG, role=MembershipRole.OWNER))
     session.commit()
-    client = _Client(_paths(_FIXTURE["long"]))  # type: ignore[arg-type]
-    settings = _settings(
-        blofin_live_readonly_api_key="k",
-        blofin_live_readonly_api_secret="s",
-        blofin_live_readonly_api_passphrase="p",
-        blofin_live_journal_organization_id=str(ORG),
-        blofin_live_journal_backfill_days=12,
-        blofin_demo_manual_mirror_page_pause_seconds=0,
-    )
+
+
+def _cycle(session: Session, client: Any, now: dict[str, Any] | None = None, **settings: object):  # type: ignore[no-untyped-def]
+    from app.workers.blofin_live_journal import BloFinLiveJournalCycle
+
+    clock = now if now is not None else {"now": NOW}
     cycle = BloFinLiveJournalCycle(
-        settings,
-        clock=lambda: NOW,
+        _settings(**LIVE_KEYS, **settings),
+        clock=lambda: clock["now"],
         client_factory=lambda _s: client,
         session_factory=lambda: session,
         alert=lambda *_a: pytest.fail("a read-only key must not page"),
     )
     session.close = lambda: None  # type: ignore[method-assign]
-    outcome = cycle()
-    assert outcome.status == "ok", outcome
+    return cycle, clock
+
+
+def test_worker_cycle_checks_the_key_first_then_reads_current_window_then_backfills(
+    session: Session,
+) -> None:
+    _owner(session)
+    client = _LiveClient(_paths(_FIXTURE["long"]))  # type: ignore[arg-type]
+    cycle, _ = _cycle(session, client, blofin_live_journal_backfill_days=12)
+    assert cycle().status == "ok"
     assert client.calls[0] == ("GET", "/api/v1/user/query-apikey")
     assert all(method == "GET" for method, _ in client.calls)
-    # 12 days = 2 backfill windows + the current read, each with instruments and positions.
-    assert client.calls.count(("GET", "/api/v1/account/positions")) == 3
+    # The current window plus one backfill window, which reaches 13 days back (12 asked).
+    assert client.calls.count(("GET", "/api/v1/account/positions")) == 2
     assert len(_trades(session, JournalTradeSource.BLOFIN_LIVE_MANUAL)) == 1
     assert cycle_marker_ok(_marker(session, LIVE_CYCLE)) is True
-    # Inside the interval the next tick reads nothing.
     before = len(client.calls)
     assert cycle().status == "ok" and len(client.calls) == before
 
 
 def test_worker_cycle_without_a_single_owner_reads_no_history(session: Session) -> None:
-    from app.workers.blofin_live_journal import BloFinLiveJournalCycle
-
-    client = _Client(_paths(_FIXTURE["long"]))  # type: ignore[arg-type]
-    cycle = BloFinLiveJournalCycle(
-        _settings(
-            blofin_live_readonly_api_key="k",
-            blofin_live_readonly_api_secret="s",
-            blofin_live_readonly_api_passphrase="p",
-            blofin_live_journal_organization_id=str(ORG),
-        ),
-        clock=lambda: NOW,
-        client_factory=lambda _s: client,
-        session_factory=lambda: session,
-    )
-    session.close = lambda: None  # type: ignore[method-assign]
+    client = _LiveClient(_paths(_FIXTURE["long"]))  # type: ignore[arg-type]
+    cycle, _ = _cycle(session, client)
     assert cycle().error == "live_owner_unresolved"
     assert [path for _, path in client.calls] == ["/api/v1/user/query-apikey"]
     assert session.scalars(select(JournalTrade)).all() == []
+
+
+class _Report:
+    def __init__(self, cursor: bool = True, capped: tuple[str, ...] = ()) -> None:
+        self.next_cursor = {"x": NOW} if cursor else None
+        self.capped_endpoints = capped
+
+
+def _scripted(cycle: Any, script: Any, log: list[tuple[Any, bool]]) -> None:
+    def run(session, client, org, user_id, at, cursor, *, record_cycle=True):  # type: ignore[no-untyped-def]
+        log.append((at, record_cycle))
+        result = script(at, record_cycle)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    cycle._run = run
+
+
+def test_current_window_is_read_first_and_backfill_runs_newest_to_oldest(session: Session) -> None:
+    _owner(session)
+    cycle, _ = _cycle(session, _LiveClient({}), blofin_live_journal_backfill_days=20)
+    log: list[tuple[Any, bool]] = []
+    _scripted(cycle, lambda at, rec: _Report(), log)
+    assert cycle().status == "ok"
+    assert log[0] == (NOW, True)
+    assert [at for at, _ in log[1:]] == [NOW - timedelta(days=6 * k) for k in (1, 2, 3)]
+    # Backfill windows never write the cycle marker; only the current read does.
+    assert [rec for _, rec in log] == [True, False, False, False]
+
+
+def test_an_incomplete_backfill_window_counts_as_done(session: Session) -> None:
+    _owner(session)
+    cycle, clock = _cycle(session, _LiveClient({}), blofin_live_journal_backfill_days=20)
+    log: list[tuple[Any, bool]] = []
+    # An incomplete window reports no cursor and no capped endpoint: rows are already written.
+    _scripted(cycle, lambda at, rec: _Report(cursor=rec), log)
+    assert cycle().status == "ok"
+    assert len(log) == 4 and cycle._queue == []
+    clock["now"] = NOW + timedelta(minutes=10)
+    log.clear()
+    assert cycle().status == "ok"
+    assert len(log) == 1  # nothing is retried
+
+
+def test_a_failing_window_is_retried_a_bounded_number_of_times_then_skipped_and_paged(
+    session: Session,
+) -> None:
+    _owner(session)
+    paged: list[str] = []
+    cycle, clock = _cycle(session, _LiveClient({}), blofin_live_journal_backfill_days=20)
+    cycle._alert_window_skipped = lambda end: paged.append(end.isoformat())  # type: ignore[method-assign]
+    bad = NOW - timedelta(days=12)
+    log: list[tuple[Any, bool]] = []
+    _scripted(
+        cycle,
+        lambda at, rec: RuntimeError("boom") if at == bad else _Report(),
+        log,
+    )
+    attempts = []
+    for minutes in (0, 10, 20, 30):
+        clock["now"] = NOW + timedelta(minutes=minutes)
+        log.clear()
+        assert cycle().status == "ok"  # the current read is fine each time
+        attempts.append(sum(at == bad for at, _ in log))
+    # The 6-day window before it is read each cycle; the bad one is tried until its cap.
+    assert attempts == [1, 1, 1, 0]
+    assert len(paged) == 1
+    assert bad not in cycle._queue and cycle._queue == []
+
+
+def test_a_capped_window_resumes_next_cycle_after_a_failure(session: Session) -> None:
+    _owner(session)
+    cycle, clock = _cycle(session, _LiveClient({}), blofin_live_journal_backfill_days=20)
+    state = {"fail": True}
+    first = NOW - timedelta(days=6)
+
+    def script(at: Any, rec: bool) -> Any:
+        if at == first and state["fail"]:
+            return _Report(cursor=False, capped=("/api/v1/trade/fills-history",))
+        return _Report()
+
+    log: list[tuple[Any, bool]] = []
+    _scripted(cycle, script, log)
+    assert cycle().status == "ok"
+    assert [at for at, _ in log] == [NOW, first]  # stops at the capped window
+    state["fail"] = False
+    clock["now"] = NOW + timedelta(minutes=10)
+    log.clear()
+    assert cycle().status == "ok"
+    assert [at for at, _ in log[1:]] == [NOW - timedelta(days=6 * k) for k in (1, 2, 3)]
+    assert cycle._queue == []
+
+
+def test_a_failed_current_read_marks_the_cycle_failed_and_backs_off(session: Session) -> None:
+    _owner(session)
+    cycle, _ = _cycle(session, _LiveClient({}))
+    _scripted(cycle, lambda at, rec: RuntimeError("down"), [])
+    outcome = cycle()
+    assert outcome.status == "degraded"
+    marker = _marker(session, LIVE_CYCLE)
+    assert marker is not None and cycle_marker_ok(marker) is False
+    assert marker.tags == ["mirror-cycle:failed"]
+    assert cycle().status == "backing_off"
+
+
+def test_a_long_outage_queues_the_gap_between_the_last_good_read_and_seven_days(
+    session: Session,
+) -> None:
+    _owner(session)
+    cycle, clock = _cycle(session, _LiveClient({}), blofin_live_journal_backfill_days=7)
+    log: list[tuple[Any, bool]] = []
+    _scripted(cycle, lambda at, rec: _Report(), log)
+    assert cycle().status == "ok" and cycle._queue == []
+    later = NOW + timedelta(days=3)
+    clock["now"] = later
+    log.clear()
+    assert cycle().status == "ok"
+    # Three days later the current window (4 days before NOW) still overlaps the last read.
+    assert [at for at, _ in log] == [later]
+    # Thirteen days after the first read the gap is wider than the current window.
+    much_later = NOW + timedelta(days=13)
+    clock["now"] = much_later
+    log.clear()
+    assert cycle().status == "ok"
+    reads = [at for at, _ in log]
+    assert reads[0] == much_later
+    # Every instant from the last good read (3 days) to now is inside some window read.
+    covered_from = min(at - timedelta(days=7) for at in reads)
+    assert covered_from <= later - timedelta(days=1)

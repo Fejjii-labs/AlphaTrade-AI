@@ -1644,8 +1644,11 @@ class BloFinDemoManualMirror:
         page_pause_seconds: float = 0.0,
         wait: Callable[[float], bool] = _sleep,
         account: MirrorAccount = DEMO_ACCOUNT,
+        record_cycle: bool = True,
     ) -> None:
         self._account = account
+        # Live backfill windows must not overwrite the marker of the current read.
+        self._record_cycle = record_cycle
         self._client = client
         self._now = now
         # Previous ``ok`` read ends. None (first run, restart) reads seven days.
@@ -1797,13 +1800,14 @@ class BloFinDemoManualMirror:
             outcome = "incomplete"
         else:
             outcome = "ok"
-        record_mirror_cycle(
-            session,
-            organization_id=organization_id,
-            user_id=user_id,
-            outcome=outcome,
-            account=self._account,
-        )
+        if self._record_cycle:
+            record_mirror_cycle(
+                session,
+                organization_id=organization_id,
+                user_id=user_id,
+                outcome=outcome,
+                account=self._account,
+            )
         if outcome == "ok":
             report = replace(report, next_cursor=dict.fromkeys(_CURSOR, end))
         elif capped_endpoints:
