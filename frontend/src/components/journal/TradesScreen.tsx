@@ -16,7 +16,7 @@ import type { CanonicalJournalTradeListItem } from "@/lib/api/types";
 import { isBloFinDemoTrade } from "@/lib/journal-activity";
 import { parseJournalAccount, REAL_MONEY_SOURCE, type JournalAccount } from "@/lib/journal-account";
 
-import { AccountPicker } from "./AccountPicker";
+import { AccountPicker, LiveMirrorStatusLine } from "./AccountPicker";
 import { BloFinFills, BloFinSyncLine } from "./BloFinSyncLine";
 import { SavedEntryDetail } from "./JournalKnowledgeWorkspace";
 import { JournalReturnLink, journalReturnKey } from "./JournalReturnLink";
@@ -142,7 +142,7 @@ function TradesContent() {
         </>
       ) : (
         <>
-          {realMoney ? null : <BloFinSyncLine onSynced={() => void reload()} />}
+          {realMoney ? <LiveMirrorStatusLine /> : <BloFinSyncLine onSynced={() => void reload()} />}
           <Input
             aria-label="Search trades"
             placeholder="Search coin or strategy"

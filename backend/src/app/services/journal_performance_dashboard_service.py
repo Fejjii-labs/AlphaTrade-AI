@@ -124,10 +124,8 @@ SCOPE_RULES: Final[Mapping[JournalDashboardScope, tuple[SourceVenueRule, ...]]] 
         SourceVenueRule(frozenset({_S.PAPER_EXECUTION}), _OFF_DEMO),
         SourceVenueRule(frozenset({_S.MANUAL}), _NOT_REAL),
     ),
-    JournalDashboardScope.REAL: (
-        SourceVenueRule(frozenset({_S.MANUAL}), _REAL),
-        SourceVenueRule(frozenset({_S.BLOFIN_LIVE_MANUAL}), _ANY),
-    ),
+    JournalDashboardScope.REAL: (SourceVenueRule(frozenset({_S.MANUAL}), _REAL),),
+    JournalDashboardScope.REAL_MONEY: (SourceVenueRule(frozenset({_S.BLOFIN_LIVE_MANUAL}), _ANY),),
     JournalDashboardScope.BACKTEST: (SourceVenueRule(frozenset({_S.BACKTEST}), _ANY),),
     JournalDashboardScope.IMPORTED: (SourceVenueRule(frozenset({_S.IMPORTED}), _ANY),),
     JournalDashboardScope.SYSTEM: (SourceVenueRule(frozenset({_S.SYSTEM}), _ANY),),
@@ -139,6 +137,9 @@ SCOPE_LABELS: Final[Mapping[JournalDashboardScope, str]] = {
         "Paper trades (paper execution, validation, and manual trades without a real venue)"
     ),
     JournalDashboardScope.REAL: "Real trades (manually logged, real exchange recorded)",
+    JournalDashboardScope.REAL_MONEY: (
+        "Real money (read-only mirror of manual trades on the live BloFin account)"
+    ),
     JournalDashboardScope.BACKTEST: "Backtest trades (simulated history)",
     JournalDashboardScope.IMPORTED: "Imported trades",
     JournalDashboardScope.SYSTEM: "System trades",

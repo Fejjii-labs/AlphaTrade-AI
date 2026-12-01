@@ -2343,6 +2343,31 @@ def record_mirror_cycle(
     session.flush()
 
 
+def live_mirror_status(
+    session: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID
+) -> tuple[str, datetime | None]:
+    """State of the stored live cycle marker for one owner: (state, updated_at)."""
+    row = session.scalar(
+        select(JournalTrade).where(
+            JournalTrade.organization_id == organization_id,
+            JournalTrade.user_id == user_id,
+            JournalTrade.external_ref == LIVE_ACCOUNT.cycle_ref,
+        )
+    )
+    if row is None:
+        return "never", None
+    tags = _cycle_tags(row.tags)
+    for tag, state in (
+        (_CYCLE_OK, "ok"),
+        ("mirror-cycle:incomplete", "incomplete"),
+        (_CYCLE_PAGE_CAP, "page_cap"),
+        (_CYCLE_FAILED, "failed"),
+    ):
+        if tags == {tag}:
+            return state, row.updated_at
+    return "failed", row.updated_at
+
+
 def annotation_allowed(row: JournalTrade) -> bool:
     """Hand-mirrored rows, and AlphaTrade rows this mirror has already closed."""
     if cycle_marker_locked(row):

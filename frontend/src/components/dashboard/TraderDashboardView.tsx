@@ -10,7 +10,7 @@ import { onSessionCleared, sessionGeneration } from "@/lib/auth/session-events";
 import { AttentionBadge } from "./AttentionCard";
 import { DailyStatusStrip, type KillSwitchDisplay } from "./DailyStatusStrip";
 import { BloFinDemoAccountCard } from "./BloFinDemoAccountCard";
-import { AccountPicker, RealMoneyBadge } from "@/components/journal/AccountPicker";
+import { AccountPicker, LiveMirrorStatusLine, RealMoneyBadge } from "@/components/journal/AccountPicker";
 import type { JournalAccount } from "@/lib/journal-account";
 import { PerformanceDashboard } from "./performance/PerformanceDashboard";
 import {
@@ -230,10 +230,11 @@ export function TraderDashboardView({
             <RealMoneyBadge />
             Hand trades on your live BloFin account, mirrored read-only. Separate from the bot and demo.
           </p>
+          <LiveMirrorStatusLine />
           <PerformanceDashboard
             key={`performance-real-${accountContext}`}
             refreshKey={demoRefreshKey}
-            scope="real"
+            scope="real_money"
             timezone={dayZone}
           />
         </section>

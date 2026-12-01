@@ -4685,7 +4685,20 @@ export type JournalStatsParams = {
 // --------------------------------------------------------------------------
 
 /** Account scope; exactly one per response, never mixed. Server default: demo. */
-export type JournalDashboardScope = "demo" | "paper" | "real" | "backtest" | "imported" | "system";
+export type JournalDashboardScope =
+  | "demo"
+  | "paper"
+  | "real"
+  | "real_money"
+  | "backtest"
+  | "imported"
+  | "system";
+
+/** Latest read state of the read-only live (real-money) journal mirror. */
+export type LiveMirrorStatus = {
+  state: "ok" | "incomplete" | "failed" | "page_cap" | "never";
+  updated_at: string | null;
+};
 
 export type JournalPerformanceDashboardParams = {
   date_from?: string;

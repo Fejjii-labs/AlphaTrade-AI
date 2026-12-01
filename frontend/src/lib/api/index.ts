@@ -29,6 +29,7 @@ import type {
   JournalImportBatch,
   JournalImportRequestBody,
   JournalImportResult,
+  LiveMirrorStatus,
   JournalPerformanceDashboardParams,
   JournalPerformanceDashboardResponse,
   JournalStatsParams,
@@ -744,6 +745,7 @@ export const api = {
     getImport: (id: string) => apiFetch<JournalImportBatch>(`/journal/imports/${id}`),
     comparison: (params?: JournalComparisonParams) =>
       apiFetch<JournalComparisonResponse>("/journal/comparison", { query: params }),
+    liveMirrorStatus: () => apiFetch<LiveMirrorStatus>("/journal/live-mirror-status"),
     setupEvidence: (params?: SetupEvidenceParams) =>
       apiFetch<SetupEvidenceResponse>("/journal/setup-evidence", { query: params }),
   },

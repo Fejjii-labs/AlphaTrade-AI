@@ -86,7 +86,9 @@ from app.schemas.journal_trades import (
     PaginatedJournalTrades,
 )
 from app.schemas.lesson import LessonCandidate
+from app.schemas.live_mirror import LiveMirrorStatus
 from app.security.rbac import ReaderDep, TraderDep
+from app.services.blofin_demo_manual_mirror import live_mirror_status
 from app.services.manual_demo_history import ManualDemoHistoryService
 
 router = APIRouter(prefix="/journal", tags=["journal"])
@@ -356,6 +358,19 @@ def list_journal_trades(
         offset=offset,
     )
     return PaginatedJournalTrades(items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get(
+    "/live-mirror-status",
+    response_model=LiveMirrorStatus,
+    summary="Latest read state of the read-only live (real-money) journal mirror",
+)
+def live_mirror_status_route(tenant: ReaderDep, session: SessionDep) -> LiveMirrorStatus:
+    """``ok`` / ``incomplete`` / ``failed`` / ``page_cap`` / ``never`` for the caller."""
+    state, updated_at = live_mirror_status(
+        session, organization_id=tenant.organization_id, user_id=tenant.user_id
+    )
+    return LiveMirrorStatus(state=state, updated_at=updated_at)  # type: ignore[arg-type]
 
 
 @router.get(

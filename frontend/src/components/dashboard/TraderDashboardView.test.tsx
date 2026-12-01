@@ -136,7 +136,7 @@ describe("Dashboard native integration", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Account" }), { target: { value: "real_money" } });
     const real = screen.getByTestId("dashboard-real-money");
     expect(real).toHaveTextContent("Real money");
-    expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "real");
+    expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "real_money");
     // The demo account card and activity are not shown beside real-money figures.
     expect(screen.queryByTestId("native-activity")).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: "Account" }), { target: { value: "demo" } });

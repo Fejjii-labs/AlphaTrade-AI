@@ -26,7 +26,7 @@ import {
 import type { JournalAccount } from "@/lib/journal-account";
 import { cn } from "@/lib/utils";
 
-import { RealMoneyBadge } from "./AccountPicker";
+import { LiveMirrorStatusLine, RealMoneyBadge } from "./AccountPicker";
 
 function signedMoney(value: string | null | undefined): string | null {
   if (value == null) return null;
@@ -247,6 +247,7 @@ export function TradeStats({ account = "demo" }: { account?: JournalAccount }) {
   return (
     <div className="page-sections" data-testid="trade-stats">
       {picker}
+      {account === "real_money" ? <LiveMirrorStatusLine /> : null}
       <StatStrip label="Overall">
         <Stat label="Trades" value={String(m.trade_count)} />
         <Stat label="Win rate" value={m.win_rate == null ? null : formatPercent(m.win_rate)} />

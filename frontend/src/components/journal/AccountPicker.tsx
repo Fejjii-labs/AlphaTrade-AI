@@ -1,6 +1,12 @@
 "use client";
 
+import { useCallback } from "react";
+
 import { Badge } from "@/components/ui/badge";
+import { useAsyncData } from "@/hooks/useAsyncData";
+import { api } from "@/lib/api";
+import type { LiveMirrorStatus } from "@/lib/api/types";
+import { formatDateTime } from "@/lib/format";
 import {
   JOURNAL_ACCOUNT_OPTIONS,
   type JournalAccount,
@@ -39,5 +45,33 @@ export function AccountPicker({
         ))}
       </select>
     </label>
+  );
+}
+
+const STATUS_TEXT: Record<LiveMirrorStatus["state"], string> = {
+  ok: "Last read finished",
+  incomplete: "Last read finished, some trades are withheld until BloFin data allows verifying them",
+  failed: "Last read failed. Figures may be out of date",
+  page_cap: "Last read hit its page limit. Older trades may be missing",
+  never: "No read recorded yet",
+};
+
+/** Last good / incomplete / failed state of the live mirror, for the Real money views. */
+export function LiveMirrorStatusLine() {
+  const load = useCallback(() => api.journal.liveMirrorStatus(), []);
+  const { data, loading } = useAsyncData(load, [load]);
+  if (loading) return <p role="status" className="text-sm text-text-muted">Checking the live mirror…</p>;
+  if (!data) return <p role="status" className="text-sm text-text-muted">Live mirror status unavailable.</p>;
+  const problem = data.state === "failed" || data.state === "page_cap";
+  return (
+    <p
+      role="status"
+      data-testid="live-mirror-status"
+      data-state={data.state}
+      className={problem ? "text-sm text-danger" : "text-sm text-text-secondary"}
+    >
+      Live mirror: {STATUS_TEXT[data.state]}
+      {data.updated_at ? ` · ${formatDateTime(data.updated_at)}` : ""}
+    </p>
   );
 }

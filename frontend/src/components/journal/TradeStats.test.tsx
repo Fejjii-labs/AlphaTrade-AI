@@ -78,6 +78,7 @@ it("sends no account for the default demo view and says nothing about real money
 });
 
 it("asks only for the real-money account, labelled, when it is picked", async () => {
+  vi.spyOn(api.journal, "liveMirrorStatus").mockResolvedValue({ state: "incomplete", updated_at: null });
   render(<TradeStats account="real_money" />);
   await screen.findByRole("region", { name: "By strategy" });
   const calls = vi.mocked(api.journal.statistics).mock.calls.map((call) => call[0]);
@@ -86,5 +87,6 @@ it("asks only for the real-money account, labelled, when it is picked", async ()
   expect(calls.some((q) => q?.source === "blofin_live_manual")).toBe(true);
   expect(calls.some((q) => q?.source === "paper_execution" || q?.source === "blofin_demo_manual")).toBe(false);
   expect(screen.getByTestId("real-money-badge")).toBeInTheDocument();
+  expect(await screen.findByTestId("live-mirror-status")).toHaveAttribute("data-state", "incomplete");
   expect(screen.getByRole("combobox", { name: "Stats source" })).toHaveDisplayValue("My real-money trades");
 });

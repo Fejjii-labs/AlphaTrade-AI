@@ -20469,6 +20469,7 @@
           "demo",
           "paper",
           "real",
+          "real_money",
           "backtest",
           "imported",
           "system"
@@ -27092,6 +27093,40 @@
           "reason"
         ],
         "title": "LifecycleRequest",
+        "type": "object"
+      },
+      "LiveMirrorStatus": {
+        "additionalProperties": false,
+        "description": "Outcome of the latest current-window read by the live mirror.\n\n``ok``: the last read finished and every closed row it saw is verified or withheld\nby rule. ``incomplete``: some rows were withheld. ``failed``: the last read or the\nkey check failed, so figures may be stale. ``page_cap``: the read hit its page cap.\n``never``: no read has been recorded.",
+        "properties": {
+          "state": {
+            "enum": [
+              "ok",
+              "incomplete",
+              "failed",
+              "page_cap",
+              "never"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "LiveMirrorStatus",
         "type": "object"
       },
       "LoginRequest": {
@@ -71766,6 +71801,33 @@
           }
         ],
         "summary": "Get one journal import batch with its row report (AT-033)",
+        "tags": [
+          "journal"
+        ]
+      }
+    },
+    "/journal/live-mirror-status": {
+      "get": {
+        "description": "``ok`` / ``incomplete`` / ``failed`` / ``page_cap`` / ``never`` for the caller.",
+        "operationId": "live_mirror_status_route_journal_live_mirror_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveMirrorStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Latest read state of the read-only live (real-money) journal mirror",
         "tags": [
           "journal"
         ]

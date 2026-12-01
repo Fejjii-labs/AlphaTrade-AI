@@ -138,6 +138,7 @@ export const SCOPE_LABELS: Record<JournalDashboardScope, string> = {
   demo: "Demo trades (BloFin demo)",
   paper: "Paper trades (paper execution, validation, and manual trades without a real venue)",
   real: "Real trades (manually logged, real exchange recorded)",
+  real_money: "Real money (read-only mirror of manual trades on the live BloFin account)",
   backtest: "Backtest trades (simulated history)",
   imported: "Imported trades",
   system: "System trades",

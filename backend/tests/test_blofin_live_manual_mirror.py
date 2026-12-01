@@ -376,7 +376,9 @@ def test_dashboard_scope_puts_live_rows_only_in_the_real_scope(session: Session)
         return result.summary.trade_count
 
     assert count(JournalDashboardScope.DEMO) == 1
-    assert count(JournalDashboardScope.REAL) == 1
+    assert count(JournalDashboardScope.REAL_MONEY) == 1
+    # The old real scope is hand-logged real-exchange trades only: no mirror rows, no double count.
+    assert count(JournalDashboardScope.REAL) == 0
     assert count(JournalDashboardScope.PAPER) == 0
 
 
@@ -577,3 +579,22 @@ def test_a_long_outage_queues_the_gap_between_the_last_good_read_and_seven_days(
     # Every instant from the last good read (3 days) to now is inside some window read.
     covered_from = min(at - timedelta(days=7) for at in reads)
     assert covered_from <= later - timedelta(days=1)
+
+
+def test_live_mirror_status_reads_the_live_marker_only(session: Session) -> None:
+    from app.services.blofin_demo_manual_mirror import live_mirror_status, record_mirror_cycle
+
+    kwargs = {"organization_id": ORG, "user_id": USER}
+    assert live_mirror_status(session, **kwargs) == ("never", None)
+    # A demo marker never answers for the live mirror.
+    record_mirror_cycle(session, outcome="ok", **kwargs)
+    assert live_mirror_status(session, **kwargs)[0] == "never"
+    for outcome, state in (
+        ("ok", "ok"),
+        ("incomplete", "incomplete"),
+        ("page-cap", "page_cap"),
+        ("failed", "failed"),
+    ):
+        record_mirror_cycle(session, outcome=outcome, account=LIVE_ACCOUNT, **kwargs)
+        status, updated = live_mirror_status(session, **kwargs)
+        assert status == state and updated is not None
