@@ -43,6 +43,24 @@ flowchart TD
 
 Each layer checks again on its own, so a single misconfiguration or bypassed caller cannot reach a live order path. Sources: paper safety, settings, execution credentials, exchange safety, demo execution.
 
+## The real account is read-only
+
+My own real-money trades are journaled through a separate path that can only read.
+
+```mermaid
+flowchart LR
+  W["Trading worker<br/>every 5 min"] --> K{"Key check<br/>read-only on the exchange?"}
+  K -->|no| X["Stop and alert<br/>nothing is read"]
+  K -->|yes| C["Read-only client<br/>GET only · short allowlist<br/>of history reads"]
+  C --> R["Real account<br/>positions and trade history"]
+  R --> J["Journal<br/>Real money account"]
+  J --> S["Stats and agent<br/>kept apart from demo"]
+```
+
+- The read-only client is separate from the trading client and cannot send anything except an allowlisted read. Any other request is refused before it is built.
+- Every cycle starts by asking the exchange what the key may do. A key that can trade, transfer or withdraw stops the cycle.
+- All the trading-path layers above still refuse the real account, unchanged.
+
 ## System architecture and external dependencies
 
 ![System architecture and external dependencies](diagrams/system-architecture.svg)

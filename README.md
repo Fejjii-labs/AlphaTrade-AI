@@ -5,7 +5,7 @@
 <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white">
 <img alt="Next.js" src="https://img.shields.io/badge/Next.js-000000?logo=nextdotjs&logoColor=white">
 <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white">
-<img alt="AI agents" src="https://img.shields.io/badge/AI%20agents-RAG%20%7C%20vision%20%7C%20voice-8B5CF6">
+<img alt="AI agents" src="https://img.shields.io/badge/AI%20agents-RAG%20%7C%20vision%20%7C%20memory-8B5CF6">
 <img alt="Agentic engineering" src="https://img.shields.io/badge/agentic-engineering-F97316">
 <img alt="Evals" src="https://img.shields.io/badge/evals-agent%20%7C%20RAG%20%7C%20guardrails-10B981">
 <img alt="Telegram" src="https://img.shields.io/badge/Telegram-real--time%20alerts-26A5E4?logo=telegram&logoColor=white">
@@ -31,7 +31,7 @@ I used to trade on gut feeling. Early wins, a lot of confidence, and then the ma
 
 | 🤖 **Autonomous mode** | ✋ **Manual mode** |
 | --- | --- |
-| The bot watches the markets **24/7**, applies my strategies on every candle and trades only when every rule passes. It manages each position itself: stop, take-profit steps and trailing exit. | I place my own trades. They're **synced from the exchange into the same journal**, reviewed and measured exactly like the bot's, so I can compare my discretionary calls with the system. |
+| The bot watches the markets **24/7**, applies my strategies on every candle and trades only when every rule passes. It manages each position itself: stop, take-profit steps and trailing exit. | I trade by hand on my **real account**. Every trade is **mirrored read-only into the same journal**, kept apart from the bot's demo results, so my own trading gets the same reviews and stats. |
 
 Both modes share the same **risk management, journal, dashboard, Telegram alerts and AI agent**.
 
@@ -57,12 +57,13 @@ Both modes share the same **risk management, journal, dashboard, Telegram alerts
 - Manages every position end to end: **stop at entry**, profits taken **in steps**, and a **trailing** exit.
 - Strategies, markets, timeframes and risk settings can be changed **in the app at any time**.
 
-**✋ Manual trading, same discipline**
-- My own trades are synced into the **same journal**, reviewed and measured alongside the bot's.
-- The bot's results and mine sit side by side, so the data shows which approach works.
+**✋ Real-money trading, same discipline**
+- My hand trades on my **real account** are **mirrored read-only** into the same journal: entry, exit, size, fees, funding and P&L, straight from the exchange, including past trades.
+- A **Demo / Bot / Real money** switch keeps each account's stats apart, so real money and the bot's demo results never mix.
+- The agent reads them too, so its advice and warnings are based on how I actually trade with real money.
 
 **🧠 An AI agent that learns how I trade**
-- **Chat**, **chart screenshots**, PDFs and **voice conversation**.
+- **Chat**, **chart screenshots** and PDFs.
 - Answers from **my own playbook, rules, notes and trade history**, with citations (RAG).
 - **Memory:** my rules, preferences and lessons, read in every conversation. I correct and refine them as I go.
 - **Trading profile:** learns from my behaviour by comparing the setups I'd take with the ones I'd skip, and shows which instincts make money.
@@ -85,7 +86,8 @@ Both modes share the same **risk management, journal, dashboard, Telegram alerts
 
 **🛡️ Risk management**
 - Risk limits per trade, per day and per account, a **kill switch**, and a **backup stop** held at the exchange.
-- **Real money stays off by design** until the data proves a strategy.
+- **The bot can't trade real money**: that stays off by design until the data proves a strategy.
+- My real account is connected **read-only**: the system can see my trades but can never place, change or cancel one.
 
 ## A closer look
 
@@ -110,7 +112,7 @@ flowchart LR
     WEB["Web app<br/>Next.js · Vercel"]
     API["API<br/>FastAPI · Render"]
     BOT["Trading worker<br/>scanner · risk · orders · exits"]
-    AG["AI agent<br/>LLM router · RAG · vision · voice"]
+    AG["AI agent<br/>LLM router · RAG · vision · memory"]
   end
   subgraph Data["Data"]
     PG[("PostgreSQL<br/>trades · journal · strategies")]
@@ -119,7 +121,8 @@ flowchart LR
   end
   subgraph Markets["Markets"]
     MD["Binance / Bybit<br/>live market data"]
-    EX["BloFin exchange<br/>orders · fills · balance"]
+    EX["BloFin demo<br/>bot orders · fills"]
+    LV["BloFin real account<br/>my trades · read-only"]
   end
   U --> WEB --> API
   API --> AG
@@ -129,6 +132,7 @@ flowchart LR
   BOT --> PG
   BOT --> MD
   BOT --> EX
+  BOT -->|read-only| LV
   BOT --> TG
   TG -->|"Take / Skip"| BOT
 ```
@@ -200,7 +204,7 @@ AlphaTrade AI was built with an **agentic engineering workflow**: several AI cod
 | **Automated testing** | ~7,700 automated tests across backend and frontend, with CI gates on every change |
 | **Reliability** | 24/7 health monitoring with Telegram paging and automatic recovery of the trading worker |
 | **Security** | Two-factor sign-in, every record scoped to its owner, and secrets only in environment variables |
-| **Safety by design** | Layered checks before any order; real money can't be reached by a configuration mistake |
+| **Safety by design** | Layered checks before any order; the bot can't reach real money through a configuration mistake, and the link to my real account is read-only |
 | **Traceability** | Every trade is linked from market data to setup, plan, order, fills and review; every AI answer is tied to a versioned prompt |
 
 ## Tech stack
@@ -210,8 +214,8 @@ AlphaTrade AI was built with an **agentic engineering workflow**: several AI cod
 | Web app | Next.js, React, TypeScript, Tailwind CSS, Recharts · Vercel |
 | Backend | Python 3.12, FastAPI, Pydantic, SQLAlchemy, Alembic, LangGraph · Render |
 | Data | PostgreSQL, Redis, Qdrant |
-| AI | LLM and embeddings behind a model router · RAG · vision · voice |
-| Integrations | Binance and Bybit market data · BloFin exchange · Telegram |
+| AI | LLM and embeddings behind a model router · RAG · vision · memory |
+| Integrations | Binance and Bybit market data · BloFin (bot on demo, my real account read-only) · Telegram |
 | Quality | Pytest, Ruff, mypy, ESLint, Vitest, Playwright |
 
 ## What's next
