@@ -108,6 +108,7 @@ _COOLDOWN_SECONDS = {
     "worker_unclean_exit": 900,
     "blofin_demo_mirror_page_cap": 6 * 3600,
     "blofin_live_window_skipped": 6 * 3600,
+    "blofin_live_key_expiring": 20 * 3600,  # at most one reminder a day
     "blofin_live_key_refused": 6 * 3600,  # paged once per refusal reason, then every 6 h
     "database_storage_high": 6 * 3600,
     "worker_component_failing": 1800,
@@ -145,6 +146,7 @@ TELEGRAM_SAFETY_DEFAULT_CODES: frozenset[str] = frozenset(
         "daily_loss_limit_reached",
         "blofin_demo_mirror_page_cap",
         "blofin_live_window_skipped",
+        "blofin_live_key_expiring",
         "database_storage_high",
         "worker_component_failing",
         # The owner's Take/Skip rating on a confirmed SFP setup (the bot trades it on demo).
@@ -229,6 +231,7 @@ _HEADLINES: dict[str, str] = {
     "blofin_demo_mirror_page_cap": "⚠️ BloFin history read limit reached",
     "blofin_live_key_refused": "⚠️ Live BloFin journal key refused",
     "blofin_live_window_skipped": "⚠️ Live BloFin journal skipped a window",
+    "blofin_live_key_expiring": "🔑 Real-money journal key expires soon",
     "stop_hit": "🛑 Stop hit",
     "tp_hit": "🎯 Take-profit hit",
 }
