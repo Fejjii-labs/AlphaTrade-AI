@@ -2659,11 +2659,11 @@ def test_row_fields_cover_every_field_the_parsers_read() -> None:
 def test_projected_pages_keep_only_parser_fields_and_raw_pages_stay_as_read() -> None:
     raw = [{"tradeId": "1", "instId": "BTC-USDT", "ts": "5", "junk": "x" * 100, "uid": "u"}]
     projected, _capped = _history_pages(
-        _PagedClient([copy.deepcopy(raw)]), _FILLS_PATH, "1", "2", project=True
+        _PagedClient([copy.deepcopy(raw)]), _FILLS_PATH, "1", "9", project=True
     )
     assert projected == [{"instId": "BTC-USDT", "tradeId": "1", "ts": "5"}]
     # The operator backfill keeps whole rows for its replay capture.
-    unprojected, _capped = _history_pages(_PagedClient([copy.deepcopy(raw)]), _FILLS_PATH, "1", "2")
+    unprojected, _capped = _history_pages(_PagedClient([copy.deepcopy(raw)]), _FILLS_PATH, "1", "9")
     assert unprojected == raw
 
 
@@ -2728,7 +2728,9 @@ class _BulkClient(_Client):
         return [self._row(key, start + index) for index in range(100)]
 
     def _row(self, key: str, number: int) -> dict[str, object]:
-        row: dict[str, object] = {key: f"{key}-{number}", "instId": "BTC-USDT", "ts": "1"}
+        # Inside the read window: fills and orders reads drop rows outside it.
+        inside = str(int(NOW.timestamp() * 1000) - 60_000)
+        row: dict[str, object] = {key: f"{key}-{number}", "instId": "BTC-USDT", "ts": inside}
         for index in range(self.extra):
             row[f"extra{index}"] = f"{number:032d}{index:032d}"
         return row

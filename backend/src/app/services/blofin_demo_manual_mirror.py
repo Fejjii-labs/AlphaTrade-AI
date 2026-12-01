@@ -108,6 +108,15 @@ _CURSOR = {
     _FUNDING: "billId",
     _ORDERS: "orderId",
 }
+# BloFin's live fills and orders history ignore ``begin``/``end`` and page the
+# whole account, newest first (measured on 2026-12-01: 97% of rows were older
+# than the window). These reads stop once a page reaches rows older than
+# ``begin`` and keep only rows inside the window, which is what the documented
+# filter promises. Positions history and funding honour the filter.
+_ROW_TIME = {
+    _FILLS: "ts",
+    _ORDERS: "createTime",
+}
 # Every venue field the parsers read. The worker keeps only these per row as
 # each page arrives and drops the raw page, so a full read holds projected
 # rows, never whole pages.
@@ -1281,6 +1290,8 @@ def _read_pages(
     after: str | None = None
     seen: set[str] = set()
     cursor_key = _CURSOR[path]
+    time_key = _ROW_TIME.get(path)
+    begin_ms, end_ms = int(begin), int(end)
     for _page in range(max_pages):
         params = {"begin": begin, "end": end, "limit": "100"}
         if after is not None:
@@ -1292,16 +1303,52 @@ def _read_pages(
             return client.request("GET", path, params=params, signed=True)
 
         page = fetch() if retry is None else retry(fetch)
+        oldest = _page_oldest_ms(page, time_key)
         # The page is dropped before any error is raised, so no traceback
         # frame keeps it alive.
         error, cursor, size = _take_page(page, cursor_key, seen, rows, project)
         del page
         if error is not None:
             raise MirrorReadError(error)
-        if size < 100:
-            return rows, False
+        if size < 100 or (oldest is not None and oldest < begin_ms):
+            # A page that reaches before ``begin`` ends the read: rows are newest first.
+            return _inside_window(rows, time_key, begin_ms, end_ms), False
         after = cursor
-    return rows, True
+    return _inside_window(rows, time_key, begin_ms, end_ms), True
+
+
+def _row_ms(row: object, time_key: str) -> int | None:
+    if not isinstance(row, dict):
+        return None
+    value = row.get(time_key)
+    if isinstance(value, bool) or not isinstance(value, str | int):
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+
+def _page_oldest_ms(page: object, time_key: str | None) -> int | None:
+    """Time of the page's last (oldest) row, or None when it is unknown."""
+    if time_key is None or not isinstance(page, list) or not page:
+        return None
+    return _row_ms(page[-1], time_key)
+
+
+def _inside_window(
+    rows: list[dict[str, Any]], time_key: str | None, begin_ms: int, end_ms: int
+) -> list[dict[str, Any]]:
+    """Drop rows the venue returned outside ``begin``..``end``; keep rows without a time."""
+    if time_key is None:
+        return rows
+    kept = [
+        row
+        for row in rows
+        if (when := _row_ms(row, time_key)) is None or begin_ms <= when <= end_ms
+    ]
+    rows[:] = kept
+    return rows
 
 
 def _take_page(
