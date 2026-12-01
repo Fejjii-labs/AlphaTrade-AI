@@ -155,6 +155,10 @@ class JournalTradeStatsMetrics(StrictModel):
     # PnL family (trades with net_pnl recorded).
     pnl_sample_count: int = 0
     net_pnl_total: Decimal | None = None
+    # Liquidated closes (exit_reason "liquidation"). Everything else here still includes them;
+    # the exclusion figure is set only when the count is above 0.
+    liquidation_count: int = 0
+    net_pnl_excluding_liquidations: Decimal | None = None
     gross_pnl_total: Decimal | None = None
     expectancy: Decimal | None = None  # mean net PnL per trade with recorded PnL
     average_winner: Decimal | None = None

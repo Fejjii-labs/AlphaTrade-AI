@@ -101,3 +101,25 @@ it("asks only for the real-money account, labelled, when it is picked", async ()
   expect(await screen.findByTestId("live-mirror-status")).toHaveAttribute("data-state", "incomplete");
   expect(screen.getByTestId("stats-scope")).toHaveTextContent("My real-money trades");
 });
+
+it("shows liquidations and net P&L without them only when there are liquidations", async () => {
+  vi.mocked(api.journal.statistics).mockImplementation(async () => ({
+    overall: metrics({ trade_count: 4, net_pnl_total: "-8500", liquidation_count: 2, net_pnl_excluding_liquidations: "100" }),
+    buckets: [],
+  }) as never);
+  render(<TradeStats account="real_money" />);
+  expect(await screen.findByText("Liquidations")).toBeInTheDocument();
+  const strip = screen.getByTestId("trade-stats");
+  expect(strip).toHaveTextContent("-8,500.00");
+  expect(strip).toHaveTextContent("Net P&L excl. liquidations");
+  expect(strip).toHaveTextContent("+100.00");
+  cleanup();
+  vi.mocked(api.journal.statistics).mockImplementation(async () => ({
+    overall: metrics({ liquidation_count: 0, net_pnl_excluding_liquidations: null }),
+    buckets: [],
+  }) as never);
+  render(<TradeStats account="real_money" />);
+  await screen.findByTestId("trade-stats");
+  expect(screen.queryByText("Liquidations")).not.toBeInTheDocument();
+  expect(screen.queryByText("Net P&L excl. liquidations")).not.toBeInTheDocument();
+});

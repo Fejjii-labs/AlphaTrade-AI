@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { CalendarCheck, Percent, Scale, Sigma, Wallet, Waypoints } from "lucide-react";
+import { CalendarCheck, Flame, Percent, Scale, Sigma, Wallet, Waypoints } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { InfoTip } from "@/components/ui/info-tip";
@@ -47,6 +47,7 @@ export const KPI_HELP = {
   expectancy: "What an average closed trade made or lost.",
   profitFactor: "Money won divided by money lost; above 1 means the wins outweigh the losses.",
   winRate: "Share of closed trades that ended in profit; breakeven trades are left out.",
+  liquidations: "Trades BloFin closed because the margin ran out. They stay in every figure; the second line shows Net P&L without them.",
   dayWinRate: "Share of trading days that ended in profit; flat days are left out.",
   winLoss: "How big the average winning trade is compared with the average losing trade.",
   score: "A 0 to 100 summary of win rate, profit factor, win size, recovery, drawdown and consistency; higher is better.",
@@ -304,6 +305,7 @@ export function PerformanceKpiCards({
   const winRate = s?.win_rate ?? null;
   const dayRate = dayWinRate(risk);
   const pending = pendingCount > 0;
+  const liquidations = s?.liquidation_count ?? 0;
   const allPending = pending && (s?.net_pnl ?? null) === null;
   const smallSample = s != null && s.trade_count > 0 && s.trade_count < SMALL_SAMPLE_TRADES;
   return (
@@ -335,10 +337,25 @@ export function PerformanceKpiCards({
                 {allPending ? "P&L pending from BloFin" : `${formatCount(pendingCount)} pending from BloFin`}
               </span>
             ) : null}
+            {liquidations > 0 ? (
+              <span className="block" data-testid="kpi-net-pnl-excl-liquidations">
+                {formatMonetary(s?.net_pnl_excluding_liquidations)} excl. liquidations
+              </span>
+            ) : null}
           </>
         }
         pending={pending}
       />
+      {liquidations > 0 ? (
+        <KpiCard
+          testId="kpi-liquidations"
+          label="Liquidations"
+          help={KPI_HELP.liquidations}
+          icon={Flame}
+          value={formatCount(liquidations)}
+          tone="loss"
+        />
+      ) : null}
       <KpiCard
         testId="kpi-expectancy"
         label="Expectancy"

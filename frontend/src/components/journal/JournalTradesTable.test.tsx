@@ -121,3 +121,23 @@ describe("JournalTradesTable real-money badge", () => {
     cleanup();
   });
 });
+
+describe("liquidation badge", () => {
+  afterEach(cleanup);
+
+  it("marks only the rows closed by a liquidation", () => {
+    render(
+      <JournalTradesTable
+        trades={[
+          { ...base, id: "t-liq", symbol: "BEATUSDT", exit_reason: "liquidation", net_pnl: "-6000" },
+          { ...base, id: "t-ok", symbol: "ETHUSDT", exit_reason: "closed", net_pnl: "-3.25" },
+        ]}
+        onOpen={vi.fn()}
+      />,
+    );
+    const badges = screen.getAllByTestId("liquidated-badge");
+    expect(badges).toHaveLength(1);
+    expect(badges[0]).toHaveTextContent("Liquidated");
+    expect(badges[0].closest("tr")).toHaveTextContent("BEATUSDT");
+  });
+});

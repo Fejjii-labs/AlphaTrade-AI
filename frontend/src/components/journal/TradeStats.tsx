@@ -241,6 +241,21 @@ export function TradeStats({ account = "bot" }: { account?: AccountView }) {
             )
           }
         />
+        {(m.liquidation_count ?? 0) > 0 ? (
+          <>
+            <Stat label="Liquidations" value={String(m.liquidation_count)} />
+            <Stat
+              label="Net P&L excl. liquidations"
+              value={
+                signedMoney(m.net_pnl_excluding_liquidations) == null ? null : (
+                  <span className={pnlClass(m.net_pnl_excluding_liquidations)}>
+                    {signedMoney(m.net_pnl_excluding_liquidations)}
+                  </span>
+                )
+              }
+            />
+          </>
+        ) : null}
         <Stat label="Profit factor" value={m.profit_factor == null ? null : m.profit_factor.toFixed(2)} />
         <Stat label="Avg R" value={m.average_r == null ? null : m.average_r.toFixed(2)} />
       </StatStrip>

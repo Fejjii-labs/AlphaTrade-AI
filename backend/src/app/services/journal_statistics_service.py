@@ -68,6 +68,7 @@ from app.schemas.journal_statistics import (
     TradeRuleCompliance,
 )
 from app.services.display_names import strategy_label
+from app.services.journal_liquidation import is_liquidation_exit
 
 logger = structlog.get_logger("services.journal_statistics")
 
@@ -970,6 +971,7 @@ def _compute_metrics(rows: list[JournalTradeStatsRow]) -> JournalTradeStatsMetri
         return JournalTradeStatsMetrics(confidence=SampleConfidence.INSUFFICIENT, warnings=warnings)
 
     results = [_decide_result(row) for row in rows]
+    liquidations = sum(1 for row in rows if is_liquidation_exit(row.exit_reason))
     wins = sum(1 for r in results if r == TradeResult.WIN)
     losses = sum(1 for r in results if r == TradeResult.LOSS)
     breakeven = sum(1 for r in results if r == TradeResult.BREAKEVEN)
@@ -1097,6 +1099,19 @@ def _compute_metrics(rows: list[JournalTradeStatsRow]) -> JournalTradeStatsMetri
         win_rate=win_rate,
         pnl_sample_count=len(pnl_rows),
         net_pnl_total=sum(net_pnls, Decimal("0")) if net_pnls else None,
+        liquidation_count=liquidations,
+        net_pnl_excluding_liquidations=(
+            sum(
+                (
+                    row.net_pnl
+                    for row in pnl_rows
+                    if row.net_pnl is not None and not is_liquidation_exit(row.exit_reason)
+                ),
+                Decimal("0"),
+            )
+            if liquidations
+            else None
+        ),
         gross_pnl_total=sum(gross_pnls, Decimal("0")) if gross_pnls else None,
         expectancy=_mean(net_pnls),
         average_winner=_mean(winners),

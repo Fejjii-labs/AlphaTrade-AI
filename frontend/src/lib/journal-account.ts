@@ -22,6 +22,13 @@ export function parseJournalAccount(value: string | null | undefined): JournalAc
   return value === "real_money" ? "real_money" : DEFAULT_JOURNAL_ACCOUNT;
 }
 
+/** `exit_reason` the mirror writes on a liquidated close (see docs/blofin_live_manual_journal.md). */
+export const LIQUIDATION_EXIT_REASON = "liquidation" as const;
+
+export function isLiquidatedTrade(trade: Pick<CanonicalJournalTradeListItem, "exit_reason">): boolean {
+  return trade.exit_reason === LIQUIDATION_EXIT_REASON;
+}
+
 export function isRealMoneyTrade(trade: Pick<CanonicalJournalTradeListItem, "source">): boolean {
   return trade.source === REAL_MONEY_SOURCE;
 }
