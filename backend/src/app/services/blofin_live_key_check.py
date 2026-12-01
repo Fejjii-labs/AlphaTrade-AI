@@ -37,8 +37,13 @@ LIVE_KEY_REFUSAL_REASONS = frozenset(
 )
 
 
-def live_key_refusal(payload: Any) -> str | None:
-    """Return a refusal reason token, or ``None`` when the key is provably read-only."""
+def live_key_refusal(payload: Any, *, allow_unbound: bool = False) -> str | None:
+    """Return a refusal reason token, or ``None`` when the key is provably read-only.
+
+    ``allow_unbound`` (``BLOFIN_LIVE_ALLOW_UNBOUND_KEY``, default off) accepts a key whose
+    ``ips`` is absent or an empty list. Every other rule still applies, and a malformed
+    ``ips`` value is still refused.
+    """
     row = payload[0] if isinstance(payload, list) and len(payload) == 1 else payload
     if not isinstance(row, dict):
         return "key_info_unavailable"
@@ -65,6 +70,8 @@ def live_key_refusal(payload: Any) -> str | None:
     # A key that is not bound to IPs can be used from anywhere if it leaks, and BloFin
     # expires such keys. Missing, empty or malformed ``ips`` is a refusal.
     ips = row.get("ips")
+    if allow_unbound and (ips is None or ips == []):
+        return None
     if (
         not isinstance(ips, list)
         or not ips

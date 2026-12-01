@@ -187,7 +187,11 @@ class BloFinLiveJournalCycle:
             logger.warning("blofin_live_key_check_error", error_type=type(exc).__name__)
             reason = "key_info_unavailable"
         else:
-            reason = live_key_refusal(data)
+            unbound_ok = self.settings.blofin_live_allow_unbound_key
+            reason = live_key_refusal(data, allow_unbound=unbound_ok)
+            if reason is None and unbound_ok and live_key_refusal(data) == "key_not_ip_bound":
+                # Accepted by the owner's opt-in. Say so on every check.
+                logger.warning("blofin_live_key_unbound", expires_after_days=90)
         if reason is None:
             return None
         logger.error("blofin_live_key_refused", reason=reason)

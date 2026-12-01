@@ -623,6 +623,10 @@ class Settings(BaseSettings):
     blofin_live_readonly_api_passphrase: str = Field(default="", repr=False)
     blofin_live_journal_enabled: bool = False
     blofin_live_journal_organization_id: str = ""
+    # Env name: BLOFIN_LIVE_ALLOW_UNBOUND_KEY. Default off: a live key with no IP bound is
+    # refused. On (owner decision, 2026-12-01): an unbound Read-only key is accepted and every
+    # check logs blofin_live_key_unbound. BloFin expires unbound keys after 90 days.
+    blofin_live_allow_unbound_key: bool = False
     # Mirror cadence. Tuning (page cap, retries, overlap, pacing) reuses the
     # BLOFIN_DEMO_MANUAL_MIRROR_* values.
     blofin_live_journal_interval_seconds: int = Field(default=300, ge=60, le=3600)

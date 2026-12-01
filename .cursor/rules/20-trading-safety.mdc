@@ -23,7 +23,10 @@ alwaysApply: true
     journal, through `providers/exchange/blofin_live_readonly.py` (`BloFinLiveReadOnlyClient`)
     only: GET only, an explicit allowlist of account/history paths, host pinned in the module.
     Each cycle the key must first report `readOnly=1` and be IP-bound
-    (`services/blofin_live_key_check.py`), or nothing is read. Flag
+    (`services/blofin_live_key_check.py`), or nothing is read. Owner decision (2026-12-01):
+    `BLOFIN_LIVE_ALLOW_UNBOUND_KEY=true` (default off) may accept a Read-only key with no IP
+    bound, because Render's outbound IPs are shared ranges BloFin cannot bind; every other
+    rule still applies and each check logs `blofin_live_key_unbound`. Flag
     `BLOFIN_LIVE_JOURNAL_ENABLED` defaults off; setting the `BLOFIN_LIVE_READONLY_*`
     credentials and turning the flag on is Sofien's own action. No live order path, no live
     trading key and no write to the live account, ever; `core/exchange_safety.py` refusals for
