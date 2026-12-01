@@ -20,9 +20,15 @@ NOW = datetime(2026, 12, 1, tzinfo=UTC)
 @pytest.mark.parametrize(
     ("payload", "reason"),
     [
-        ({"uid": "1", "readOnly": 1}, None),
+        ({"uid": "1", "readOnly": 1, "ips": ["1.2.3.4"]}, None),
         ({"uid": "1", "readOnly": "1", "type": 1, "ips": ["1.2.3.4"]}, None),
-        ([{"uid": "1", "readOnly": 1}], None),
+        ([{"uid": "1", "readOnly": 1, "ips": ["1.2.3.4"]}], None),
+        ({"uid": "1", "readOnly": 1}, "key_not_ip_bound"),
+        ({"uid": "1", "readOnly": 1, "ips": []}, "key_not_ip_bound"),
+        ({"uid": "1", "readOnly": 1, "ips": [""]}, "key_not_ip_bound"),
+        ({"uid": "1", "readOnly": 1, "ips": "1.2.3.4"}, "key_not_ip_bound"),
+        ({"readOnly": 1, "read_only": 0, "ips": ["1.2.3.4"]}, "key_permission_unclear"),
+        ({"readOnly": 1, "read_only": "1", "ips": ["1.2.3.4"]}, None),
         ({"uid": "1", "readOnly": 0}, "key_not_read_only"),
         ({"uid": "1", "readOnly": "0"}, "key_not_read_only"),
         ({"uid": "1"}, "key_permission_unclear"),
@@ -31,10 +37,16 @@ NOW = datetime(2026, 12, 1, tzinfo=UTC)
         ({"uid": "1", "readOnly": "maybe"}, "key_permission_unclear"),
         ({"uid": "1", "readOnly": True}, "key_permission_unclear"),
         ({}, "key_permission_unclear"),
-        ({"readOnly": 1, "permissions": ["read", "trade"]}, "key_trade_permission"),
-        ({"readOnly": 1, "permissions": "read,transfer"}, "key_transfer_permission"),
-        ({"readOnly": 1, "withdraw": True}, "key_withdraw_permission"),
-        ({"readOnly": 1, "transfer": 1}, "key_transfer_permission"),
+        (
+            {"readOnly": 1, "ips": ["1.1.1.1"], "permissions": ["read", "trade"]},
+            "key_trade_permission",
+        ),
+        (
+            {"readOnly": 1, "ips": ["1.1.1.1"], "permissions": "read,transfer"},
+            "key_transfer_permission",
+        ),
+        ({"readOnly": 1, "ips": ["1.1.1.1"], "withdraw": True}, "key_withdraw_permission"),
+        ({"readOnly": 1, "ips": ["1.1.1.1"], "transfer": 1}, "key_transfer_permission"),
         ({"readOnly": 0, "withdraw": True}, "key_withdraw_permission"),
         (None, "key_info_unavailable"),
         ("ok", "key_info_unavailable"),
@@ -127,13 +139,19 @@ def test_closed_gate_builds_no_client_and_reads_nothing() -> None:
     assert built == []
 
 
-@pytest.mark.parametrize("payload", [{"readOnly": 0}, {"uid": "x"}, {"readOnly": 1, "trade": True}])
+@pytest.mark.parametrize(
+    "payload", [{"readOnly": 0}, {"uid": "x"}, {"readOnly": 1, "ips": ["1.1.1.1"], "trade": True}]
+)
 def test_refused_key_reads_only_the_key_info_and_pages_once(payload: dict[str, Any]) -> None:
     client, alerts = _KeyClient(payload), []
     cycle = _cycle(client, alerts)
     outcome = cycle()
     assert outcome.status == "degraded"
-    assert outcome.error in {"key_not_read_only", "key_permission_unclear", "key_trade_permission"}
+    assert outcome.error in {
+        "key_not_read_only",
+        "key_permission_unclear",
+        "key_trade_permission",
+    }
     assert client.calls == [("GET", "/api/v1/user/query-apikey")]
     # Next cycles, after the backoff and interval, refuse again and do not page again.
     for hours in (1, 2, 3):

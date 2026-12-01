@@ -12,8 +12,9 @@ the only permission signal, so the key must be created with Read permission
 only (see docs/blofin_live_manual_journal.md).
 
 The rule is fail-closed: the key is accepted only when ``readOnly`` is present
-and equals 1 *and* no other field claims a trade, transfer or withdraw
-permission. A missing, malformed or unexpected response is a refusal.
+and equals 1, no other field claims a trade, transfer or withdraw permission,
+and ``ips`` lists at least one bound IP. A missing, malformed or unexpected
+response is a refusal.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ LIVE_KEY_REFUSAL_REASONS = frozenset(
         "key_trade_permission",
         "key_transfer_permission",
         "key_withdraw_permission",
+        "key_not_ip_bound",
     }
 )
 
@@ -45,6 +47,8 @@ def live_key_refusal(payload: Any) -> str | None:
         return "key_withdraw_permission"
     if permissions.can_transfer:
         return "key_transfer_permission"
+    if "readOnly" in row and "read_only" in row and str(row["readOnly"]) != str(row["read_only"]):
+        return "key_permission_unclear"
     flag = row.get("readOnly", row.get("read_only"))
     if isinstance(flag, bool) or flag is None:
         return "key_permission_unclear"
@@ -58,4 +62,13 @@ def live_key_refusal(payload: Any) -> str | None:
         return "key_permission_unclear"
     if permissions.can_trade:
         return "key_trade_permission"
+    # A key that is not bound to IPs can be used from anywhere if it leaks, and BloFin
+    # expires such keys. Missing, empty or malformed ``ips`` is a refusal.
+    ips = row.get("ips")
+    if (
+        not isinstance(ips, list)
+        or not ips
+        or any(not isinstance(ip, str) or not ip.strip() for ip in ips)
+    ):
+        return "key_not_ip_bound"
     return None
