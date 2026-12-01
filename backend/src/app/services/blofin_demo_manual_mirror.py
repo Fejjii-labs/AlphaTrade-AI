@@ -1778,7 +1778,10 @@ class BloFinDemoManualMirror:
             built = _without_verified_economics(built)
         elif funding_capped:
             built = _without_funding(built)
-        lock_journal_mirror(session, organization_id, self._account)
+        if self._account is DEMO_ACCOUNT:
+            lock_journal_mirror(session, organization_id)
+        else:
+            lock_journal_mirror(session, organization_id, self._account)
         report = self._persist(session, built, organization_id=organization_id, user_id=user_id)
         if backfill is not None:
             filled = self._persist(
