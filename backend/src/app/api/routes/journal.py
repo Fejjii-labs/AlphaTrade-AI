@@ -370,7 +370,7 @@ def live_mirror_status_route(tenant: ReaderDep, session: SessionDep) -> LiveMirr
     state, updated_at = live_mirror_status(
         session, organization_id=tenant.organization_id, user_id=tenant.user_id
     )
-    return LiveMirrorStatus(state=state, updated_at=updated_at)  # type: ignore[arg-type]
+    return LiveMirrorStatus(state=state, updated_at=updated_at)
 
 
 @router.get(
