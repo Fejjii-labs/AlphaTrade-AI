@@ -50,10 +50,17 @@ the journal API. The live mirror never matches or reconciles a bot or a hand-ent
 
 ### Backfill
 
-The first read after a worker start walks back `BLOFIN_LIVE_JOURNAL_BACKFILL_DAYS` (default 90,
-7–365) in 6-day steps, oldest first, each a normal 7-day mirror read (the funding route covers at
-most seven days). A window that does not finish ends the cycle; the next cycle retries it in
-order. After that the cycle reads incrementally, with a full 7-day read at least every six hours.
+Each cycle reads the current 7-day window first, so recent trades never wait on old history.
+After a worker start, the same cycle then queues windows back `BLOFIN_LIVE_JOURNAL_BACKFILL_DAYS`
+(default 90, 7-365) in 6-day steps, newest first, each a normal 7-day mirror read (the funding
+route covers at most seven days). A window that finishes with some rows withheld counts as done:
+its verified rows are already written. A window that raises an error or hits the page cap is retried
+on the next cycles, up to 3 times, then skipped with one Telegram page (`blofin_live_window_skipped`).
+Backfill windows never write the cycle marker; only the current read does. If the worker is idle for
+longer than the current window (an outage), the windows between the last good read and the current
+window are queued the same way, so no period is left unread.
+
+The Real money views show the marker: last read finished / some trades withheld / failed / page limit.
 
 ## Safety guards
 
@@ -63,7 +70,8 @@ order. After that the cycle reads incrementally, with a full 7-day read at least
    unexpected or out-of-range parameter is refused before a request is built or signed.
    Redirects are never followed.
 3. **Runtime read-only key check, every cycle, before any other read.** The key must report
-   `readOnly = 1` and no trade, transfer or withdraw permission. Anything else, a missing or
+   `readOnly = 1`, no trade, transfer or withdraw permission, and a non-empty `ips` list (the key
+   is IP-bound). Conflicting `readOnly` / `read_only` values are refused. Anything else, a missing or
    malformed response, or an unclear one is refused: nothing else is read, the reason token is
    logged (`blofin_live_key_refused`), Telegram is paged once per reason
    (`blofin_live_key_refused`), and the live cycle marker is set to `failed`.
@@ -92,10 +100,20 @@ the key is created, not detected at runtime.
 
 1. In BloFin: Profile → API Management → Create API Key (live account, not demo).
 2. Permissions: tick **Read** only. Leave **Trade** and **Transfer** unticked.
-3. Bind an **IP allowlist** with the egress IP of the Render worker. Recommended; BloFin also
+3. Bind the key to the worker's **outbound IPs** (Render dashboard → the paper worker → Connect →
+   Outbound IPs). This is required: a key with no IP bound is refused at runtime, and BloFin also
    expires keys with no IP bound after 90 days.
 4. Save the API key, secret and passphrase somewhere safe. The secret is shown once.
 5. Do not reuse your demo key or the `BLOFIN_READONLY_*` key.
+
+### Check the Transfer case once, on the demo account
+
+The key-info page does not say whether a Read + Transfer key reports `readOnly` 0 or 1. Before
+the flag is turned on, create a Read + Transfer key on the **demo** account, call key info once
+(no real money involved) and note the value here. If it reports `1`, the runtime check cannot
+tell a Transfer key from a Read key, and creating the key with Read only is the only guard.
+
+Result: _not yet recorded_.
 
 ## Render environment (names only)
 
@@ -119,6 +137,14 @@ key logs `blofin_live_key_refused` with a reason and pages Telegram.
 Off: set `BLOFIN_LIVE_JOURNAL_ENABLED=false` (or unset it) and restart. No venue call is made
 while the flag is off or any credential is empty. Existing journal rows stay; delete the API key
 on BloFin to revoke access completely.
+
+## Deploy and rollback order
+
+Deploy the API and the worker first and turn `BLOFIN_LIVE_JOURNAL_ENABLED` on last. The new
+`blofin_live_manual` source value needs no migration, but a build without it fails to load a live
+row, so an older API build (a rollback, or an API deployed after the worker) breaks every unfiltered
+journal query for that organization once a live row exists. Before rolling back past this change,
+turn the flag off and delete or re-source the live rows.
 
 ## Known limits
 
