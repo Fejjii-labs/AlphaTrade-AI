@@ -4694,6 +4694,21 @@ export type JournalDashboardScope =
   | "imported"
   | "system";
 
+/** Latest balance of the read-only live BloFin account. Decimal strings; null = not reported. */
+export type LiveAccountBalance = {
+  available: boolean;
+  captured_at: string | null;
+  total_equity_usd: string | null;
+  balances: Array<{
+    asset: string;
+    balance: string | null;
+    available: string | null;
+    equity: string | null;
+    frozen: string | null;
+    unrealized_pnl: string | null;
+  }>;
+};
+
 /** Latest read state of the read-only live (real-money) journal mirror. */
 export type LiveMirrorStatus = {
   state: "ok" | "incomplete" | "failed" | "page_cap" | "never";

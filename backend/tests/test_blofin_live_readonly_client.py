@@ -114,7 +114,6 @@ def test_non_get_methods_are_refused_before_any_request(method: str) -> None:
         "/api/v1/asset/transfer",
         "/api/v1/asset/withdraw",
         "/api/v1/asset/balances",
-        "/api/v1/account/balance",
         "/api/v1/trade/orders-pending",
         "https://openapi.blofin.com/api/v1/account/positions",
         "//evil.example/api/v1/account/positions",

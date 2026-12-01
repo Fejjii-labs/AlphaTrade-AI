@@ -142,6 +142,7 @@ describe("Dashboard native integration", () => {
     expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "demo");
     fireEvent.click(screen.getByRole("radio", { name: "Real money" }));
     const real = screen.getByTestId("dashboard-real-money");
+    expect(real).toContainElement(screen.getByTestId("real-money-account-card"));
     expect(real).toHaveTextContent("Real money");
     expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "real_money");
     // The demo account card and activity are not shown beside real-money figures.

@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
+from pydantic import Field
+
 from app.schemas.common import StrictModel
 
 
@@ -19,3 +21,23 @@ class LiveMirrorStatus(StrictModel):
 
     state: Literal["ok", "incomplete", "failed", "page_cap", "never"]
     updated_at: datetime | None = None
+
+
+class LiveBalanceRow(StrictModel):
+    """One currency on the live BloFin account. Decimal strings; None means not reported."""
+
+    asset: str
+    balance: str | None = None
+    available: str | None = None
+    equity: str | None = None
+    frozen: str | None = None
+    unrealized_pnl: str | None = None
+
+
+class LiveAccountBalance(StrictModel):
+    """Latest balance of the live BloFin account, as BloFin reported it (read-only)."""
+
+    available: bool
+    captured_at: datetime | None = None
+    total_equity_usd: str | None = None
+    balances: list[LiveBalanceRow] = Field(default_factory=list)

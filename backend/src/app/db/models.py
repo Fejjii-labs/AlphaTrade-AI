@@ -3962,6 +3962,29 @@ class BloFinDemoSyncSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     balance_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
 
+class BloFinLiveAccountSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Latest balance of the owner's LIVE BloFin account (read-only mirror; real money).
+
+    One row per owner, overwritten by each live-journal cycle. Figures are BloFin's own
+    ``GET /api/v1/account/balance`` values, stored as strings; nothing here can trade.
+    """
+
+    __tablename__ = "blofin_live_account_snapshots"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id", "user_id", name="uq_blofin_live_account_snapshots_owner"
+        ),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    total_equity_usd: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    balances: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+
+
 _ = _install_history
 _register_strategy_immutability()
 _register_journal_immutability()
