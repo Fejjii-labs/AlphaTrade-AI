@@ -234,6 +234,7 @@ KEEP_TABLES: dict[str, str] = {
     "conversations": "agent chat",
     "conversation_messages": "agent chat",
     "agent_chat_attachments": "agent chat attachments (unbound uploads pruned after 24h)",
+    "blofin_live_account_snapshots": "latest live BloFin balance (read-only mirror, real money)",
 }
 
 # PURGE tables that track open paper/demo positions. Enums are stored by name.

@@ -86,9 +86,10 @@ from app.schemas.journal_trades import (
     PaginatedJournalTrades,
 )
 from app.schemas.lesson import LessonCandidate
-from app.schemas.live_mirror import LiveMirrorStatus
+from app.schemas.live_mirror import LiveAccountBalance, LiveBalanceRow, LiveMirrorStatus
 from app.security.rbac import ReaderDep, TraderDep
 from app.services.blofin_demo_manual_mirror import live_mirror_status
+from app.services.blofin_live_account import latest_live_balance
 from app.services.manual_demo_history import ManualDemoHistoryService
 
 router = APIRouter(prefix="/journal", tags=["journal"])
@@ -358,6 +359,26 @@ def list_journal_trades(
         offset=offset,
     )
     return PaginatedJournalTrades(items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get(
+    "/live-account",
+    response_model=LiveAccountBalance,
+    summary="Latest balance of the read-only live (real-money) BloFin account",
+)
+def live_account_route(tenant: ReaderDep, session: SessionDep) -> LiveAccountBalance:
+    """BloFin's own figures from the last live-journal cycle; ``available`` false before one."""
+    row = latest_live_balance(
+        session, organization_id=tenant.organization_id, user_id=tenant.user_id
+    )
+    if row is None:
+        return LiveAccountBalance(available=False)
+    return LiveAccountBalance(
+        available=True,
+        captured_at=row.captured_at,
+        total_equity_usd=row.total_equity_usd,
+        balances=[LiveBalanceRow.model_validate(item) for item in row.balances or []],
+    )
 
 
 @router.get(

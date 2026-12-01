@@ -158,6 +158,7 @@ class BloFinLiveJournalCycle:
                 logger.warning("blofin_live_journal_owner_unresolved")
                 return CycleOutcome("skipped", error="live_owner_unresolved")
             ok = self._mirror(session, client, org, user_id, now)
+            self._snapshot_balance(session, client, org, user_id, now)
         except Exception as exc:
             session.rollback()
             logger.warning("blofin_live_journal_cycle_failed", error_type=type(exc).__name__)
@@ -200,6 +201,28 @@ class BloFinLiveJournalCycle:
             self._alert(self.settings, reason, self._clock())
         self._record_failed_cycle()
         return reason
+
+    def _snapshot_balance(
+        self, session: Any, client: Any, org: uuid.UUID, user_id: uuid.UUID, now: datetime
+    ) -> None:
+        """Store BloFin's own balance figures. A failure never affects the journal."""
+        from app.providers.exchange.blofin_live_readonly import BALANCE_PATH
+        from app.services.blofin_live_account import parse_live_balance, store_live_balance
+
+        try:
+            total, rows = parse_live_balance(client.request("GET", BALANCE_PATH, signed=True))
+            store_live_balance(
+                session,
+                organization_id=org,
+                user_id=user_id,
+                captured_at=now,
+                total_equity_usd=total,
+                balances=rows,
+            )
+            session.commit()
+        except Exception as exc:
+            session.rollback()
+            logger.warning("blofin_live_balance_failed", error_type=type(exc).__name__)
 
     def _record_failed_cycle(self) -> None:
         """A refused key must not leave an older 'ok' marker looking current."""

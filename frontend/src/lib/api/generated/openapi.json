@@ -27095,6 +27095,121 @@
         "title": "LifecycleRequest",
         "type": "object"
       },
+      "LiveAccountBalance": {
+        "additionalProperties": false,
+        "description": "Latest balance of the live BloFin account, as BloFin reported it (read-only).",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "balances": {
+            "items": {
+              "$ref": "#/components/schemas/LiveBalanceRow"
+            },
+            "title": "Balances",
+            "type": "array"
+          },
+          "captured_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Captured At"
+          },
+          "total_equity_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Equity Usd"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "LiveAccountBalance",
+        "type": "object"
+      },
+      "LiveBalanceRow": {
+        "additionalProperties": false,
+        "description": "One currency on the live BloFin account. Decimal strings; None means not reported.",
+        "properties": {
+          "asset": {
+            "title": "Asset",
+            "type": "string"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available"
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance"
+          },
+          "equity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity"
+          },
+          "frozen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frozen"
+          },
+          "unrealized_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrealized Pnl"
+          }
+        },
+        "required": [
+          "asset"
+        ],
+        "title": "LiveBalanceRow",
+        "type": "object"
+      },
       "LiveMirrorStatus": {
         "additionalProperties": false,
         "description": "Outcome of the latest current-window read by the live mirror.\n\n``ok``: the last read finished and every closed row it saw is verified or withheld\nby rule. ``incomplete``: some rows were withheld. ``failed``: the last read or the\nkey check failed, so figures may be stale. ``page_cap``: the read hit its page cap.\n``never``: no read has been recorded.",
@@ -71801,6 +71916,33 @@
           }
         ],
         "summary": "Get one journal import batch with its row report (AT-033)",
+        "tags": [
+          "journal"
+        ]
+      }
+    },
+    "/journal/live-account": {
+      "get": {
+        "description": "BloFin's own figures from the last live-journal cycle; ``available`` false before one.",
+        "operationId": "live_account_route_journal_live_account_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveAccountBalance"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Latest balance of the read-only live (real-money) BloFin account",
         "tags": [
           "journal"
         ]

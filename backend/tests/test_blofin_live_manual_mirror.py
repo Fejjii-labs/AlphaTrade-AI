@@ -598,3 +598,112 @@ def test_live_mirror_status_reads_the_live_marker_only(session: Session) -> None
         record_mirror_cycle(session, outcome=outcome, account=LIVE_ACCOUNT, **kwargs)
         status, updated = live_mirror_status(session, **kwargs)
         assert status == state and updated is not None
+
+
+# --- Live balance -------------------------------------------------------------------------
+
+BALANCE = {
+    "ts": "1700000000000",
+    "totalEquity": "1234.56",
+    "details": [
+        {
+            "currency": "USDT",
+            "equity": "1230.5",
+            "balance": "1200",
+            "available": "1100.25",
+            "frozen": "99.75",
+            "isolatedUnrealizedPnl": "30.5",
+        },
+        {"currency": "btc", "equity": "0.001", "balance": "0.001", "available": "x"},
+    ],
+}
+
+
+def test_live_balance_keeps_blofins_figures_and_never_invents_zero() -> None:
+    from app.services.blofin_live_account import LiveBalanceError, parse_live_balance
+
+    total, rows = parse_live_balance(BALANCE)
+    assert total == "1234.56"
+    assert rows[0] == {
+        "asset": "USDT",
+        "balance": "1200",
+        "available": "1100.25",
+        "equity": "1230.5",
+        "frozen": "99.75",
+        "unrealized_pnl": "30.5",
+    }
+    # A malformed figure is unknown (None), not zero; a missing one too.
+    assert rows[1]["asset"] == "BTC" and rows[1]["available"] is None
+    assert rows[1]["unrealized_pnl"] is None
+    assert parse_live_balance([BALANCE])[0] == "1234.56"
+    for bad in ({}, {"details": "x"}, {"details": [1]}, {"details": [{"equity": "1"}]}, None):
+        with pytest.raises(LiveBalanceError):
+            parse_live_balance(bad)
+
+
+class _BalanceClient(_LiveClient):
+    def __init__(self, bundle: Any, balance: Any) -> None:
+        super().__init__(bundle)
+        self.balance = balance
+
+    def request(self, method: str, path: str, **kwargs: Any) -> Any:
+        if path == "/api/v1/account/balance":
+            assert method == "GET" and kwargs.get("signed") is True
+            self.calls.append((method, path))
+            if isinstance(self.balance, Exception):
+                raise self.balance
+            return self.balance
+        return super().request(method, path, **kwargs)
+
+
+def test_worker_stores_the_live_balance_and_a_failure_does_not_touch_the_journal(
+    session: Session,
+) -> None:
+    from app.services.blofin_live_account import latest_live_balance
+
+    _owner(session)
+    client = _BalanceClient(_paths(_FIXTURE["long"]), BALANCE)
+    cycle, clock = _cycle(session, client, blofin_live_journal_backfill_days=7)
+    assert cycle().status == "ok"
+    row = latest_live_balance(session, organization_id=ORG, user_id=USER)
+    assert row is not None and row.total_equity_usd == "1234.56"
+    assert row.balances[0]["available"] == "1100.25"
+    # Next cycle the balance read fails: the stored figures stay, the journal still works.
+    client.balance = RuntimeError("down")
+    clock["now"] = NOW + timedelta(minutes=10)
+    assert cycle().status == "ok"
+    again = latest_live_balance(session, organization_id=ORG, user_id=USER)
+    assert again is not None and again.total_equity_usd == "1234.56"
+    assert len(_trades(session, JournalTradeSource.BLOFIN_LIVE_MANUAL)) == 1
+
+
+def test_live_account_route_is_owner_scoped_and_empty_before_a_read(session: Session) -> None:
+    from types import SimpleNamespace
+
+    from app.api.routes.journal import live_account_route
+    from app.services.blofin_live_account import store_live_balance
+
+    tenant = SimpleNamespace(organization_id=ORG, user_id=USER)
+    assert live_account_route(tenant, session).available is False  # type: ignore[arg-type]
+    store_live_balance(
+        session,
+        organization_id=ORG,
+        user_id=USER,
+        captured_at=NOW,
+        total_equity_usd="10",
+        balances=[
+            {
+                "asset": "USDT",
+                "balance": "10",
+                "available": "10",
+                "equity": "10",
+                "frozen": None,
+                "unrealized_pnl": None,
+            }
+        ],
+    )
+    result = live_account_route(tenant, session)  # type: ignore[arg-type]
+    assert result.available is True and result.total_equity_usd == "10"
+    assert result.balances[0].asset == "USDT"
+    other = SimpleNamespace(organization_id=ORG, user_id=uuid.uuid4())
+    assert live_account_route(other, session).available is False  # type: ignore[arg-type]

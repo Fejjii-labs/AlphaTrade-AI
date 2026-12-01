@@ -24,6 +24,7 @@ import {
 
 import { AccountTabs, LiveMirrorStatusLine } from "./AccountPicker";
 import { BloFinFills, BloFinSyncLine } from "./BloFinSyncLine";
+import { RealMoneyAccountCard } from "./RealMoneyAccountCard";
 import { SavedEntryDetail } from "./JournalKnowledgeWorkspace";
 import { JournalReturnLink, journalReturnKey } from "./JournalReturnLink";
 import { JournalTradesTable } from "./JournalTradesTable";
@@ -163,7 +164,14 @@ function TradesContent() {
         </>
       ) : (
         <>
-          {realMoney ? <LiveMirrorStatusLine /> : <BloFinSyncLine onSynced={() => void reload()} />}
+          {realMoney ? (
+            <>
+              <LiveMirrorStatusLine />
+              <RealMoneyAccountCard compact />
+            </>
+          ) : (
+            <BloFinSyncLine onSynced={() => void reload()} />
+          )}
           <Input
             aria-label="Search trades"
             placeholder="Search coin or strategy"

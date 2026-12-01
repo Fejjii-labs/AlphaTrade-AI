@@ -240,6 +240,9 @@ it("remembers the last account tab when the link has none", async () => {
 it("shows only the read-only live mirror, with a Real money badge, for the real-money account", async () => {
   params.set("account", "real_money");
   vi.spyOn(api.journal, "liveMirrorStatus").mockResolvedValue({ state: "failed", updated_at: "2026-12-01T10:00:00Z" });
+  vi.spyOn(api.journal, "liveAccount").mockResolvedValue({
+    available: true, captured_at: "2026-12-01T10:00:00Z", total_equity_usd: "500", balances: [],
+  });
   vi.mocked(api.journal.listTrades).mockImplementation(async (query) => {
     const items =
       query?.source === "blofin_live_manual"
@@ -262,6 +265,7 @@ it("shows only the read-only live mirror, with a Real money badge, for the real-
   // The last read state is shown, so stale figures are visible.
   expect(await screen.findByTestId("live-mirror-status")).toHaveAttribute("data-state", "failed");
   expect(screen.getByTestId("live-mirror-status")).toHaveTextContent("Last read failed");
+  expect(await screen.findByTestId("real-money-equity")).toHaveTextContent("500.00");
   // Demo-only controls stay out of the real-money view.
   expect(screen.queryByTestId("blofin-sync-line")).not.toBeInTheDocument();
 });

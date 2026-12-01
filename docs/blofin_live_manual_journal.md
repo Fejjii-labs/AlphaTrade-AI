@@ -25,8 +25,12 @@ One dedicated client (`providers/exchange/blofin_live_readonly.py`) talks to
 | `GET /api/v1/trade/orders-history` | Stop and take-profit prices, when the order carried them. |
 | `GET /api/v1/account/positions` | The open remainder of a partly closed position. |
 | `GET /api/v1/market/instruments` | Contract value and settle currency. |
+| `GET /api/v1/account/balance` | Equity (USD), balance, available and unrealized P&L for the Real money balance card. |
 
-Balances, pending orders and everything else are not read.
+Pending orders and everything else are not read. The balance is stored as BloFin reported it
+(one row per owner in `blofin_live_account_snapshots`, overwritten each cycle) and shown at the
+top of the Real money tab on Dashboard and Trades. A failed balance read keeps the last figures
+and never affects the journal.
 
 The mirror is the demo manual mirror ([blofin_demo_manual_mirror.md](blofin_demo_manual_mirror.md)),
 parametrised by account (`MirrorAccount` in `services/blofin_demo_manual_mirror.py`). The same
