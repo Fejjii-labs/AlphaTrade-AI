@@ -19991,6 +19991,15 @@
         "title": "InvitationListResponse",
         "type": "object"
       },
+      "JournalAccountScope": {
+        "description": "Which account a trade list or stats view is about.\n\n``demo`` is the BloFin demo account plus the internal paper bot (the\npre-existing view, and the default everywhere). ``real_money`` is the\nowner's hand trades on the live BloFin account, mirrored read-only.",
+        "enum": [
+          "demo",
+          "real_money"
+        ],
+        "title": "JournalAccountScope",
+        "type": "string"
+      },
       "JournalComparisonCohort": {
         "enum": [
           "human",
@@ -20031,6 +20040,10 @@
       "JournalComparisonFilters": {
         "additionalProperties": false,
         "properties": {
+          "account": {
+            "$ref": "#/components/schemas/JournalAccountScope",
+            "default": "demo"
+          },
           "date_from": {
             "anyOf": [
               {
@@ -22578,6 +22591,10 @@
         "additionalProperties": false,
         "description": "Filters applied to a statistics computation (closed trades only).",
         "properties": {
+          "account": {
+            "$ref": "#/components/schemas/JournalAccountScope",
+            "default": "demo"
+          },
           "date_from": {
             "anyOf": [
               {
@@ -25022,6 +25039,7 @@
           "paper_execution",
           "manual_demo_test",
           "blofin_demo_manual",
+          "blofin_live_manual",
           "paper_validation",
           "backtest",
           "imported",
@@ -71236,6 +71254,15 @@
           },
           {
             "in": "query",
+            "name": "account",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/JournalAccountScope",
+              "default": "demo"
+            }
+          },
+          {
+            "in": "query",
             "name": "breakdown_limit",
             "required": false,
             "schema": {
@@ -72086,6 +72113,15 @@
           },
           {
             "in": "query",
+            "name": "account",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/JournalAccountScope",
+              "default": "demo"
+            }
+          },
+          {
+            "in": "query",
             "name": "date_from",
             "required": false,
             "schema": {
@@ -72404,6 +72440,17 @@
               ],
               "description": "blofin_demo: only trades with recorded BloFin demo venue evidence.",
               "title": "Venue"
+            }
+          },
+          {
+            "description": "demo (default): bot and manual demo trades. real_money: the read-only mirror of the owner's hand trades on the live BloFin account. Never mixed.",
+            "in": "query",
+            "name": "account",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/JournalAccountScope",
+              "default": "demo",
+              "description": "demo (default): bot and manual demo trades. real_money: the read-only mirror of the owner's hand trades on the live BloFin account. Never mixed."
             }
           },
           {

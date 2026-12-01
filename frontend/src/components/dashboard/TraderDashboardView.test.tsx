@@ -126,4 +126,21 @@ describe("Dashboard native integration", () => {
     expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "real");
     expect(screen.getByTestId("dashboard-venue-no-account")).toHaveTextContent("Real trades");
   });
+
+  it("keeps real money out of the demo view and shows it only when picked", async () => {
+    render(<TraderDashboardView data={data} posture={describeSafetyPosture("paper", false)} />);
+    await screen.findByTestId("native-activity-row");
+    expect(screen.getByRole("combobox", { name: "Account" })).toHaveValue("demo");
+    expect(screen.queryByTestId("dashboard-real-money")).not.toBeInTheDocument();
+    expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "demo");
+    fireEvent.change(screen.getByRole("combobox", { name: "Account" }), { target: { value: "real_money" } });
+    const real = screen.getByTestId("dashboard-real-money");
+    expect(real).toHaveTextContent("Real money");
+    expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "real");
+    // The demo account card and activity are not shown beside real-money figures.
+    expect(screen.queryByTestId("native-activity")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "Account" }), { target: { value: "demo" } });
+    expect(screen.queryByTestId("dashboard-real-money")).not.toBeInTheDocument();
+    expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "demo");
+  });
 });

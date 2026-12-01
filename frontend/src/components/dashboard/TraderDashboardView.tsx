@@ -10,6 +10,8 @@ import { onSessionCleared, sessionGeneration } from "@/lib/auth/session-events";
 import { AttentionBadge } from "./AttentionCard";
 import { DailyStatusStrip, type KillSwitchDisplay } from "./DailyStatusStrip";
 import { BloFinDemoAccountCard } from "./BloFinDemoAccountCard";
+import { AccountPicker, RealMoneyBadge } from "@/components/journal/AccountPicker";
+import type { JournalAccount } from "@/lib/journal-account";
 import { PerformanceDashboard } from "./performance/PerformanceDashboard";
 import {
   DEFAULT_SCOPE,
@@ -133,8 +135,12 @@ export function TraderDashboardView({
   const venue = controlledVenue ?? ownVenue;
   const setVenue = onVenueChange ?? setOwnVenue;
   // Demo = configured BloFin demo account; Paper = internal simulator history.
-  const demo = venue === "demo";
-  const simulator = venue === "paper";
+  // The account choice is separate from the venue: real money is a read-only mirror of my
+  // hand trades on the live account, and never part of the demo or paper views.
+  const [account, setAccount] = useState<JournalAccount>("demo");
+  const realMoney = account === "real_money";
+  const demo = venue === "demo" && !realMoney;
+  const simulator = venue === "paper" && !realMoney;
   const winRate = portfolioWinRate(data.portfolio);
   const expectancy = portfolioExpectancy(data.portfolio);
   const closedByStrategy = closedStrategyRows(data.portfolio);
@@ -217,14 +223,30 @@ export function TraderDashboardView({
         realTradingEnabled={realTradingEnabled}
       />
 
-      <PerformanceDashboard
-        key={`performance-${accountContext}`}
-        refreshKey={demoRefreshKey}
-        scope={venue}
-        timezone={dayZone}
-      />
+      <AccountPicker value={account} onChange={setAccount} />
+      {realMoney ? (
+        <section aria-label="Real money" className="page-sections" data-testid="dashboard-real-money">
+          <p className="flex flex-wrap items-center gap-2 text-sm text-text-secondary">
+            <RealMoneyBadge />
+            Hand trades on your live BloFin account, mirrored read-only. Separate from the bot and demo.
+          </p>
+          <PerformanceDashboard
+            key={`performance-real-${accountContext}`}
+            refreshKey={demoRefreshKey}
+            scope="real"
+            timezone={dayZone}
+          />
+        </section>
+      ) : (
+        <PerformanceDashboard
+          key={`performance-${accountContext}`}
+          refreshKey={demoRefreshKey}
+          scope={venue}
+          timezone={dayZone}
+        />
+      )}
 
-      {!demo && !simulator ? (
+      {!realMoney && !demo && !simulator ? (
         <p
           className="rounded-control border border-dashed border-border bg-surface-1 px-3 py-2 text-sm text-text-muted"
           data-testid="dashboard-venue-no-account"

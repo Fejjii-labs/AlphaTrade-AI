@@ -2920,6 +2920,8 @@ export interface SetupEvidenceResponse {
 }
 
 export type JournalComparisonParams = {
+  /** Account the figures are about. Server default: demo. */
+  account?: "demo" | "real_money";
   strategy_id?: string;
   strategy_version_id?: string;
   setup_id?: string;
@@ -4570,7 +4572,8 @@ export type JournalTradeSource =
   | "backtest"
   | "imported"
   | "system"
-  | "blofin_demo_manual";
+  | "blofin_demo_manual"
+  | "blofin_live_manual";
 
 export type MarketRegime =
   | "trending_up"
@@ -4668,6 +4671,8 @@ export type JournalStatsParams = {
   strategy_version_id?: string;
   rule_compliance?: TradeRuleCompliance;
   execution_actor?: ExecutionActor;
+  /** Account the figures are about. Server default: demo. */
+  account?: "demo" | "real_money";
   date_from?: string;
   date_to?: string;
   limit?: number;
