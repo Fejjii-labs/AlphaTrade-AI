@@ -18,7 +18,7 @@ from app.paper_interaction.bridge import EvaluationLearningContext
 from app.persistence.attribution_postgres import PostgresAttributionStore
 from app.persistence.eligibility_postgres import latest_evaluations_for_organization
 from app.persistence.paper_evaluation_postgres import PostgresPaperEvaluationStore
-from app.schemas.common import ExecutionMode, OrderStatus, PositionStatus
+from app.schemas.common import ExecutionMode, JournalTradeSource, OrderStatus, PositionStatus
 from app.services.display_names import strategy_label
 from app.signal_fusion.action_eligibility import ActionEligibilityEvaluation
 from app.telegram_paper_agent.contracts import (
@@ -211,6 +211,8 @@ def _load_journal(
     if trade_id is not None:
         stmt = stmt.where(JournalTrade.id == trade_id)
     else:
+        # The latest-trade default is the demo/bot view, never a real-money mirror row.
+        stmt = stmt.where(JournalTrade.source != JournalTradeSource.BLOFIN_LIVE_MANUAL)
         stmt = stmt.order_by(JournalTrade.created_at.desc())
     return session.scalars(stmt.limit(1)).first()
 

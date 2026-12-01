@@ -19,6 +19,10 @@ from app.schemas.common import JournalTradeSource
 
 MIRROR_REF_PREFIX = "blofin-demo-"
 HISTORY_REF_PREFIX = "blofin-demo-history:"
+# Read-only mirror of hand trades on the LIVE account (real money). Never counted
+# as demo economics; the journal API treats the whole prefix as server-written.
+LIVE_MIRROR_REF_PREFIX = "blofin-live-"
+LIVE_HISTORY_REF_PREFIX = "blofin-live-history:"
 RECONCILED_TAG = "blofin-reconciled"
 
 
@@ -43,7 +47,7 @@ def client_mirror_ref(value: object) -> bool:
     if not isinstance(value, str):
         return False
     normalized = "".join(value.split()).casefold()
-    return normalized.startswith(MIRROR_REF_PREFIX)
+    return normalized.startswith((MIRROR_REF_PREFIX, LIVE_MIRROR_REF_PREFIX))
 
 
 def client_reserved_tag(value: object) -> bool:

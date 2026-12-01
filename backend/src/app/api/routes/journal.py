@@ -29,6 +29,7 @@ from app.schemas.backtest import (
     SetupEvidenceResponse,
 )
 from app.schemas.common import (
+    JournalAccountScope,
     JournalEntryMethod,
     JournalTradeSource,
     JournalTradeStatus,
@@ -331,6 +332,13 @@ def list_journal_trades(
         default=None,
         description="blofin_demo: only trades with recorded BloFin demo venue evidence.",
     ),
+    account: JournalAccountScope = Query(
+        default=JournalAccountScope.DEMO,
+        description=(
+            "demo (default): bot and manual demo trades. real_money: the read-only mirror of "
+            "the owner's hand trades on the live BloFin account. Never mixed."
+        ),
+    ),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> PaginatedJournalTrades:
@@ -343,6 +351,7 @@ def list_journal_trades(
         user_strategy_id=user_strategy_id,
         setup_id=setup_id,
         blofin_demo_only=venue == "blofin_demo",
+        account=account,
         limit=limit,
         offset=offset,
     )
@@ -368,6 +377,7 @@ def journal_trade_statistics(
     strategy_version_id: uuid.UUID | None = Query(default=None),
     rule_compliance: TradeRuleCompliance | None = Query(default=None),
     execution_actor: ExecutionActor | None = Query(default=None),
+    account: JournalAccountScope = Query(default=JournalAccountScope.DEMO),
     date_from: datetime | None = Query(default=None),
     date_to: datetime | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
@@ -387,6 +397,7 @@ def journal_trade_statistics(
         execution_actor=execution_actor,
         date_from=date_from,
         date_to=date_to,
+        account=account,
     )
     return service.compute(
         organization_id=tenant.organization_id,
@@ -458,6 +469,7 @@ def journal_comparison(
     market_regime: MarketRegime | None = Query(default=None),
     entry_method: JournalEntryMethod | None = Query(default=None),
     source: JournalTradeSource | None = Query(default=None),
+    account: JournalAccountScope = Query(default=JournalAccountScope.DEMO),
     breakdown_limit: int = Query(default=10, ge=1, le=50),
 ) -> JournalComparisonResponse:
     filters = JournalComparisonFilters(
@@ -471,6 +483,7 @@ def journal_comparison(
         market_regime=market_regime,
         entry_method=entry_method,
         source=source,
+        account=account,
     )
     return service.compare_cohorts(
         organization_id=tenant.organization_id,

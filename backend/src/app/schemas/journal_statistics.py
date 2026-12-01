@@ -16,6 +16,7 @@ from uuid import UUID
 from pydantic import Field
 
 from app.schemas.common import (
+    JournalAccountScope,
     JournalEntryMethod,
     JournalTradeSource,
     MarketRegime,
@@ -125,6 +126,9 @@ class JournalStatsFilters(StrictModel):
     execution_actor: ExecutionActor | None = None
     date_from: datetime | None = None
     date_to: datetime | None = None
+    # Which account the figures are about. Default is the demo view (bot + manual
+    # demo); real_money is the read-only mirror of the owner's live hand trades.
+    account: JournalAccountScope = JournalAccountScope.DEMO
 
 
 # --------------------------------------------------------------------------- #
