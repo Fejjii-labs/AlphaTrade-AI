@@ -198,6 +198,7 @@ def delete_sandboxes(
     if not safe_ids:
         return CleanupReport(0, 0, 0)
     purged = vector_purger(session, safe_ids) if vector_purger is not None else 0
+    _allow_history_deletes(session)
     rows = _delete_org_rows(session, safe_ids)
     session.flush()
     logger.info("guest_sandboxes_deleted", count=len(safe_ids), rows=rows)
@@ -207,6 +208,19 @@ def delete_sandboxes(
 from collections.abc import Callable  # noqa: E402
 
 VectorPurger = Callable[[Session, list[uuid.UUID]], int]
+
+
+def _allow_history_deletes(session: Session) -> None:
+    """Let this transaction delete rows the PostgreSQL immutability triggers protect.
+
+    Strategy versions and lifecycle events (and journal history) refuse DELETE, and a sandbox
+    always owns some. ``session_replication_role = replica`` skips triggers for this
+    transaction only; it needs a role that may set it. Without that right the error is raised
+    and the sandbox stays for the next pass (see docs/guest_demo.md, open risk).
+    """
+    if session.get_bind().dialect.name != "postgresql":
+        return
+    session.execute(text("SET LOCAL session_replication_role = replica"))
 
 
 def _delete_org_rows(session: Session, organization_ids: list[uuid.UUID]) -> int:
