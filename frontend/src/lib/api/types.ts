@@ -1272,8 +1272,11 @@ export interface StrategyTradeStats {
   closed_trades: number;
   wins: number;
   losses: number;
+  breakeven: number;
+  /** wins / (wins + losses), the same as the Dashboard and Trades → Stats. */
   win_rate: number | null;
-  net_pnl: string;
+  /** Null when no counted trade has a recorded net P&L (never zero). */
+  net_pnl: string | null;
   open_positions: number;
   last_trade_at: string | null;
 }
@@ -1292,8 +1295,10 @@ export interface StrategyStatsRow {
 export interface AutonomousStrategyStatsView {
   strategies: StrategyStatsRow[];
   unattributed: StrategyTradeStats;
+  /** Account scope the figures are for (same scopes as the Dashboard calendar). */
+  scope: JournalDashboardScope;
   excluded_sources: string[];
-  // Allowlist of journal sources counted in the totals.
+  // Journal sources counted in the totals for this scope.
   counted_sources: string[];
 }
 
@@ -4681,6 +4686,8 @@ export type JournalStatsParams = {
   execution_actor?: ExecutionActor;
   /** Account the figures are about. Server default: demo. */
   account?: "demo" | "real_money";
+  /** Same scopes as the Dashboard calendar; when set, the rows are exactly the calendar's rows. */
+  scope?: JournalDashboardScope;
   date_from?: string;
   date_to?: string;
   limit?: number;

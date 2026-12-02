@@ -393,6 +393,14 @@ def journal_trade_statistics(
     rule_compliance: TradeRuleCompliance | None = Query(default=None),
     execution_actor: ExecutionActor | None = Query(default=None),
     account: JournalAccountScope = Query(default=JournalAccountScope.DEMO),
+    scope: JournalDashboardScope | None = Query(
+        default=None,
+        description=(
+            "Same account scopes as the calendar (demo, paper, real, real_money, ...). "
+            "When set, the rows are exactly the calendar's rows for that scope and "
+            "``source``; ``account`` is ignored."
+        ),
+    ),
     date_from: datetime | None = Query(default=None),
     date_to: datetime | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
@@ -413,6 +421,7 @@ def journal_trade_statistics(
         date_from=date_from,
         date_to=date_to,
         account=account,
+        scope=scope,
     )
     return service.compute(
         organization_id=tenant.organization_id,

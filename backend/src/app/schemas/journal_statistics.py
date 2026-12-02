@@ -17,6 +17,7 @@ from pydantic import Field
 
 from app.schemas.common import (
     JournalAccountScope,
+    JournalDashboardScope,
     JournalEntryMethod,
     JournalTradeSource,
     MarketRegime,
@@ -129,6 +130,9 @@ class JournalStatsFilters(StrictModel):
     # Which account the figures are about. Default is the demo view (bot + manual
     # demo); real_money is the read-only mirror of the owner's live hand trades.
     account: JournalAccountScope = JournalAccountScope.DEMO
+    # Same account scopes as the Dashboard calendar. When set, the rows are exactly the
+    # Dashboard's rows for that scope (and ``source``); ``account`` is then ignored.
+    scope: JournalDashboardScope | None = None
 
 
 # --------------------------------------------------------------------------- #

@@ -35,6 +35,7 @@ from app.schemas.strategy_analytics import (
     StrategyAnalyticsWarning,
 )
 from app.services.journal_statistics_service import _compute_metrics
+from app.services.journal_trade_figures import countable_rows
 from app.services.performance.calculator import PerformanceCalculator
 from app.services.performance.types import TradeRecord
 
@@ -161,7 +162,9 @@ class StrategyAnalyticsService:
                 date_to=filters.date_to,
                 max_rows=self._max_rows,
             )
-            trades = self._enrich(rows, organization_id=organization_id, user_id=user_id)
+            trades = self._enrich(
+                countable_rows(rows), organization_id=organization_id, user_id=user_id
+            )
         trades = [
             trade
             for trade in trades
