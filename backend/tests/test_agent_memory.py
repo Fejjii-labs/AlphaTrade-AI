@@ -9,10 +9,13 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
 from app.core.errors import NotFoundError, ValidationAppError
+from app.core.prompt_registry import load_prompt_record
+from app.db.models import ModelCallAttempt as ModelCallAttemptRow
 from app.db.models import User
 from app.db.session import get_session
 from app.interactive_agent.contracts import AgentTurnRequest
@@ -366,3 +369,49 @@ def test_proposal_unavailable_is_reported(
         "proposed": [],
         "unavailable_reason": "Memory suggestions are unavailable right now; try again later.",
     }
+
+
+def test_memory_proposal_call_is_recorded_with_its_prompt_hash(
+    memory_client: tuple[TestClient, sessionmaker[Session]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Audit M-1: the proposal route passes a session, so the call keeps its prompt hash."""
+    from types import SimpleNamespace
+
+    from app.interactive_agent import memory as memory_module
+    from app.providers.llm import LLMCompletionResult, MockLLMProvider
+    from app.schemas.common import ConversationMessageRole
+    from app.services.conversation_service import ConversationService
+
+    class _Model(MockLLMProvider):
+        def complete(self, request: Any) -> LLMCompletionResult:
+            return LLMCompletionResult(
+                content=MemoryProposalPlan(
+                    notes=[_proposal("Takes partials at 1R")]
+                ).model_dump_json(),
+                model=request.model,
+                provider="synthetic-llm",
+                input_tokens=5,
+                output_tokens=5,
+                latency_ms=1.0,
+            )
+
+    client, factory = memory_client
+    monkeypatch.setattr(
+        memory_module, "resolve_providers", lambda _s: SimpleNamespace(llm=_Model())
+    )
+    with factory() as session:
+        conversation_id = _conversation(session)
+        ConversationService(session).append_message(
+            conversation=ConversationService(session).require(conversation_id, **_scope()),
+            role=ConversationMessageRole.USER,
+            content="I always take partials at 1R.",
+        )
+        session.commit()
+    response = client.post("/agent/memory/propose", json={"conversation_id": str(conversation_id)})
+    assert response.status_code == 200
+    assert [note["text"] for note in response.json()["proposed"]] == ["Takes partials at 1R"]
+    prompt = load_prompt_record("agent_memory_proposal")
+    with factory() as session:
+        row = session.scalars(select(ModelCallAttemptRow)).one()
+        assert row.system_prompt_sha256 == prompt.sha256
+        assert (row.prompt_id, row.prompt_version) == (prompt.id, prompt.version)

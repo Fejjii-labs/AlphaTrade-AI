@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import os
 import re
 import subprocess
+from functools import cache
 from pathlib import Path
 
 BASE_TESTS = (
@@ -44,6 +46,11 @@ DEMO_SAFETY_TESTS = (
     "tests/test_structure_ladder.py",
     "tests/test_governed_blofin_demo.py",
     "tests/test_db_storage_check.py",
+    # Written for the 2026-11 audit fixes; same cause as audit H-8 (no matching name).
+    "tests/test_audit_h3_ladder_stop.py",
+    "tests/test_backup_stop_race.py",
+    "tests/test_demo_day_realized_pnl.py",
+    "tests/test_blofin_recorded_responses.py",
 )
 DEMO_SAFETY_PATHS = (
     "backend/src/app/providers/exchange/governed_blofin",
@@ -56,6 +63,35 @@ DEMO_SAFETY_PATHS = (
     "backend/src/app/services/safety_alerts.py",
     "backend/src/app/workers/db_storage_check.py",
 )
+# The agent, the model router, retrieval, guardrails and prompts (audit H-3). Their
+# tests are named after features, not files, so a changed source file selects every
+# test that imports it, found by reading the tests' imports. Nothing here is a
+# hand-kept list of tests, so a new test is picked up the day it imports the module.
+AGENT_SOURCE_PATHS = (
+    "backend/src/app/interactive_agent/",
+    "backend/src/app/agents/",
+    "backend/src/app/agent_capture/",
+    "backend/src/app/agent_voice/",
+    "backend/src/app/guardrails/",
+    "backend/src/app/rag/",
+    "backend/src/app/services/model_router.py",
+    "backend/src/app/services/model_call_telemetry.py",
+    "backend/src/app/services/live_bot_settings.py",
+    "backend/src/app/services/trading_profile.py",
+    "backend/src/app/services/agent_memory_service.py",
+    "backend/src/app/providers/llm.py",
+    "backend/src/app/core/prompt_registry.py",
+)
+# A prompt file or its manifest changed: the registry, hash and version-bump tests.
+PROMPT_PATHS = (
+    "backend/prompts/",
+    "backend/tests/fixtures/prompt",
+)
+PROMPT_TESTS = (
+    "tests/test_prompt_registry.py",
+    "tests/test_prompt_version_manifest.py",
+    "tests/test_model_call_prompt_hash.py",
+)
 MIGRATION_TEST_GLOBS = ("test_*migration*.py", "test_*alembic*.py")
 
 
@@ -64,6 +100,81 @@ def migration_tests(backend: Path) -> list[str]:
     tests = backend / "tests"
     found = {path for pattern in MIGRATION_TEST_GLOBS for path in tests.rglob(pattern)}
     return sorted(path.relative_to(backend).as_posix() for path in found)
+
+
+def _module_name(path: str) -> str:
+    """``backend/src/app/a/b.py`` -> ``app.a.b``; a package ``__init__`` names the package."""
+    parts = Path(path.removeprefix("backend/src/")).with_suffix("").parts
+    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+
+
+def _imported_modules(source: str) -> set[str]:
+    """Every dotted name a test imports; ``from a import b`` counts ``a`` and ``a.b``."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set()
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            found.add(node.module)
+            found.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return found
+
+
+def import_index(backend: Path) -> dict[str, set[str]]:
+    """``tests/...py`` -> the dotted names it imports, read once per selection."""
+    return {
+        test.relative_to(backend).as_posix(): _imported_modules(
+            test.read_text(encoding="utf-8", errors="replace")
+        )
+        for test in sorted((backend / "tests").rglob("test_*.py"))
+    }
+
+
+@cache
+def _agent_import_graph(src: Path) -> dict[str, set[str]]:
+    """Agent module name -> the dotted names it imports; read once per process."""
+    prefixes = tuple(p.removeprefix("backend/src/") for p in AGENT_SOURCE_PATHS)
+    graph: dict[str, set[str]] = {}
+    for file in src.joinpath("app").rglob("*.py"):
+        relative = file.relative_to(src).as_posix()
+        if relative.startswith(prefixes):
+            graph[_module_name(f"backend/src/{relative}")] = _imported_modules(
+                file.read_text(encoding="utf-8", errors="replace")
+            )
+    return graph
+
+
+def agent_dependents(backend: Path, module: str) -> set[str]:
+    """``module`` plus every agent module that imports it, directly or through another.
+
+    The walk stays inside ``AGENT_SOURCE_PATHS`` so a shared module (config, db) does not
+    pull in every test. It lets a helper with no test of its own (``guardrails/apply.py``)
+    select the tests of the service that calls it.
+    """
+    graph = _agent_import_graph(backend / "src")
+    found = {module}
+    queue = [module]
+    while queue:
+        current = queue.pop()
+        for name, imports in graph.items():
+            if name not in found and current in imports:
+                found.add(name)
+                queue.append(name)
+    return found
+
+
+def importing_tests(index: dict[str, set[str]], module: str, *, package: bool = False) -> list[str]:
+    """Test modules that import ``module`` (or, with ``package``, anything inside it)."""
+    prefix = module + "."
+    return [
+        test
+        for test, names in index.items()
+        if module in names or (package and any(name.startswith(prefix) for name in names))
+    ]
 
 
 def _schema_change(path: str) -> bool:
@@ -86,7 +197,9 @@ def _schema_change(path: str) -> bool:
     )
 
 
-def select_tests(changed: list[str], backend: Path) -> list[str]:
+def select_tests(
+    changed: list[str], backend: Path, index: dict[str, set[str]] | None = None
+) -> list[str]:
     selected = set(BASE_TESTS)
     schema_changed = False
     for path in changed:
@@ -96,6 +209,20 @@ def select_tests(changed: list[str], backend: Path) -> list[str]:
             selected.update(SFP_TESTS)
         if path.startswith(DEMO_SAFETY_PATHS):
             selected.update(DEMO_SAFETY_TESTS)
+        if path.startswith(PROMPT_PATHS):
+            selected.update(PROMPT_TESTS)
+        if path.startswith(AGENT_SOURCE_PATHS):
+            index = index or import_index(backend)
+            if path.endswith(".py"):
+                for module in agent_dependents(backend, _module_name(path)):
+                    selected.update(importing_tests(index, module))
+            else:
+                # A prompt or other data file inside an agent package: no module name.
+                package = next(p for p in AGENT_SOURCE_PATHS if path.startswith(p))
+                if package.endswith("/"):
+                    selected.update(
+                        importing_tests(index, _module_name(package.rstrip("/")), package=True)
+                    )
         candidate = Path(path.removeprefix("backend/"))
         if path.startswith("backend/tests/") and candidate.name.startswith("test_"):
             selected.add(candidate.as_posix())

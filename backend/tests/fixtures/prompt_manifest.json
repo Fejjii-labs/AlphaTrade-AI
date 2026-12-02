@@ -1,0 +1,57 @@
+{
+  "agent_capture_system": {
+    "body_sha256": "ffdf884a5f5ebf75bdc32e0005fd000729d296d435cab3b66bbc33eb20cb2a7c",
+    "sent_sha256": "ffdf884a5f5ebf75bdc32e0005fd000729d296d435cab3b66bbc33eb20cb2a7c",
+    "version": 1
+  },
+  "agent_document_suggestion": {
+    "body_sha256": "861b2005c53090a3d218e2578ca2913c0ae818389a537f14240e21bb2ca38cb4",
+    "sent_sha256": "861b2005c53090a3d218e2578ca2913c0ae818389a537f14240e21bb2ca38cb4",
+    "version": 1
+  },
+  "agent_memory_proposal": {
+    "body_sha256": "985273c886a50a69a0719fbc8da1b16317da6436126cf45562ec2db0dd006850",
+    "sent_sha256": "985273c886a50a69a0719fbc8da1b16317da6436126cf45562ec2db0dd006850",
+    "version": 1
+  },
+  "interactive_agent_system": {
+    "body_sha256": "078a8cf4b6d77e19607e652e0c445dbf5db53b339d069852223771d9b11fdebf",
+    "sent_sha256": "078a8cf4b6d77e19607e652e0c445dbf5db53b339d069852223771d9b11fdebf",
+    "version": 4
+  },
+  "journal_review_coach": {
+    "body_sha256": "7b300e7371d5697cd6c47e3c25b7ea332f571c6a7ac7e9b8b87b2911232e4e04",
+    "sent_sha256": "7b300e7371d5697cd6c47e3c25b7ea332f571c6a7ac7e9b8b87b2911232e4e04",
+    "version": 1
+  },
+  "risk_explanation": {
+    "body_sha256": "575f1895711d3e964ab4f51481e9f8c034d93137403d44cb960d54258e144b75",
+    "sent_sha256": "575f1895711d3e964ab4f51481e9f8c034d93137403d44cb960d54258e144b75",
+    "version": 1
+  },
+  "trading_analysis_narrative": {
+    "body_sha256": "682f66d4524713728fd59967f4c801f0714643ef036b1de9a6d143dda17bc983",
+    "sent_sha256": "682f66d4524713728fd59967f4c801f0714643ef036b1de9a6d143dda17bc983",
+    "version": 1
+  },
+  "voice_grounded_facts": {
+    "body_sha256": "97fa4ee098eb91e770798fbbdd1962b150164cde1e4d7fafacd4f231869e590e",
+    "sent_sha256": "97fa4ee098eb91e770798fbbdd1962b150164cde1e4d7fafacd4f231869e590e",
+    "version": 1
+  },
+  "voice_live_instructions": {
+    "body_sha256": "4fbb474d483c0194e44b84aab0f020f173b052623550350c590ae81944bf3201",
+    "sent_sha256": "aab5fb83048ca32aea8c937d87b36cdbf42fc9073e6c4e803671f2729b48987f",
+    "version": 1
+  },
+  "voice_realtime_instructions": {
+    "body_sha256": "dfc170687c0925803a98ca07175f5c00f3131f7c310eb7c792bd829d40c31b3d",
+    "sent_sha256": "0292459b5208e5e92eef5041112f9a60b203adbdcdf9ac6465f5e1215369daa5",
+    "version": 1
+  },
+  "voice_trade_refusal": {
+    "body_sha256": "190b94d35e2ea891bc5a250063d3b716b5fd3639bfa8b20eb01332d0b3276cb0",
+    "sent_sha256": "190b94d35e2ea891bc5a250063d3b716b5fd3639bfa8b20eb01332d0b3276cb0",
+    "version": 1
+  }
+}
