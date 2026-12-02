@@ -719,6 +719,8 @@ class Settings(BaseSettings):
     agent_turn_image_budget_bytes: int = Field(default=20_971_520, ge=1_048_576, le=41_943_040)
     # Upload bytes one user may hold that are not yet sent with a message.
     agent_attachment_unsent_max_bytes: int = Field(default=41_943_040, ge=1_048_576, le=209_715_200)
+    # An upload never sent with a message is deleted after this many hours.
+    agent_attachment_unsent_ttl_hours: int = Field(default=24, ge=1, le=720)
     # Journal trade screenshots the agent may add when a turn reads that trade.
     agent_journal_images_max: int = Field(default=3, ge=0, le=10)
     llm_tier_a_model: str = "gpt-6.1-sol"

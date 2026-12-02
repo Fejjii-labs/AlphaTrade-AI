@@ -13,9 +13,10 @@ import hashlib
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -54,6 +55,33 @@ def _is_image_upload(filename: str, media_type: str | None) -> bool:
     return extension in _IMAGE_EXTENSIONS or (media_type or "").lower().startswith("image/")
 
 
+def purge_stale_unsent_attachments(
+    session: Session,
+    settings: Settings,
+    *,
+    organization_id: uuid.UUID,
+    user_id: uuid.UUID,
+    now: datetime | None = None,
+) -> int:
+    """Delete this user's uploads that were never sent and are older than the TTL.
+
+    Sent attachments (bound to a conversation) are never touched. Runs before the
+    unsent-bytes allowance is checked, so abandoned files cannot lock a user out.
+    """
+    cutoff = (now or datetime.now(UTC)) - timedelta(
+        hours=settings.agent_attachment_unsent_ttl_hours
+    )
+    result = session.execute(
+        delete(AgentChatAttachment).where(
+            AgentChatAttachment.organization_id == organization_id,
+            AgentChatAttachment.user_id == user_id,
+            AgentChatAttachment.conversation_id.is_(None),
+            AgentChatAttachment.created_at < cutoff,
+        )
+    )
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
 def create_attachment(
     session: Session,
     settings: Settings,
@@ -85,6 +113,9 @@ def create_attachment(
         extracted_text = extracted["extracted_text"]
         warnings = [str(note) for note in extracted.get("warnings", [])]
         kind = "document"
+    purge_stale_unsent_attachments(
+        session, settings, organization_id=organization_id, user_id=user_id
+    )
     unsent = session.scalar(
         select(func.coalesce(func.sum(AgentChatAttachment.size_bytes), 0)).where(
             AgentChatAttachment.organization_id == organization_id,
@@ -94,7 +125,8 @@ def create_attachment(
     )
     if int(unsent or 0) + len(content) > settings.agent_attachment_unsent_max_bytes:
         raise ValidationAppError(
-            "Too many unsent attachments. Send or remove some before adding more.",
+            "Your unsent attachment allowance is full. Remove files you no longer need; "
+            f"unsent files are cleared after {settings.agent_attachment_unsent_ttl_hours} hours.",
             status_code=413,
         )
     row = AgentChatAttachment(
