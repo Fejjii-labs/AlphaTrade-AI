@@ -227,7 +227,11 @@ def _backup_never_loosened_or_cancelled(venue: BackupVenue) -> None:
 
 
 def test_the_demo_venue_port_has_no_way_to_cancel_the_backup_stop() -> None:
-    assert [name for name in dir(BloFinDemoReduceOnlyVenue) if "cancel" in name.lower()] == []
+    # H-2 added one cancel: ``cancel_closing_order``, for our own resting limit targets only
+    # It refuses any id not read as a live ``r`` order (test_partial_exit_resting_targets).
+    assert [name for name in dir(BloFinDemoReduceOnlyVenue) if "cancel" in name.lower()] == [
+        "cancel_closing_order"
+    ]
 
 
 # Case 1: the entry read fails.

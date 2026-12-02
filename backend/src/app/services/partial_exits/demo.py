@@ -37,6 +37,19 @@ position closes. It is skipped when the venue position differs from the record
 or the stop is already crossed (the bot closes then), and a failure pages
 Telegram: it never holds or blocks a close.
 
+Resting targets (opt-in, ``resting_targets=True``, audit H-2): the bot-side target
+check only sees the price once per cycle, so a wick that touches a target and
+reverses is missed (the backtest fills it). With the flag on, each pending
+target leg also rests as one reduce-only LIMIT order at the leg price for the
+leg's unfilled size (client id ``...r<leg>n<attempt>``), so BloFin fills it on
+touch. The fill is read like any other close (the leg's ``target`` fill). A leg
+with a live resting order is never also closed at market. Stops and trailing
+moves leave resting orders alone; a crossed stop, a closed ladder or a flat
+position cancels them first. The kill switch, the worker pause and the loss
+lock do not stop placing them (they only reduce the position). A failed
+placement pages and that leg falls back to the cycle check. Never more resting
+size than the venue position.
+
 Client order ids are ``pe`` + 20 hex of SHA-256(command id) + ``t<leg>`` or ``x`` +
 ``n<attempt>``, where the attempt counts our earlier orders for that leg. A
 restart therefore reuses the id of a close that was never accepted, and a
@@ -52,7 +65,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 from uuid import UUID
 
 from app.core.config import Settings
@@ -77,7 +90,10 @@ _IN_FLIGHT: frozenset[str] = frozenset({"live", "partially_filled"})
 STOP_ONLY_HOLD_REASONS: frozenset[str] = frozenset(
     {"kill_switch_active", "worker_paused", "daily_loss_lock"}
 )
-_SUFFIX = re.compile(r"(?:t(?P<leg>[1-9][0-9]?)|x)n(?P<attempt>[0-9]{1,3})")
+_SUFFIX = re.compile(r"(?:t(?P<leg>[1-9][0-9]?)|r(?P<rleg>[1-9][0-9]?)|x)n(?P<attempt>[0-9]{1,3})")
+# A resting limit that is cancelled or refilled by anything but us is replaced at most
+# this many times per leg; after that the leg falls back to the cycle check.
+MAX_RESTING_ATTEMPTS = 3
 
 
 def _crossed(mark: Decimal, stop: Decimal, *, long: bool) -> bool:
@@ -121,6 +137,16 @@ class DemoReduceOnlyVenue(Protocol):
     ) -> str: ...
 
 
+class RestingTargetVenue(Protocol):
+    """Optional venue port for resting targets (reduce-only limit orders)."""
+
+    def place_reduce_only_limit(
+        self, *, client_order_id: str, side: str, size: Decimal, price: Decimal
+    ) -> str: ...
+
+    def cancel_closing_order(self, order_id: str) -> None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class DemoExitRecord:
     fills: tuple[ExitFill, ...] = ()
@@ -158,6 +184,7 @@ class GovernedDemoPartialExitManager:
         hold: Callable[[UUID], str | None],
         backup_stop: bool = False,
         breakeven: bool = True,
+        resting_targets: bool = False,
     ) -> None:
         self._settings = settings
         self._venue = venue
@@ -165,6 +192,7 @@ class GovernedDemoPartialExitManager:
         self._hold = hold
         self._backup_stop = backup_stop
         self._breakeven = breakeven
+        self._resting_targets = resting_targets
 
     @staticmethod
     def client_prefix(command_id: UUID) -> str:
@@ -174,7 +202,7 @@ class GovernedDemoPartialExitManager:
 
     @classmethod
     def close_client_id(cls, command_id: UUID, leg: str, attempt: int) -> str:
-        """``leg`` is ``t<order>`` for a target leg or ``x`` for a stop close."""
+        """``leg``: ``t<order>`` target market close, ``r<order>`` resting limit, ``x`` stop."""
         return f"{cls.client_prefix(command_id)}{leg}n{attempt}"
 
     def step(
@@ -203,6 +231,7 @@ class GovernedDemoPartialExitManager:
         # Our closing orders: every one must be a reduce-only close we can name.
         orders = self._venue.closing_orders(prefix)
         leg_of: dict[str, int | None] = {}
+        resting_ids: set[str] = set()
         for order in orders:
             if not order.client_order_id.startswith(prefix):
                 return self._hold_with_stop(command_id, long, recorded, orders, "unexplained_order")
@@ -213,10 +242,13 @@ class GovernedDemoPartialExitManager:
                 return self._hold_with_stop(
                     command_id, long, recorded, orders, "order_shape_unexpected"
                 )
-            leg = int(match["leg"]) if match["leg"] else None
+            leg_text = match["leg"] or match["rleg"]
+            leg = int(leg_text) if leg_text else None
             if leg is not None and terms.ladder.leg(leg) is None:
                 return self._hold_with_stop(command_id, long, recorded, orders, "unexplained_order")
             leg_of[order.order_id] = leg
+            if match["rleg"]:
+                resting_ids.add(order.order_id)
 
         filled_ids = tuple(order.order_id for order in orders if order.filled > 0)
         venue_fills = self._venue.exit_fills(filled_ids) if filled_ids else ()
@@ -245,12 +277,17 @@ class GovernedDemoPartialExitManager:
                 )
             state = outcome.state
         record = replace(record, fills=state.fills)
-        if any(order.state in _IN_FLIGHT for order in orders):
+        # A resting target is meant to be live; only a market close in flight holds.
+        if any(order.state in _IN_FLIGHT and order.order_id not in resting_ids for order in orders):
             self._store.save(command_id, record)
             return DemoStepReport("held", "close_in_flight")
+        live_resting = [
+            order for order in orders if order.order_id in resting_ids and order.state in _IN_FLIGHT
+        ]
         if state.is_closed:
             self._store.save(command_id, record)
-            return DemoStepReport("closed")
+            _, cancel_alerts = self._cancel_resting(live_resting)
+            return DemoStepReport("closed", alerts=cancel_alerts)
 
         for move in self._planned_moves(
             state, terms, bars, evaluated_at, breakeven=self._breakeven
@@ -274,34 +311,70 @@ class GovernedDemoPartialExitManager:
         for leg in leg_of.values():
             attempts[leg] = attempts.get(leg, 0) + 1
 
+        pre_alerts: tuple[str, ...] = ()
+        pre_placed: tuple[str, ...] = ()
+        resting_legs: set[int] = set()
+        if live_resting and (held_quantity <= 0 or _crossed(mark, stop, long=long)):
+            # The position is gone (a stop or backup stop closed it) or the bot is about
+            # to close the remainder: no target may rest on a position that is closing.
+            cancelled, pre_alerts = self._cancel_resting(live_resting)
+            if cancelled:
+                live_resting = [o for o in live_resting if o.order_id not in cancelled]
+                held_quantity = self._reread_held(long, held_quantity)
+                stop_size = min(stop_size, held_quantity)
+        resting_legs.update(
+            leg for order in live_resting if (leg := leg_of[order.order_id]) is not None
+        )
+
+        crossed = _crossed(mark, stop, long=long)
         closes: list[tuple[str, Decimal]] = []
-        if _crossed(mark, stop, long=long):
+        if crossed:
             if stop_size > 0:
                 closes.append(
                     (self.close_client_id(command_id, "x", attempts.get(None, 0)), stop_size)
                 )
-        elif reason is None:
-            for leg_order in state.pending_target_legs():
-                ladder_leg = state.ladder.leg(leg_order)
-                if ladder_leg is None or ladder_leg.price is None:
-                    continue
-                if not ((mark >= ladder_leg.price) if long else (mark <= ladder_leg.price)):
-                    break
-                closes.append(
-                    (
-                        self.close_client_id(
-                            command_id, f"t{leg_order}", attempts.get(leg_order, 0)
-                        ),
-                        ladder_leg.quantity - state.leg_filled(leg_order),
-                    )
+        else:
+            if self._resting_targets and reason in (None, *STOP_ONLY_HOLD_REASONS):
+                # Placing a resting target only reduces the position, so the kill switch,
+                # the pause and the loss lock do not stop it (they stop new risk).
+                resting_placed, resting_alerts, more_legs = self._rest_targets(
+                    state,
+                    orders,
+                    resting_legs,
+                    held_quantity=held_quantity,
+                    close_side=close_side,
+                    command_id=command_id,
+                    prefix=prefix,
+                    live_resting=live_resting,
                 )
+                pre_alerts += resting_alerts
+                pre_placed += resting_placed
+                resting_legs |= more_legs
+            if reason is None:
+                for leg_order in state.pending_target_legs():
+                    if leg_order in resting_legs:
+                        continue  # BloFin fills it on touch; never also close it at market
+                    ladder_leg = state.ladder.leg(leg_order)
+                    if ladder_leg is None or ladder_leg.price is None:
+                        continue
+                    if not ((mark >= ladder_leg.price) if long else (mark <= ladder_leg.price)):
+                        break
+                    closes.append(
+                        (
+                            self.close_client_id(
+                                command_id, f"t{leg_order}", attempts.get(leg_order, 0)
+                            ),
+                            ladder_leg.quantity - state.leg_filled(leg_order),
+                        )
+                    )
         placed, alerts = self._place(closes, close_side)
+        placed, alerts = pre_placed + placed, pre_alerts + alerts
         # The backup stop is synced in the same step as target closes: with size -1 it
         # follows the position as targets fill (audit H-1). Only a crossed stop skips it,
         # because the bot is closing the whole remainder itself.
         if (
             self._backup_stop
-            and not _crossed(mark, stop, long=long)
+            and not crossed
             and held_quantity > 0
             and reason in (None, *STOP_ONLY_HOLD_REASONS)
         ):
@@ -333,21 +406,127 @@ class GovernedDemoPartialExitManager:
         is sent while any of our closes is in flight.
         """
 
-        if any(order.state in _IN_FLIGHT for order in orders):
+        prefix = self.client_prefix(command_id)
+        resting = [order for order in orders if self._resting_leg(prefix, order) is not None]
+        if any(order.state in _IN_FLIGHT for order in orders if order not in resting):
             return DemoStepReport("held", reason)
         venue_quantity = self._venue.position_quantity()
         size = min(venue_quantity if long else -venue_quantity, recorded.remaining_quantity)
         if size <= 0 or not _crossed(self._venue.mark_price(), recorded.current_stop, long=long):
             return DemoStepReport("held", reason)
-        prefix = self.client_prefix(command_id)
+        cancelled, cancel_alerts = self._cancel_resting(
+            [order for order in resting if order.state in _IN_FLIGHT]
+        )
+        if cancelled:
+            size = min(size, self._reread_held(long, size))
         attempt = 0
         for order in orders:
             match = _SUFFIX.fullmatch(order.client_order_id.removeprefix(prefix))
-            if order.client_order_id.startswith(prefix) and match and match["leg"] is None:
+            if (
+                order.client_order_id.startswith(prefix)
+                and match
+                and match["leg"] is None
+                and match["rleg"] is None
+            ):
                 attempt += 1
         client_id = self.close_client_id(command_id, "x", attempt)
         placed, alerts = self._place([(client_id, size)], "sell" if long else "buy")
-        return DemoStepReport("held", reason, alerts, placed)
+        return DemoStepReport("held", reason, cancel_alerts + alerts, placed)
+
+    @staticmethod
+    def _resting_leg(prefix: str, order: VenueCloseOrder) -> int | None:
+        """The leg of one of our resting limit orders (``r<leg>`` id), else None."""
+
+        if not order.client_order_id.startswith(prefix):
+            return None
+        match = _SUFFIX.fullmatch(order.client_order_id[len(prefix) :])
+        return int(match["rleg"]) if match and match["rleg"] else None
+
+    def _cancel_resting(
+        self, orders: Sequence[VenueCloseOrder]
+    ) -> tuple[frozenset[str], tuple[str, ...]]:
+        """Cancel resting targets: (ids the venue accepted a cancel for, alerts)."""
+
+        cancelled: set[str] = set()
+        alerts: list[str] = []
+        for order in orders:
+            try:
+                cast(RestingTargetVenue, self._venue).cancel_closing_order(order.order_id)
+            except Exception:
+                alerts.append("resting_cancel_failed")
+                continue
+            cancelled.add(order.order_id)
+        return frozenset(cancelled), tuple(dict.fromkeys(alerts))
+
+    def _reread_held(self, long: bool, fallback: Decimal) -> Decimal:
+        """The position on our side after a cancel (a target may have filled meanwhile)."""
+
+        try:
+            quantity = self._venue.position_quantity()
+        except Exception:
+            return fallback
+        return max(quantity if long else -quantity, Decimal("0"))
+
+    def _rest_targets(
+        self,
+        state: PositionExitState,
+        orders: Sequence[VenueCloseOrder],
+        resting_legs: set[int],
+        *,
+        held_quantity: Decimal,
+        close_side: str,
+        command_id: UUID,
+        prefix: str,
+        live_resting: Sequence[VenueCloseOrder],
+    ) -> tuple[tuple[str, ...], tuple[str, ...], set[int]]:
+        """Rest one reduce-only limit per pending target leg that has none.
+
+        Returns (placed ids, alerts, legs now covered by a resting order). The total
+        resting size never exceeds the venue position: a leg that would is left to the
+        cycle check. A failed placement pages; the venue is then read again, and the leg
+        is covered if the order did land, left to the cycle check only if it did not.
+        """
+
+        placed: list[str] = []
+        alerts: list[str] = []
+        covered: set[int] = set()
+        committed = sum((order.size - order.filled for order in live_resting), Decimal("0"))
+        for leg_order in state.pending_target_legs():
+            ladder_leg = state.ladder.leg(leg_order)
+            if leg_order in resting_legs or ladder_leg is None or ladder_leg.price is None:
+                continue
+            tries = sum(1 for order in orders if self._resting_leg(prefix, order) == leg_order)
+            size = ladder_leg.quantity - state.leg_filled(leg_order)
+            if size <= 0 or committed + size > held_quantity:
+                continue
+            if tries >= MAX_RESTING_ATTEMPTS:
+                alerts.append("resting_target_place_failed")
+                continue
+            client_id = self.close_client_id(command_id, f"r{leg_order}", tries)
+            try:
+                cast(RestingTargetVenue, self._venue).place_reduce_only_limit(
+                    client_order_id=client_id,
+                    side=close_side,
+                    size=size,
+                    price=ladder_leg.price,
+                )
+            except Exception:
+                alerts.append("resting_target_place_failed")
+                try:
+                    landed = any(
+                        order.client_order_id == client_id
+                        for order in self._venue.closing_orders(prefix)
+                    )
+                except Exception:
+                    landed = True  # unknown: never also close this leg at market now
+                if landed:
+                    covered.add(leg_order)
+                    committed += size
+                continue
+            placed.append(client_id)
+            covered.add(leg_order)
+            committed += size
+        return tuple(placed), tuple(dict.fromkeys(alerts)), covered
 
     def _place(
         self, closes: Sequence[tuple[str, Decimal]], side: str

@@ -370,6 +370,10 @@ class Settings(BaseSettings):
     # at the bot's current stop, moved with it (break-even, trail): a safety net if the
     # bot is down. BloFin cancels it when the position closes. Off by default.
     governed_demo_ladder_backup_stop: bool = False
+    # Audit H-2: each stepped-exit target also rests on BloFin as a reduce-only limit order,
+    # so a wick that touches it fills it (as in the backtest) between worker cycles. Off by
+    # default; a failed placement pages and that leg falls back to the cycle check.
+    governed_demo_ladder_resting_targets: bool = False
     # Settings with ladder families and the backup stop off are refused at startup
     # (audit M-1), so a lost variable cannot leave stepped exits with no BloFin stop.
     # Only this clearly named override allows it (for example a test environment).
@@ -979,6 +983,7 @@ class Settings(BaseSettings):
         "paper_partial_exits_enabled",
         "governed_demo_partial_exits_enabled",
         "governed_demo_ladder_backup_stop",
+        "governed_demo_ladder_resting_targets",
         "governed_demo_ladder_allow_no_backup_stop",
         mode="before",
     )

@@ -12,6 +12,13 @@ Reads: our closing orders (pending + bounded history since ``valid_from``,
 filtered by client id prefix), their fills, the net position, the last traded
 price (``GET /api/v1/market/tickers``) and public candles for the runner.
 
+Resting targets (``GOVERNED_DEMO_LADDER_RESTING_TARGETS``, audit H-2): one reduce-only
+LIMIT order per target leg (``POST /api/v1/trade/order``, ``orderType=limit``,
+``reduceOnly=true``, closing side, client id ``<prefix>r<leg>n<attempt>``), cancelled
+with ``POST /api/v1/trade/cancel-order`` and only ever our own ``r`` ids read this
+cycle. Same demo-host and identity guards as the market close. Not yet exercised
+against the BloFin demo: see docs/governed_blofin_demo_execution.md before enabling.
+
 Backup stop (``GOVERNED_DEMO_LADDER_BACKUP_STOP``): one standalone stop order
 (``POST /api/v1/trade/order-tpsl``, ``size`` -1 = the whole position, reduce-only,
 market on trigger) named ``backup_stop_client_id(entry client id)``, moved in place
@@ -23,6 +30,7 @@ moves the trigger in place, and BloFin cancels the stop when the position closes
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -56,6 +64,9 @@ _STATES: dict[str, CloseState] = {
 }
 
 
+_RESTING_ID = re.compile(r"pe[0-9a-f]{20}r[1-9][0-9]?n[0-9]{1,3}")
+
+
 def backup_stop_client_id(entry_client_order_id: str) -> str:
     """The backup stop's client id, derived from the entry's: ``bs`` + 24 hex."""
 
@@ -84,6 +95,7 @@ class BloFinDemoReduceOnlyVenue:
         self._plan = plan
         self._require_identity = require_identity
         self._client_ids: dict[str, str] = {}
+        self._resting_order_ids: set[str] = set()
         self._backup_id = (
             backup_stop_client_id(entry_client_order_id) if entry_client_order_id else None
         )
@@ -145,6 +157,8 @@ class BloFinDemoReduceOnlyVenue:
                 state=state,
             )
             self._client_ids[order_id] = client_id
+            if _RESTING_ID.fullmatch(client_id) and state in ("live", "partially_filled"):
+                self._resting_order_ids.add(order_id)
         return tuple(orders.values())
 
     def exit_fills(self, order_ids: tuple[str, ...]) -> tuple[VenueExitFill, ...]:
@@ -291,6 +305,64 @@ class BloFinDemoReduceOnlyVenue:
             if bar.interval_end <= evaluated_at:
                 bars.append(bar)
         return tuple(sorted(bars, key=lambda bar: bar.interval_start))
+
+    def place_reduce_only_limit(
+        self, *, client_order_id: str, side: str, size: Decimal, price: Decimal
+    ) -> str:
+        """Rest a reduce-only limit close. Never opens or adds: closing side only."""
+
+        if not is_allowlisted_demo_host(self._client.base_url):
+            raise ValueError("Resting targets are allowed on the BloFin demo host only.")
+        if side != self.close_side:
+            raise ValueError("A resting target must be on the closing side.")
+        if (
+            not size.is_finite()
+            or size <= 0
+            or not price.is_finite()
+            or price <= 0
+            or not _RESTING_ID.fullmatch(client_order_id)
+        ):
+            raise ValueError("Invalid resting target.")
+        self._require_identity()
+        tick = self._plan.instrument_rules.tick_size
+        # Off-tick prices round toward the entry (fills sooner, never better than planned).
+        rounding = ROUND_FLOOR if self._plan.side is EntrySide.BUY else ROUND_CEILING
+        limit = (price / tick).to_integral_value(rounding=rounding) * tick
+        body = {
+            "instId": self._instrument,
+            "marginMode": demo_order_margin_mode(
+                self._plan.risk_and_exits.margin_assumption_id, str(self._plan.margin_mode.value)
+            ),
+            "positionSide": "net",
+            "side": side,
+            "orderType": "limit",
+            "price": format(limit, "f"),
+            "size": str(size),
+            "reduceOnly": "true",
+            "clientOrderId": client_order_id,
+        }
+        rows = _rows(self._client.request("POST", "/api/v1/trade/order", body=body, signed=True))
+        if len(rows) != 1 or str(rows[0].get("code", "0")) != "0":
+            raise ValueError("Demo resting target rejected.")
+        order_id = str(rows[0].get("orderId") or "")
+        if not order_id or rows[0].get("clientOrderId", client_order_id) != client_order_id:
+            raise ValueError("Ambiguous demo resting target identity.")
+        return order_id
+
+    def cancel_closing_order(self, order_id: str) -> None:
+        """Cancel one of our live resting targets (read as ours this cycle), nothing else."""
+
+        if not is_allowlisted_demo_host(self._client.base_url):
+            raise ValueError("Resting targets are allowed on the BloFin demo host only.")
+        if order_id not in self._resting_order_ids:
+            raise ValueError("Only a resting target read as ours can be cancelled.")
+        self._require_identity()
+        body = {"instId": self._instrument, "orderId": order_id}
+        rows = _rows(
+            self._client.request("POST", "/api/v1/trade/cancel-order", body=body, signed=True)
+        )
+        if not rows or any(str(row.get("code", "0")) != "0" for row in rows):
+            raise ValueError("Demo resting target cancel rejected.")
 
     def place_reduce_only_market(self, *, client_order_id: str, side: str, size: Decimal) -> str:
         if not is_allowlisted_demo_host(self._client.base_url):
