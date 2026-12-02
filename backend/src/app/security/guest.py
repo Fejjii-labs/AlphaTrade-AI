@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
 from app.core.auth import TenantDep
@@ -127,15 +127,13 @@ def guest_upload_count(session: Session, organization_id: uuid.UUID) -> int:
     """Uploads a guest made: journal attachments, agent attachments and non-seeded documents."""
     from app.db.models import AgentChatAttachment, Document, JournalTradeAttachment
 
-    def _count(model: type, *extra: object) -> int:
-        return int(
-            session.scalar(
-                select(func.count())
-                .select_from(model)
-                .where(model.organization_id == organization_id, *extra)  # type: ignore[attr-defined]
-            )
-            or 0
+    def _count(model: Any, *extra: ColumnElement[bool]) -> int:
+        stmt = (
+            select(func.count())
+            .select_from(model)
+            .where(model.organization_id == organization_id, *extra)
         )
+        return int(session.scalar(stmt) or 0)
 
     seeded = func.coalesce(Document.uri, "").like(f"{GUEST_SEED_SOURCE}:%")
     documents = _count(Document, ~seeded)

@@ -12,6 +12,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import structlog
 from sqlalchemy import ColumnElement, Table, delete, func, or_, select, text
@@ -223,6 +224,10 @@ def _allow_history_deletes(session: Session) -> None:
     session.execute(text("SET LOCAL session_replication_role = replica"))
 
 
+def _rows(result: Any) -> int:
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
 def _scope_clause(
     table: Table,
     organization_ids: list[uuid.UUID],
@@ -270,11 +275,10 @@ def _delete_org_rows(session: Session, organization_ids: list[uuid.UUID]) -> int
             continue
         clause = _scope_clause(table, organization_ids, user_ids)
         if clause is not None:
-            total += session.execute(delete(table).where(clause)).rowcount or 0
+            total += _rows(session.execute(delete(table).where(clause)))
     if user_ids:
-        total += session.execute(delete(User).where(User.id.in_(user_ids))).rowcount or 0
-    total += (
-        session.execute(delete(Organization).where(Organization.id.in_(organization_ids))).rowcount
-        or 0
+        total += _rows(session.execute(delete(User).where(User.id.in_(user_ids))))
+    total += _rows(
+        session.execute(delete(Organization).where(Organization.id.in_(organization_ids)))
     )
     return total
