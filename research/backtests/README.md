@@ -105,3 +105,13 @@ in section 6 of the report.
 | `frozen_variants.json` | The 12 variants fixed before the blind run |
 | `blind_run.py` | Step 3: runs the frozen list once on both periods (refuses if the list is not committed) |
 | `stats.py`, `tables.py` | Summaries and the report's markdown tables |
+
+## Nested fresh check, 2020-2023 (`nfc_*.py`)
+
+Results: `docs/strategies/nested_fresh_check_2026-12-02.md` (plan committed before the run).
+Signals come from `sfp_nested_study.py` as above, on BTC, ETH and ZEC data from 2020-01 to 2023-11.
+
+| Script | What it does |
+|---|---|
+| `nfc_simulate.py` | Replays Nested N2+ signals with the live ladder (`B|0.75|0|5|first`, plus a break-even sensitivity) at 0, 3 and 5 bps slippage; stores the 4h trend per signal |
+| `nfc_analyze.py` | The pre-registered tables: per variant, per year, per coin, pass rule at 3 bps |
