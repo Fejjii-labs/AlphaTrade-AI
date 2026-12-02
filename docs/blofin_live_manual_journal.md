@@ -156,8 +156,9 @@ the key is created, not detected at runtime.
    - **Unbound (owner decision, 2026-12-01).** Leave the IP box empty and set
      `BLOFIN_LIVE_ALLOW_UNBOUND_KEY=true`. The key is accepted when every other rule holds, and
      each check logs `blofin_live_key_unbound`. BloFin expires an unbound key after **90 days**:
-     the journal then stops with a `key_check_rejected` page. Create a new key, update the three
-     `BLOFIN_LIVE_READONLY_*` values, and set a reminder about 80 days ahead. A leaked unbound
+     the journal then stops with a `key_check_rejected` page. From 7 days before the key's
+     `expireTime`, the worker sends one Telegram reminder a day (`blofin_live_key_expiring`).
+     Create a new key and update the three `BLOFIN_LIVE_READONLY_*` values. A leaked unbound
      Read-only key exposes balances and history from any address, but cannot trade or withdraw.
      Leave **Transfer unticked**: the key-info response cannot show it.
 4. Save the API key, secret and passphrase somewhere safe. The secret is shown once.

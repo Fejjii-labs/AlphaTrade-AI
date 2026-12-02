@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 logger = structlog.get_logger("workers.blofin_live_journal")
 
 _BACKOFF_CAP_SECONDS = 900
+_EXPIRY_WARNING = timedelta(days=7)
 _WINDOW_STEP = timedelta(days=6)  # 7-day mirror window, one day of overlap
 _WINDOW_SPAN = timedelta(days=7)
 _WINDOW_RETRIES = 3  # per backfill window, then page once and move on
@@ -95,12 +96,15 @@ class BloFinLiveJournalCycle:
         client_factory: Callable[[Settings], Any] | None = None,
         session_factory: Callable[[], Any] | None = None,
         alert: Callable[[Settings, str, datetime], None] | None = None,
+        expiry_alert: Callable[[Settings, datetime, datetime], None] | None = None,
     ) -> None:
         self.settings = settings.model_copy(deep=True)
         self._clock: Callable[[], datetime] = clock or (lambda: datetime.now(UTC))
         self._client_factory = client_factory or build_live_client
         self._session_factory = session_factory
         self._alert = alert or _page_key_refusal
+        self._expiry_alert = expiry_alert or _page_key_expiring
+        self._expiry_paged_on: str | None = None
         self._stop = Event()
         self._lock = Lock()
         self._failures = 0
@@ -193,6 +197,7 @@ class BloFinLiveJournalCycle:
                 # Accepted by the owner's opt-in. Say so on every check.
                 logger.warning("blofin_live_key_unbound", expires_after_days=90)
         if reason is None:
+            self._warn_if_expiring(data)
             return None
         logger.error("blofin_live_key_refused", reason=reason)
         if reason not in self._paged:
@@ -200,6 +205,27 @@ class BloFinLiveJournalCycle:
             self._alert(self.settings, reason, self._clock())
         self._record_failed_cycle()
         return reason
+
+    def _warn_if_expiring(self, data: Any) -> None:
+        """Telegram once a day in the last 7 days before BloFin expires the key."""
+        from app.services.blofin_live_key_check import key_expires_at
+
+        expires = key_expires_at(data)
+        now = self._clock()
+        if expires is None or expires - now > _EXPIRY_WARNING:
+            return
+        days_left = max(0, (expires - now).days)
+        logger.warning(
+            "blofin_live_key_expiring", days_left=days_left, expires_on=expires.date().isoformat()
+        )
+        today = now.date().isoformat()
+        if self._expiry_paged_on == today:
+            return
+        self._expiry_paged_on = today
+        try:
+            self._expiry_alert(self.settings, expires, now)
+        except Exception as exc:
+            logger.warning("blofin_live_key_expiry_alert_failed", error_type=type(exc).__name__)
 
     def _record_failed_cycle(self) -> None:
         """A refused key must not leave an older 'ok' marker looking current."""
@@ -405,6 +431,28 @@ def _owner_user(session: Any, organization_id: uuid.UUID) -> uuid.UUID | None:
         ).all()
     )
     return ids[0] if len(ids) == 1 else None
+
+
+def _page_key_expiring(settings: Settings, expires: datetime, now: datetime) -> None:
+    from app.services.paper_exit_monitor import ExitMonitorAlert
+    from app.services.safety_alerts import deliver_safety_alert
+
+    days = max(0, (expires - now).days)
+    alert = ExitMonitorAlert(
+        code="blofin_live_key_expiring",
+        severity="warning",
+        message=(
+            f"Your read-only BloFin key for the real-money journal expires on "
+            f"{expires.date().isoformat()} ({days} days). Create a new Read-only key and update "
+            "BLOFIN_LIVE_READONLY_API_KEY, _SECRET and _PASSPHRASE on the worker."
+        ),
+        fields={
+            "component": "blofin_live_journal",
+            "reason": f"{days}_days_left",
+            "dedup_key": f"blofin_live_key_expiring:{now.date().isoformat()}",
+        },
+    )
+    deliver_safety_alert(settings, alert, now=now)
 
 
 def _page_key_refusal(settings: Settings, reason: str, now: datetime) -> None:
