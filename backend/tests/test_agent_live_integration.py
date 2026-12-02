@@ -1011,16 +1011,24 @@ async def test_large_saved_note_lookup_reaches_playback(live_ledger, monkeypatch
             )
         ).one()
         receipt = reservation.payload[RESERVATION]
-        assert len(receipt["response"]["recorded_evidence"]) == RECORDED_EVIDENCE_LIMIT
+        stored = receipt["response"]["recorded_evidence"]
+        # Cut on a line end with a visible notice (audit H-2), so at most the limit.
+        assert len(stored) <= RECORDED_EVIDENCE_LIMIT
+        assert "[Stored facts were cut here:" in stored
         reservation.payload = {
             **reservation.payload,
             RESERVATION: {
                 **receipt,
                 "response": {
                     **receipt["response"],
-                    "recorded_evidence": receipt["response"]["recorded_evidence"] + " extra",
+                    # Pad past the limit: an old oversized receipt must still replay, trimmed.
+                    "recorded_evidence": stored + " extra" * RECORDED_EVIDENCE_LIMIT,
                 },
             },
         }
         database.commit()
-    assert shared_turn(ledger, pending["request_key"], pending["body"]) == result
+    replayed = shared_turn(ledger, pending["request_key"], pending["body"])
+    # Trimmed to the limit (replay also strips trailing whitespace).
+    assert len(stored) < len(replayed["recorded_evidence"]) <= RECORDED_EVIDENCE_LIMIT
+    assert replayed["recorded_evidence"].startswith(stored)
+    assert replayed == {**result, "recorded_evidence": replayed["recorded_evidence"]}
