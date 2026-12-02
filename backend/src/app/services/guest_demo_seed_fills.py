@@ -104,7 +104,9 @@ def execute(
     market = MARKETS[symbol]
     long = is_long(direction)
     low, high = STOP_PCT[timeframe]
-    risk_per_unit = max(quantize(entry * Decimal(str(round(rng.uniform(low, high), 5))), market.tick), market.tick)
+    risk_per_unit = max(
+        quantize(entry * Decimal(str(round(rng.uniform(low, high), 5))), market.tick), market.tick
+    )
     stop = entry - risk_per_unit if long else entry + risk_per_unit
     size = max(quantize(risk_amount / risk_per_unit, market.size_step), market.size_step)
     total_r = sum((leg.fraction * leg.r for leg in legs), Decimal("0"))

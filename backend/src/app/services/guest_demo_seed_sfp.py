@@ -50,8 +50,19 @@ def _row_for_trade(
     lane = trade.lane
     alerted = trade.entry_time - timedelta(minutes=15)
     entry = price_at(lane.symbol, 1, rng)
-    return _build(ctx, rng, index, lane.symbol, lane.direction, lane.timeframe, entry,
-                  trade.result_r, alerted, trade.candidate_id, bot_taking=True)
+    return _build(
+        ctx,
+        rng,
+        index,
+        lane.symbol,
+        lane.direction,
+        lane.timeframe,
+        entry,
+        trade.result_r,
+        alerted,
+        trade.candidate_id,
+        bot_taking=True,
+    )
 
 
 def _extra_row(ctx: SeedContext, rng: random.Random, index: int) -> SfpSpotterDecisionRow:
@@ -59,8 +70,19 @@ def _extra_row(ctx: SeedContext, rng: random.Random, index: int) -> SfpSpotterDe
     days = rng.randint(1, 50)
     alerted = ctx.now - timedelta(days=days, hours=rng.uniform(1, 20))
     simulated = Decimal(str(round(rng.uniform(-1.0, 2.6), 2)))
-    return _build(ctx, rng, 100 + index, lane.symbol, lane.direction, lane.timeframe,
-                  price_at(lane.symbol, days, rng), simulated, alerted, None, bot_taking=False)
+    return _build(
+        ctx,
+        rng,
+        100 + index,
+        lane.symbol,
+        lane.direction,
+        lane.timeframe,
+        price_at(lane.symbol, days, rng),
+        simulated,
+        alerted,
+        None,
+        bot_taking=False,
+    )
 
 
 def _build(

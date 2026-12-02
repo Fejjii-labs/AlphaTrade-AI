@@ -371,12 +371,12 @@ BLOCKED_REQUESTS: list[tuple[str, str]] = [
     ("GET", "/worker/health"),
     ("GET", "/auth/two-factor"),
     ("POST", "/auth/two-factor/disable"),
-    ("GET", "/audit"),
+    ("GET", "/audit/events"),
     ("GET", "/usage/summary"),
     # Paid or outward-facing surfaces
     ("POST", "/agent/voice/transcribe"),
     ("POST", "/agent/screenshots/analyze"),
-    ("GET", "/market/candles"),
+    ("GET", "/market/ticker"),
     ("POST", "/tools/execute"),
     ("POST", "/demo/seed"),
     # The autonomous bot is shown read-only
@@ -497,7 +497,7 @@ def test_exchange_services_refuse_a_guest_organization(env: Env) -> None:
     with env.factory() as session:
         with pytest.raises(GuestSandboxBlockedError):
             BloFinSyncService(session, env.settings).sync(organization_id=org, user_id=user)
-        mirror = BloFinDemoManualMirror(object(), account=DEMO_ACCOUNT)  # type: ignore[arg-type]
+        mirror = BloFinDemoManualMirror(object(), now=datetime.now(UTC), account=DEMO_ACCOUNT)  # type: ignore[arg-type]
         with pytest.raises(GuestSandboxBlockedError):
             mirror.apply(session, organization_id=org, user_id=user, settings=env.settings)
         tenant = TenantContext(
@@ -557,7 +557,14 @@ def test_watcher_organization_selection_excludes_guests(env: Env) -> None:
     user = uuid.UUID(body["user"]["id"])
     with env.factory() as session:
         session.add(
-            UserStrategy(id=uuid.uuid4(), organization_id=org, user_id=user, name="g", enabled=True)
+            UserStrategy(
+                id=uuid.uuid4(),
+                organization_id=org,
+                user_id=user,
+                name="g",
+                setup_type=StrategyId.D_LINE,
+                enabled=True,
+            )
         )
         session.commit()
         picked = set(
@@ -692,10 +699,11 @@ def test_guest_message_quota_blocks_with_the_demo_limit_message(env: Env) -> Non
         assert quota is not None
         quota.limit_agent_chat = 2
         session.commit()
-        usage = UsageService(session, env.settings)
+        usage = UsageService(session)
         for _ in range(2):
             usage.record(
                 UsageEventCreate(
+                    request_id=str(uuid.uuid4()),
                     organization_id=org,
                     user_id=uuid.UUID(body["user"]["id"]),
                     feature="agent_chat",
@@ -718,8 +726,9 @@ def test_guest_token_cap_blocks_with_the_demo_limit_message(env: Env) -> None:
     org = uuid.UUID(body["organization"]["id"])
     cap = env.settings.guest_demo_daily_token_cap
     with env.factory() as session:
-        UsageService(session, env.settings).record(
+        UsageService(session).record(
             UsageEventCreate(
+                request_id=str(uuid.uuid4()),
                 organization_id=org,
                 user_id=uuid.UUID(body["user"]["id"]),
                 feature="agent_chat",

@@ -49,7 +49,10 @@ BOT_MAX_TRADES_PER_DAY = 4
 _RULES: dict[str, dict[str, list[str]]] = {
     "D-line": {
         "entry": ["Price touches the daily D-line level and rejects it."],
-        "confirm": ["A candle closes back through the line.", "Volume is not rising into the level."],
+        "confirm": [
+            "A candle closes back through the line.",
+            "Volume is not rising into the level.",
+        ],
         "stop": ["Beyond the rejection wick, plus a small buffer."],
         "tp": ["Half off at 1R, a quarter at 2R, the rest runs."],
         "runner": ["Move the stop to breakeven after the first target, then trail."],
@@ -82,7 +85,9 @@ _RULES: dict[str, dict[str, list[str]]] = {
 }
 
 
-def _card(name: str, family: str, symbols: list[str], timeframe: str, *, version: int) -> StrategyCard:
+def _card(
+    name: str, family: str, symbols: list[str], timeframe: str, *, version: int
+) -> StrategyCard:
     rules = _RULES[family]
     entry = list(rules["entry"])
     if version > 1:

@@ -88,8 +88,14 @@ class HandBatch:
 
 
 DEMO_BATCHES = (
-    HandBatch(JournalTradeSource.BLOFIN_DEMO_MANUAL, DEMO_VENUE, 14, 0.57,
-              (None,) * 8 + ("sfp_btc",) * 4 + ("ne_eth",) * 2, "blofin-demo-guest-"),
+    HandBatch(
+        JournalTradeSource.BLOFIN_DEMO_MANUAL,
+        DEMO_VENUE,
+        14,
+        0.57,
+        (None,) * 8 + ("sfp_btc",) * 4 + ("ne_eth",) * 2,
+        "blofin-demo-guest-",
+    ),
     HandBatch(JournalTradeSource.MANUAL, DEMO_VENUE, 6, 0.50, (None,)),
     HandBatch(JournalTradeSource.MANUAL, PAPER_VENUE, 10, 0.60, (None,) * 7 + ("dl_eth",) * 3),
 )
@@ -166,16 +172,29 @@ def _hand_trade(
 ) -> JournalTrade:
     symbol, direction, timeframe, lane = _lane(key, rng)
     ex = execute(
-        symbol=symbol, direction=direction, timeframe=timeframe,
+        symbol=symbol,
+        direction=direction,
+        timeframe=timeframe,
         entry=price_at(symbol, days_ago, rng),
         risk_amount=Decimal(str(rng.choice((60, 80, 100)))),
-        legs=simple_legs(win, rng), rng=rng,
+        legs=simple_legs(win, rng),
+        rng=rng,
     )
     exit_time = ctx.now - timedelta(days=days_ago, hours=rng.uniform(0, 22))
     entry_time = exit_time - timedelta(minutes=rng.randint(40, 600))
     handle = handles[key or "manual"]
-    trade = _closed_row(ctx, ex, symbol, direction, timeframe, batch.source, batch.exchange,
-                        entry_time, exit_time, ("hand", number))
+    trade = _closed_row(
+        ctx,
+        ex,
+        symbol,
+        direction,
+        timeframe,
+        batch.source,
+        batch.exchange,
+        entry_time,
+        exit_time,
+        ("hand", number),
+    )
     trade.entry_method = JournalEntryMethod.MANUAL
     trade.user_strategy_id = handle.strategy_id
     trade.strategy_version_id = handle.version_for(days_ago)
@@ -269,26 +288,54 @@ def _real_trade(
     entry = price_at(symbol, days_ago, rng)
     if kind in {"liquidation", "full_margin_loss"}:
         fraction = Decimal("0.98") if kind == "liquidation" else Decimal("1.04")
-        ex = forced_close(symbol=symbol, direction=direction, entry=entry,
-                          margin=Decimal(figure), leverage=leverage, loss_fraction=fraction)
+        ex = forced_close(
+            symbol=symbol,
+            direction=direction,
+            entry=entry,
+            margin=Decimal(figure),
+            leverage=leverage,
+            loss_fraction=fraction,
+        )
     else:
         r = Decimal(figure)
         risk = Decimal("60") if kind == "win" else Decimal("50")
-        ex = execute(symbol=symbol, direction=direction, timeframe=timeframe, entry=entry,
-                     risk_amount=risk, legs=[Leg(Decimal("1"), r, "target" if r > 0 else "stop")],
-                     rng=rng)
+        ex = execute(
+            symbol=symbol,
+            direction=direction,
+            timeframe=timeframe,
+            entry=entry,
+            risk_amount=risk,
+            legs=[Leg(Decimal("1"), r, "target" if r > 0 else "stop")],
+            rng=rng,
+        )
     exit_time = ctx.now - timedelta(days=days_ago, hours=rng.uniform(0, 22))
     entry_time = exit_time - timedelta(minutes=rng.randint(60, 900))
-    trade = _closed_row(ctx, ex, symbol, direction, timeframe, JournalTradeSource.BLOFIN_LIVE_MANUAL,
-                        LIVE_VENUE, entry_time, exit_time, ("real", number))
+    trade = _closed_row(
+        ctx,
+        ex,
+        symbol,
+        direction,
+        timeframe,
+        JournalTradeSource.BLOFIN_LIVE_MANUAL,
+        LIVE_VENUE,
+        entry_time,
+        exit_time,
+        ("real", number),
+    )
     trade.entry_method = JournalEntryMethod.MANUAL
     trade.leverage = Decimal(leverage)
     trade.user_strategy_id = handle.strategy_id
     trade.strategy_version_id = handle.version_ids[-1]
     trade.strategy_label = MANUAL_LABEL
     trade.external_ref = f"blofin-live-guest-{number}"
-    trade.notes = _REAL_NOTES["win" if trade.result is TradeResult.WIN else kind if kind in _REAL_NOTES else "loss"]
-    trade.tags = ["manual", "real-money", f"grade:{'A' if trade.result is TradeResult.WIN else 'D'}"]
+    trade.notes = _REAL_NOTES[
+        "win" if trade.result is TradeResult.WIN else kind if kind in _REAL_NOTES else "loss"
+    ]
+    trade.tags = [
+        "manual",
+        "real-money",
+        f"grade:{'A' if trade.result is TradeResult.WIN else 'D'}",
+    ]
     trade.exit_reason = {
         "liquidation": LIQUIDATION_EXIT_REASON,
         "full_margin_loss": FULL_MARGIN_LOSS_EXIT_REASON,
@@ -298,4 +345,3 @@ def _real_trade(
     if kind == "full_margin_loss":
         trade.tags.append(FULL_MARGIN_LOSS_TAG)
     return trade
-

@@ -64,9 +64,7 @@ def seed_guest_sandbox(
     now: datetime,
 ) -> GuestSeedReport:
     """Fill the sandbox with synthetic data. Flushes; the caller commits."""
-    ctx = SeedContext(
-        session, settings, organization_id=organization_id, user_id=user_id, now=now
-    )
+    ctx = SeedContext(session, settings, organization_id=organization_id, user_id=user_id, now=now)
     handles = seed_strategies(ctx)
     seed_settings(ctx)
     bot = seed_bot_trades(ctx, handles)

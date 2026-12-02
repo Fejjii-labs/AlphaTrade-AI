@@ -36,7 +36,13 @@ from app.services.guest_demo_seed_common import (
     quantize,
     spread_days,
 )
-from app.services.guest_demo_seed_fills import FIRST_TARGET_R, Execution, execute, loss_legs, win_legs
+from app.services.guest_demo_seed_fills import (
+    FIRST_TARGET_R,
+    Execution,
+    execute,
+    loss_legs,
+    win_legs,
+)
 from app.services.trade_review import EXCURSION_SOURCE, REVIEW_TAG_PREFIX, TradeReview
 
 _DURATION_MINUTES = {"15m": (60, 300), "30m": (120, 480), "1h": (240, 720)}
@@ -92,7 +98,9 @@ def seed_bot_trades(ctx: SeedContext, handles: dict[str, StrategyHandle]) -> lis
     return out
 
 
-def _timeline(ctx: SeedContext, rng: random.Random, lane: Lane, days_ago: int) -> tuple[datetime, datetime]:
+def _timeline(
+    ctx: SeedContext, rng: random.Random, lane: Lane, days_ago: int
+) -> tuple[datetime, datetime]:
     low, high = _DURATION_MINUTES[lane.timeframe]
     exit_time = ctx.now - timedelta(days=days_ago, hours=rng.uniform(0, 22))
     return exit_time - timedelta(minutes=rng.randint(low, high)), exit_time
@@ -177,10 +185,16 @@ def _base_trade(
 def _planned_targets(ex: Execution, lane: Lane) -> list[dict[str, object]]:
     first = FIRST_TARGET_R.get(lane.family, Decimal("1.0"))
     long = lane.direction == "long"
-    steps = [(Decimal("0.5"), first, "TP1"), (Decimal("0.25"), first * 2, "TP2"), (Decimal("0.25"), first * 4, "Runner")]
+    steps = [
+        (Decimal("0.5"), first, "TP1"),
+        (Decimal("0.25"), first * 2, "TP2"),
+        (Decimal("0.25"), first * 4, "Runner"),
+    ]
     return [
         {
-            "price": str(ex.entry + r * ex.risk_per_unit if long else ex.entry - r * ex.risk_per_unit),
+            "price": str(
+                ex.entry + r * ex.risk_per_unit if long else ex.entry - r * ex.risk_per_unit
+            ),
             "size_fraction": float(fraction),
             "label": label,
         }
@@ -264,7 +278,9 @@ def _loss_after(rng: random.Random, r: Decimal, gave_back: bool) -> tuple[str, D
     return "no_follow_through", dec(0.0, 0.8), -dec(1.0, 1.8)
 
 
-def _apply_review(trade: JournalTrade, review: TradeReview, lane: Lane, exit_time: datetime) -> None:
+def _apply_review(
+    trade: JournalTrade, review: TradeReview, lane: Lane, exit_time: datetime
+) -> None:
     """Store a review the way ``trade_review._mark`` does (MFE/MAE, tag, one-line note)."""
     long = lane.direction == "long"
     entry, stop = trade.entry_price, trade.planned_stop_price
@@ -303,13 +319,23 @@ def _exit_events(
     for index, leg in enumerate(ex.legs):
         last = index == len(ex.legs) - 1
         at = exit_time if last else entry_time + span * (0.3 + 0.35 * index)
-        quantity = remaining if last else quantize(ex.size * leg.fraction, MARKETS[lane.symbol].size_step)
+        quantity = (
+            remaining if last else quantize(ex.size * leg.fraction, MARKETS[lane.symbol].size_step)
+        )
         remaining -= quantity
         if leg.kind == "target":
             target_order += 1
         rows.append(
-            _fill_row(ctx, lifecycle, index, leg.kind, target_order if leg.kind == "target" else None,
-                      quantity, ex.price_at_r(leg.r, long=long, tick=tick), at)
+            _fill_row(
+                ctx,
+                lifecycle,
+                index,
+                leg.kind,
+                target_order if leg.kind == "target" else None,
+                quantity,
+                ex.price_at_r(leg.r, long=long, tick=tick),
+                at,
+            )
         )
         if leg.kind == "target" and not last:
             rows.append(_stop_move(ctx, lifecycle, ex, long, target_order, at, tick))
@@ -371,16 +397,22 @@ def _stop_move(
     )
 
 
-def _open_trades(ctx: SeedContext, rng: random.Random, handles: dict[str, StrategyHandle]) -> list[BotTrade]:
+def _open_trades(
+    ctx: SeedContext, rng: random.Random, handles: dict[str, StrategyHandle]
+) -> list[BotTrade]:
     """Two open bot trades; one has already taken TP1 and moved its stop to breakeven."""
     out: list[BotTrade] = []
     for number, (key, hours) in enumerate((("dl_btc", 3.0), ("ne_eth", 0.8))):
         lane = next(item for item in LANES if item.key == key)
         entry_time = ctx.now - timedelta(hours=hours)
         ex = execute(
-            symbol=lane.symbol, direction=lane.direction, timeframe=lane.timeframe,
-            entry=price_at(lane.symbol, 0.1, rng), risk_amount=Decimal("50"),
-            legs=[], rng=rng,
+            symbol=lane.symbol,
+            direction=lane.direction,
+            timeframe=lane.timeframe,
+            entry=price_at(lane.symbol, 0.1, rng),
+            risk_amount=Decimal("50"),
+            legs=[],
+            rng=rng,
         )
         lifecycle = ctx.uid("bot-lifecycle", "open", number)
         trade = _base_trade(ctx, rng, lane, handles[key], 0, lifecycle, None)
@@ -406,19 +438,29 @@ def _first_partial(
     at = entry_time + timedelta(hours=1)
     first = FIRST_TARGET_R.get(lane.family, Decimal("1.0"))
     quantity = quantize(ex.size / 2, MARKETS[lane.symbol].size_step)
-    ctx.session.add(_fill_row(ctx, lifecycle, 0, "target", 1, quantity,
-                              ex.price_at_r(first, long=long, tick=tick), at))
+    ctx.session.add(
+        _fill_row(
+            ctx, lifecycle, 0, "target", 1, quantity, ex.price_at_r(first, long=long, tick=tick), at
+        )
+    )
     ctx.session.add(_stop_move(ctx, lifecycle, ex, long, 1, at, tick))
 
 
-def _planned_trades(ctx: SeedContext, rng: random.Random, handles: dict[str, StrategyHandle]) -> list[BotTrade]:
+def _planned_trades(
+    ctx: SeedContext, rng: random.Random, handles: dict[str, StrategyHandle]
+) -> list[BotTrade]:
     """Two planned (not yet entered) setups."""
     out: list[BotTrade] = []
     for number, key in enumerate(("sfp_btc", "ne_hype")):
         lane = next(item for item in LANES if item.key == key)
         ex = execute(
-            symbol=lane.symbol, direction=lane.direction, timeframe=lane.timeframe,
-            entry=price_at(lane.symbol, 0.0, rng), risk_amount=Decimal("25"), legs=[], rng=rng,
+            symbol=lane.symbol,
+            direction=lane.direction,
+            timeframe=lane.timeframe,
+            entry=price_at(lane.symbol, 0.0, rng),
+            risk_amount=Decimal("25"),
+            legs=[],
+            rng=rng,
         )
         lifecycle = ctx.uid("bot-lifecycle", "planned", number)
         trade = _base_trade(ctx, rng, lane, handles[key], 0, lifecycle, None)
