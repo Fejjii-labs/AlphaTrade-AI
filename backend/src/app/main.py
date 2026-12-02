@@ -77,6 +77,7 @@ from app.api.routes import (
     watcher_paper,
     worker,
 )
+from app.core.body_limit import BodySizeLimitMiddleware, build_body_limit_rules
 from app.core.config import Environment, Settings, get_settings
 from app.core.deployment_safety import deployment_posture
 from app.core.errors import UnhandledErrorMiddleware, register_exception_handlers
@@ -251,6 +252,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Innermost first: unhandled errors become a JSON 500 *inside* CORS so the
     # browser sees the envelope (with request id) instead of "Failed to fetch".
+    # Body caps sit innermost so their 413 passes through CORS and request-id like any answer.
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        default_max_bytes=settings.max_request_body_bytes,
+        rules=build_body_limit_rules(settings),
+    )
     app.add_middleware(UnhandledErrorMiddleware)
     app.add_middleware(
         CORSMiddleware,

@@ -25,7 +25,7 @@ from app.schemas.rag import (
     RagSearchResponse,
 )
 from app.security.quota_enforcement import require_quota
-from app.security.rate_limit import tenant_rate_limit_dependency
+from app.security.rate_limit import embedding_budget_dependency, tenant_rate_limit_dependency
 from app.security.rbac import TraderDep
 from app.services.knowledge_file_import import preview_file, verify_file_save
 
@@ -41,6 +41,8 @@ _KNOWLEDGE_INGEST_RATE_LIMIT = Depends(
     )
 )
 _RAG_INGEST_QUOTA = require_quota("rag_ingest")
+# M-3: search embeds the query with the shared paid key; cap it per tenant.
+_KNOWLEDGE_SEARCH_BUDGET = Depends(embedding_budget_dependency("knowledge:search"))
 
 _FILE_PREVIEW_RATE_LIMIT = Depends(
     tenant_rate_limit_dependency(
@@ -232,6 +234,7 @@ def list_chunks(
     "/search",
     response_model=RagSearchResponse,
     summary="Search the knowledge base",
+    dependencies=[_KNOWLEDGE_SEARCH_BUDGET],
 )
 def search_knowledge(
     body: RagQuery,

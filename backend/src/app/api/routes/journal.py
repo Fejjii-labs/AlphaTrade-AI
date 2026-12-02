@@ -6,7 +6,7 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from fastapi import APIRouter, Form, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, Form, Query, Response, UploadFile
 
 from app.core.auth import TenantDep
 from app.core.dependencies import (
@@ -20,9 +20,15 @@ from app.core.dependencies import (
     JournalTradeServiceDep,
     LessonCandidateServiceDep,
     SessionDep,
+    SettingsDep,
     SetupEvidenceServiceDep,
 )
-from app.core.errors import JOURNAL_ENTRY_NOT_FOUND_MSG, JOURNAL_TRADE_NOT_FOUND_MSG, NotFoundError
+from app.core.errors import (
+    JOURNAL_ENTRY_NOT_FOUND_MSG,
+    JOURNAL_TRADE_NOT_FOUND_MSG,
+    NotFoundError,
+    ValidationAppError,
+)
 from app.schemas.backtest import (
     JournalComparisonFilters,
     JournalComparisonResponse,
@@ -87,11 +93,36 @@ from app.schemas.journal_trades import (
 )
 from app.schemas.lesson import LessonCandidate
 from app.schemas.live_mirror import LiveMirrorStatus
+from app.security.rate_limit import embedding_budget_dependency
 from app.security.rbac import ReaderDep, TraderDep
 from app.services.blofin_demo_manual_mirror import live_mirror_status
 from app.services.manual_demo_history import ManualDemoHistoryService
 
 router = APIRouter(prefix="/journal", tags=["journal"])
+# M-3: entry create/update sync the text into the vector store (paid embeddings).
+_JOURNAL_EMBEDDING_BUDGET = Depends(embedding_budget_dependency("journal:embed"))
+
+_UPLOAD_CHUNK_BYTES = 64 * 1024
+
+
+async def _read_capped_upload(file: UploadFile, max_bytes: int) -> bytes:
+    """Read an upload in chunks and stop as soon as ``max_bytes`` is passed (M-4)."""
+
+    chunks: list[bytes] = []
+    size = 0
+    try:
+        while chunk := await file.read(_UPLOAD_CHUNK_BYTES):
+            size += len(chunk)
+            if size > max_bytes:
+                raise ValidationAppError(
+                    f"Attachment exceeds the maximum size of {max_bytes} bytes.",
+                    status_code=413,
+                )
+            chunks.append(chunk)
+    finally:
+        await file.close()
+    return b"".join(chunks)
+
 
 _ATTACHMENT_NOT_FOUND_MSG = "Attachment not found."
 
@@ -141,7 +172,12 @@ def _load_owned_attachment(
     return meta
 
 
-@router.post("/entries", response_model=JournalEntry, summary="Create journal entry")
+@router.post(
+    "/entries",
+    response_model=JournalEntry,
+    summary="Create journal entry",
+    dependencies=[_JOURNAL_EMBEDDING_BUDGET],
+)
 def create_journal_entry(
     body: JournalEntryCreate,
     tenant: TraderDep,
@@ -168,8 +204,6 @@ def prefill_journal_entry(
     linked_position_id: uuid.UUID | None = Query(default=None),
 ) -> JournalEntryPrefill:
     if linked_proposal_id is None and linked_position_id is None:
-        from app.core.errors import ValidationAppError
-
         raise ValidationAppError("Provide linked_proposal_id or linked_position_id.")
     return journal_service.prefill(
         organization_id=tenant.organization_id,
@@ -204,7 +238,11 @@ def get_journal_entry(
     return _load_owned_journal_entry(journal_entry_id, tenant, journal_service)
 
 
-@router.patch("/entries/{journal_entry_id}", response_model=JournalEntry)
+@router.patch(
+    "/entries/{journal_entry_id}",
+    response_model=JournalEntry,
+    dependencies=[_JOURNAL_EMBEDDING_BUDGET],
+)
 def update_journal_entry(
     journal_entry_id: uuid.UUID,
     body: JournalEntryUpdate,
@@ -666,11 +704,12 @@ async def upload_journal_trade_attachment(
     trade_service: JournalTradeServiceDep,
     service: JournalAttachmentServiceDep,
     session: SessionDep,
+    settings: SettingsDep,
     caption: str | None = Form(default=None, max_length=4000),
 ) -> JournalTradeAttachmentRead:
     """Size, MIME, and per-trade quota limits are enforced fail-closed."""
     _load_owned_journal_trade(journal_trade_id, tenant, trade_service)
-    content = await file.read()
+    content = await _read_capped_upload(file, settings.journal_attachment_max_bytes)
     result = service.add_attachment(
         journal_trade_id,
         organization_id=tenant.organization_id,

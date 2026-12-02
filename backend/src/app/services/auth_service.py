@@ -266,6 +266,15 @@ class AuthService:
             raise AuthError("Access token has been revoked.")
         user_id = uuid.UUID(str(payload["sub"]))
         organization_id = uuid.UUID(str(payload["org_id"]))
+        # L-5: a password reset voids every access token issued before it.
+        revoked_before = self._denylist.user_tokens_revoked_before(str(user_id))
+        if revoked_before is not None and int(payload.get("iat", 0)) < revoked_before:
+            self._record_auth_event(
+                AuditEventType.AUTH_ACCESS_REVOKED,
+                user_id=user_id,
+                metadata={"reason": "user_tokens_revoked"},
+            )
+            raise AuthError("Access token has been revoked.")
         user = self._users.get(user_id)
         if user is None or not user.is_active:
             raise AuthError("Account is unavailable.")

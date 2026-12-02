@@ -904,9 +904,22 @@ class Settings(BaseSettings):
     # Production registration stays at 10/hour/IP. The disposable e2e server raises
     # this because one loopback worker legitimately registers for the whole smoke suite.
     auth_register_rate_limit: int = Field(default=10, ge=1, le=10_000)
-    # L13: failed logins per submitted email, across all client IPs.
+    # L13/M-5: failed logins per (submitted email, client IP) pair. The email alone is never
+    # locked, so a stranger cannot keep the real owner out from another IP.
     auth_login_email_failure_limit: int = Field(default=10, ge=1, le=10_000)
+    # M-5: failed logins from one client IP across all emails.
+    auth_login_ip_failure_limit: int = Field(default=30, ge=1, le=10_000)
     auth_login_email_window_seconds: int = Field(default=900, ge=60, le=86_400)
+    # M-3: routes that call the shared paid embedding API (knowledge search, strategy library
+    # sync, lesson accept, journal entry sync). Hourly limits per user and per IP, plus one
+    # daily quota per organization across all of those routes.
+    embedding_route_user_limit_per_hour: int = Field(default=120, ge=1, le=100_000)
+    embedding_route_ip_limit_per_hour: int = Field(default=240, ge=1, le=100_000)
+    embedding_daily_quota_per_org: int = Field(default=500, ge=1, le=1_000_000)
+    # L-1/M-4: hard request-body caps, enforced before any handler reads the body.
+    # The default covers every route; public webhooks get the much smaller cap.
+    max_request_body_bytes: int = Field(default=10_485_760, ge=1024, le=104_857_600)
+    webhook_max_body_bytes: int = Field(default=262_144, ge=1024, le=10_485_760)
     redis_connect_timeout_seconds: float = 1.0
     jwt_secret_min_length: int = 32
 
