@@ -21,6 +21,7 @@ from app.controlled_activation.profile import (
     telegram_enrollment_runtime,
 )
 from app.core.config import Settings
+from app.core.guest_sandbox import organization_is_guest
 from app.observability.process_memory import memory_status_fields
 from app.persistence.runtime_status import (
     TELEGRAM_COMPONENT,
@@ -266,6 +267,11 @@ class TelegramPaperRuntime:
             )
         except TelegramSecurityError as exc:
             return None, exc.reason.value
+        with self._session_factory() as guest_session:
+            if organization_is_guest(guest_session, result.binding.organization_id):
+                # Defense in depth: no enrollment token exists for a guest sandbox, and a
+                # binding that somehow names one must never be advanced or delivered to.
+                return None, "guest_sandbox_refused"
         return result.binding.organization_id, ""
 
     def _log_enrollment_rejection(self, update: ParsedTelegramUpdate, *, reason: str) -> None:

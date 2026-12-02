@@ -24,6 +24,7 @@ from app.schemas.account import (
 )
 from app.schemas.auth import (
     AuthResponse,
+    GuestDemoStatus,
     LoginRequest,
     LogoutRequest,
     MeResponse,
@@ -40,9 +41,11 @@ from app.security.cookies import clear_refresh_cookie, set_refresh_cookie
 from app.security.rate_limit import (
     auth_register_rate_limit,
     enforce_login_email_limit,
+    guest_demo_create_rate_limit,
     public_rate_limit_dependency,
     record_login_email_failure,
 )
+from app.services.guest_demo_service import GuestDemoService, guest_demo_status
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -108,6 +111,31 @@ def register(
     settings: Settings = Depends(get_settings),
 ) -> AuthResponse:
     result = auth_service.register(body)
+    session.commit()
+    result.tokens = _apply_auth_cookies(response, result.tokens, settings, auth_service)
+    return result
+
+
+@router.get("/guest-demo/status", response_model=GuestDemoStatus)
+def guest_demo_status_route(settings: Settings = Depends(get_settings)) -> GuestDemoStatus:
+    """Public: lets the login page show "Try the demo" only when the flag is on."""
+    return guest_demo_status(settings)
+
+
+@router.post(
+    "/guest-demo",
+    response_model=AuthResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(guest_demo_create_rate_limit)],
+)
+def start_guest_demo(
+    response: Response,
+    auth_service: AuthServiceDep,
+    session: SessionDep,
+    settings: Settings = Depends(get_settings),
+) -> AuthResponse:
+    """Create an isolated, synthetic-data guest sandbox and sign its owner in (flag-gated)."""
+    result = GuestDemoService(session, settings, auth_service).create_sandbox()
     session.commit()
     result.tokens = _apply_auth_cookies(response, result.tokens, settings, auth_service)
     return result

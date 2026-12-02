@@ -22,6 +22,7 @@ from app.core.execution_credentials import (
     governed_demo_worker_access_requested,
     manual_demo_access_requested,
 )
+from app.core.guest_sandbox import ensure_not_guest
 from app.db.models import (
     AuditLog,
     ExecutionAccount,
@@ -131,6 +132,7 @@ class ManualDemoService:
         self.epochs = SafetyEpochService(session, settings, self.risk_settings)
 
     def _scope(self, tenant: TenantContext) -> ExecutionAccount:
+        ensure_not_guest(tenant, what="manual_demo")
         if tenant.membership_role is not MembershipRole.OWNER:
             raise ForbiddenError("Only the authenticated owner can run a manual demo test.")
         armed = (

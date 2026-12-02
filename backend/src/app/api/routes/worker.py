@@ -11,13 +11,18 @@ from app.observability.context import get_or_create_trace_id
 from app.schemas.audit import AuditRecordCreate
 from app.schemas.common import ActorType, AuditEventType
 from app.schemas.worker import WorkerControlResponse, WorkerHealthResponse
+from app.security.guest import forbid_guest_sandbox
 from app.security.rate_limit import tenant_rate_limit_dependency
 from app.security.rbac import PlatformOperatorDep, ReaderDep
 from app.security.tenant import TenantContext
 from app.services.audit_service import AuditService
 from app.workers.repository import MarketScanRunRepository, WorkerHeartbeatRepository
 
-router = APIRouter(prefix="/worker", tags=["worker"])
+router = APIRouter(
+    prefix="/worker",
+    tags=["worker"],
+    dependencies=[Depends(forbid_guest_sandbox)],  # guest sandboxes never reach this router
+)
 
 _WORKER_READ_LIMIT = Depends(
     tenant_rate_limit_dependency("worker:read", limit=120, window_seconds=3600)

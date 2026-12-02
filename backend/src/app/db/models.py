@@ -47,6 +47,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     event,
+    false,
     func,
     text,
 )
@@ -292,6 +293,14 @@ class Organization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "organizations"
 
     name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    # Guest demo sandbox: a throwaway org with synthetic data. Never reaches an exchange,
+    # Telegram or billing; deleted by the cleanup job once ``guest_expires_at`` passes.
+    is_guest_sandbox: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False, index=True
+    )
+    guest_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):

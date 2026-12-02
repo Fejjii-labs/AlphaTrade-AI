@@ -37,6 +37,7 @@ Start here. There are about 200 documents in this folder. Most are dated design 
 | Run it locally | [Local setup](local_setup.md) |
 | Deploy (Render + Vercel) | [Deployment](deployment.md) · [Rollback runbook](deploy_rollback_runbook.md) |
 | Security and sign-in | [Security](security.md) · [Two-factor sign-in](auth_two_factor.md) |
+| Guest demo sandbox ("Try the demo") | [Guest demo](guest_demo.md) |
 | Monitoring | [Observability](observability.md) |
 | Tests and CI | [Local CI](ci-local.md) |
 | Code audit (26 Nov 2026) | [Audit](audits/audit_2026-11-26.md) |
