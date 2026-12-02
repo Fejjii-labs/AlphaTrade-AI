@@ -1,0 +1,159 @@
+"""Guest demo sandbox invariants shared by the API, services and workers.
+
+A guest sandbox is an organization flagged ``is_guest_sandbox`` and filled with synthetic data.
+It must never reach an exchange (BloFin demo or live), Telegram, billing, user management or any
+paper/bot worker. This module holds the pieces that need no FastAPI import so workers and
+services can use them: the refusal error, SQL and session helpers, and the path rules the API
+gate applies (``app.security.guest``). See ``docs/guest_demo.md``.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from typing import Any, Protocol
+
+from sqlalchemy import ColumnElement, exists, select
+from sqlalchemy.orm import Session
+
+from app.core.errors import AppError, ForbiddenError
+
+GUEST_BLOCKED_CODE = "guest_sandbox_blocked"
+GUEST_BLOCKED_MESSAGE = "This feature is not available in the demo sandbox."
+
+
+GUEST_DEMO_LIMIT_MESSAGE = (
+    "Demo limit reached. This sandbox allows a small number of agent messages and uploads. "
+    "Start a new demo later, or sign up for the full app."
+)
+
+
+class GuestDemoLimitError(AppError):
+    """A per-sandbox demo limit (rate or size) was reached."""
+
+    status_code = 429
+    code = "guest_demo_limit_reached"
+
+    def __init__(self, message: str = GUEST_DEMO_LIMIT_MESSAGE, **details: object) -> None:
+        super().__init__(message, details=dict(details))
+
+
+class GuestSandboxBlockedError(ForbiddenError):
+    """A guest sandbox tried something that reaches outside its own synthetic data."""
+
+    code = GUEST_BLOCKED_CODE
+
+    def __init__(self, what: str | None = None) -> None:
+        details = {"reason": "guest_sandbox"} if what is None else {"reason": what}
+        super().__init__(GUEST_BLOCKED_MESSAGE, details=details)
+
+
+class _HasGuestFlag(Protocol):
+    @property
+    def is_guest_sandbox(self) -> bool: ...
+
+
+def ensure_not_guest(tenant: _HasGuestFlag, *, what: str | None = None) -> None:
+    """Refuse a guest tenant. Call at the top of any service that reaches outside the sandbox."""
+    if tenant.is_guest_sandbox:
+        raise GuestSandboxBlockedError(what)
+
+
+def organization_is_guest(session: Session, organization_id: uuid.UUID) -> bool:
+    """True when the organization is a guest sandbox. An unknown organization is not one."""
+    from app.db.models import Organization
+
+    flag = session.scalar(
+        select(Organization.is_guest_sandbox).where(Organization.id == organization_id)
+    )
+    return bool(flag)
+
+
+def ensure_not_guest_organization(
+    session: Session, organization_id: uuid.UUID, *, what: str | None = None
+) -> None:
+    """Refuse a guest organization id. For workers and services that only hold an id."""
+    if organization_is_guest(session, organization_id):
+        raise GuestSandboxBlockedError(what)
+
+
+def not_guest_organization(organization_id_column: Any) -> ColumnElement[bool]:
+    """SQL predicate: the row's organization is not a guest sandbox. Use in worker scans."""
+    from app.db.models import Organization
+
+    return ~exists(
+        select(Organization.id).where(
+            Organization.id == organization_id_column,
+            Organization.is_guest_sandbox.is_(True),
+        )
+    )
+
+
+# --------------------------------------------------------------------------- #
+# API path rules (applied by ``app.security.guest`` to guest tokens only)
+# --------------------------------------------------------------------------- #
+
+# Route prefixes a guest may use. Everything not listed here is refused for a guest, so a new
+# router is closed to guests until it is reviewed and added (tests enforce a decision for each).
+GUEST_ALLOWED_PREFIXES: tuple[str, ...] = (
+    "/auth/me",
+    "/auth/refresh",
+    "/auth/logout",
+    "/health",
+    "/dashboard",
+    "/journal",
+    "/analytics",
+    "/performance",
+    "/strategies",
+    "/strategy-analytics",
+    "/strategy-quality",
+    "/agent",
+    "/chat",
+    "/conversations",
+    "/knowledge",
+    "/risk",
+    "/autonomous",
+    "/alerts",
+    "/notifications",
+    "/human-vs-system",
+    "/learning-analytics",
+    "/validation-priority",
+    "/coaching",
+    "/lessons",
+    "/manual-levels",
+    "/positions",
+)
+
+# Refused even inside an allowed prefix. (method or "*", compiled path pattern).
+_GUEST_BLOCKED_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    # Read-only live (real-money) journal mirror and BloFin demo account snapshot.
+    ("*", re.compile(r"^/journal/live-mirror-status")),
+    ("*", re.compile(r"^/dashboard/demo-account")),
+    # Realtime voice is a paid, long-lived model session.
+    ("*", re.compile(r"^/agent/voice")),
+    # Telegram and any outbound delivery.
+    ("*", re.compile(r"^/alerts/test-telegram")),
+    ("*", re.compile(r"^/alerts/deliver")),
+    ("*", re.compile(r"^/alerts/delivery")),
+    ("*", re.compile(r"^/alerts/routing")),
+    ("*", re.compile(r"^/alerts/[^/]+/deliver")),
+    ("*", re.compile(r"^/notifications/(telegram|channels)")),
+    # Bot settings are shown read-only: a guest cannot arm or change the autonomous bot.
+    ("PATCH", re.compile(r"^/autonomous")),
+    ("POST", re.compile(r"^/autonomous")),
+    ("PUT", re.compile(r"^/autonomous")),
+    # Replay reads candles from an exchange.
+    ("*", re.compile(r"^/journal/trades/(.*/)?replay-excursions")),
+)
+
+
+def guest_path_blocked(method: str, path: str) -> bool:
+    """True when a guest sandbox must be refused for this request (fail closed)."""
+    clean = path.rstrip("/") or "/"
+    if not any(clean == p or clean.startswith(p + "/") for p in GUEST_ALLOWED_PREFIXES):
+        return True
+    verb = method.upper()
+    return any(
+        (rule_method == "*" or rule_method == verb) and pattern.match(clean)
+        for rule_method, pattern in _GUEST_BLOCKED_RULES
+    )
