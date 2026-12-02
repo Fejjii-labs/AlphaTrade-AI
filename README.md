@@ -45,7 +45,7 @@ Both modes share the same **risk management, journal, dashboard, Telegram alerts
 | 🛡️ **Risk** | Decided by feel | **Systematic risk management** on every trade, with automatic safeguards at trade, day and account level |
 | 📓 **Journaling** | Rarely, and only the good trades | **Every trade journaled automatically**, bot and manual, with an automatic post-trade review |
 | 🧠 **Learning from mistakes** | The same mistakes, again | An **AI agent that learns from my behaviour**: it remembers my lessons, tracks which of my decisions pay off, and calls me out before I repeat a mistake |
-| 🔬 **Strategy decisions** | Based on the last few trades | Based on **44,000+ historical setups** over **3 years**, judged on a **blind year** the tuning never saw |
+| 🔬 **Strategy decisions** | Based on the last few trades | Based on **44,000+ historical setups**, with every change **pre-registered** and judged on **data it never saw** |
 | 📊 **Knowing where I stand** | Guesswork | **One dashboard:** equity curve, P&L calendar, win rate, profit factor, a performance score, and stats per strategy |
 
 **Results so far:** the strategies running on the bot are **profitable so far** on the demo account. Markets change, so the strategies keep evolving, and **I refine them inside the app** with no code and no redeploy.
@@ -60,7 +60,8 @@ Both modes share the same **risk management, journal, dashboard, Telegram alerts
 **✋ Real-money trading, same discipline**
 - My hand trades on my **real account** are **mirrored read-only** into the same journal: entry, exit, size, fees, funding and P&L, straight from the exchange, including past trades.
 - A **Demo / Bot / Real money** switch keeps each account's stats apart, so real money and the bot's demo results never mix.
-- The agent reads them too, so its advice and warnings are based on how I actually trade with real money.
+- **Liquidations and full-margin losses are flagged automatically**, using the exchange's own records, and shown separately in the stats.
+- The agent reads them too, so its advice and warnings are based on how I actually trade with real money. It remembers costly lessons and **warns me before I repeat them**.
 
 **🧠 An AI agent that learns how I trade**
 - **Chat**, **chart screenshots** and PDFs.
@@ -74,9 +75,10 @@ Both modes share the same **risk management, journal, dashboard, Telegram alerts
 - Stats by **strategy, market, timeframe and source** (bot or manual).
 
 **🔬 Research & backtesting**
-- The bot's own strategy code is replayed on **3 years of market data**, with trading costs included.
-- Settings are chosen on two years and judged once on a **blind year**.
-- Weak ideas are caught early, before any money is at risk.
+- The bot's own strategy code is replayed on **7 years of market data** (2020–2026), with fees and slippage included.
+- Every test is **pre-registered**: the variants and the pass rule are written down before any result exists.
+- Settings are chosen on one period and judged on data they never saw: a **blind year**, then **four more years** (2020–2023).
+- Weak ideas are caught early and **switched off or rebuilt**, before any real money is at risk.
 - Example: a **higher-timeframe trend filter**, found in research and validated on three years of data, now guards the fastest strategy live.
 
 **📲 Real-time Telegram**
@@ -172,7 +174,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-  I["💡 Idea or refinement<br/>from charts and journal"] --> B["🔬 Backtest<br/>3 years · fees · blind year"]
+  I["💡 Idea or refinement<br/>from charts and journal"] --> B["🔬 Backtest<br/>7 years · fees · unseen data"]
   B -->|fails| X["❌ Rejected early<br/>no money at risk"]
   B -->|passes| D["🧪 Demo trading<br/>live market, small risk"]
   D --> J["📓 Journal + review<br/>every trade measured"]
@@ -201,7 +203,7 @@ AlphaTrade AI was built with an **agentic engineering workflow**: several AI cod
 | --- | --- |
 | **AI evaluations** | Evaluation suites for the AI agent's answers, retrieval quality (RAG) and guardrails, run against curated datasets |
 | **Independent reviews** | Every change gets an independent review by a separate AI reviewer, focused on correctness and security, plus a full code and safety audit of the trading paths |
-| **Automated testing** | ~7,700 automated tests across backend and frontend, with CI gates on every change |
+| **Automated testing** | **10,700+ automated tests** (9,300+ backend, 1,350+ frontend), with CI gates on every change |
 | **Reliability** | 24/7 health monitoring with Telegram paging and automatic recovery of the trading worker |
 | **Security** | Two-factor sign-in, every record scoped to its owner, and secrets only in environment variables |
 | **Safety by design** | Layered checks before any order; the bot can't reach real money through a configuration mistake, and the link to my real account is read-only |
@@ -220,8 +222,9 @@ AlphaTrade AI was built with an **agentic engineering workflow**: several AI cod
 
 ## What's next
 
-- Refining entries and stops from my own hand-marked chart examples.
-- **Real-money readiness**, only after each strategy has enough demo trades to confirm its backtest.
+- **Rebuilding the fastest strategies from my own hand-marked charts**: research showed the coded version of one setup doesn't match how I trade it, so the rule is rewritten with the AI agent and re-tested on unseen data.
+- **Live A/B trials on demo**, such as stop management after the first take-profit, checked against the backtest before they're kept.
+- **Letting the bot trade real money**, only after each strategy has enough demo trades to confirm its backtest.
 
 ## Read more
 
