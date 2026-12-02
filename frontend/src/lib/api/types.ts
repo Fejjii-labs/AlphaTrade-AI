@@ -4600,9 +4600,13 @@ export interface JournalTradeStatsMetrics {
   win_rate: number | null;
   pnl_sample_count: number;
   net_pnl_total: string | null;
-  /** Liquidated closes. Every other figure still includes them. */
+  /** Liquidations (BloFin orderCategory) and their net P&L. Every other figure still includes them. */
   liquidation_count?: number;
-  /** Set only when liquidation_count is above 0. */
+  liquidation_net_pnl?: string | null;
+  /** Not liquidated, final close lost its whole margin (ratio <= -1), and its net P&L. */
+  full_margin_loss_count?: number;
+  full_margin_loss_net_pnl?: string | null;
+  /** Net P&L without both; set only when either count is above 0. */
   net_pnl_excluding_liquidations?: string | null;
   gross_pnl_total: string | null;
   expectancy: string | null;
@@ -4724,9 +4728,13 @@ export interface JournalDashboardSummary {
   breakeven: number;
   win_rate: number | null;
   net_pnl: string | null;
-  /** Liquidated closes. Every other figure still includes them. */
+  /** Liquidations (BloFin orderCategory) and their net P&L. Every other figure still includes them. */
   liquidation_count?: number;
-  /** Set only when liquidation_count is above 0. */
+  liquidation_net_pnl?: string | null;
+  /** Not liquidated, final close lost its whole margin (ratio <= -1), and its net P&L. */
+  full_margin_loss_count?: number;
+  full_margin_loss_net_pnl?: string | null;
+  /** Net P&L without both; set only when either count is above 0. */
   net_pnl_excluding_liquidations?: string | null;
   gross_profit: string | null;
   gross_loss: string | null;
