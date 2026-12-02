@@ -2661,6 +2661,10 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 hold=lambda organization_id: self._demo_ladder_hold(session, command),
                 backup_stop=backup_stop,
                 breakeven=bool(getattr(self._settings, "governed_demo_ladder_breakeven", True)),
+                resting_targets=getattr(
+                    self._settings, "governed_demo_ladder_resting_targets", False
+                )
+                is True,
             )
             report = manager.step(
                 DemoLadderPosition(command.organization_id, command.id, terms),
@@ -3264,6 +3268,11 @@ _LADDER_PROBLEMS = {
     ),
     "backup_stop_failed": "the backup stop on BloFin could not be placed or moved",
     "close_place_failed": "BloFin refused a closing order (a target or the stop)",
+    "resting_target_place_failed": (
+        "a take-profit order could not be rested on BloFin; that target is checked each "
+        "cycle instead and can miss a short wick"
+    ),
+    "resting_cancel_failed": "a resting take-profit order on BloFin could not be cancelled",
     "step_failed": "the bot could not run its exit check (stop and targets) this cycle",
 }
 
