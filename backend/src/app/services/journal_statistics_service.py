@@ -10,9 +10,10 @@ Classification rules (deterministic, documented):
 
 - Only CLOSED trades enter statistics; outcome metrics are undefined for
   planned/open/cancelled rows.
-- Win/loss/breakeven uses the recorded ``result``; a closed trade left at
-  ``result=open`` falls back to the sign of its recorded ``net_pnl`` (the same
-  arithmetic AT-030 uses when closing), otherwise it stays undecided.
+- What counts as a trade, and win/loss/breakeven (from net P&L only; undecided
+  without one), is defined once in ``journal_trade_figures`` and shared with the
+  Dashboard and the Autonomous per-strategy stats. Cancelled and never-filled
+  orders are not trades.
 - Rule compliance per trade is the worst recorded assessment:
   ``violated`` > ``partial`` > ``compliant`` (any ``followed``) > ``unassessed``.
 - Human-vs-system execution is derived from the trade source by decision
@@ -29,7 +30,6 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Collection
-from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Final
@@ -54,7 +54,7 @@ from app.schemas.backtest import (
     JournalComparisonFilters,
     JournalComparisonResponse,
 )
-from app.schemas.common import JournalTradeSource, RuleComplianceStatus, TradeDirection, TradeResult
+from app.schemas.common import JournalTradeSource, RuleComplianceStatus, TradeDirection
 from app.schemas.journal_statistics import (
     ExecutionActor,
     JournalStatsBucket,
@@ -69,6 +69,12 @@ from app.schemas.journal_statistics import (
 )
 from app.services.display_names import strategy_label
 from app.services.journal_liquidation import label_figures
+from app.services.journal_trade_figures import (
+    attach_strategies,
+    countable_rows,
+    scope_rules,
+    tally,
+)
 
 logger = structlog.get_logger("services.journal_statistics")
 
@@ -175,10 +181,12 @@ class JournalStatisticsService:
         ):
             raise ValidationAppError("date_from must not be after date_to.")
 
+        rules = scope_rules(filters.scope, filters.source) if filters.scope is not None else None
         rows, truncated = self._trades.fetch_stats_rows(
             organization_id=organization_id,
             user_id=user_id,
-            source=filters.source,
+            source=None if rules is not None else filters.source,
+            rules=rules,
             entry_method=filters.entry_method,
             symbol=filters.symbol,
             timeframe=filters.timeframe,
@@ -191,6 +199,7 @@ class JournalStatisticsService:
             account=filters.account,
             max_rows=self._max_rows,
         )
+        rows = countable_rows(rows)
         compliance_by_trade = self._load_compliance(
             organization_id=organization_id, user_id=user_id, filters=filters, rows=rows
         )
@@ -280,6 +289,7 @@ class JournalStatisticsService:
             account=filters.account,
             max_rows=self._max_rows,
         )
+        rows = countable_rows(rows)
         compliance_by_trade = self._load_comparison_compliance(
             organization_id=organization_id,
             user_id=user_id,
@@ -367,7 +377,10 @@ class JournalStatisticsService:
         pairs = self._trades.fetch_rule_check_status_pairs(
             organization_id=organization_id,
             user_id=user_id,
-            source=filters.source,
+            source=None if filters.scope is not None else filters.source,
+            rules=(
+                scope_rules(filters.scope, filters.source) if filters.scope is not None else None
+            ),
             entry_method=filters.entry_method,
             symbol=filters.symbol,
             timeframe=filters.timeframe,
@@ -447,7 +460,8 @@ class JournalStatisticsService:
         group_by: JournalStatsGroupBy,
     ) -> list[JournalStatsBucket]:
         if group_by is JournalStatsGroupBy.STRATEGY:
-            annotated = self._strategy_from_version(annotated)
+            fixed = attach_strategies(self._session, [a[0] for a in annotated])
+            annotated = [(row, a[1], a[2]) for row, a in zip(fixed, annotated, strict=True)]
         labels = self._resolve_labels([a[0] for a in annotated], group_by)
         grouped: dict[tuple[str, uuid.UUID | None, str], list[JournalTradeStatsRow]] = defaultdict(
             list
@@ -467,38 +481,6 @@ class JournalStatisticsService:
         # Deterministic order: largest sample first, then label, then key.
         buckets.sort(key=lambda b: (-b.metrics.trade_count, b.label.lower(), b.key))
         return buckets
-
-    def _strategy_from_version(
-        self,
-        annotated: list[tuple[JournalTradeStatsRow, TradeRuleCompliance, ExecutionActor]],
-    ) -> list[tuple[JournalTradeStatsRow, TradeRuleCompliance, ExecutionActor]]:
-        """Bot trades record their strategy version but not the strategy; group them by
-        the version's strategy instead of "Unassigned" (Trades → Stats, 27 Nov 2026).
-        Grouping only; nothing stored is changed."""
-
-        version_ids = {
-            row.strategy_version_id
-            for row, _compliance, _actor in annotated
-            if row.user_strategy_id is None and row.strategy_version_id is not None
-        }
-        if not version_ids:
-            return annotated
-        rows = self._session.execute(
-            select(UserStrategyVersion.id, UserStrategyVersion.strategy_id).where(
-                UserStrategyVersion.id.in_(version_ids)
-            )
-        ).all()
-        owner: dict[uuid.UUID, uuid.UUID] = {row[0]: row[1] for row in rows}
-        return [
-            (
-                replace(row, user_strategy_id=owner[row.strategy_version_id])
-                if row.user_strategy_id is None and row.strategy_version_id in owner
-                else row,
-                compliance,
-                actor,
-            )
-            for row, compliance, actor in annotated
-        ]
 
     def _resolve_labels(
         self,
@@ -619,19 +601,6 @@ def _group_key(
             return (compliance.value, None, compliance.value)
         case JournalStatsGroupBy.EXECUTION_ACTOR:
             return (actor.value, None, actor.value)
-
-
-def _decide_result(row: JournalTradeStatsRow) -> TradeResult | None:
-    """Recorded result, else deterministic net-PnL sign fallback, else undecided."""
-    if row.result != TradeResult.OPEN:
-        return row.result
-    if row.net_pnl is None:
-        return None
-    if row.net_pnl > 0:
-        return TradeResult.WIN
-    if row.net_pnl < 0:
-        return TradeResult.LOSS
-    return TradeResult.BREAKEVEN
 
 
 def _confidence(trade_count: int) -> SampleConfidence:
@@ -970,20 +939,18 @@ def _compute_metrics(rows: list[JournalTradeStatsRow]) -> JournalTradeStatsMetri
         )
         return JournalTradeStatsMetrics(confidence=SampleConfidence.INSUFFICIENT, warnings=warnings)
 
-    results = [_decide_result(row) for row in rows]
+    counts = tally(rows)
     labels = label_figures((row.exit_reason, row.net_pnl) for row in rows)
-    wins = sum(1 for r in results if r == TradeResult.WIN)
-    losses = sum(1 for r in results if r == TradeResult.LOSS)
-    breakeven = sum(1 for r in results if r == TradeResult.BREAKEVEN)
+    wins, losses, breakeven = counts.wins, counts.losses, counts.breakeven
     decided = wins + losses
-    win_rate = wins / decided if decided else None
+    win_rate = counts.win_rate
 
     pnl_rows = [row for row in rows if row.net_pnl is not None]
     net_pnls = [row.net_pnl for row in pnl_rows if row.net_pnl is not None]
     winners = [pnl for pnl in net_pnls if pnl > 0]
     losers = [pnl for pnl in net_pnls if pnl < 0]
-    gross_win = sum(winners, Decimal("0"))
-    gross_loss = sum(losers, Decimal("0"))
+    gross_win = counts.gross_profit
+    gross_loss = counts.gross_loss
     gross_pnls = [row.gross_pnl for row in rows if row.gross_pnl is not None]
 
     r_values = [
@@ -1098,7 +1065,7 @@ def _compute_metrics(rows: list[JournalTradeStatsRow]) -> JournalTradeStatsMetri
         breakeven=breakeven,
         win_rate=win_rate,
         pnl_sample_count=len(pnl_rows),
-        net_pnl_total=sum(net_pnls, Decimal("0")) if net_pnls else None,
+        net_pnl_total=counts.net_pnl,
         liquidation_count=labels.liquidation_count,
         liquidation_net_pnl=labels.liquidation_net_pnl,
         full_margin_loss_count=labels.full_margin_loss_count,

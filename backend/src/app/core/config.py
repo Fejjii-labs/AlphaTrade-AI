@@ -370,6 +370,10 @@ class Settings(BaseSettings):
     # at the bot's current stop, moved with it (break-even, trail): a safety net if the
     # bot is down. BloFin cancels it when the position closes. Off by default.
     governed_demo_ladder_backup_stop: bool = False
+    # Audit H-2: each stepped-exit target also rests on BloFin as a reduce-only limit order,
+    # so a wick that touches it fills it (as in the backtest) between worker cycles. Off by
+    # default; a failed placement pages and that leg falls back to the cycle check.
+    governed_demo_ladder_resting_targets: bool = False
     # Settings with ladder families and the backup stop off are refused at startup
     # (audit M-1), so a lost variable cannot leave stepped exits with no BloFin stop.
     # Only this clearly named override allows it (for example a test environment).
@@ -715,6 +719,8 @@ class Settings(BaseSettings):
     agent_turn_image_budget_bytes: int = Field(default=20_971_520, ge=1_048_576, le=41_943_040)
     # Upload bytes one user may hold that are not yet sent with a message.
     agent_attachment_unsent_max_bytes: int = Field(default=41_943_040, ge=1_048_576, le=209_715_200)
+    # An upload never sent with a message is deleted after this many hours.
+    agent_attachment_unsent_ttl_hours: int = Field(default=24, ge=1, le=720)
     # Journal trade screenshots the agent may add when a turn reads that trade.
     agent_journal_images_max: int = Field(default=3, ge=0, le=10)
     llm_tier_a_model: str = "gpt-6.1-sol"
@@ -994,6 +1000,7 @@ class Settings(BaseSettings):
         "paper_partial_exits_enabled",
         "governed_demo_partial_exits_enabled",
         "governed_demo_ladder_backup_stop",
+        "governed_demo_ladder_resting_targets",
         "governed_demo_ladder_allow_no_backup_stop",
         mode="before",
     )

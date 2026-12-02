@@ -160,6 +160,7 @@ before relying on them; update this table when you change one.
 | `GOVERNED_DEMO_NESTED_LADDER_TARGETS` | first_level | – | Nested TP2 rule |
 | `GOVERNED_DEMO_LADDER_BREAKEVEN` | false | – | Break-even after TP1 off |
 | `GOVERNED_DEMO_LADDER_BACKUP_STOP` | true | – | Backup stop on BloFin |
+| `GOVERNED_DEMO_LADDER_RESTING_TARGETS` | false (default; not on yet) | – | Targets rest on BloFin as reduce-only limits (fill on touch) |
 | `BLOFIN_DEMO_MANUAL_MIRROR_ENABLED` | true | – | Hand-placed demo trades in the Journal |
 | `RETENTION_ENABLED` / `RETENTION_DRY_RUN` | true / false | – | Old scan data pruned |
 | `DATABASE_DISK_LIMIT_MB` | 840 | – | Storage alert at 80% / 90% |
@@ -290,3 +291,29 @@ this document and API-key permission sync do not prove a natural demo fill.
    demo Journal open after a manual venue exit because actual exit reconciliation
    is outside its scope. Do not use the synthetic paper-close endpoint to claim
    a realized demo result or activate a second account as a reset workaround.
+
+## Resting stepped-exit targets (`GOVERNED_DEMO_LADDER_RESTING_TARGETS`, off by default)
+
+Audit H-2 (2026-12-01): the ladder checked each target once per worker cycle against the last
+price and closed at market, while the backtest fills a target the moment the 1-minute high or
+low touches it. A wick between two cycles filled in the backtest and not live (targets missed,
+stops hit). With the flag on, each pending target leg also rests on BloFin as one reduce-only
+**limit** order at the leg price for the leg's unfilled size (client id `pe<20 hex>r<leg>n<attempt>`).
+
+- Placed by the step after the entry fills, next to the whole-position backup stop. Idempotent:
+  a live `r<leg>` order is never placed again; a restart reads the orders by client id.
+- A fill is read like any close and recorded as that leg's `target` fill, so the break-even move,
+  the exit proof and the journal see each partial close. A leg with a live resting order is never
+  also closed at market.
+- A crossed stop, a closed ladder or a flat position (backup stop fired) cancels the live resting
+  orders first; the exit proof needs none left pending. Break-even and the trail move only the
+  stop; resting targets stay.
+- Total resting size never exceeds the venue position. The kill switch, worker pause and daily loss
+  lock do not stop placing them (they only reduce the position).
+- If placing fails the bot pages (`resting_target_place_failed`) and that leg falls back to the cycle
+  check. At most 3 resting orders per leg, then the cycle check.
+- Not yet exercised on the BloFin demo. Before turning it on, with Sofien: on a small SOL demo
+  position, confirm that (1) a reduce-only limit rests next to the `size -1` backup stop, (2) a
+  touch fills it and `fills-history` shows the fill under the `r` client id, (3) cancel-order removes
+  it, and (4) a backup-stop close leaves no pending `r` order (or that the bot cancels it).
+  Watch Telegram for `resting_target_place_failed` / `resting_cancel_failed`.

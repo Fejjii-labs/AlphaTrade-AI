@@ -8,6 +8,7 @@ import { Stat, StatStrip } from "@/components/ui/stat-strip";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { api } from "@/lib/api";
 import type {
+  JournalDashboardScope,
   JournalStatsBucket,
   JournalTradeSource,
   JournalTradeStatsMetrics,
@@ -173,7 +174,13 @@ function StrategyBreakdown({ buckets, filters }: { buckets: JournalStatsBucket[]
   );
 }
 
-// One source per account tab; backtest, imported and other sources stay out.
+// One source per account tab; backtest, imported and other sources stay out. Each tab asks for
+// the same account scope as the Dashboard, so both screens count exactly the same trades.
+const TAB_SCOPE: Record<AccountView, JournalDashboardScope> = {
+  bot: "demo",
+  demo: "demo",
+  real_money: "real_money",
+};
 const TAB_SOURCE: Record<AccountView, JournalTradeSource> = {
   bot: "paper_execution",
   demo: "blofin_demo_manual",
@@ -190,8 +197,7 @@ export function TradeStats({ account = "bot" }: { account?: AccountView }) {
   const source = TAB_SOURCE[account];
   const [filters, setFilters] = useState<Filters>({ family: ALL, coin: ALL, timeframe: ALL, direction: ALL, sort: "net" });
   const loader = useCallback(async () => {
-    // Real money must be asked for explicitly; demo and bot send no account parameter.
-    const scoped = { source, ...(account === "real_money" ? { account } : {}) };
+    const scoped = { source, scope: TAB_SCOPE[account] };
     const [strategy, symbol] = await Promise.allSettled([
       api.journal.statistics({ group_by: "strategy", ...scoped }),
       api.journal.statistics({ group_by: "symbol", ...scoped }),

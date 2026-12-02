@@ -9,29 +9,12 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from enum import StrEnum
 
 from pydantic import Field
 
+from app.schemas.common import JournalDashboardScope as JournalDashboardScope  # re-export
 from app.schemas.common import JournalTradeSource, StrictModel
 from app.schemas.journal_statistics import SampleConfidence
-
-
-class JournalDashboardScope(StrEnum):
-    """Account scope: exactly one per response, never mixed.
-
-    ``demo``, ``paper`` and ``real`` are the account scopes; ``backtest``,
-    ``imported`` and ``system`` are only read when selected explicitly.
-    """
-
-    DEMO = "demo"
-    PAPER = "paper"
-    REAL = "real"
-    # Only the read-only mirror of manual trades on the live BloFin account.
-    REAL_MONEY = "real_money"
-    BACKTEST = "backtest"
-    IMPORTED = "imported"
-    SYSTEM = "system"
 
 
 class JournalDashboardFilters(StrictModel):

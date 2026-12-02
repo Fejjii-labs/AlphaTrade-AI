@@ -21,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { acknowledgedMessages, mergeProposals, proposalsFromMessages, reconcileMessages } from "./acknowledged-turn";
 import { AgentMessageContent } from "./AgentMessageContent";
 import {
-  ATTACHMENT_ACCEPT, MAX_ATTACHMENTS, MessageAttachments, PendingAttachmentTray, UPLOAD_FAILED_MESSAGE, attachmentProblem,
+  ATTACHMENT_ACCEPT, MAX_ATTACHMENTS, MessageAttachments, PendingAttachmentTray, attachmentProblem, uploadFailure,
   messageAttachments, type PendingAttachment,
 } from "./AgentAttachments";
 import { VoiceConversationControls } from "./VoiceConversationControls";
@@ -100,11 +100,21 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([]);
   const pendingKeys = useRef(new Set<string>());
   pendingKeys.current = new Set(pendingFiles.map((item) => item.key));
+  const pendingFilesRef = useRef(pendingFiles);
+  pendingFilesRef.current = pendingFiles;
+  /** Empty the tray without sending: stored uploads are deleted so they stop counting against the allowance. */
+  const discardPendingFiles = useCallback(() => {
+    for (const item of pendingFilesRef.current) {
+      if (item.attachment) void api.agent.deleteAttachment(item.attachment.attachment_id).catch(() => undefined);
+    }
+    setPendingFiles([]);
+  }, []);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const uploading = pendingFiles.some((item) => item.status === "uploading");
   const readyAttachments = pendingFiles.flatMap((item) => item.status === "ready" && item.attachment ? [item.attachment] : []);
   const attached = pendingFiles.length > 0;
+  const failedUploads = pendingFiles.filter((item) => item.status === "error").length;
   // Opened from a Journal trade: the first message may read that trade's screenshots.
   const journalTradeId = params.get("journal_trade");
   const sendInFlight = useRef(false);
@@ -240,11 +250,11 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
     setDecidingId(null);
     setDecisionErrors({});
     setDraft(typedDrafts.current.get(id) ?? (recoveryScope ? typedDraftFor(recoveryScope, id) : ""));
-    setPendingFiles([]);
+    discardPendingFiles();
     setSendError(null);
     setStrategyContext(null);
     setStrategyError(null);
-  }, [recoveryScope, sessionLive]);
+  }, [discardPendingFiles, recoveryScope, sessionLive]);
 
   useLayoutEffect(() => {
     if (historyScope.current === recoveryScope) return;
@@ -479,7 +489,11 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
         // Keep replies in their own conversation; a late A response cannot mutate B.
         if (mounted.current && (isCurrent() || activeConversation.current === result.conversation_id)) {
           if (isCurrent()) {
-            if (sentAttachments.length) setPendingFiles([]);
+            if (sentAttachments.length) {
+              const sentIds = new Set(sentAttachments.map((item) => item.attachment_id));
+              // Keep failed files and files added while the reply was running.
+              setPendingFiles((current) => current.filter((item) => !(item.attachment && sentIds.has(item.attachment.attachment_id))));
+            }
             if (source === "text") setDraft(current => current.trim() === text ? "" : current);
           }
           setLatest(result);
@@ -564,10 +578,11 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
         }
         setPendingFiles((current) => current.map((item) => item.key === key ? { ...item, status: "ready", attachment } : item));
       },
-      () => {
+      (problem) => {
         if (!mounted.current || currentScope.current !== scope) return;
+        const failure = uploadFailure(problem);
         setPendingFiles((current) => current.map((item) => item.key === key
-          ? { ...item, status: "error", error: UPLOAD_FAILED_MESSAGE, retryable: true } : item));
+          ? { ...item, status: "error", error: failure.message, retryable: failure.retryable } : item));
       },
     );
   }
@@ -733,7 +748,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
             setLatest(null);
             setProposals([]);
             setSendError(null);
-            setPendingFiles([]);
+            discardPendingFiles();
           }}
         >
           New conversation
@@ -1019,6 +1034,12 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                 ) : null}
                 <PendingAttachmentTray items={pendingFiles} disabled={sending}
                   onRemove={removeAttachment} onRetry={retryUpload} />
+                {failedUploads > 0 ? (
+                  <p className="text-caption text-danger" role="status" data-testid="agent-failed-upload-hint">
+                    {failedUploads === 1 ? "One file didn't upload." : `${failedUploads} files didn't upload.`} Retry or remove
+                    {failedUploads === 1 ? " it" : " them"} before sending.
+                  </p>
+                ) : null}
                 {pendingFiles.length > 0 ? (
                   <p className="text-caption text-text-muted">
                     Files are read with the message you send them with. Attach them again to discuss them later.
@@ -1031,7 +1052,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                       !sessionLive || sending || Boolean(pending) ||
                       Boolean(!conversationId && strategyId && !strategyContext) ||
                       (messagesLoading && messages.length === 0) ||
-                      (!draft.trim() && readyAttachments.length === 0) || uploading
+                      (!draft.trim() && readyAttachments.length === 0) || uploading || failedUploads > 0
                     }
                   >
                     <Send className="h-4 w-4" aria-hidden="true" />

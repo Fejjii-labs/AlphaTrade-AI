@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api";
-import type { AutonomousTradingSettingsView } from "@/lib/api/types";
+import type { AutonomousTradingSettingsView, UserRiskSettings } from "@/lib/api/types";
 import { expectNoIdentifiers } from "@/test/no-identifiers";
 
 import { BotSettings, botState } from "./BotSettings";
@@ -22,6 +22,13 @@ const settings = {
   risk_model_v2_enabled: false, demo_leverage: 3, demo_margin_mode: "isolated", max_demo_leverage_ceiling: 10,
 } as AutonomousTradingSettingsView;
 
+const account = {
+  organization_id: "org", user_id: "user", daily_loss_limit: "50", daily_target: null, max_trades_per_day: 20,
+  max_risk_per_trade_percent: "1", default_account_balance: "10000", timezone: "UTC",
+  green_day_protection_enabled: true, one_loss_stop_enabled: false, overtrading_guard_enabled: true,
+  notes: null, using_defaults: false, timezone_fallback: false,
+} as UserRiskSettings;
+
 const strategy = (symbol: string, direction: string, enabled: boolean, kind = "operational_nested_continuation/v1") => ({
   strategy_id: `s-${symbol}-${direction}`, version_id: `v-${symbol}-${direction}`, version: 1, name: "x", status: "approved",
   enabled, execution_permission: "", spec: { kind, symbol, direction, trigger_timeframe: "15m", parameters: {} },
@@ -31,7 +38,8 @@ beforeEach(() => {
   auth.membershipRole = "owner";
   appContext.killSwitchStatus = { active: false };
   vi.spyOn(api.autonomous, "settings").mockResolvedValue(settings);
-  vi.spyOn(api.autonomous, "bounds");
+  vi.spyOn(api.autonomous, "bounds").mockRejectedValue(new Error("no bounds"));
+  vi.spyOn(api.risk, "settings").mockResolvedValue(account);
   vi.spyOn(api.riskPolicy, "profile");
   vi.spyOn(api.strategyBrain, "overview").mockResolvedValue({
     strategies: [
@@ -45,7 +53,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("BotSettings", () => {
-  it("shows state, venue, the scanner and a strategy grid in words, and hides the caps", async () => {
+  it("shows state, venue, the scanner and a strategy grid in words", async () => {
     render(<BotSettings />);
     const root = await screen.findByTestId("bot-settings");
     expect(root).toHaveTextContent("BotOn");
@@ -61,6 +69,49 @@ describe("BotSettings", () => {
       expect(root).not.toHaveTextContent(gone);
     }
     expectNoIdentifiers();
+  });
+
+  it("shows the trading limits section with account and bot caps kept apart", async () => {
+    render(<BotSettings />);
+    const card = await screen.findByTestId("trading-limits-card");
+    expect(card.id).toBe("limits");
+    expect(card).toHaveTextContent("Trading limits");
+    expect(screen.getByTestId("risk-max-trades")).toHaveValue(20);
+    expect(screen.getByTestId("autonomous-max-trades")).toHaveValue("5");
+    expect(screen.getByTestId("autonomous-effective-max-trades")).toHaveTextContent("Effective 20");
+    expect(card).toHaveTextContent("Account: max trades/day");
+    expect(card).toHaveTextContent("Bot: max trades/day");
+    expect(card).toHaveTextContent("does not stop the bot");
+  });
+
+  it("scrolls to the limits when the page is opened at #limits", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    window.location.hash = "#limits";
+    try {
+      render(<BotSettings />);
+      await screen.findByTestId("trading-limits-card");
+      await waitFor(() => expect(scroll).toHaveBeenCalled());
+    } finally {
+      window.location.hash = "";
+    }
+  });
+
+  it("shows an error with retry when the account limits fail to load", async () => {
+    vi.mocked(api.risk.settings).mockRejectedValueOnce(new Error("down"));
+    render(<BotSettings />);
+    expect(await screen.findByText("Trading limits unavailable.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    expect(await screen.findByTestId("trading-limits-card")).toBeInTheDocument();
+  });
+
+  it("disables the bot fields for non-owners", async () => {
+    auth.membershipRole = "trader";
+    render(<BotSettings />);
+    await screen.findByTestId("trading-limits-card");
+    expect(screen.getByTestId("autonomous-max-trades")).toBeDisabled();
+    expect(screen.getByTestId("risk-max-trades")).not.toBeDisabled();
+    expect(screen.getByTestId("autonomous-save-owner-reason")).toHaveTextContent("Owner only");
   });
 
   it("marks a cell Trading only inside the worker's reported scope", async () => {
@@ -111,7 +162,6 @@ describe("BotSettings", () => {
     expect(select).toHaveValue("3");
     expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual(Array.from({ length: 10 }, (_, i) => `${i + 1}×`));
     expect(api.riskPolicy.profile).not.toHaveBeenCalled();
-    expect(api.autonomous.bounds).not.toHaveBeenCalled();
     fireEvent.change(select, { target: { value: "10" } });
     // No confirmation step: the pick is saved straight away.
     await waitFor(() => expect(api.autonomous.updateSettings).toHaveBeenCalledWith({ demo_leverage: 10 }));
