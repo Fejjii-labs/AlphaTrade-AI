@@ -146,6 +146,15 @@ def validate_deployment_settings(settings: Settings) -> None:
         errors.append(
             "auth_login_email_failure_limit must be 10 or lower in staging/production (L13)"
         )
+    if settings.billing_enabled and not (
+        settings.stripe_secret_key.strip() and settings.stripe_webhook_secret.strip()
+    ):
+        errors.append(
+            "billing_enabled requires stripe_secret_key and stripe_webhook_secret in "
+            "staging/production (M-2: the mock provider accepts a fixed webhook signature)"
+        )
+    if settings.auth_login_ip_failure_limit > 30:
+        errors.append("auth_login_ip_failure_limit must be 30 or lower in staging/production (M-5)")
 
     if not settings.access_token_denylist_enabled:
         errors.append("access_token_denylist_enabled must be true in staging/production")
