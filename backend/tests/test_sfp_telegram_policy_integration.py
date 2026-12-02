@@ -258,6 +258,23 @@ def test_existing_risk_decision_is_filterable_and_never_mandatory(store):
     assert row.state == OutboxState.SUPPRESSED and row.last_error == "POLICY_EVENT_DISABLED"
 
 
+def test_replayed_sfp_event_with_changed_text_converges_without_conflict(store):
+    session, policy, _, now, world = confirmed(store)
+    fact = next(
+        s for s in summaries(session, policy, now) if s.event_type == EventType.SFP_CONFIRMED
+    )
+    first = world.project(fact)
+    # A restart replays the scan; wording that varies with time must not change the outcome.
+    drifted = fact.model_copy(update={"entry": "1.2345"})
+    assert drifted.text() != fact.text()
+    replay = world.project(drifted)
+    assert replay.outbox_id == first.outbox_id
+    assert replay.text == first.text
+    # A genuinely new setup still alerts once.
+    other = world.project(fact.model_copy(update={"setup_id": uuid4()}))
+    assert other.outbox_id != first.outbox_id
+
+
 @pytest.mark.parametrize(
     "policy,reason",
     [

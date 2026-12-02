@@ -977,6 +977,15 @@ async def test_large_saved_note_lookup_reaches_playback(live_ledger, monkeypatch
         "app.agent_voice.service.resolve_providers", lambda _: SimpleNamespace(llm=SyntheticLLM())
     )
     monkeypatch.setattr("app.agent_voice.service.voice_llm", lambda provider, _settings: provider)
+    # The eight large notes plus the system prompt are about 20.5 KB, just over the fixture's
+    # 20,000-byte context cap, which would refuse the model call before playback. This test is
+    # about large notes reaching playback, so it gets headroom; the cap itself is enforced
+    # (and tested) separately, and no production limit changes.
+    ledger.limits = ledger.limits.model_copy(
+        update={
+            "reasoning": ledger.limits.reasoning.model_copy(update={"maximum_input_tokens": 40000})
+        }
+    )
     session, _, sent, upstream = live_session(ledger.limits, shared_turn)
     session.ledger = ledger
     session.start = session.start.model_copy(update={"conversation_id": ledger.conversation_id})

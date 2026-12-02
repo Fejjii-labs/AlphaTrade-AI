@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+from datetime import UTC, datetime
 from pathlib import Path
+
+import pytest
 
 from app.agent_voice import config as voice_config
 from app.core.config import Settings
@@ -12,6 +15,23 @@ RECEIPT = (
     Path(__file__).resolve().parents[1]
     / "src/app/agent_voice/receipts/staging_voice_limits_2026-11.json"
 )
+
+
+# The committed receipt is valid until 2026-12-01 and load_limits correctly refuses an
+# expired one, so these tests run with the loader's clock frozen inside that window
+# instead of depending on the day they run.
+_FROZEN_NOW = datetime(2026, 11, 15, 12, 0, tzinfo=UTC)
+
+
+class _FrozenDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):  # type: ignore[no-untyped-def]
+        return _FROZEN_NOW if tz is None else _FROZEN_NOW.astimezone(tz)
+
+
+@pytest.fixture(autouse=True)
+def _frozen_receipt_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(voice_config, "datetime", _FrozenDatetime)
 
 
 def _settings() -> Settings:
