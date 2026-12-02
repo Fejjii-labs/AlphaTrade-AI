@@ -45,7 +45,7 @@ Both modes share the same **risk management, journal, dashboard, Telegram alerts
 | 🛡️ **Risk** | Decided by feel | **Systematic risk management** on every trade, with automatic safeguards at trade, day and account level |
 | 📓 **Journaling** | Rarely, and only the good trades | **Every trade journaled automatically**, bot and manual, with an automatic post-trade review |
 | 🧠 **Learning from mistakes** | The same mistakes, again | An **AI agent that learns from my behaviour**: it remembers my lessons, tracks which of my decisions pay off, and calls me out before I repeat a mistake |
-| 🔬 **Strategy decisions** | Based on the last few trades | Based on **44,000+ historical setups**, with every change **pre-registered** and judged on **data it never saw** |
+| 🔬 **Strategy decisions** | Based on the last few trades | Based on **44,000+ historical setups**, with new tests **pre-registered** and judged on **data it never saw** |
 | 📊 **Knowing where I stand** | Guesswork | **One dashboard:** equity curve, P&L calendar, win rate, profit factor, a performance score, and stats per strategy |
 
 **Results so far:** the strategies running on the bot are **profitable so far** on the demo account. Markets change, so the strategies keep evolving, and **I refine them inside the app** with no code and no redeploy.
@@ -76,7 +76,7 @@ Both modes share the same **risk management, journal, dashboard, Telegram alerts
 
 **🔬 Research & backtesting**
 - The bot's own strategy code is replayed on **7 years of market data** (2020–2026), with fees and slippage included.
-- Every test is **pre-registered**: the variants and the pass rule are written down before any result exists.
+- New tests are **pre-registered**: the variants and the pass rule are written down before any result exists.
 - Settings are chosen on one period and judged on data they never saw: a **blind year**, then **four more years** (2020–2023).
 - Weak ideas are caught early and **switched off or rebuilt**, before any real money is at risk.
 - Example: a **higher-timeframe trend filter**, found in research and validated on three years of data, now guards the fastest strategy live.
