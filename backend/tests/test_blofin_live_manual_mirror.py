@@ -485,6 +485,28 @@ def test_current_window_is_read_first_and_backfill_runs_newest_to_oldest(session
     assert [rec for _, rec in log] == [True, False, False, False]
 
 
+def test_current_read_failure_logs_only_the_safe_mirror_reason(session: Session) -> None:
+    from structlog.testing import capture_logs
+
+    from app.services.blofin_demo_manual_mirror import MirrorReadError
+
+    _owner(session)
+    for error, expected in (
+        (MirrorReadError("history cursor did not advance"), "history cursor did not advance"),
+        # Any other exception type may carry ids or keys, so only its type is logged.
+        (RuntimeError("apiKey=SECRET-123 account 4242"), None),
+    ):
+        cycle, _ = _cycle(session, _LiveClient({}))
+        _scripted(cycle, lambda at, rec, error=error: error, [])
+        with capture_logs() as logs:
+            assert cycle().status != "ok"
+        events = [e for e in logs if e["event"] == "blofin_live_journal_current_read_failed"]
+        assert len(events) == 1
+        assert events[0]["error_type"] == type(error).__name__
+        assert events[0].get("reason") == expected
+        assert "SECRET-123" not in str(events[0]) and "4242" not in str(events[0])
+
+
 def test_an_incomplete_backfill_window_counts_as_done(session: Session) -> None:
     _owner(session)
     cycle, clock = _cycle(session, _LiveClient({}), blofin_live_journal_backfill_days=20)
