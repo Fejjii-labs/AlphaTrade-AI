@@ -242,19 +242,45 @@ export function TradeStats({ account = "bot" }: { account?: AccountView }) {
           }
         />
         {(m.liquidation_count ?? 0) > 0 ? (
-          <>
-            <Stat label="Liquidations" value={String(m.liquidation_count)} />
-            <Stat
-              label="Net P&L excl. liquidations"
-              value={
-                signedMoney(m.net_pnl_excluding_liquidations) == null ? null : (
-                  <span className={pnlClass(m.net_pnl_excluding_liquidations)}>
-                    {signedMoney(m.net_pnl_excluding_liquidations)}
+          <Stat
+            label="Liquidations"
+            value={
+              <span>
+                {m.liquidation_count}
+                {signedMoney(m.liquidation_net_pnl) == null ? null : (
+                  <span className={pnlClass(m.liquidation_net_pnl)}> · {signedMoney(m.liquidation_net_pnl)}</span>
+                )}
+              </span>
+            }
+          />
+        ) : null}
+        {(m.full_margin_loss_count ?? 0) > 0 ? (
+          <Stat
+            label="Lost full margin"
+            value={
+              <span>
+                {m.full_margin_loss_count}
+                {signedMoney(m.full_margin_loss_net_pnl) == null ? null : (
+                  <span className={pnlClass(m.full_margin_loss_net_pnl)}>
+                    {" "}
+                    · {signedMoney(m.full_margin_loss_net_pnl)}
                   </span>
-                )
-              }
-            />
-          </>
+                )}
+              </span>
+            }
+          />
+        ) : null}
+        {(m.liquidation_count ?? 0) + (m.full_margin_loss_count ?? 0) > 0 ? (
+          <Stat
+            label="Net P&L excl. both"
+            value={
+              signedMoney(m.net_pnl_excluding_liquidations) == null ? null : (
+                <span className={pnlClass(m.net_pnl_excluding_liquidations)}>
+                  {signedMoney(m.net_pnl_excluding_liquidations)}
+                </span>
+              )
+            }
+          />
         ) : null}
         <Stat label="Profit factor" value={m.profit_factor == null ? null : m.profit_factor.toFixed(2)} />
         <Stat label="Avg R" value={m.average_r == null ? null : m.average_r.toFixed(2)} />

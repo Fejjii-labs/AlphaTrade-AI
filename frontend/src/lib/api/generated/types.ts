@@ -4034,6 +4034,13 @@ export interface components {
             expectancy?: string | null;
             /** Fees Total */
             fees_total?: string | null;
+            /**
+             * Full Margin Loss Count
+             * @default 0
+             */
+            full_margin_loss_count?: number;
+            /** Full Margin Loss Net Pnl */
+            full_margin_loss_net_pnl?: string | null;
             /** Funding Total */
             funding_total?: string | null;
             /** Gross Pnl Total */
@@ -4052,6 +4059,8 @@ export interface components {
              * @default 0
              */
             liquidation_count?: number;
+            /** Liquidation Net Pnl */
+            liquidation_net_pnl?: string | null;
             /**
              * Losses
              * @default 0

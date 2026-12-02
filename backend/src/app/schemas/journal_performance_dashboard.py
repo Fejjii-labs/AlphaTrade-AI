@@ -70,6 +70,10 @@ class JournalDashboardSummary(StrictModel):
     # Liquidated closes. Net P&L, win rate and the other figures still include them; the
     # exclusion figure is set only when the count is above 0.
     liquidation_count: int = 0
+    liquidation_net_pnl: Decimal | None = None
+    full_margin_loss_count: int = 0
+    full_margin_loss_net_pnl: Decimal | None = None
+    # Net P&L without liquidations and full-margin losses; set only when either count is above 0.
     net_pnl_excluding_liquidations: Decimal | None = None
     gross_profit: Decimal | None = None
     gross_loss: Decimal | None = None  # negative or zero

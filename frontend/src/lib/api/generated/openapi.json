@@ -20626,6 +20626,23 @@
             ],
             "title": "Expectancy"
           },
+          "full_margin_loss_count": {
+            "default": 0,
+            "title": "Full Margin Loss Count",
+            "type": "integer"
+          },
+          "full_margin_loss_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Margin Loss Net Pnl"
+          },
           "gross_loss": {
             "anyOf": [
               {
@@ -20654,6 +20671,18 @@
             "default": 0,
             "title": "Liquidation Count",
             "type": "integer"
+          },
+          "liquidation_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Liquidation Net Pnl"
           },
           "losses": {
             "default": 0,
@@ -25195,6 +25224,23 @@
             ],
             "title": "Fees Total"
           },
+          "full_margin_loss_count": {
+            "default": 0,
+            "title": "Full Margin Loss Count",
+            "type": "integer"
+          },
+          "full_margin_loss_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Margin Loss Net Pnl"
+          },
           "funding_total": {
             "anyOf": [
               {
@@ -25223,6 +25269,18 @@
             "default": 0,
             "title": "Liquidation Count",
             "type": "integer"
+          },
+          "liquidation_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Liquidation Net Pnl"
           },
           "losses": {
             "default": 0,
@@ -50065,6 +50123,23 @@
             ],
             "title": "Fees Total"
           },
+          "full_margin_loss_count": {
+            "default": 0,
+            "title": "Full Margin Loss Count",
+            "type": "integer"
+          },
+          "full_margin_loss_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Margin Loss Net Pnl"
+          },
           "funding_total": {
             "anyOf": [
               {
@@ -50105,6 +50180,18 @@
             "default": 0,
             "title": "Liquidation Count",
             "type": "integer"
+          },
+          "liquidation_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Liquidation Net Pnl"
           },
           "losses": {
             "default": 0,

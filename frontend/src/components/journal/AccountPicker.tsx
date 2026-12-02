@@ -24,6 +24,15 @@ export function RealMoneyBadge() {
   );
 }
 
+/** Small marker for a trade that lost its whole margin without being liquidated. */
+export function FullMarginLossBadge() {
+  return (
+    <Badge variant="warning" data-testid="full-margin-loss-badge">
+      Lost full margin
+    </Badge>
+  );
+}
+
 /** Small marker for a trade BloFin liquidated. */
 export function LiquidatedBadge() {
   return (
