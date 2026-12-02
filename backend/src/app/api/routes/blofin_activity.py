@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from app.core.dependencies import SessionDep, SettingsDep
 from app.core.errors import ExchangeDemoInactiveError
 from app.schemas.blofin_activity import ActivityPage
+from app.security.guest import forbid_guest_sandbox
 from app.security.rbac import ReaderDep
 from app.services.blofin_activity_config import (
     BloFinActivitySettings,
@@ -17,7 +18,11 @@ from app.services.blofin_activity_config import (
 )
 from app.services.blofin_activity_service import LIMITATIONS, read_activity, require_organization
 
-router = APIRouter(prefix="/exchange/blofin/activity", tags=["blofin-activity"])
+router = APIRouter(
+    prefix="/exchange/blofin/activity",
+    tags=["blofin-activity"],
+    dependencies=[Depends(forbid_guest_sandbox)],  # guest sandboxes never reach this router
+)
 
 
 @router.get("", response_model=ActivityPage)

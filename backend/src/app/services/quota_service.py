@@ -11,6 +11,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.guest_sandbox import GUEST_DEMO_LIMIT_MESSAGE, organization_is_guest
 from app.db.models import OrganizationQuota as OrganizationQuotaModel
 from app.db.voice_realtime import VoiceSessionReservation
 from app.repositories.quota import QuotaRepository
@@ -468,6 +469,8 @@ class QuotaService:
             )
         )
         logger.info("quota_block", organization_id=str(organization_id), feature=feature)
+        if organization_is_guest(self._session, organization_id):
+            message = GUEST_DEMO_LIMIT_MESSAGE
         return QuotaCheckResult(
             allowed=False,
             soft_warning=False,

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from structlog.testing import capture_logs
 
 from app.core.config import Settings
+from app.db.models import Organization
 from app.db.runtime_status import ControlledRuntimeStatusRow
 from app.db.telegram_activation import TelegramActivationCursorRow
 from app.persistence.telegram_activation import PostgresActivationCursorStore
@@ -94,6 +95,7 @@ def world() -> Iterator[EnrollmentWorld]:
     engine = create_engine("sqlite://")
     TelegramActivationCursorRow.__table__.create(engine)
     ControlledRuntimeStatusRow.__table__.create(engine)
+    Organization.__table__.create(engine)  # the runtime refuses guest-sandbox bindings
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     clock = FrozenClock()
     transport = FakeTelegramTransport()

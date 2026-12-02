@@ -5,7 +5,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 
 import { PRIMARY_DESTINATIONS } from "@/components/layout/navigation-config";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
-import { SETTINGS_SECTIONS } from "@/lib/navigation/settings-sections";
+import { useGuestSandbox } from "@/hooks/useGuestSandbox";
+import { settingsSectionsFor } from "@/lib/navigation/settings-sections";
 import { cn } from "@/lib/utils";
 
 type CommandMenuProps = {
@@ -20,10 +21,10 @@ type CommandEntry = {
 };
 
 /** The five pages and the four Settings tabs; nothing else. */
-function buildEntries(): CommandEntry[] {
+function buildEntries(isGuest: boolean): CommandEntry[] {
   return [
     ...PRIMARY_DESTINATIONS.map((d) => ({ href: d.href, label: d.label, group: "Pages" })),
-    ...SETTINGS_SECTIONS.map((section) => ({
+    ...settingsSectionsFor(isGuest).map((section) => ({
       href: section.href,
       label: section.label,
       group: "Settings",
@@ -41,7 +42,8 @@ export function CommandMenu({ open, onOpenChange }: CommandMenuProps) {
   const close = useCallback(() => onOpenChange(false), [onOpenChange]);
   useFocusTrap(panelRef, open, close);
 
-  const entries = useMemo(() => buildEntries(), []);
+  const { isGuest } = useGuestSandbox();
+  const entries = useMemo(() => buildEntries(isGuest), [isGuest]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return entries;

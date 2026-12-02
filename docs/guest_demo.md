@@ -1,0 +1,74 @@
+# Guest demo sandbox ("Try the demo")
+
+A visitor clicks **Try the demo** on the login page and gets a private, throwaway workspace filled
+with synthetic data. No email, password or two-factor step. It is deleted after 24 hours.
+Off by default (`GUEST_DEMO_ENABLED=false`); turning it on is a deliberate act on staging.
+
+## What a guest gets
+
+- A new organization (`organizations.is_guest_sandbox = true`, `guest_expires_at` = now + TTL) and an
+  owner user with no password. Tokens carry a `gst` marker.
+- About 100 fictional journal trades over the last 60 days on BTC, ETH, ZEC, TAO and HYPE: bot trades
+  for D-line, Nested and SFP (partial take-profits, stop moves, post-trade reviews), manual trades, and a
+  sample "Real money" account (including two liquidations and one full-margin loss).
+- Strategies with versions and rules (all **disabled**), risk settings with both caps (account cap and
+  bot cap), a watchlist, journal notes, lessons, alerts settings (Telegram shown as not connected),
+  agent memory notes, a trading profile and Take / Skip ratings, and a short sample playbook in Knowledge.
+- Seeding is deterministic (fixed seed, dates relative to now): `services/guest_demo_seed*.py`.
+- Knowledge indexing: seeded documents are indexed only with local/mock providers. With real OpenAI and
+  Qdrant they are stored un-indexed and no indexing job is queued (so the worker never calls OpenAI for a
+  guest). Search over the seeded playbook is therefore empty in production-like config.
+
+A guest can use the dashboard, Trades, Stats, journal, Strategies (read-only strategy brain), Risk
+settings, Knowledge (small uploads), the Agent (capped), alerts (in-app) and Settings (account tabs minus
+security).
+
+## Guardrails (server-side; the UI only hides things)
+
+| Guardrail | Where |
+| --- | --- |
+| Global gate: a guest token reaches only `GUEST_ALLOWED_PREFIXES`; everything else is 403 `guest_sandbox_blocked`. New routers are closed by default. | `core/guest_sandbox.py` (`guest_path_blocked`), `security/guest.py` (`guest_sandbox_gate`), wired in `main.py` |
+| Token marker must match the org row; expired sandboxes sign nobody in; guests cannot log in by password | `services/auth_service.py` (`resolve_tenant`, `login`, `refresh`) |
+| No exchange: exchange, execution (incl. manual demo preview/confirm), BloFin activity, worker, organizations, Telegram routers refuse guests a second time | router `dependencies=[Depends(forbid_guest_sandbox)]` |
+| No exchange in services: demo-account org check (audit M-1), sync, manual mirror (also the live read-only journal), manual demo scope, venue dispatch | `core/exchange_demo_access.py`, `services/blofin_sync_service.py`, `services/blofin_demo_manual_mirror.py`, `services/manual_demo_service.py`, `services/venue_submit_dispatcher.py` |
+| Worker never scans a guest org | `workers/watcher_paper.py`, `workers/watcher_paper_targets.py` |
+| No Telegram: enrollment route and runtime refuse guests | `api/routes/telegram_enrollment.py`, `telegram_activation/runtime.py` |
+| AI cost cap: per-sandbox quota (messages, tokens, cost) with a "Demo limit reached" message | `services/guest_demo_service.py` (`_quota`), `services/quota_service.py` |
+| Rate limits per guest: chat/turns, knowledge search, uploads; size and count caps | `security/guest.py`, `services/turn_policy.py`, `api/routes/knowledge.py`, `interactive_agent.py`, `journal.py` |
+| Isolation: every route is tenant-scoped; tests prove a guest sees neither Sofien's org nor another guest | `tests/test_guest_demo.py` |
+| Abuse limits: per-IP creations per hour, cap on live sandboxes | `security/rate_limit.py`, `services/guest_demo_service.py` |
+| Cleanup: rows, Qdrant vectors, then org and users; never touches a non-guest org | `workers/guest_demo_cleanup.py`, `services/guest_demo_service.py` |
+
+## Settings
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GUEST_DEMO_ENABLED` | `false` | Master switch; also shows the login button |
+| `GUEST_DEMO_TTL_HOURS` | 24 | Sandbox lifetime |
+| `GUEST_DEMO_MAX_LIVE_SANDBOXES` | 50 | Cap on live sandboxes (friendly "demo is full" 503) |
+| `GUEST_DEMO_CREATIONS_PER_IP_PER_HOUR` | 3 | Sandbox creations per client IP |
+| `GUEST_DEMO_DAILY_MESSAGE_LIMIT` | 30 | Agent messages per sandbox |
+| `GUEST_DEMO_DAILY_TOKEN_CAP` | 60000 | Model tokens per sandbox |
+| `GUEST_DEMO_CHAT_PER_MINUTE` / `_SEARCH_PER_MINUTE` / `_UPLOAD_PER_HOUR` | 6 / 10 / 6 | Per-sandbox rate limits |
+| `GUEST_DEMO_UPLOAD_MAX_BYTES` / `_UPLOAD_MAX_COUNT` | 262144 / 3 | Upload caps |
+
+## Turn it on or off
+
+On: set `GUEST_DEMO_ENABLED=true` on the API (and the worker, which runs the cleanup every 10 minutes),
+then redeploy. The migration `b7guestdemo001` must be applied first. Off: set it to `false`; the login
+button disappears and creation returns 404. Existing sandboxes still expire; run
+`python -m app.workers.guest_demo_cleanup` (with the flag on) to purge them, or delete rows with
+`is_guest_sandbox = true`.
+
+## Open risk: deleting protected history
+
+PostgreSQL triggers forbid DELETE on strategy versions, lifecycle events and journal history. Cleanup
+runs `SET LOCAL session_replication_role = replica` for its transaction, which needs a database role
+allowed to set it (superuser on a local database). If the production role lacks that right, cleanup
+raises, the sandbox stays, and expired sandboxes accumulate (they still cannot sign in). Decide before
+enabling on staging: grant the right to the worker role, or add a guest-org exemption to the triggers.
+
+## Not covered
+
+The frontend hides controls for guests, but the API is the control. Playwright smoke test:
+`frontend/e2e/guest-demo.spec.ts` (`playwright.guest-demo.config.ts`).

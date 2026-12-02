@@ -69,6 +69,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import ExecutionMode, Settings
 from app.core.errors import ExchangeDemoInactiveError
+from app.core.guest_sandbox import ensure_not_guest_organization
 from app.db.models import JournalTrade
 from app.providers.exchange.errors import ExchangeRateLimitError, ExchangeUnavailableError
 from app.schemas.common import (
@@ -1774,6 +1775,8 @@ class BloFinDemoManualMirror:
         settings: Settings,
     ) -> MirrorReport:
         """Write journal rows. Flag off performs no venue read and no write."""
+        # A guest sandbox never reaches an exchange, whatever the pins say.
+        ensure_not_guest_organization(session, organization_id, what="exchange_mirror")
         if settings.enable_real_trading or settings.execution_mode is not ExecutionMode.PAPER:
             raise ExchangeDemoInactiveError("BloFin manual mirror stays paper-only.")
         if not getattr(settings, self._account.enabled_setting):
