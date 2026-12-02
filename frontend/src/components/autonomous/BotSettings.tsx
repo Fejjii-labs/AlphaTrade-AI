@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BotActivityPanel } from "@/components/autonomous/BotActivityPanel";
 import { BotStrategyGrid } from "@/components/autonomous/BotStrategyGrid";
 import { DemoLeverageControl } from "@/components/autonomous/DemoLeverageControl";
+import { TradingLimitsSection } from "@/components/autonomous/TradingLimitsSection";
 import { ScannerStatusLine } from "@/components/autonomous/ScannerStatusLine";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -61,7 +62,7 @@ function Scanner() {
 
 /**
  * Autonomous trading: bot state, scanner, leverage, the strategies it trades
- * and its last decisions. Risk caps still apply on the server; they are not shown here.
+ * its trading limits and its last decisions.
  */
 export function BotSettings() {
   const { membershipRole } = useAuth();
@@ -89,6 +90,7 @@ export function BotSettings() {
       <Block title="Strategies">
         <BotStrategyGrid scope={view.worker_trading_scope} />
       </Block>
+      <TradingLimitsSection bot={view} onBotSaved={setView} />
       <Block title="Last decisions">
         <BotActivityPanel />
       </Block>

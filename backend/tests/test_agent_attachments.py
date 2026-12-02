@@ -436,3 +436,100 @@ def test_prune_deletes_only_old_unsent_uploads(agent_db) -> None:
         assert session.get(AgentChatAttachment, old_unsent) is None
         assert session.get(AgentChatAttachment, fresh_unsent) is not None
         assert session.get(AgentChatAttachment, old_sent) is not None
+
+
+def test_stale_unsent_uploads_are_cleared_on_the_next_upload(agent_db) -> None:
+    """A full allowance of abandoned files must not lock the user out (UI H-4)."""
+    from datetime import UTC, datetime, timedelta
+
+    factory, settings = agent_db
+    tight = settings.model_copy(update={"agent_attachment_unsent_max_bytes": 3 * len(PNG) + 10})
+    stale_a = _upload(factory, tight, PNG, "a.png", "image/png")
+    stale_b = _upload(factory, tight, PNG, "b.png", "image/png")
+    sent = _upload(factory, tight, PNG, "sent.png", "image/png")
+    with factory() as session:
+        # Allowance is full for this user.
+        with pytest.raises(ValidationAppError) as full:
+            create_attachment(
+                session,
+                tight,
+                content=PNG,
+                filename="c.png",
+                media_type="image/png",
+                organization_id=ORG_A,
+                user_id=USER_A,
+            )
+        assert full.value.status_code == 413
+        assert "unsent attachment allowance is full" in full.value.message
+        assert "24 hours" in full.value.message
+        session.rollback()
+    _run(factory, settings, AgentTurnRequest(message="Look", attachment_ids=[sent]), _Recorder())
+    old = datetime.now(UTC) - timedelta(hours=30)
+    with factory() as session:
+        for row_id in (stale_a, stale_b, sent):
+            row = session.get(AgentChatAttachment, row_id)
+            assert row is not None
+            row.created_at = old
+        session.commit()
+    # The upload that was refused before now succeeds and frees the stale files.
+    fresh = _upload(factory, tight, PNG, "c.png", "image/png")
+    with factory() as session:
+        assert session.get(AgentChatAttachment, stale_a) is None
+        assert session.get(AgentChatAttachment, stale_b) is None
+        assert session.get(AgentChatAttachment, sent) is not None  # sent files stay with the chat
+        assert session.get(AgentChatAttachment, fresh) is not None
+
+
+def test_purge_stale_unsent_only_touches_this_users_old_unsent_files(agent_db) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.interactive_agent.attachments import purge_stale_unsent_attachments
+
+    factory, settings = agent_db
+    mine_old = _upload(factory, settings, PNG, "old.png", "image/png")
+    mine_fresh = _upload(factory, settings, PNG, "fresh.png", "image/png")
+    with factory() as session:
+        theirs, _ = create_attachment(
+            session,
+            settings,
+            content=PNG,
+            filename="theirs.png",
+            media_type="image/png",
+            organization_id=ORG_A,
+            user_id=USER_B,
+        )
+        session.commit()
+        theirs_id = theirs.id
+    now = datetime.now(UTC)
+    with factory() as session:
+        for row_id in (mine_old, theirs_id):
+            row = session.get(AgentChatAttachment, row_id)
+            assert row is not None
+            row.created_at = now - timedelta(hours=25)
+        session.commit()
+    with factory() as session:
+        assert (
+            purge_stale_unsent_attachments(
+                session, settings, organization_id=ORG_A, user_id=USER_A, now=now
+            )
+            == 1
+        )
+        session.commit()
+    with factory() as session:
+        assert session.get(AgentChatAttachment, mine_old) is None
+        assert session.get(AgentChatAttachment, mine_fresh) is not None
+        assert session.get(AgentChatAttachment, theirs_id) is not None
+    # A shorter TTL from settings is honoured.
+    short = settings.model_copy(update={"agent_attachment_unsent_ttl_hours": 1})
+    with factory() as session:
+        row = session.get(AgentChatAttachment, mine_fresh)
+        assert row is not None
+        row.created_at = now - timedelta(hours=2)
+        session.commit()
+    with factory() as session:
+        assert (
+            purge_stale_unsent_attachments(
+                session, short, organization_id=ORG_A, user_id=USER_A, now=now
+            )
+            == 1
+        )

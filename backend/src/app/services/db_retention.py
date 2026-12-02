@@ -241,7 +241,7 @@ def retention_policies(settings: Settings) -> tuple[RetentionPolicy, ...]:
             table="agent_chat_attachments",
             primary_key="id",
             timestamp="created_at",
-            window=timedelta(hours=24),
+            window=timedelta(hours=settings.agent_attachment_unsent_ttl_hours),
             keep_predicate="t.conversation_id IS NULL",
             name="agent_chat_attachments:unbound",
         ),
