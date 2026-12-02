@@ -516,6 +516,23 @@ class JournalAccountScope(StrEnum):
     REAL_MONEY = "real_money"
 
 
+class JournalDashboardScope(StrEnum):
+    """Account scope: exactly one per response, never mixed.
+
+    ``demo``, ``paper`` and ``real`` are the account scopes; ``backtest``,
+    ``imported`` and ``system`` are only read when selected explicitly.
+    """
+
+    DEMO = "demo"
+    PAPER = "paper"
+    REAL = "real"
+    # Only the read-only mirror of manual trades on the live BloFin account.
+    REAL_MONEY = "real_money"
+    BACKTEST = "backtest"
+    IMPORTED = "imported"
+    SYSTEM = "system"
+
+
 class JournalTradeStatus(StrEnum):
     """Lifecycle of a canonical journal trade (AT-030)."""
 

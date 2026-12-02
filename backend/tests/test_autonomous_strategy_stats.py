@@ -35,11 +35,8 @@ from app.schemas.common import (
     TradeResult,
 )
 from app.security.passwords import hash_password
-from app.services.autonomous_strategy_stats import (
-    COUNTED_SOURCES,
-    EXCLUDED_SOURCES,
-    AutonomousStrategyStatsService,
-)
+from app.services.autonomous_strategy_stats import AutonomousStrategyStatsService
+from app.services.journal_trade_figures import SCOPE_RULES
 from tests.support.postgres_persistence import (
     phase7_plan_session_factory,
     postgres_available,
@@ -175,6 +172,8 @@ def _trade(
         organization_id=organization_id,
         user_id=user_id,
         source=source,
+        # The bot's demo trades; the default scope is the Dashboard's BloFin demo scope.
+        exchange="BLOFIN_DEMO",
         status=status,
         symbol="BTCUSDT",
         timeframe="15m",
@@ -200,10 +199,17 @@ def test_empty_view_lists_no_strategies_and_zero_totals(client: TestClient) -> N
     assert body["strategies"] == []
     assert body["unattributed"]["closed_trades"] == 0
     assert body["unattributed"]["win_rate"] is None
-    # The real-money live mirror is never counted in the bot/demo strategy totals.
-    assert sorted(body["excluded_sources"]) == ["backtest", "blofin_live_manual"]
-    assert "backtest" not in body["counted_sources"]
-    assert "paper_execution" in body["counted_sources"]
+    # The default scope is the Dashboard's demo scope: same sources, nothing else.
+    assert body["scope"] == "demo"
+    assert sorted(body["counted_sources"]) == [
+        "blofin_demo_manual",
+        "manual",
+        "manual_demo_test",
+        "paper_execution",
+    ]
+    # The real-money live mirror and backtests are never counted in demo totals.
+    assert "backtest" in body["excluded_sources"]
+    assert "blofin_live_manual" in body["excluded_sources"]
 
 
 def test_groups_trades_by_strategy_with_win_rate_pnl_and_open_positions(
@@ -319,10 +325,11 @@ def test_groups_trades_by_strategy_with_win_rate_pnl_and_open_positions(
     assert nested["stats"]["closed_trades"] == 3
     assert nested["stats"]["wins"] == 2
     assert nested["stats"]["losses"] == 1
-    assert nested["stats"]["win_rate"] == pytest.approx(0.6667)
+    assert nested["stats"]["win_rate"] == pytest.approx(2 / 3)
     assert Decimal(nested["stats"]["net_pnl"]) == Decimal("90.25")
     assert nested["stats"]["open_positions"] == 1
-    assert _at(nested["stats"]["last_trade_at"]) == T0 + timedelta(hours=6)
+    # Latest filled-and-closed trade (entered T0+4h, exited an hour later).
+    assert _at(nested["stats"]["last_trade_at"]) == T0 + timedelta(hours=5)
 
     sfp = by_name["SFP ETH"]
     assert sfp["bot_selected"] is True
@@ -377,9 +384,9 @@ FOREIGN = uuid.UUID("00000000-0000-0000-0000-00000000c5b4")
 OWNER_OTHER_ORG_STRATEGY = uuid.UUID("00000000-0000-0000-0000-00000000c5b5")
 
 
-def test_trade_sources_are_an_explicit_allowlist() -> None:
+def test_every_trade_source_is_counted_or_excluded_per_scope() -> None:
     # Hard-coded on purpose: adding a JournalTradeSource fails this test until
-    # someone decides whether the new source is counted.
+    # someone decides which scope reads it (SCOPE_RULES in journal_trade_figures).
     assert {source.value for source in JournalTradeSource} == {
         "manual",
         "paper_execution",
@@ -391,11 +398,8 @@ def test_trade_sources_are_an_explicit_allowlist() -> None:
         "system",
         "blofin_live_manual",
     }
-    assert set(EXCLUDED_SOURCES) == {
-        JournalTradeSource.BACKTEST,
-        JournalTradeSource.BLOFIN_LIVE_MANUAL,
-    }
-    assert not set(COUNTED_SOURCES) & set(EXCLUDED_SOURCES)
+    in_a_scope = {s for rules in SCOPE_RULES.values() for rule in rules for s in rule.sources}
+    assert in_a_scope == set(JournalTradeSource)
 
 
 def test_same_user_trades_tagged_with_another_org_are_not_counted(

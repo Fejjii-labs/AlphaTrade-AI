@@ -6,12 +6,13 @@ market I/O, no execution authority, no mutation.
 
 Rules (documented so every number can be re-derived by hand):
 
-- One classifier (``classify``) drives win/loss/breakeven counts AND the
-  average win/loss, so they cannot disagree: the recorded net-PnL sign when
-  net PnL is recorded, else the recorded ``result``, else undecided. A row
-  marked WIN with negative net PnL is a loss (warned). This differs from
-  AT-031, which prefers the recorded label. Win rate is wins / (wins +
-  losses) and excludes breakevens.
+- The definition of a trade, the classifier and the scope rules live in
+  ``journal_trade_figures`` and are shared with Trades → Stats and the Autonomous
+  per-strategy stats, so the same trades give the same figures everywhere.
+  One classifier drives win/loss/breakeven counts AND the average win/loss: the
+  net-PnL sign, and undecided when net PnL is not recorded (a stored result label
+  is never trusted over P&L; a WIN label with negative net PnL is a loss, warned).
+  Win rate is wins / (wins + losses) and excludes breakevens.
 - Exactly one account scope per response (``SCOPE_RULES``, default ``demo``):
   demo = BloFin demo (manual demo, mirrored BloFin demo manual, and canonical
   executions / manual rows with BloFin-demo venue evidence); paper = paper
@@ -75,15 +76,13 @@ from app.repositories.journal_trades import (
     JournalTradeRepository,
     JournalTradeStatsRow,
     SourceVenueRule,
-    VenueRequirement,
 )
-from app.schemas.common import JournalTradeSource, TradeResult
+from app.schemas.common import JournalDashboardScope, JournalTradeSource
 from app.schemas.journal_performance_dashboard import (
     JournalDashboardCurvePoint,
     JournalDashboardDay,
     JournalDashboardFilters,
     JournalDashboardRisk,
-    JournalDashboardScope,
     JournalDashboardScore,
     JournalDashboardScoreComponent,
     JournalDashboardSummary,
@@ -92,45 +91,16 @@ from app.schemas.journal_performance_dashboard import (
 from app.schemas.journal_statistics import SampleConfidence
 from app.services.journal_liquidation import label_figures
 from app.services.journal_statistics_service import _confidence
+from app.services.journal_trade_figures import (
+    DEFAULT_SCOPE,
+    countable_rows,
+    label_conflicts,
+    scope_rules,
+    scope_sources,
+    tally,
+)
 
 _ZERO = Decimal("0")
-
-_S = JournalTradeSource
-_ANY = VenueRequirement.ANY
-_ON_DEMO = VenueRequirement.BLOFIN_DEMO
-_OFF_DEMO = VenueRequirement.NOT_BLOFIN_DEMO
-_REAL = VenueRequirement.REAL_VENUE
-_NOT_REAL = VenueRequirement.NOT_REAL_VENUE
-
-# The single source → scope mapping. Every (source, venue) pair lands in exactly
-# one scope (enforced by tests). Writers, for the record:
-# - MANUAL_DEMO_TEST: manual BloFin demo orders (plan venue fixed to BLOFIN_DEMO).
-# - BLOFIN_DEMO_MANUAL: BloFin demo manual mirror and journal backfill.
-# - PAPER_EXECUTION: canonical execution projector (venue PAPER_INTERNAL or
-#   BLOFIN_DEMO on the linked plan revision) and position-linked paper rows.
-# - PAPER_VALIDATION: paper-validation trades (internal simulation).
-# - MANUAL: hand-logged trades; the mirror may reconcile one with a BloFin demo
-#   close (external ref ``blofin-demo-…``), which makes it demo. Otherwise it is
-#   real only with a recorded exchange and no paper evidence; else paper.
-# - BLOFIN_LIVE_MANUAL: read-only mirror of hand trades on the live BloFin account
-#   (exchange BLOFIN_LIVE, real money). Real scope only.
-# - BACKTEST / IMPORTED / SYSTEM: backtest journal, CSV/backfill import, system.
-SCOPE_RULES: Final[Mapping[JournalDashboardScope, tuple[SourceVenueRule, ...]]] = {
-    JournalDashboardScope.DEMO: (
-        SourceVenueRule(frozenset({_S.MANUAL_DEMO_TEST, _S.BLOFIN_DEMO_MANUAL}), _ANY),
-        SourceVenueRule(frozenset({_S.PAPER_EXECUTION, _S.MANUAL}), _ON_DEMO),
-    ),
-    JournalDashboardScope.PAPER: (
-        SourceVenueRule(frozenset({_S.PAPER_VALIDATION}), _ANY),
-        SourceVenueRule(frozenset({_S.PAPER_EXECUTION}), _OFF_DEMO),
-        SourceVenueRule(frozenset({_S.MANUAL}), _NOT_REAL),
-    ),
-    JournalDashboardScope.REAL: (SourceVenueRule(frozenset({_S.MANUAL}), _REAL),),
-    JournalDashboardScope.REAL_MONEY: (SourceVenueRule(frozenset({_S.BLOFIN_LIVE_MANUAL}), _ANY),),
-    JournalDashboardScope.BACKTEST: (SourceVenueRule(frozenset({_S.BACKTEST}), _ANY),),
-    JournalDashboardScope.IMPORTED: (SourceVenueRule(frozenset({_S.IMPORTED}), _ANY),),
-    JournalDashboardScope.SYSTEM: (SourceVenueRule(frozenset({_S.SYSTEM}), _ANY),),
-}
 
 SCOPE_LABELS: Final[Mapping[JournalDashboardScope, str]] = {
     JournalDashboardScope.DEMO: "Demo trades (BloFin demo)",
@@ -145,8 +115,6 @@ SCOPE_LABELS: Final[Mapping[JournalDashboardScope, str]] = {
     JournalDashboardScope.IMPORTED: "Imported trades",
     JournalDashboardScope.SYSTEM: "System trades",
 }
-
-DEFAULT_SCOPE: Final = JournalDashboardScope.DEMO
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,24 +184,6 @@ def local_day_bounds(
     return start, end
 
 
-def scope_rules(
-    scope: JournalDashboardScope, source: JournalTradeSource | None
-) -> tuple[SourceVenueRule, ...]:
-    """The scope's rules, optionally narrowed to one source inside the scope."""
-    rules = SCOPE_RULES[scope]
-    if source is None:
-        return rules
-    narrowed = tuple(
-        SourceVenueRule(frozenset({source}), rule.venue) for rule in rules if source in rule.sources
-    )
-    if not narrowed:
-        raise ValidationAppError(
-            f"Source {source.value!r} is not part of the {scope.value!r} scope.",
-            details={"scope": scope.value, "source": source.value},
-        )
-    return narrowed
-
-
 class JournalPerformanceDashboardService:
     """Calendar/curve/score read model over canonical journal trades."""
 
@@ -277,7 +227,7 @@ class JournalPerformanceDashboardService:
             date_to=date_to,
             timezone=tz_name,
             source=source,
-            included_sources=sorted({s for rule in rules for s in rule.sources}),
+            included_sources=scope_sources(rules),
         )
         rows, truncated = self._trades.fetch_dashboard_rows(
             organization_id=organization_id,
@@ -316,108 +266,38 @@ def _local_date(moment: datetime, tz: ZoneInfo) -> date:
     return aware.astimezone(tz).date()
 
 
-def _ratio(numerator: int, denominator: int) -> float | None:
-    return numerator / denominator if denominator else None
-
-
-def classify(row: JournalTradeStatsRow) -> TradeResult | None:
-    """Net-PnL sign when recorded, else the recorded result, else undecided."""
-    if row.net_pnl is not None:
-        if row.net_pnl > 0:
-            return TradeResult.WIN
-        if row.net_pnl < 0:
-            return TradeResult.LOSS
-        return TradeResult.BREAKEVEN
-    return row.result if row.result != TradeResult.OPEN else None
-
-
-_VENUE_BACKED: Final = frozenset(
-    {
-        JournalTradeSource.BLOFIN_DEMO_MANUAL,
-        JournalTradeSource.BLOFIN_LIVE_MANUAL,
-        JournalTradeSource.MANUAL_DEMO_TEST,
-        JournalTradeSource.PAPER_EXECUTION,
-    }
-)
-_UNFILLED_MARKERS: Final = ("cancel", "unfilled")
-
-
-def is_unfilled_order(row: JournalTradeStatsRow) -> bool:
-    """A cancelled/unfilled order that reached CLOSED; never a trade."""
-    reason = (row.exit_reason or "").lower()
-    if any(marker in reason for marker in _UNFILLED_MARKERS):
-        return True
-    if row.size is not None and row.size <= 0:
-        return True
-    # A venue-backed row with no BloFin P&L and no entry or exit fill price
-    # never traded. A row with recorded net PnL is always a trade.
-    return (
-        row.source in _VENUE_BACKED
-        and row.net_pnl is None
-        and (row.entry_price is None or row.exit_price is None)
-    )
-
-
-def label_conflicts(rows: list[JournalTradeStatsRow]) -> int:
-    """Rows whose recorded result disagrees with their recorded net-PnL sign."""
-    return sum(
-        1
-        for row in rows
-        if row.net_pnl is not None
-        and row.result != TradeResult.OPEN
-        and row.result != classify(row)
-    )
-
-
 def summarize(rows: list[JournalTradeStatsRow]) -> JournalDashboardSummary:
-    results = [classify(row) for row in rows]
-    wins = sum(1 for r in results if r == TradeResult.WIN)
-    losses = sum(1 for r in results if r == TradeResult.LOSS)
-    breakeven = sum(1 for r in results if r == TradeResult.BREAKEVEN)
-    pnls = [row.net_pnl for row in rows if row.net_pnl is not None]
+    """Dashboard summary of countable rows; every count and P&L is the shared tally."""
+    t = tally(rows)
     labels = label_figures((row.exit_reason, row.net_pnl) for row in rows)
-    if not pnls:
+    if t.net_pnl is None:
         return JournalDashboardSummary(
-            trade_count=len(rows),
+            trade_count=t.trade_count,
             liquidation_count=labels.liquidation_count,
             full_margin_loss_count=labels.full_margin_loss_count,
-            wins=wins,
-            losses=losses,
-            breakeven=breakeven,
-            win_rate=_ratio(wins, wins + losses),
+            wins=t.wins,
+            losses=t.losses,
+            breakeven=t.breakeven,
+            win_rate=t.win_rate,
         )
-    # Same classifier as the counts above (for rows with PnL it is the sign).
-    winners = [
-        row.net_pnl
-        for row, r in zip(rows, results, strict=True)
-        if r == TradeResult.WIN and row.net_pnl is not None
-    ]
-    losers = [
-        row.net_pnl
-        for row, r in zip(rows, results, strict=True)
-        if r == TradeResult.LOSS and row.net_pnl is not None
-    ]
-    gross_profit = sum(winners, _ZERO)
-    gross_loss = sum(losers, _ZERO)
-    average_win = gross_profit / len(winners) if winners else None
-    average_loss = gross_loss / len(losers) if losers else None
-    net_pnl = sum(pnls, _ZERO)
+    average_win = t.gross_profit / t.wins if t.wins else None
+    average_loss = t.gross_loss / t.losses if t.losses else None
     return JournalDashboardSummary(
-        trade_count=len(rows),
-        pnl_sample_count=len(pnls),
-        wins=wins,
-        losses=losses,
-        breakeven=breakeven,
-        win_rate=_ratio(wins, wins + losses),
-        net_pnl=net_pnl,
+        trade_count=t.trade_count,
+        pnl_sample_count=t.pnl_sample_count,
+        wins=t.wins,
+        losses=t.losses,
+        breakeven=t.breakeven,
+        win_rate=t.win_rate,
+        net_pnl=t.net_pnl,
         liquidation_count=labels.liquidation_count,
         liquidation_net_pnl=labels.liquidation_net_pnl,
         full_margin_loss_count=labels.full_margin_loss_count,
         full_margin_loss_net_pnl=labels.full_margin_loss_net_pnl,
         net_pnl_excluding_liquidations=labels.net_pnl_excluding_both,
-        gross_profit=gross_profit,
-        gross_loss=gross_loss,
-        profit_factor=float(gross_profit / -gross_loss) if gross_loss < 0 else None,
+        gross_profit=t.gross_profit,
+        gross_loss=t.gross_loss,
+        profit_factor=float(t.gross_profit / -t.gross_loss) if t.gross_loss < 0 else None,
         average_win=average_win,
         average_loss=average_loss,
         win_loss_ratio=(
@@ -425,7 +305,7 @@ def summarize(rows: list[JournalTradeStatsRow]) -> JournalDashboardSummary:
             if average_win is not None and average_loss is not None
             else None
         ),
-        expectancy=net_pnl / len(pnls),
+        expectancy=t.net_pnl / t.pnl_sample_count,
     )
 
 
@@ -437,20 +317,17 @@ def bucket_days(rows: list[JournalTradeStatsRow], tz: ZoneInfo) -> list[JournalD
     days: list[JournalDashboardDay] = []
     for day in sorted(grouped):
         day_rows = grouped[day]
-        results = [classify(row) for row in day_rows]
-        wins = sum(1 for r in results if r == TradeResult.WIN)
-        losses = sum(1 for r in results if r == TradeResult.LOSS)
-        pnls = [row.net_pnl for row in day_rows if row.net_pnl is not None]
+        t = tally(day_rows)
         days.append(
             JournalDashboardDay(
                 date=day,
-                net_pnl=sum(pnls, _ZERO) if pnls else None,
-                trade_count=len(day_rows),
-                wins=wins,
-                losses=losses,
-                breakeven=sum(1 for r in results if r == TradeResult.BREAKEVEN),
-                win_rate=_ratio(wins, wins + losses),
-                pnl_pending_count=len(day_rows) - len(pnls),
+                net_pnl=t.net_pnl,
+                trade_count=t.trade_count,
+                wins=t.wins,
+                losses=t.losses,
+                breakeven=t.breakeven,
+                win_rate=t.win_rate,
+                pnl_pending_count=t.trade_count - t.pnl_sample_count,
             )
         )
     return days
@@ -664,7 +541,7 @@ def build_dashboard(
     open_trades_excluded: int = 0,
     now: datetime | None = None,
 ) -> JournalPerformanceDashboardResponse:
-    rows = [row for row in rows if not is_unfilled_order(row)]
+    rows = countable_rows(rows)
     summary = summarize(rows)
     pending = summary.trade_count - summary.pnl_sample_count
     summary.pnl_pending_count = pending

@@ -68,12 +68,12 @@ it("filters by family, coin, timeframe and direction, and sorts", async () => {
   expect(bySymbol.getAllByText(/USDT$/).map((n) => n.textContent)).toEqual(["ETHUSDT", "BTCUSDT"]);
 });
 
-it("defaults to the bot, sends no account and says nothing about real money", async () => {
+it("defaults to the bot on the Dashboard's demo scope and says nothing about real money", async () => {
   render(<TradeStats />);
   await screen.findByRole("region", { name: "By strategy" });
   for (const call of vi.mocked(api.journal.statistics).mock.calls) {
     expect(call[0]).not.toHaveProperty("account");
-    expect(call[0]).toMatchObject({ source: "paper_execution" });
+    expect(call[0]).toMatchObject({ source: "paper_execution", scope: "demo" });
   }
   expect(screen.queryByTestId("real-money-badge")).not.toBeInTheDocument();
 });
@@ -82,7 +82,7 @@ it("shows only my own demo trades on the Demo tab", async () => {
   render(<TradeStats account="demo" />);
   await screen.findByRole("region", { name: "By strategy" });
   for (const call of vi.mocked(api.journal.statistics).mock.calls) {
-    expect(call[0]).toMatchObject({ source: "blofin_demo_manual" });
+    expect(call[0]).toMatchObject({ source: "blofin_demo_manual", scope: "demo" });
     expect(call[0]).not.toHaveProperty("account");
   }
   expect(screen.getByTestId("stats-scope")).toHaveTextContent("My trades (BloFin demo)");
@@ -94,7 +94,7 @@ it("asks only for the real-money account, labelled, when it is picked", async ()
   await screen.findByRole("region", { name: "By strategy" });
   const calls = vi.mocked(api.journal.statistics).mock.calls.map((call) => call[0]);
   expect(calls.length).toBeGreaterThan(0);
-  for (const query of calls) expect(query).toMatchObject({ account: "real_money" });
+  for (const query of calls) expect(query).toMatchObject({ scope: "real_money" });
   expect(calls.some((q) => q?.source === "blofin_live_manual")).toBe(true);
   expect(calls.some((q) => q?.source === "paper_execution" || q?.source === "blofin_demo_manual")).toBe(false);
   expect(screen.getByTestId("real-money-badge")).toBeInTheDocument();

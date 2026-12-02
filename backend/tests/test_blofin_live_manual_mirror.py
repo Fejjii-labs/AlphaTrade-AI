@@ -334,12 +334,17 @@ def test_repository_list_and_stats_keep_accounts_apart(session: Session) -> None
 
 
 def test_live_source_is_in_no_bot_demo_sfp_or_risk_include_list() -> None:
-    from app.services import autonomous_strategy_stats, trading_profile
+    from app.schemas.journal_performance_dashboard import JournalDashboardScope
+    from app.services import trading_profile
     from app.services.journal_statistics_service import _EXECUTION_ACTOR_BY_SOURCE
+    from app.services.journal_trade_figures import SCOPE_RULES
 
     live = JournalTradeSource.BLOFIN_LIVE_MANUAL
-    assert live not in autonomous_strategy_stats.COUNTED_SOURCES
-    assert live in autonomous_strategy_stats.EXCLUDED_SOURCES
+    # The Autonomous stats read the same scope rules as the Dashboard: only real_money has it.
+    scopes_with_live = {
+        scope for scope, rules in SCOPE_RULES.items() if any(live in rule.sources for rule in rules)
+    }
+    assert scopes_with_live == {JournalDashboardScope.REAL_MONEY}
     assert live not in trading_profile.HAND_SOURCES
     assert live in _EXECUTION_ACTOR_BY_SOURCE
     import inspect

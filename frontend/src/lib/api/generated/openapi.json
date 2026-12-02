@@ -4453,6 +4453,10 @@
             "title": "Excluded Sources",
             "type": "array"
           },
+          "scope": {
+            "$ref": "#/components/schemas/JournalDashboardScope",
+            "default": "demo"
+          },
           "strategies": {
             "items": {
               "$ref": "#/components/schemas/StrategyStatsRow"
@@ -22700,6 +22704,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/TradeRuleCompliance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JournalDashboardScope"
               },
               {
                 "type": "null"
@@ -52569,6 +52583,11 @@
         "additionalProperties": false,
         "description": "Journal-trade totals for one strategy (or for trades with no strategy).",
         "properties": {
+          "breakeven": {
+            "default": 0,
+            "title": "Breakeven",
+            "type": "integer"
+          },
           "closed_trades": {
             "default": 0,
             "title": "Closed Trades",
@@ -52592,10 +52611,16 @@
             "type": "integer"
           },
           "net_pnl": {
-            "default": "0",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Net Pnl",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
           },
           "open_positions": {
             "default": 0,
@@ -65909,6 +65934,37 @@
     "/autonomous/strategy-stats": {
       "get": {
         "operationId": "get_autonomous_strategy_stats_autonomous_strategy_stats_get",
+        "parameters": [
+          {
+            "description": "Account scope; the same rows as the Dashboard calendar for that scope.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/JournalDashboardScope",
+              "default": "demo",
+              "description": "Account scope; the same rows as the Dashboard calendar for that scope."
+            }
+          },
+          {
+            "description": "Optional single-source narrowing; must belong to the scope.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/JournalTradeSource"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional single-source narrowing; must belong to the scope.",
+              "title": "Source"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -65919,6 +65975,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -72318,6 +72384,24 @@
             "schema": {
               "$ref": "#/components/schemas/JournalAccountScope",
               "default": "demo"
+            }
+          },
+          {
+            "description": "Same account scopes as the calendar (demo, paper, real, real_money, ...). When set, the rows are exactly the calendar's rows for that scope and ``source``; ``account`` is ignored.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/JournalDashboardScope"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Same account scopes as the calendar (demo, paper, real, real_money, ...). When set, the rows are exactly the calendar's rows for that scope and ``source``; ``account`` is ignored.",
+              "title": "Scope"
             }
           },
           {
