@@ -93,6 +93,11 @@ from app.schemas.journal_trades import (
 )
 from app.schemas.lesson import LessonCandidate
 from app.schemas.live_mirror import LiveMirrorStatus
+from app.security.guest import (
+    GUEST_UPLOAD_RATE_LIMIT,
+    GuestUploadGuard,
+    forbid_guest_sandbox,
+)
 from app.security.rate_limit import embedding_budget_dependency
 from app.security.rbac import ReaderDep, TraderDep
 from app.services.blofin_demo_manual_mirror import live_mirror_status
@@ -402,6 +407,7 @@ def list_journal_trades(
     "/live-mirror-status",
     response_model=LiveMirrorStatus,
     summary="Latest read state of the read-only live (real-money) journal mirror",
+    dependencies=[Depends(forbid_guest_sandbox)],
 )
 def live_mirror_status_route(tenant: ReaderDep, session: SessionDep) -> LiveMirrorStatus:
     """``ok`` / ``incomplete`` / ``failed`` / ``page_cap`` / ``never`` for the caller."""
@@ -696,6 +702,7 @@ def get_journal_import_batch(
     response_model=JournalTradeAttachmentRead,
     status_code=201,
     summary="Upload a binary attachment for a journal trade (AT-033)",
+    dependencies=[GuestUploadGuard, GUEST_UPLOAD_RATE_LIMIT],
 )
 async def upload_journal_trade_attachment(
     journal_trade_id: uuid.UUID,

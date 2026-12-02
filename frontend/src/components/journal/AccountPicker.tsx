@@ -5,6 +5,7 @@ import { useCallback } from "react";
 import { Badge } from "@/components/ui/badge";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useAsyncData } from "@/hooks/useAsyncData";
+import { useGuestSandbox } from "@/hooks/useGuestSandbox";
 import { api } from "@/lib/api";
 import type { LiveMirrorStatus } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
@@ -105,13 +106,16 @@ export function AccountTabs({
   value: AccountView | null;
   onChange: (next: AccountView) => void;
 }) {
+  // The demo has no live-money mirror, so its tabs stop at Demo and Bot.
+  const { isGuest } = useGuestSandbox();
+  const options = ACCOUNT_VIEW_OPTIONS.filter((option) => !isGuest || option.value !== "real_money");
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid="account-tabs">
       <SegmentedControl
         aria-label="Account"
         value={(value ?? "") as AccountView}
         onChange={onChange}
-        options={ACCOUNT_VIEW_OPTIONS.map((option) => ({
+        options={options.map((option) => ({
           ...option,
           tone: option.value === "real_money" ? "default" : "demo",
         }))}

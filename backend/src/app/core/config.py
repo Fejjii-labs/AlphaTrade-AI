@@ -898,6 +898,21 @@ class Settings(BaseSettings):
     # --- LLM narrative polish (Slice 21 — explanation only, not decision authority) ---
     narrative_llm_enabled: bool = True
 
+    # --- Guest demo sandbox ("Try the demo") ---
+    # Off by default: a deliberate switch on staging. A guest gets its own organization with
+    # synthetic data, no exchange, Telegram, billing or admin access (docs/guest_demo.md).
+    guest_demo_enabled: bool = False
+    guest_demo_ttl_hours: int = Field(default=24, ge=1, le=168)
+    guest_demo_max_live_sandboxes: int = Field(default=50, ge=1, le=10_000)
+    guest_demo_creations_per_ip_per_hour: int = Field(default=3, ge=1, le=1000)
+    guest_demo_daily_message_limit: int = Field(default=30, ge=1, le=10_000)
+    guest_demo_daily_token_cap: int = Field(default=60_000, ge=1_000, le=10_000_000)
+    guest_demo_chat_per_minute: int = Field(default=6, ge=1, le=600)
+    guest_demo_upload_per_hour: int = Field(default=6, ge=1, le=600)
+    guest_demo_search_per_minute: int = Field(default=10, ge=1, le=600)
+    guest_demo_upload_max_bytes: int = Field(default=262_144, ge=1_024, le=5_000_000)
+    guest_demo_upload_max_count: int = Field(default=3, ge=0, le=50)
+
     # --- Rate limiting ---
     rate_limit_use_redis: bool = True
     rate_limit_allow_in_memory_fallback: bool = True

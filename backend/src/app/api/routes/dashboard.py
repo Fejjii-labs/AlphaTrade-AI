@@ -24,6 +24,7 @@ from app.daily_review.service import daily_window
 from app.schemas.common import MembershipRole
 from app.schemas.dashboard import DashboardSummary
 from app.schemas.dashboard_demo_account import DashboardDemoAccount
+from app.security.guest import forbid_guest_sandbox
 from app.security.rate_limit import tenant_rate_limit_dependency
 from app.security.rbac import OwnerDep, ReaderDep
 from app.services.dashboard.demo_account import demo_account_active, preserved_demo_account
@@ -51,7 +52,7 @@ def _demo_account_scope(settings: Settings, organization_id: UUID) -> bool:
     "/demo-account",
     response_model=DashboardDemoAccount,
     summary="Latest saved BloFin demo account snapshot",
-    dependencies=[_DASHBOARD_READ_LIMIT],
+    dependencies=[_DASHBOARD_READ_LIMIT, Depends(forbid_guest_sandbox)],
 )
 def demo_account(
     tenant: ReaderDep,
@@ -107,11 +108,12 @@ def demo_account(
     response_model=DashboardDemoAccount,
     summary="Fetch and save BloFin demo balances and positions",
     dependencies=[
+        Depends(forbid_guest_sandbox),
         Depends(
             tenant_rate_limit_dependency(
                 "dashboard:demo-refresh", limit=240, window_seconds=3600, user_limit=240
             )
-        )
+        ),
     ],
 )
 def refresh_demo_account(

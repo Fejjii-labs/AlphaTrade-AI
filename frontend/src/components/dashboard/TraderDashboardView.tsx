@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { NativeActivity } from "@/components/activity/NativeActivity";
+import { HideForGuest } from "@/components/guest/GuestGate";
 import { useAuth } from "@/contexts/AuthContext";
+import { useGuestSandbox } from "@/hooks/useGuestSandbox";
 import { useResolvedTimezone } from "@/hooks/useResolvedTimezone";
 import { onSessionCleared, sessionGeneration } from "@/lib/auth/session-events";
 
@@ -98,6 +100,7 @@ export function TraderDashboardView({
   killSwitch?: KillSwitchDisplay;
 }) {
   const { user, organization } = useAuth();
+  const { isGuest } = useGuestSandbox();
   const [session, setSession] = useState(sessionGeneration);
   useEffect(() => onSessionCleared(() => setSession(sessionGeneration())), []);
   const accountContext = JSON.stringify([organization?.id, user?.id, session]);
@@ -110,7 +113,11 @@ export function TraderDashboardView({
   // bot's); Real money is the read-only mirror of my live trades. "Other → Paper simulator"
   // keeps the internal simulator view (venue "paper"); the tab is then null.
   const [tab, setTab] = useState<AccountView | null>(DEFAULT_TAB);
-  useEffect(() => setTab(storedAccountView()), []);
+  // A demo has no live-money mirror: a Real money tab left over in this browser falls back to Bot.
+  useEffect(() => {
+    const stored = storedAccountView();
+    setTab(isGuest && stored === "real_money" ? DEFAULT_TAB : stored);
+  }, [isGuest]);
   const chooseTab = (next: AccountView) => {
     rememberAccountView(next);
     setTab(next);
@@ -197,6 +204,7 @@ export function TraderDashboardView({
 
       <div className="flex flex-wrap items-center gap-3" data-testid="dashboard-venue-control">
         <AccountTabs value={simulator ? null : tab} onChange={chooseTab} />
+        <HideForGuest>
         <label className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
           Other
           <select
@@ -212,6 +220,7 @@ export function TraderDashboardView({
             <option value="paper">Paper simulator</option>
           </select>
         </label>
+        </HideForGuest>
       </div>
       {realMoney ? (
         <section aria-label="Real money" className="page-sections" data-testid="dashboard-real-money">
@@ -245,7 +254,7 @@ export function TraderDashboardView({
           No account for {SCOPE_LABELS[venue]}
         </p>
       ) : null}
-      {demo && user && organization ? (
+      {demo && user && organization && !isGuest ? (
         <div key={accountContext} className="page-sections">
           <BloFinDemoAccountCard refreshKey={demoRefreshKey} />
           <NativeActivity compact refreshKey={demoRefreshKey} />

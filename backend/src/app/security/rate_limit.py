@@ -430,6 +430,26 @@ def auth_register_rate_limit(
     )
 
 
+def guest_demo_create_rate_limit(
+    request: Request,
+    session: SessionDep,
+    audit_service: AuditServiceDep,
+) -> None:
+    """Per-IP budget for new guest demo sandboxes (``GUEST_DEMO_CREATIONS_PER_IP_PER_HOUR``)."""
+
+    settings = _request_settings(request)
+    _enforce_limits(
+        request=request,
+        session=session,
+        audit_service=audit_service,
+        scope="auth:guest-demo",
+        window_seconds=3600,
+        ip_limit=settings.guest_demo_creations_per_ip_per_hour,
+        user_limit=None,
+        tenant=None,
+    )
+
+
 def _login_email_key(email: str) -> str:
     digest = hashlib.sha256(email.strip().lower().encode()).hexdigest()
     return f"auth:login:email:{digest}"

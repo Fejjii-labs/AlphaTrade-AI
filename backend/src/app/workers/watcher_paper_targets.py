@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import NotFoundError
+from app.core.guest_sandbox import not_guest_organization
 from app.db.models import UserStrategy
 from app.schemas.common import Timeframe
 from app.services.canonical_strategy_evaluation import (
@@ -222,7 +223,9 @@ def list_paper_scan_targets(
     """
 
     enabled_symbols = normalize_paper_symbols(symbols)
-    stmt = select(UserStrategy).where(UserStrategy.enabled.is_(True))
+    stmt = select(UserStrategy).where(
+        UserStrategy.enabled.is_(True), not_guest_organization(UserStrategy.organization_id)
+    )
     if organization_id is not None:
         stmt = stmt.where(UserStrategy.organization_id == organization_id)
     stmt = stmt.order_by(UserStrategy.organization_id, UserStrategy.created_at, UserStrategy.id)
@@ -268,7 +271,9 @@ def list_watchlist_scan_targets(
     enabled_symbols = ordered_watch_symbols(symbols)
     if limit <= 0:
         return ()
-    stmt = select(UserStrategy).where(UserStrategy.enabled.is_(True))
+    stmt = select(UserStrategy).where(
+        UserStrategy.enabled.is_(True), not_guest_organization(UserStrategy.organization_id)
+    )
     if organization_id is not None:
         stmt = stmt.where(UserStrategy.organization_id == organization_id)
     stmt = stmt.order_by(UserStrategy.organization_id, UserStrategy.created_at, UserStrategy.id)

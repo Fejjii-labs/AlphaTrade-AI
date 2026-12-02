@@ -18173,6 +18173,30 @@
         "title": "GroupBreakdownSchema",
         "type": "object"
       },
+      "GuestDemoStatus": {
+        "description": "Public: whether the login page may offer \"Try the demo\", and what a sandbox allows.",
+        "properties": {
+          "daily_message_limit": {
+            "title": "Daily Message Limit",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "ttl_hours": {
+            "title": "Ttl Hours",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "ttl_hours",
+          "daily_message_limit"
+        ],
+        "title": "GuestDemoStatus",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -34250,10 +34274,27 @@
             "title": "Created At",
             "type": "string"
           },
+          "guest_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest Expires At"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "is_guest_sandbox": {
+            "default": false,
+            "title": "Is Guest Sandbox",
+            "type": "boolean"
           },
           "name": {
             "title": "Name",
@@ -65148,6 +65189,60 @@
         ]
       }
     },
+    "/auth/guest-demo": {
+      "post": {
+        "description": "Create an isolated, synthetic-data guest sandbox and sign its owner in (flag-gated).",
+        "operationId": "start_guest_demo_auth_guest_demo_post",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Guest Demo",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/guest-demo/status": {
+      "get": {
+        "description": "Public: lets the login page show \"Try the demo\" only when the flag is on.",
+        "operationId": "guest_demo_status_route_auth_guest_demo_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestDemoStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Guest Demo Status Route",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/auth/login": {
       "post": {
         "description": "Password login. With two-factor on, returns a challenge for ``/auth/login/two-factor``.",
@@ -65192,6 +65287,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Login",
         "tags": [
           "auth"
@@ -65234,6 +65334,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Login Two Factor",
         "tags": [
           "auth"
@@ -65393,6 +65498,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Request Password Reset",
         "tags": [
           "auth"
@@ -65434,6 +65544,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Refresh",
         "tags": [
           "auth"
@@ -65475,6 +65590,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Register",
         "tags": [
           "auth"
@@ -65757,6 +65877,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Confirm Verify Email",
         "tags": [
           "auth"
@@ -66630,6 +66755,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Billing provider webhook",
         "tags": [
           "billing"
@@ -71071,6 +71201,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Liveness probe",
         "tags": [
           "health"
@@ -71093,6 +71228,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Paper worker heartbeat",
         "tags": [
           "health"
@@ -71114,6 +71254,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Readiness probe",
         "tags": [
           "health"
@@ -71136,6 +71281,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Paper Telegram activation posture",
         "tags": [
           "health"
@@ -79987,6 +80137,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Provider status",
         "tags": [
           "providers"
@@ -84183,6 +84338,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "TradingView signed webhook intake",
         "tags": [
           "tradingview"
