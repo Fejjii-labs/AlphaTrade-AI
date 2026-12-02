@@ -18,6 +18,8 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, ForbiddenError
 
+# Marks seeded Knowledge documents (ingestion_metadata["source"]) so uploads can be counted apart.
+GUEST_SEED_SOURCE = "guest-demo-seed"
 GUEST_BLOCKED_CODE = "guest_sandbox_blocked"
 GUEST_BLOCKED_MESSAGE = "This feature is not available in the demo sandbox."
 
@@ -131,6 +133,7 @@ _GUEST_BLOCKED_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("*", re.compile(r"^/dashboard/demo-account")),
     # Realtime voice is a paid, long-lived model session.
     ("*", re.compile(r"^/agent/voice")),
+    ("*", re.compile(r"^/agent/screenshots")),
     # Telegram and any outbound delivery.
     ("*", re.compile(r"^/alerts/test-telegram")),
     ("*", re.compile(r"^/alerts/deliver")),

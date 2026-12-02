@@ -1,6 +1,7 @@
 "use client";
 
 import { ScannerStatusLine } from "@/components/autonomous/ScannerStatusLine";
+import { UnavailableForGuest } from "@/components/guest/GuestGate";
 import { SessionScoped } from "@/components/settings/SessionScoped";
 import { WatcherWatchlistSection } from "@/components/WatcherWatchlistSection";
 import { Button } from "@/components/ui/button";
@@ -38,8 +39,10 @@ function WatcherSettings() {
           </Button>
         }
       />
-      <ScannerStatusLine />
-      <WatcherWatchlistSection />
+      <UnavailableForGuest title="Market watchlist">
+        <ScannerStatusLine />
+        <WatcherWatchlistSection />
+      </UnavailableForGuest>
     </div>
   );
 }

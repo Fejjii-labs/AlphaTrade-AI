@@ -12,6 +12,7 @@ from app.core.errors import (
     ForbiddenError,
     TradingPolicyError,
 )
+from app.core.guest_sandbox import GuestSandboxBlockedError
 from app.guardrails.redaction import redact_text
 from app.providers.exchange.base import ExchangeAccountProvider, ExchangeExecutionProvider
 from app.providers.exchange.errors import ExchangeError
@@ -35,14 +36,19 @@ def ensure_demo_exchange_access(settings: Settings) -> None:
         )
 
 
-def ensure_demo_account_organization(settings: Settings, organization_id: uuid.UUID) -> None:
+def ensure_demo_account_organization(
+    settings: Settings, organization_id: uuid.UUID, *, is_guest_sandbox: bool = False
+) -> None:
     """Refuse shared demo-account reads/actions for any org except the pinned one.
 
     The BloFin demo credentials are one global venue account, so balances,
     positions and orders belong to ``GOVERNED_BLOFIN_DEMO_ORGANIZATION_ID`` only
     (same pin as ``manual_demo_service``). Unpinned is tolerated in ``local``
-    only; elsewhere it fails closed.
+    only; elsewhere it fails closed. A guest demo sandbox is refused in every environment,
+    pinned or not (audit M-1).
     """
+    if is_guest_sandbox:
+        raise GuestSandboxBlockedError("exchange_demo_account")
     configured = settings.governed_blofin_demo_organization_id.strip()
     if not configured:
         if settings.environment is Environment.LOCAL:

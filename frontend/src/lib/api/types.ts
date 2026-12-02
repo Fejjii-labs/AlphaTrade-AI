@@ -2326,6 +2326,17 @@ export interface Organization {
   id: string;
   name: string;
   created_at: string;
+  /** True for a "Try the demo" guest sandbox: synthetic data, no outside connections. */
+  is_guest_sandbox?: boolean;
+  /** When the guest sandbox is cleaned up; null for real workspaces. */
+  guest_expires_at?: string | null;
+}
+
+/** GET /auth/guest-demo/status (public). */
+export interface GuestDemoStatus {
+  enabled: boolean;
+  ttl_hours: number;
+  daily_message_limit: number;
 }
 
 export interface TokenPair {

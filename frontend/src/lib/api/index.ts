@@ -9,6 +9,7 @@ import type {
   ApprovalRequest,
   AuditRecord,
   AuthResponse,
+  GuestDemoStatus,
   LoginResponse,
   TwoFactorLoginResponse,
   TwoFactorConfirm,
@@ -261,6 +262,8 @@ export const api = {
         body: JSON.stringify(body),
         auth: false,
       }),
+    guestDemoStatus: () => apiFetch<GuestDemoStatus>("/auth/guest-demo/status", { auth: false }),
+    guestDemo: () => apiFetch<AuthResponse>("/auth/guest-demo", { method: "POST", auth: false }),
     loginTwoFactor: (body: {
       pending_token: string;
       code?: string;

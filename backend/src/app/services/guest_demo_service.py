@@ -49,6 +49,23 @@ def guest_demo_status(settings: Settings) -> GuestDemoStatus:
     )
 
 
+def expired_sandbox_ids(
+    session: Session, *, now: datetime | None = None, limit: int | None = None
+) -> list[uuid.UUID]:
+    """Guest sandboxes whose 24 h window has passed, oldest first."""
+    stmt = (
+        select(Organization.id)
+        .where(
+            Organization.is_guest_sandbox.is_(True),
+            Organization.guest_expires_at <= (now or datetime.now(UTC)),
+        )
+        .order_by(Organization.guest_expires_at)
+    )
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    return list(session.scalars(stmt))
+
+
 def live_sandbox_count(session: Session, *, now: datetime) -> int:
     return int(
         session.scalar(
@@ -80,6 +97,7 @@ class GuestDemoService:
             raise NotFoundError("Not found.")
         now = self._now(UTC)
         self._lock_creation()
+        self._sweep_expired_best_effort()
         if (
             live_sandbox_count(self._session, now=now)
             >= self._settings.guest_demo_max_live_sandboxes
@@ -118,6 +136,21 @@ class GuestDemoService:
         logger.info("guest_sandbox_created", organization_id=str(org.id))
         return self._auth._build_auth_response(user, org, tokens, MembershipRole.OWNER)
 
+    def _sweep_expired_best_effort(self) -> None:
+        """Free a few expired sandboxes first so the cap reflects live ones (never blocks)."""
+        from app.workers.guest_demo_cleanup import default_vector_store, sweep_expired
+
+        try:
+            with self._session.begin_nested():
+                sweep_expired(
+                    self._session,
+                    self._settings,
+                    store=default_vector_store(self._settings),
+                    limit=5,
+                )
+        except Exception as exc:
+            logger.warning("guest_sandbox_sweep_failed", error=type(exc).__name__)
+
     def _lock_creation(self) -> None:
         """Serialize the capacity check so concurrent clicks cannot overshoot the cap."""
         if self._session.get_bind().dialect.name == "postgresql":
@@ -139,18 +172,10 @@ class GuestDemoService:
             plan_id="guest_demo",
         )
 
-    def delete_expired(self, *, vector_purger: object | None = None) -> CleanupReport:
+    def delete_expired(self, *, vector_purger: VectorPurger | None = None) -> CleanupReport:
         """Delete expired sandboxes and every row they own. Caller commits."""
-        now = self._now(UTC)
-        ids = list(
-            self._session.scalars(
-                select(Organization.id).where(
-                    Organization.is_guest_sandbox.is_(True),
-                    Organization.guest_expires_at <= now,
-                )
-            )
-        )
-        return delete_sandboxes(self._session, ids, vector_purger=vector_purger)  # type: ignore[arg-type]
+        ids = expired_sandbox_ids(self._session, now=self._now(UTC))
+        return delete_sandboxes(self._session, ids, vector_purger=vector_purger)
 
 
 def delete_sandboxes(
