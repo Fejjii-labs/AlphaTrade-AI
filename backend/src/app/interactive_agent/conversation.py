@@ -21,10 +21,10 @@ from app.core.config import Settings
 from app.core.prompt_registry import load_prompt_record
 from app.guardrails.citations import CITATION_NOT_IN_RETRIEVED_SET
 from app.interactive_agent.contracts import (
-    RECORDED_EVIDENCE_LIMIT,
     REMOVED_MARKERS_PREFIX,
     UNCITED_SOURCES_NOTE,
 )
+from app.interactive_agent.fact_budget import bound_facts
 from app.interactive_agent.presentation import readable_number
 from app.providers.factory import resolve_providers
 from app.providers.llm import LLMImage, LLMMessage, LLMProvider, OpenAILLMProvider
@@ -160,7 +160,7 @@ class ModelConversationalResponder:
                             f"{memory_block}"
                             "Stored facts. Repeat unavailable or stale exactly. "
                             "Do not invent prices. Do not claim a record was confirmed.\n"
-                            f"{factual_context[:RECORDED_EVIDENCE_LIMIT]}"
+                            f"{bound_facts(factual_context)}"
                         ),
                         images=images,
                     ),
@@ -228,7 +228,7 @@ def verify_source_markers(
     are stripped and flagged (``citation_not_in_retrieved_set``). Prose that cites
     nothing while passages were supplied gets a limitation note, not a failure.
     """
-    sent = factual_context[:RECORDED_EVIDENCE_LIMIT]
+    sent = bound_facts(factual_context)
     supplied = {
         label: chunk_id
         for label, chunk_id in references.items()

@@ -422,6 +422,7 @@ def suggest_agent_attachment_knowledge(
         organization_id=tenant.organization_id,
         user_id=tenant.user_id,
         resource_id=attachment_id,
+        session=session,
     )
 
 

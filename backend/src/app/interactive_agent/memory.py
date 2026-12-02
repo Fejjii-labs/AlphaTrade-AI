@@ -6,6 +6,8 @@ import json
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy.orm import Session
+
 from app.core.config import Settings
 from app.core.prompt_registry import load_prompt_record
 from app.interactive_agent.conversation import _correlation
@@ -56,9 +58,18 @@ def transcript_payload(turns: list[ConversationTurn], existing: list[MemoryNote]
 
 
 class MemoryProposer:
-    def __init__(self, settings: Settings, *, llm_provider: LLMProvider | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        llm_provider: LLMProvider | None = None,
+        session: Session | None = None,
+    ) -> None:
         self._settings = settings
         self._llm_provider = llm_provider
+        # Only supplies the engine: telemetry writes in its own short transaction, so no
+        # transaction of the caller stays open while the model runs (audit M-1).
+        self._session = session
         self.last_usage: dict[str, Any] = {}
 
     def propose(
@@ -70,7 +81,7 @@ class MemoryProposer:
             tier_a_model=self._settings.agent_reasoning_model,
             tier_b_model=self._settings.agent_reasoning_model,
             fail_closed=True,
-            telemetry=ModelCallTelemetryService(None),
+            telemetry=ModelCallTelemetryService(self._session),
         )
         result = router.complete(
             ModelTaskRequest(

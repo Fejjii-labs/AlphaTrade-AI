@@ -150,6 +150,10 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+        with:
+          # test_pr237_migration_aware_rollback runs `git archive` on three historical
+          # commits; the default depth-1 checkout does not have them (audit H-4).
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true

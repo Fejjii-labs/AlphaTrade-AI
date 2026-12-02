@@ -14,6 +14,7 @@ from uuid import UUID
 
 import structlog
 from pydantic import Field, ValidationError
+from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.prompt_registry import load_prompt_record
@@ -76,8 +77,13 @@ def suggest_for_document(
     user_id: UUID,
     resource_id: UUID,
     llm_provider: LLMProvider | None = None,
+    session: Session | None = None,
 ) -> DocumentSuggestion:
-    """Ask the model for a suggestion; fall back to the file name when it cannot answer."""
+    """Ask the model for a suggestion; fall back to the file name when it cannot answer.
+
+    ``session`` only supplies the engine so the call is recorded (prompt hash, usage);
+    telemetry commits in its own transaction and the caller's stays untouched.
+    """
     fallback = fallback_suggestion(filename)
     excerpt = text.strip()[:SUGGESTION_TEXT_CHARS]
     if not excerpt:
@@ -89,7 +95,7 @@ def suggest_for_document(
             tier_a_model=settings.agent_reasoning_model,
             tier_b_model=settings.agent_reasoning_model,
             fail_closed=True,
-            telemetry=ModelCallTelemetryService(None),
+            telemetry=ModelCallTelemetryService(session),
         )
         result = router.complete(
             ModelTaskRequest(
