@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import structlog
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import ColumnElement, Table, delete, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -223,35 +223,54 @@ def _allow_history_deletes(session: Session) -> None:
     session.execute(text("SET LOCAL session_replication_role = replica"))
 
 
-def _delete_org_rows(session: Session, organization_ids: list[uuid.UUID]) -> int:
-    """Delete rows of every table with an ``organization_id`` column, children first.
+def _scope_clause(
+    table: Table,
+    organization_ids: list[uuid.UUID],
+    user_ids: list[uuid.UUID],
+    _seen: frozenset[str] = frozenset(),
+) -> ColumnElement[bool] | None:
+    """SQL predicate for the rows of ``table`` that belong to the sandboxes, or None.
 
-    Tables are walked in reverse dependency order from SQLAlchemy metadata, so foreign keys
-    resolve without per-table code. Tables that reach the org only through a parent
-    (no ``organization_id`` column) are removed by their parent's ``ON DELETE CASCADE`` or are
-    handled by the explicit user-owned pass below.
+    A table is scoped directly by ``organization_id``, or through a foreign key to a scoped
+    parent table (e.g. strategy versions reach the organization via their strategy), or by a
+    sandbox ``user_id`` when it has no organization link at all.
     """
-    total = 0
+    if "organization_id" in table.c:
+        return table.c.organization_id.in_(organization_ids)
+    clauses: list[ColumnElement[bool]] = []
+    for fk in table.foreign_key_constraints:
+        parent = fk.referred_table
+        if (
+            parent.name in _seen
+            or parent.name in {"organizations", "users"}
+            or len(fk.columns) != 1
+        ):
+            continue
+        parent_scope = _scope_clause(parent, organization_ids, user_ids, _seen | {table.name})
+        if parent_scope is None:
+            continue
+        column = fk.columns[0]
+        parent_pk = fk.elements[0].column
+        clauses.append(column.in_(select(parent_pk).where(parent_scope)))
+    if "user_id" in table.c and user_ids:
+        clauses.append(table.c.user_id.in_(user_ids))
+    return or_(*clauses) if clauses else None
+
+
+def _delete_org_rows(session: Session, organization_ids: list[uuid.UUID]) -> int:
+    """Delete every row owned by the sandboxes, children first (reverse dependency order)."""
     user_ids = list(
         session.scalars(
             select(Membership.user_id).where(Membership.organization_id.in_(organization_ids))
         )
     )
+    total = 0
     for table in reversed(Base.metadata.sorted_tables):
         if table.name in {"organizations", "users"}:
             continue
-        if "organization_id" in table.c:
-            result = session.execute(
-                delete(table).where(table.c.organization_id.in_(organization_ids))
-            )
-            total += result.rowcount or 0
-    # Rows keyed only by user (refresh tokens, tokens) for the sandbox users.
-    for table in reversed(Base.metadata.sorted_tables):
-        if table.name in {"organizations", "users"} or "organization_id" in table.c:
-            continue
-        if "user_id" in table.c and user_ids:
-            result = session.execute(delete(table).where(table.c.user_id.in_(user_ids)))
-            total += result.rowcount or 0
+        clause = _scope_clause(table, organization_ids, user_ids)
+        if clause is not None:
+            total += session.execute(delete(table).where(clause)).rowcount or 0
     if user_ids:
         total += session.execute(delete(User).where(User.id.in_(user_ids))).rowcount or 0
     total += (
