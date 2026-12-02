@@ -48,6 +48,7 @@ from app.schemas.manual_demo import (
 )
 from app.schemas.trade_plan import EntrySide
 from app.schemas.usage import UsageEventCreate
+from app.security.guest import forbid_guest_sandbox
 from app.security.quota_enforcement import require_quota
 from app.security.rate_limit import tenant_rate_limit_dependency
 from app.security.rbac import OwnerDep, TraderDep
@@ -56,7 +57,11 @@ from app.services.execution_account_service import ExecutionAccountService
 from app.services.manual_demo_history import ManualDemoHistoryService
 from app.services.manual_demo_service import ManualDemoService
 
-router = APIRouter(prefix="/execution", tags=["execution"])
+router = APIRouter(
+    prefix="/execution",
+    tags=["execution"],
+    dependencies=[Depends(forbid_guest_sandbox)],  # guest sandboxes never reach this router
+)
 
 _EXECUTION_RATE_LIMIT = Depends(
     tenant_rate_limit_dependency(

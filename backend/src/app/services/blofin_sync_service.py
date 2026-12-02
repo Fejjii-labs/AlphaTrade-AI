@@ -22,6 +22,7 @@ from app.core.blofin_readonly_access import get_readonly_account_provider
 from app.core.config import Settings, get_settings
 from app.core.errors import NotFoundError
 from app.core.exchange_demo_access import ensure_demo_exchange_access, get_demo_account_provider
+from app.core.guest_sandbox import ensure_not_guest_organization
 from app.db.blofin_activity import BloFinActivityAccount
 from app.db.models import BloFinDemoSyncSnapshot as SnapshotModel
 from app.guardrails.redaction import redact_text
@@ -213,6 +214,7 @@ class BloFinSyncService:
         sync_origin: str = "api",
     ) -> BloFinSyncResult:
         """Fetch demo account state and persist a bounded snapshot."""
+        ensure_not_guest_organization(self._session, organization_id, what="exchange_sync")
         origin = sync_origin if sync_origin in {"api", "worker"} else "api"
         if origin == "worker" and not self._settings.blofin_worker_readonly_ready:
             logger.warning(

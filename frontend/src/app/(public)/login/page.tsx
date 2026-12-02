@@ -7,10 +7,13 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { ErrorState } from "@/components/states";
 import { getAuthErrorMessage, useAuth } from "@/contexts/AuthContext";
+import { useGuestDemoStatus } from "@/hooks/useGuestDemoStatus";
 import type { TwoFactorChallengeResponse } from "@/lib/api/types";
+import { guestDemoStartMessage } from "@/lib/guest-sandbox";
 
 const ERROR_ID = "login-error";
 const CODE_ERROR_ID = "login-code-error";
+const GUEST_ERROR_ID = "guest-demo-error";
 
 function nextFromLocation(): string | undefined {
   // Read at submit time (not render) so no Suspense boundary is needed.
@@ -101,7 +104,51 @@ export default function LoginPage() {
           Register
         </Link>
       </p>
+      <GuestDemoEntry />
     </div>
+  );
+}
+
+/** "Try the demo": a sample-data sandbox, shown only while the server has it switched on. */
+function GuestDemoEntry() {
+  const { startGuestDemo } = useAuth();
+  const { enabled } = useGuestDemoStatus();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!enabled) return null;
+
+  async function start() {
+    setBusy(true);
+    setError(null);
+    try {
+      await startGuestDemo();
+    } catch (err) {
+      setError(guestDemoStartMessage(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section
+      aria-label="Try the demo"
+      data-testid="guest-demo-entry"
+      className="space-y-2 border-t border-zinc-800 pt-4"
+    >
+      <Button
+        type="button"
+        variant="secondary"
+        className="w-full"
+        disabled={busy}
+        aria-describedby={error ? GUEST_ERROR_ID : "guest-demo-note"}
+        onClick={() => void start()}
+      >
+        {busy ? "Starting the demo…" : "Try the demo"}
+      </Button>
+      <p id="guest-demo-note" className="text-xs text-zinc-400">
+        Sample data only. Nothing is real.
+      </p>
+      {error ? <ErrorState id={GUEST_ERROR_ID} message={error} /> : null}
+    </section>
   );
 }
 

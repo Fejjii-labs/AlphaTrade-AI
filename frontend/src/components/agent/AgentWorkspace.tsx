@@ -12,6 +12,8 @@ import { AGENT_TURN_TIMEOUT_MS, waitForAgent } from "@/lib/agent-turn-budget";
 import type { VoiceTurn, VoiceTurnResult } from "@/lib/voice/conversation-types";
 import { createAgentVoiceTransport } from "./agent-voice-transport";
 import { ApiError } from "@/lib/api/client";
+import { useGuestSandbox } from "@/hooks/useGuestSandbox";
+import { isDemoLimitError } from "@/lib/guest-sandbox";
 import { agentTurnRequest, agentTurnResponse } from "@/lib/api/generated/validators";
 import { clearPendingTurns, pendingFor, persistPending, persistPendingDurably, pendingTurn, persistTypedDraft, typedDraftFor, recordTerminal, subscribeRecovery, recoveryDetails, removePending, type PendingTurn, type TurnBody } from "./turn-recovery";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -165,6 +167,9 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
   const [sendOrigin, setSendOrigin] = useState<"text" | "voice" | null>(null);
   const [realtimeActive, setRealtimeActive] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  // Message of the last 429 "Demo limit reached" / quota answer, so it can be shown as a limit notice.
+  const [limitMessage, setLimitMessage] = useState<string | null>(null);
+  const { isGuest } = useGuestSandbox();
   const [latest, setLatest] = useState<AgentTurnResult | null>(null);
   const [proposals, setProposals] = useState<AgentStructuredProposal[]>([]);
   const [decidingId, setDecidingId] = useState<string | null>(null);
@@ -521,9 +526,12 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
       if (!isSameSession()) return { outcome: "uncertain" };
       const conflict = error instanceof ApiError && error.status === 409 ? recoveryDetails(error.body) : null;
       if (conflict && request) persistPending(scope, { ...request, state: conflict.reason, conversationId: conflict.conversation_id });
-      if (isCurrent()) setSendError(controller.signal.aborted
-        ? "Agent response timed out or was interrupted. Keep this request and recover its saved result."
-        : error instanceof Error ? error.message : "Message failed");
+      if (isCurrent()) {
+        if (isDemoLimitError(error) && error instanceof Error) setLimitMessage(error.message);
+        setSendError(controller.signal.aborted
+          ? "Agent response timed out or was interrupted. Keep this request and recover its saved result."
+          : error instanceof Error ? error.message : "Message failed");
+      }
       return { outcome: request ? "uncertain" : "rejected" };
     } finally {
       clearTimeout(timeout);
@@ -1071,7 +1079,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                       event.target.value = "";
                     }}
                   />
-                  <RealtimeVoiceControls
+                  {isGuest ? null : <RealtimeVoiceControls
                     conversationId={conversationId} sessionKey={recoveryScope} contextKey={voiceContextKey}
                     authenticated={Boolean(recoveryScope) && sessionLive}
                     disabled={sending || Boolean(pending) || Boolean(attached) || Boolean(!conversationId && strategyId && !strategyContext)}
@@ -1079,7 +1087,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                     ensureConversation={ensureConversation} onPending={retainRealtimeTurn}
                     onResult={acknowledgeRealtimeTurn} onActive={setRealtimeActive}
                     onAvailability={setLiveVoice}
-                  />
+                  />}
                 </div>
 
                 {strategyIntent ? (
@@ -1088,7 +1096,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                   </p>
                 ) : null}
                 {/* One mic: browser dictation only when live voice is not known to be available. */}
-                {liveVoice !== true ? <VoiceConversationControls
+                {liveVoice !== true && !isGuest ? <VoiceConversationControls
                   conversationId={conversationId}
                   sessionKey={recoveryScope}
                   authenticated={Boolean(recoveryScope) && sessionLive}
@@ -1103,7 +1111,15 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                   ensureConversation={ensureConversation}
                   showReply={false}
                 /> : null}
-                {sendError ? (
+                {sendError && sendError === limitMessage ? (
+                  <p
+                    role="alert"
+                    data-testid="agent-limit-notice"
+                    className="rounded-control border border-warning-border bg-warning-muted p-3 text-sm font-medium text-warning"
+                  >
+                    {sendError}
+                  </p>
+                ) : sendError ? (
                   <p
                     role="alert"
                     className="rounded-control border border-danger-border bg-danger-muted p-3 text-sm text-danger"

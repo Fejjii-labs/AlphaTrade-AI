@@ -645,12 +645,18 @@ class WatcherPaperRuntime:
             # demo-seeded or empty tenants do not dilute the cadence (M9).
             query = (
                 select(Organization.id)
+                # A guest demo sandbox is never scanned, whatever strategies it holds.
+                .where(Organization.is_guest_sandbox.is_(False))
                 .where(_has_scan_authority(Organization.id))
                 .order_by(Organization.id)
                 .limit(1)
             )
             if scoped_org is not None:
-                org = session.scalar(select(Organization.id).where(Organization.id == scoped_org))
+                org = session.scalar(
+                    select(Organization.id).where(
+                        Organization.id == scoped_org, Organization.is_guest_sandbox.is_(False)
+                    )
+                )
             else:
                 org = (
                     session.scalar(query.where(Organization.id > self._organization_cursor))

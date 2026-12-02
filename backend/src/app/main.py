@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from typing import Protocol
 
 import structlog
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
@@ -86,6 +86,7 @@ from app.core.middleware import RequestContextMiddleware
 from app.providers.factory import resolve_providers
 from app.providers.qdrant import get_process_vector_store
 from app.providers.registry import build_default_registry, get_provider_registry
+from app.security.guest import guest_sandbox_gate
 from app.strategies.registry import build_default_registry as build_strategy_registry
 from app.strategies.registry import get_strategy_registry
 from app.tools.registry import build_default_registry as build_tool_registry
@@ -234,6 +235,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url="/redoc" if docs_enabled else None,
         openapi_url="/openapi.json" if docs_enabled else None,
         lifespan=_lifespan,
+        dependencies=[Depends(guest_sandbox_gate)],
     )
     app.state.settings = settings
     app.state.telegram_paper_activation = None
