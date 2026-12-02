@@ -26,8 +26,9 @@ from app.db.models import (
     PaperValidationAlert,
     TradeJournal,
 )
+from app.providers.embedding_dimensions import resolve_embeddings_dimensions
 from app.providers.embeddings import MockEmbeddingsProvider, vector_space_model
-from app.providers.factory import resolve_embeddings_dimensions, should_use_qdrant
+from app.providers.factory import should_use_qdrant
 from app.providers.qdrant import KNOWLEDGE_COLLECTION, VectorPoint, get_process_vector_store
 from app.rag.indexing import observation_metadata
 from app.rag.text_processing import (
@@ -79,7 +80,23 @@ Stop trading for the day after the daily loss limit is reached. After two losses
 and review before the next trade. Never add to a losing position and never move a stop further
 away. Leverage is a tool for margin, not a way to raise risk: size from the stop distance."""
 
-_JOURNAL = (
+_JOURNAL: tuple[
+    tuple[
+        str,
+        str,
+        TradeDirection,
+        StrategyId,
+        TradeResult,
+        Decimal,
+        str,
+        str,
+        list[str],
+        list[str],
+        str,
+        str,
+    ],
+    ...,
+] = (
     (
         "BTCUSDT",
         "30m",

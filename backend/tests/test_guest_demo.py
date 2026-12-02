@@ -381,6 +381,9 @@ BLOCKED_REQUESTS: list[tuple[str, str]] = [
     ("POST", "/demo/seed"),
     # The autonomous bot is shown read-only
     ("PATCH", "/autonomous/settings"),
+    ("POST", "/risk/kill-switch/activate"),
+    ("POST", "/risk/kill-switch/deactivate"),
+    ("POST", "/strategy-brain/templates/nested"),
 ]
 
 
@@ -443,6 +446,7 @@ def test_every_registered_route_has_a_reviewed_guest_decision(env: Env) -> None:
         "/strategies",
         "/strategy-analytics",
         "/strategy-quality",
+        "/strategy-brain",
         "/agent",
         "/chat",
         "/conversations",

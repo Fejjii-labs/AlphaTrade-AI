@@ -109,6 +109,7 @@ GUEST_ALLOWED_PREFIXES: tuple[str, ...] = (
     "/strategies",
     "/strategy-analytics",
     "/strategy-quality",
+    "/strategy-brain",
     "/agent",
     "/chat",
     "/conversations",
@@ -145,6 +146,12 @@ _GUEST_BLOCKED_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("PATCH", re.compile(r"^/autonomous")),
     ("POST", re.compile(r"^/autonomous")),
     ("PUT", re.compile(r"^/autonomous")),
+    # Strategy brain is read-only for guests; templates, observations and lifecycle are writes.
+    ("POST", re.compile(r"^/strategy-brain")),
+    ("PATCH", re.compile(r"^/strategy-brain")),
+    ("PUT", re.compile(r"^/strategy-brain")),
+    # The kill switch is a real-trading control: guests may read its status only.
+    ("POST", re.compile(r"^/risk/kill-switch")),
     # Replay reads candles from an exchange.
     ("*", re.compile(r"^/journal/trades/(.*/)?replay-excursions")),
 )
