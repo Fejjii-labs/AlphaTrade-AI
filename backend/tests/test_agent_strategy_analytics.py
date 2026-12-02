@@ -255,8 +255,12 @@ async def test_empty_and_missing_history_stays_unavailable(api: _Api, client: As
     for missing_trade in (False, True):
         if missing_trade:
             with api.factory() as session:
+                # A filled, closed trade whose figures were never recorded. Fill prices keep
+                # it a trade: a venue-backed row with neither P&L nor prices is an unfilled order.
                 trade(
                     session,
+                    entry_price=Decimal("100"),
+                    exit_price=Decimal("101"),
                     net_pnl=None,
                     gross_pnl=None,
                     planned_risk_amount=None,
