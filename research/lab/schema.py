@@ -74,8 +74,9 @@ def _structure(stop: dict) -> dict:
             "families": sorted(set(fams))}
 
 
-RUNNER_KEYS = {"be_after_tp1", "trail", "trail_tf", "trail_from", "lock", "families"}
-RUNNER_TRAILS = {"candles", "swing"}
+RUNNER_KEYS = {"be_after_tp1", "trail", "trail_tf", "trail_from", "lock", "families",
+               "fractions", "ext_half", "time_stop"}
+RUNNER_TRAILS = {"candles", "swing", "atr"}
 RUNNER_TRAIL_FROM = {"last", "tp2"}
 
 
@@ -85,7 +86,13 @@ def _runner(stop: dict) -> dict:
     be_after_tp1: bool (default false); trail: candles (the baseline 5-candle trail) | swing;
     trail_tf: trade | x4 (swing only); trail_from: last (after the last target, as baseline) | tp2;
     lock: bool (give-back lock); families: as for structure (default all).
-    The fixed numbers (pivot width 2, 0.1 ATR buffer, lock from +2R keeping 50%) live in replay.py.
+    PREREG_exit_ideas_2026-12-03.md adds: trail = atr (3 x ATR(14) of the trigger chart from the
+    best price since entry); fractions: 1-3 leg fractions for the families in scope (the runner is
+    the rest; merged on shorter ladders); ext_half: half of the runner exits at the 1.618 extension
+    of the Nested impulse; time_stop: the runner closes after 12 closed trigger candles without a new
+    best price. These keys appear in the normalized candidate only when used, so earlier hashes are
+    unchanged. The fixed numbers (pivot width 2, 0.1 ATR buffer, lock from +2R keeping 50%, 3 x ATR,
+    half the runner, 12 candles) live in replay.py.
     """
     be = stop.get("be_after_tp1", False)
     lock = stop.get("lock", False)
@@ -100,13 +107,30 @@ def _runner(stop: dict) -> dict:
     start = stop.get("trail_from", "last")
     if start not in RUNNER_TRAIL_FROM:
         raise CandidateError(f"stop.trail_from must be one of {sorted(RUNNER_TRAIL_FROM)}")
-    if trail == "candles" and (tf != "trade" or start != "last"):
+    if trail != "swing" and (tf != "trade" or start != "last"):
         raise CandidateError("stop.trail_tf / trail_from need stop.trail = swing")
+    ext_half, time_stop = stop.get("ext_half", False), stop.get("time_stop", False)
+    if not isinstance(ext_half, bool) or not isinstance(time_stop, bool):
+        raise CandidateError("stop.ext_half and stop.time_stop must be true or false")
+    fractions = stop.get("fractions")
+    if fractions is not None:
+        if not isinstance(fractions, list) or not 1 <= len(fractions) <= 3:
+            raise CandidateError("stop.fractions must be a list of 1-3 fractions (the runner is the rest)")
+        fractions = [_num(x, "stop.fractions[]", 0.01, 1.0) for x in fractions]
+        if sum(fractions) > 1.0 + 1e-9:
+            raise CandidateError("stop.fractions must sum to at most 1")
     fams = stop.get("families", sorted(FAMILIES))
     if not isinstance(fams, list) or not fams or not set(fams) <= FAMILIES:
         raise CandidateError(f"stop.families must be a non-empty list within {sorted(FAMILIES)}")
-    return {"be_after_tp1": be, "trail": trail, "trail_tf": tf, "trail_from": start, "lock": lock,
-            "families": sorted(set(fams))}
+    out = {"be_after_tp1": be, "trail": trail, "trail_tf": tf, "trail_from": start, "lock": lock,
+           "families": sorted(set(fams))}
+    if fractions is not None:  # new keys only when used: earlier candidate hashes stay unchanged
+        out["fractions"] = fractions
+    if ext_half:
+        out["ext_half"] = True
+    if time_stop:
+        out["time_stop"] = True
+    return out
 
 
 def normalize(raw: dict) -> dict:
