@@ -373,6 +373,7 @@ describe("Message switches", () => {
   it.each([
     ["Trade opened", "trade_opened"],
     ["Trade closed", "trade_closed"],
+    ["Take-profit and stop updates", "trade_updates"],
     ["Daily summary", "daily_summary"],
     ["SFP setup messages", "sfp_setup"],
   ] as const)("switches %s off on its own and leaves the setup policy alone", async (label, key) => {
@@ -385,6 +386,7 @@ describe("Message switches", () => {
       message_switches: {
         trade_opened: true,
         trade_closed: true,
+        trade_updates: true,
         daily_summary: true,
         sfp_setup: true,
         [key]: false,
@@ -400,6 +402,7 @@ describe("Message switches", () => {
       message_switches: {
         trade_opened: true,
         trade_closed: true,
+        trade_updates: true,
         daily_summary: false,
         sfp_setup: true,
       },

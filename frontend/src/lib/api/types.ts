@@ -3786,10 +3786,12 @@ export interface TelegramPolicyOptions {
   strategy_families?: TelegramFilterOption[];
 }
 
-/** On/off for the four server-chat Telegram messages; all default on. */
+/** On/off for the server-chat Telegram messages; all default on. */
 export interface TelegramMessageSwitches {
   trade_opened: boolean;
   trade_closed: boolean;
+  /** Stepped-exit take-profit fills and stop moves on a bot demo trade. */
+  trade_updates: boolean;
   daily_summary: boolean;
   sfp_setup: boolean;
 }

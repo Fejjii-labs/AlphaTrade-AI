@@ -149,6 +149,9 @@ TELEGRAM_SAFETY_DEFAULT_CODES: frozenset[str] = frozenset(
         "worker_component_failing",
         # The owner's Take/Skip rating on a confirmed SFP setup (the bot trades it on demo).
         "sfp_spotter_setup",
+        # Stepped-exit take-profit fill or stop move on a bot demo trade
+        # (services/demo_ladder_telegram.py); switchable in Settings -> Alerts.
+        "demo_trade_update",
         # SFP forward test stopped (services/sfp_forward_test.py); once per start date.
         "sfp_forward_test_stopped",
         "stop_hit",

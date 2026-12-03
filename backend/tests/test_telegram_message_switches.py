@@ -1,4 +1,4 @@
-"""Settings -> Alerts on/off switches for the four server-chat Telegram messages."""
+"""Settings -> Alerts on/off switches for the server-chat Telegram messages."""
 
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ def _queue_both(session: Session, org: uuid.UUID) -> tuple[bool, bool]:
     return opened, closed
 
 
-def test_all_four_switches_default_on(db: SimpleNamespace) -> None:
+def test_all_switches_default_on(db: SimpleNamespace) -> None:
     with db.factory() as session:
         prefs = _service(session).get(organization_id=db.org, user_id=db.user)
         assert prefs.message_switches == TelegramMessageSwitches()
@@ -138,6 +138,7 @@ def test_switches_are_stored_without_touching_the_setup_alert_policy(
     [
         ("trade_opened", "demo_trade_opened"),
         ("trade_closed", "demo_trade_closed"),
+        ("trade_updates", "demo_trade_update"),
         ("daily_summary", "demo_daily_summary"),
         ("sfp_setup", "sfp_spotter_setup"),
     ],
@@ -149,7 +150,13 @@ def test_each_switch_off_suppresses_only_its_message(
         db,
         NotificationPreferencesUpdate(message_switches=TelegramMessageSwitches(**{field: False})),
     )
-    others = {"demo_trade_opened", "demo_trade_closed", "demo_daily_summary", "sfp_spotter_setup"}
+    others = {
+        "demo_trade_opened",
+        "demo_trade_closed",
+        "demo_trade_update",
+        "demo_daily_summary",
+        "sfp_spotter_setup",
+    }
     with db.factory() as session:
         assert not telegram_message_switched_on(session, db.org, code)
         assert all(telegram_message_switched_on(session, db.org, c) for c in others - {code})

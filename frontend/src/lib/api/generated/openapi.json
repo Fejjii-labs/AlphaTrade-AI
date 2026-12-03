@@ -53583,7 +53583,7 @@
       },
       "TelegramMessageSwitches": {
         "additionalProperties": false,
-        "description": "On/off for the four server-chat Telegram messages. All default ON.\n\nSafety alerts are always sent and have no switch.",
+        "description": "On/off for the server-chat Telegram messages. All default ON.\n\nSafety alerts are always sent and have no switch.",
         "properties": {
           "daily_summary": {
             "default": true,
@@ -53603,6 +53603,11 @@
           "trade_opened": {
             "default": true,
             "title": "Trade Opened",
+            "type": "boolean"
+          },
+          "trade_updates": {
+            "default": true,
+            "title": "Trade Updates",
             "type": "boolean"
           }
         },
