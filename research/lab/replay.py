@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import os
 import sys
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "backtests"))
@@ -33,6 +33,13 @@ from bt3y_common import (  # noqa: E402
 
 TRAIL = 5
 VOL_WINDOW = 720  # closed 1h bars (30 days) for the volatility percentile
+# stop.mode = structure (PREREG_structure_stops.md); fixed numbers, not candidate parameters
+STRUCT_PIVOT = 2  # confirmed swing: 2 closed candles each side
+STRUCT_LOOKBACK = 120  # closed candles searched
+STRUCT_BUFFER_ATR = 0.1
+RANGE_MIN_BARS = 6
+RANGE_MAX_SPAN_ATR = 1.5
+X4 = {"15m": "1h", "30m": "2h", "1h": "4h"}  # the chart 4x the trigger timeframe
 
 
 def minutes_from_arrays(t0: int, o, h, low, c) -> Minutes:
@@ -51,6 +58,13 @@ class Market:
         self.M, self.bars, self.funding = M, bars, funding
         self.ema4 = ema(bars["4h"]["c"], 50)
         self.atr1h = atr_series(bars["1h"])
+        self._atr: dict = {}
+
+    def atr(self, tf: str):
+        """Wilder ATR(14) of ``tf``, known at each bar's close (cached)."""
+        if tf not in self._atr:
+            self._atr[tf] = atr_series(self.bars[tf])
+        return self._atr[tf]
 
     @classmethod
     def load(cls, data: str, symbol: str):
@@ -170,15 +184,108 @@ def skip_reason(trade: dict, cand: dict, mk: Market) -> str | None:
     return None
 
 
+# ----------------------------------------------------------------------------- structure stops
+
+
+def _closed_window(b: dict, tf: str, ms: int, entry_ms: int) -> tuple[int, int]:
+    """(lo, end): bars ``lo..end-1`` closed by ``ms``, opened at/after the entry, last 120."""
+    end = bisect_right(b["t"], ms - TF_MIN[tf] * MIN)
+    lo = max(bisect_left(b["t"], entry_ms), end - STRUCT_LOOKBACK, 0)
+    return lo, end
+
+
+def swing_stop(mk: Market, tf: str, sign: int, entry: float, entry_ms: int, ms: int,
+               close_px: float) -> float | None:
+    """Stop just beyond the most recent confirmed swing low (long) / high (short) on ``tf``.
+
+    The swing (pivot + 2 candles each side) is formed during the trade (every candle opened at or
+    after ``entry_ms``), all closed by ``ms``, lies beyond the entry, and the stop
+    (swing -/+ 0.1 ATR) is strictly on the protective side of ``close_px``. Newest first; an
+    unusable swing gives way to the next older one. None when there is none.
+    """
+    b = mk.bars[tf]
+    lo, end = _closed_window(b, tf, ms, entry_ms)
+    if end - lo < 2 * STRUCT_PIVOT + 1:
+        return None
+    a = float(mk.atr(tf)[end - 1])
+    if np.isnan(a):  # ATR not known yet
+        return None
+    y = -b["l"] if sign > 0 else b["h"]
+    w = STRUCT_PIVOT
+    for i in range(end - 1 - w, lo + w - 1, -1):
+        if y[i] > y[i - w : i].max() and y[i] > y[i + 1 : i + w + 1].max():
+            price = float(b["l"][i] if sign > 0 else b["h"][i])
+            if (price - entry) * sign <= 0:
+                continue
+            stop = price - sign * STRUCT_BUFFER_ATR * a
+            if (close_px - stop) * sign > 0:
+                return stop
+    return None
+
+
+def range_stop(mk: Market, tf: str, sign: int, entry: float, entry_ms: int, ms: int,
+               close_px: float) -> float | None:
+    """Stop just beyond the newest consolidation on ``tf`` formed during the trade.
+
+    The newest window of 6 consecutive closed candles whose high-low span is under 1.5 ATR(14),
+    extended back while the span stays under 1.5 ATR. Its edge must lie beyond the entry and
+    the stop (edge -/+ 0.1 ATR) strictly on the protective side of ``close_px``; else None
+    (the caller falls back to ``swing_stop``).
+    """
+    b = mk.bars[tf]
+    lo, end = _closed_window(b, tf, ms, entry_ms)
+    n = RANGE_MIN_BARS
+    if end - lo < n:
+        return None
+    a = float(mk.atr(tf)[end - 1])
+    if np.isnan(a):
+        return None
+    cap = RANGE_MAX_SPAN_ATR * a
+    h, low = b["h"], b["l"]
+    for e in range(end - 1, lo + n - 2, -1):
+        s0 = e - n + 1
+        if h[s0 : e + 1].max() - low[s0 : e + 1].min() >= cap:
+            continue
+        while s0 - 1 >= lo and h[s0 - 1 : e + 1].max() - low[s0 - 1 : e + 1].min() < cap:
+            s0 -= 1
+        edge = float(low[s0 : e + 1].min() if sign > 0 else h[s0 : e + 1].max())
+        if (edge - entry) * sign <= 0:
+            return None
+        stop = edge - sign * STRUCT_BUFFER_ATR * a
+        return stop if (close_px - stop) * sign > 0 else None
+    return None
+
+
+def structure_level(mk: Market, trade_tf: str, cfg: dict, sign: int, entry: float, entry_ms: int,
+                    ms: int, close_px: float, hits: int, prices: list[float]) -> float | None:
+    """The structure stop after ``hits`` filled targets (None = no move)."""
+    if hits < cfg["from_tp"]:
+        return None
+    if cfg["level"] == "step":
+        if hits < 2:
+            return None
+        level = prices[hits - 2]
+        return level if (close_px - level) * sign > 0 else None
+    tf = trade_tf if cfg["tf"] == "trade" else X4[trade_tf]
+    if cfg["level"] == "range":
+        level = range_stop(mk, tf, sign, entry, entry_ms, ms, close_px)
+        if level is not None:
+            return level
+    return swing_stop(mk, tf, sign, entry, entry_ms, ms, close_px)
+
+
 # ----------------------------------------------------------------------------- engine
 
 
 def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: float,
-             ladder, *, stop_mode: str, x: float = 1.0, trail: int = TRAIL, slip_bps: float = 0.0):
+             ladder, *, stop_mode: str, x: float = 1.0, trail: int = TRAIL, slip_bps: float = 0.0,
+             structure: dict | None = None):
     """One trade on 1-minute bars. Returns dict(r, net_r, fund_r, exit_ms, hits, fills) or None.
 
     stop_mode: none | be_after_tp1 | minus_half_r_after_tp1 | be_at_r (break-even once price
-    trades ``x`` R in favour; only acts before the last target fills).
+    trades ``x`` R in favour; only acts before the last target fills) | structure (``structure``
+    = the normalized stop block: break-even after TP1 when ``be_after_tp1``, then after each
+    minute with a filled target the stop tightens to ``structure_level``).
     """
     M, bars = mk.M, mk.bars[tf]
     risk = (entry - stop) * sign
@@ -194,6 +301,10 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
     trigger = entry + sign * x * risk if stop_mode == "be_at_r" else None
     cur = M.index(entry_ms)
     lo_arr, hi_arr, o_arr = M.l, M.h, M.o
+    if stop_mode == "structure":
+        prices = [p for p, _ in targets]
+        if structure["be_after_tp1"]:
+            stop_mode = "be_after_tp1"
 
     def tighten(level):
         nonlocal S
@@ -252,6 +363,11 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
         if trigger is not None and (fav - trigger) * sign >= 0:
             tighten(be_level)
             trigger = None
+        if structure is not None and new_hits:
+            level = structure_level(mk, tf, structure, sign, entry, entry_ms,
+                                    M.t0 + (j + 1) * MIN, float(M.c[j]), hits, prices)
+            if level is not None:
+                tighten(level)
         cur = j + 1
     if remaining > 1e-9 and not targets:
         k = bisect_right(bars["t"], M.t0 + cur * MIN) - 1  # candle containing minute ``cur``
@@ -307,11 +423,16 @@ def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float) -> dict:
     if changed_ladder and cand["enforce_live_checks"] and live_checks(
             trade["sign"], trade["entry"], trade["stop"], ladder) is not None:
         return {"taken": False, "reason": "live_checks", "r": 0.0, "exit_ms": None, "hits": 0, "mfe_r": 0.0}
-    mode = cand["stop"]["mode"]
+    mode, structure = cand["stop"]["mode"], None
+    if mode == "structure":
+        if trade.get("family") in cand["stop"]["families"]:
+            structure = cand["stop"]
+        else:
+            mode = "baseline"
     mode = baseline_stop_mode(trade) if mode == "baseline" else mode
     res = simulate(mk, trade["tf"], trade["sign"], trade["entry_ms"], trade["entry"], trade["stop"],
                    ladder, stop_mode=mode, x=cand["stop"].get("x", 1.0),
-                   trail=trade.get("trail", TRAIL), slip_bps=slip_bps)
+                   trail=trade.get("trail", TRAIL), slip_bps=slip_bps, structure=structure)
     if res is None:
         return {"taken": False, "reason": "bad_geometry", "r": 0.0, "exit_ms": None, "hits": 0, "mfe_r": 0.0}
     return {"taken": True, "reason": None, "r": res["r"], "exit_ms": res["exit_ms"],
