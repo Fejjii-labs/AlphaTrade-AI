@@ -108,6 +108,10 @@ from app.db.paper_evaluation import (
 )
 from app.db.position_exit_events import PositionExitEventRow  # noqa: F401
 from app.db.public_market_observations import PublicMarketObservationRow  # noqa: F401
+from app.db.research_day_review import (  # noqa: F401
+    ResearchDayReviewRow,
+    ResearchSetupFeedbackRow,
+)
 from app.db.risk_policy import (  # noqa: F401
     RiskPolicyBreakerInterval,
     RiskPolicyBreakerReset,
