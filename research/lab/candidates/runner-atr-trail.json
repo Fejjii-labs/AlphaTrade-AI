@@ -1,0 +1,12 @@
+{
+  "id": "runner-atr-trail",
+  "hypothesis": "B (PREREG_exit_ideas_2026-12-03): after the last target the Nested runner trails 3 x ATR(14) of the trigger chart from the best price since entry, so it stays in trends instead of a noise-sized 5-candle trail.",
+  "stop": {
+    "mode": "runner",
+    "be_after_tp1": false,
+    "families": [
+      "nested"
+    ],
+    "trail": "atr"
+  }
+}
