@@ -16,14 +16,19 @@ import type {
 } from "@/lib/api/types";
 
 /**
- * Demo trade pages, the daily summary and SFP setup messages go out on the
- * server's safety-alert path. Each has an on/off switch (default on, except the
- * optional daily loss review); the worker checks it before queueing. Safety alerts
- * have no switch.
+ * Demo trade pages (open, close, take-profit and stop updates), the daily summary, SFP
+ * setup and loss review messages go out on the server's safety-alert path. Each has an
+ * on/off switch (default on, except the optional daily loss review); the worker checks
+ * it before queueing. Safety alerts have no switch.
  */
 const SWITCHED: [keyof TelegramMessageSwitches, string, string][] = [
   ["trade_opened", "Trade opened", "Coin, direction, entry, stop and risk."],
   ["trade_closed", "Trade closed", "Result in dollars and R."],
+  [
+    "trade_updates",
+    "Take-profit and stop updates",
+    "Each take-profit fill and each stop move (break-even, trailing).",
+  ],
   ["daily_summary", "Daily summary", "Yesterday's trades, plus a weekly and monthly review."],
   ["sfp_setup", "SFP setup messages", "A confirmed SFP setup and what the bot did with it."],
   [
@@ -40,6 +45,7 @@ const SWITCHED: [keyof TelegramMessageSwitches, string, string][] = [
 const ALL_ON: Required<TelegramMessageSwitches> = {
   trade_opened: true,
   trade_closed: true,
+  trade_updates: true,
   daily_summary: true,
   sfp_setup: true,
   weekly_loss_review: true,

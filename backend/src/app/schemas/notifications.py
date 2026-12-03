@@ -25,6 +25,8 @@ class TelegramMessageSwitches(StrictModel):
 
     trade_opened: bool = True
     trade_closed: bool = True
+    # Stepped-exit take-profit fills and stop moves on a bot demo trade.
+    trade_updates: bool = True
     daily_summary: bool = True
     sfp_setup: bool = True
     weekly_loss_review: bool = True  # Sunday evening

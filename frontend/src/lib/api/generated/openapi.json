@@ -53886,6 +53886,11 @@
             "title": "Trade Opened",
             "type": "boolean"
           },
+          "trade_updates": {
+            "default": true,
+            "title": "Trade Updates",
+            "type": "boolean"
+          },
           "weekly_loss_review": {
             "default": true,
             "title": "Weekly Loss Review",

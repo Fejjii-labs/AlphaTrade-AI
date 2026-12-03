@@ -1,7 +1,8 @@
 """On/off switches for the Telegram messages sent on the safety-alert path.
 
-Trade opened, trade closed, daily summary, SFP setup and loss review messages go to the
-server-configured Telegram chat. Each can be switched off in Settings -> Alerts.
+Trade opened, trade closed, take-profit and stop updates, daily summary, SFP setup and
+loss review messages go to the server-configured Telegram chat. Each can be switched
+off in Settings -> Alerts.
 Every switch defaults to ON, so nothing changes until someone turns one off.
 Safety alerts have no switch.
 
@@ -33,6 +34,7 @@ STORAGE_KEY = "message_switches"
 SWITCH_FOR_CODE: dict[str, str] = {
     "demo_trade_opened": "trade_opened",
     "demo_trade_closed": "trade_closed",
+    "demo_trade_update": "trade_updates",
     "demo_daily_summary": "daily_summary",
     "sfp_spotter_setup": "sfp_setup",
     "loss_review_weekly": "weekly_loss_review",

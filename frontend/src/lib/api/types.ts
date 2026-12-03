@@ -3790,6 +3790,8 @@ export interface TelegramPolicyOptions {
 export interface TelegramMessageSwitches {
   trade_opened: boolean;
   trade_closed: boolean;
+  /** Stepped-exit take-profit fills and stop moves on a bot demo trade. */
+  trade_updates: boolean;
   daily_summary: boolean;
   sfp_setup: boolean;
   /** Sunday evening; default on. Absent on older APIs. */
