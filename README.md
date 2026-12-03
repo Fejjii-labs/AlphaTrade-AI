@@ -17,6 +17,8 @@
 > [!NOTE]
 > This is the **public showcase** of AlphaTrade AI. The source code is private. **Code access is available on request** for interviews and technical reviews: reach out on LinkedIn.
 
+<p align="center"><a href="https://alpha-trade-ai-eight.vercel.app/login"><b>👉 Try the live demo</b></a> &nbsp;·&nbsp; click <b>Try the demo</b> on the sign-in page. No account needed.</p>
+
 ---
 
 ## From gut feeling to a system
@@ -125,8 +127,9 @@ flowchart LR
 - One-tap **Take / Skip** ratings that feed the agent's trading profile.
 - Each message can be switched off. Safety alerts are always on.
 
-**👀 Try the demo**
+**👀 [Try the demo](https://alpha-trade-ai-eight.vercel.app/login)**
 - A **guest mode** gives each visitor their own sandbox with sample data. My real data is never shown.
+- The demo is for getting a feel for the app and its features. The **AI agent chat is switched off in the demo** for security and cost reasons; the screenshots below show it at work.
 
 ## A closer look
 
@@ -194,7 +197,7 @@ flowchart LR
 
 - **Better entries.** The research loop showed most losing trades never reach the first target, so entries come first.
 - **Rebuild the fast Nested timeframes** from my hand-marked charts, then re-test them on unseen data.
-- **More demo evidence**, including the live trial of moving the stop to break-even after the first take-profit.
+- **More demo evidence** for each strategy, and smarter runner exits, tested the same way before they go live.
 - **Real money for the bot**, only once the stats validate each strategy.
 
 ## Read more
