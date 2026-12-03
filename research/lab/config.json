@@ -1,0 +1,44 @@
+{
+  "_comment": "FIXED. Agents never edit this file (AGENT_LOOP.md). Its SHA-256 is written on every leaderboard row, so a change is visible. The pass rule is judged on the primary slippage level.",
+  "version": 1,
+  "slippage_bps": [0, 3, 5],
+  "primary_slippage_bps": 3,
+  "sets": {
+    "dev": {
+      "file": "dev.json",
+      "periods": [
+        {"name": "2023-11..2024-10", "from": "2023-11-01", "to": "2024-11-01", "source": "hist"},
+        {"name": "2024-11..2025-10", "from": "2024-11-01", "to": "2025-11-01", "source": "hist"},
+        {"name": "live-demo", "from": "2025-11-01", "to": "2100-01-01", "source": "live", "report_only": true}
+      ]
+    },
+    "holdout": {
+      "file": "holdout.json",
+      "locked": true,
+      "periods": [
+        {"name": "2020", "from": "2020-01-01", "to": "2021-01-01", "source": "hist"},
+        {"name": "2021", "from": "2021-01-01", "to": "2022-01-01", "source": "hist"},
+        {"name": "2022", "from": "2022-01-01", "to": "2023-01-01", "source": "hist"},
+        {"name": "2023-01..2023-10", "from": "2023-01-01", "to": "2023-11-01", "source": "hist"}
+      ]
+    }
+  },
+  "pass_rule": {
+    "dev": {
+      "min_diff_r_per_trade": 0.05,
+      "ci_low_must_exceed_zero": false,
+      "min_periods_better": 2
+    },
+    "holdout": {
+      "min_diff_r_per_trade": 0.05,
+      "ci_low_must_exceed_zero": true,
+      "min_periods_better": 3
+    }
+  },
+  "baseline": {
+    "_comment": "Baseline (live-rules) exits are stored on every trade by build_trades.py; this only documents the assumption.",
+    "nested": "TP1 0.75R 15%, TP2 50% and TP3 20% at the first of measured move / 4x HTF swing, break-even off, 15% runner trails 5 candles",
+    "dline": "the detector's own live ladder, break-even after TP1, runner trails 5 candles",
+    "live": "the demo trade's own targets and fractions; break-even after TP1 when the export says so"
+  }
+}

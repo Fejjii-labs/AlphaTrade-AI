@@ -1,0 +1,165 @@
+"""Candidate schema: one small JSON file = one change. Strict: unknown keys are errors.
+
+See research/lab/README.md for the field table. Everything defaults to "same as baseline",
+so an empty candidate ({"id": "x", "hypothesis": "y"}) replays the baseline exactly.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+
+SCHEMA_VERSION = 1
+TOP = {"schema", "id", "hypothesis", "tp", "legs", "stop", "filters", "skip", "enforce_live_checks"}
+TP_MODES = {"baseline", "fixed_r", "swing"}
+STOP_MODES = {"baseline", "none", "be_after_tp1", "minus_half_r_after_tp1", "be_at_r"}
+LEVEL_TFS = {"trade", "1h", "4h"}
+FILTER_KEYS = {"trend_4h", "vol_pct", "hours_utc", "min_opposing_level_r"}
+SKIP_KEYS = {"symbols", "families", "timeframes", "directions", "stages"}
+FAMILIES = {"nested", "dline", "live"}
+HASH_EXCLUDED = {"id", "hypothesis"}  # the hash covers behaviour only
+
+
+class CandidateError(ValueError):
+    pass
+
+
+def _keys(obj, allowed, where):
+    if not isinstance(obj, dict):
+        raise CandidateError(f"{where} must be an object")
+    extra = set(obj) - allowed
+    if extra:
+        raise CandidateError(f"{where}: unknown keys {sorted(extra)}")
+
+
+def _num(value, where, lo=None, hi=None):
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise CandidateError(f"{where} must be a number")
+    if (lo is not None and value < lo) or (hi is not None and value > hi):
+        raise CandidateError(f"{where} must be within [{lo}, {hi}]")
+    return float(value)
+
+
+def normalize(raw: dict) -> dict:
+    """Validate and fill defaults. Returns the normalized candidate (a new dict)."""
+    _keys(raw, TOP, "candidate")
+    if raw.get("schema", SCHEMA_VERSION) != SCHEMA_VERSION:
+        raise CandidateError(f"schema must be {SCHEMA_VERSION}")
+    cid = raw.get("id")
+    if not isinstance(cid, str) or not cid or len(cid) > 60 or not all(
+        ch.isalnum() or ch in "-_" for ch in cid
+    ):
+        raise CandidateError("id must be 1-60 chars of letters, digits, - or _")
+    hyp = raw.get("hypothesis")
+    if not isinstance(hyp, str) or len(hyp.strip()) < 10:
+        raise CandidateError("hypothesis must be a plain-words sentence (>= 10 chars)")
+
+    tp = dict(raw.get("tp") or {"mode": "baseline"})
+    _keys(tp, {"mode", "r", "tf", "min_r", "max_r"}, "tp")
+    mode = tp.get("mode", "baseline")
+    if mode not in TP_MODES:
+        raise CandidateError(f"tp.mode must be one of {sorted(TP_MODES)}")
+    out_tp: dict = {"mode": mode}
+    if mode == "fixed_r":
+        r = tp.get("r")
+        if not isinstance(r, list) or not 1 <= len(r) <= 3:
+            raise CandidateError("tp.r must be a list of 1-3 R multiples")
+        r = [_num(x, "tp.r[]", 0.1, 20) for x in r]
+        if r != sorted(r):
+            raise CandidateError("tp.r must be ascending")
+        out_tp["r"] = r
+    elif mode == "swing":
+        if tp.get("tf", "trade") not in LEVEL_TFS:
+            raise CandidateError(f"tp.tf must be one of {sorted(LEVEL_TFS)}")
+        lo = _num(tp.get("min_r", 0.5), "tp.min_r", 0.1, 20)
+        hi = _num(tp.get("max_r", 4.0), "tp.max_r", 0.1, 20)
+        if lo > hi:
+            raise CandidateError("tp.min_r must be <= tp.max_r")
+        out_tp.update({"tf": tp.get("tf", "trade"), "min_r": lo, "max_r": hi})
+    elif set(tp) - {"mode"}:
+        raise CandidateError("tp.baseline takes no other keys")
+
+    legs = raw.get("legs")
+    if legs is not None:
+        if not isinstance(legs, list) or not 1 <= len(legs) <= 3:
+            raise CandidateError("legs must be a list of 1-3 fractions (the runner is the rest)")
+        legs = [_num(x, "legs[]", 0.01, 1.0) for x in legs]
+        if sum(legs) > 1.0 + 1e-9:
+            raise CandidateError("legs must sum to at most 1")
+        if mode == "fixed_r" and len(legs) != len(out_tp["r"]):
+            raise CandidateError("legs and tp.r must have the same length")
+
+    stop = dict(raw.get("stop") or {"mode": "baseline"})
+    _keys(stop, {"mode", "x"}, "stop")
+    smode = stop.get("mode", "baseline")
+    if smode not in STOP_MODES:
+        raise CandidateError(f"stop.mode must be one of {sorted(STOP_MODES)}")
+    out_stop: dict = {"mode": smode}
+    if smode == "be_at_r":
+        out_stop["x"] = _num(stop.get("x"), "stop.x", 0.1, 10)
+    elif "x" in stop:
+        raise CandidateError("stop.x is only valid with stop.mode = be_at_r")
+
+    filters = dict(raw.get("filters") or {})
+    _keys(filters, FILTER_KEYS, "filters")
+    out_f: dict = {}
+    if filters.get("trend_4h"):
+        out_f["trend_4h"] = True
+    if filters.get("vol_pct") is not None:
+        v = filters["vol_pct"]
+        _keys(v, {"min", "max"}, "filters.vol_pct")
+        lo, hi = _num(v.get("min", 0), "vol_pct.min", 0, 100), _num(v.get("max", 100), "vol_pct.max", 0, 100)
+        if lo >= hi:
+            raise CandidateError("vol_pct.min must be < vol_pct.max")
+        out_f["vol_pct"] = {"min": lo, "max": hi}
+    if filters.get("hours_utc") is not None:
+        h = filters["hours_utc"]
+        _keys(h, {"allow", "deny"}, "filters.hours_utc")
+        if bool(h.get("allow")) == bool(h.get("deny")):
+            raise CandidateError("hours_utc needs exactly one of allow / deny")
+        key = "allow" if h.get("allow") else "deny"
+        hours = h[key]
+        if not isinstance(hours, list) or not all(isinstance(x, int) and 0 <= x <= 23 for x in hours):
+            raise CandidateError("hours_utc hours must be integers 0-23")
+        out_f["hours_utc"] = {key: sorted(set(hours))}
+    if filters.get("min_opposing_level_r") is not None:
+        o = filters["min_opposing_level_r"]
+        _keys(o, {"tf", "min_r"}, "filters.min_opposing_level_r")
+        if o.get("tf", "trade") not in LEVEL_TFS:
+            raise CandidateError(f"min_opposing_level_r.tf must be one of {sorted(LEVEL_TFS)}")
+        out_f["min_opposing_level_r"] = {"tf": o.get("tf", "trade"),
+                                         "min_r": _num(o.get("min_r"), "min_r", 0.1, 20)}
+
+    skip = dict(raw.get("skip") or {})
+    _keys(skip, SKIP_KEYS, "skip")
+    out_skip: dict = {}
+    for key in SKIP_KEYS:
+        if skip.get(key):
+            vals = skip[key]
+            if not isinstance(vals, list) or not all(isinstance(x, str) for x in vals):
+                raise CandidateError(f"skip.{key} must be a list of strings")
+            if key == "families" and not set(vals) <= FAMILIES:
+                raise CandidateError(f"skip.families must be within {sorted(FAMILIES)}")
+            out_skip[key] = sorted(set(vals))
+
+    enforce = raw.get("enforce_live_checks", True)
+    if not isinstance(enforce, bool):
+        raise CandidateError("enforce_live_checks must be true or false")
+    return {"schema": SCHEMA_VERSION, "id": cid, "hypothesis": hyp.strip(), "tp": out_tp,
+            "legs": legs, "stop": out_stop, "filters": out_f, "skip": out_skip,
+            "enforce_live_checks": enforce}
+
+
+def candidate_hash(cand: dict) -> str:
+    """SHA-256 of the behavioural part of a normalized candidate (not id or hypothesis)."""
+    body = {k: v for k, v in cand.items() if k not in HASH_EXCLUDED}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def load_candidate(path: str) -> dict:
+    with open(path) as handle:
+        try:
+            raw = json.load(handle)
+        except json.JSONDecodeError as exc:
+            raise CandidateError(f"{path}: not valid JSON ({exc})") from exc
+    return normalize(raw)
