@@ -1,0 +1,13 @@
+{
+  "id": "runner-swing-x4",
+  "hypothesis": "R1 (PREREG_runner_rules.md): The 5-candle trail on the trigger chart is too tight for a runner, so trailing the last confirmed swing on the chart 4x up (0.1 ATR buffer) lets Nested runners reach bigger moves more often than it gives back; no break-even after TP1 (harness baseline).",
+  "stop": {
+    "mode": "runner",
+    "be_after_tp1": false,
+    "trail": "swing",
+    "trail_tf": "x4",
+    "families": [
+      "nested"
+    ]
+  }
+}
