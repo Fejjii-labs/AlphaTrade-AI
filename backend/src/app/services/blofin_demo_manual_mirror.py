@@ -558,6 +558,10 @@ _OPEN_FILL_LEAD = timedelta(seconds=5)
 # How far before the full window a dependent read may reach for a position that
 # opened before the window and closed inside it (fills, funding and orders).
 _MAX_OPEN_LOOKBACK = timedelta(days=30)
+# BloFin's funding-fees endpoint rejects a begin..end span over 30 days (measured on
+# the live account 2026-12-03: 30 days ok, 31 refused). Positions, fills and orders
+# history accept longer spans. A longer funding read goes in slices of this size.
+_FUNDING_MAX_SPAN = timedelta(days=29)
 
 
 def _price_move_side(row: dict[str, Any]) -> str | None:
@@ -2055,19 +2059,56 @@ class BloFinDemoManualMirror:
         self, path: str, deps_begin: datetime, overlap: timedelta, end_ms: str
     ) -> tuple[list[dict[str, Any]], bool]:
         since = min(deps_begin, _since(self._cursor, path, deps_begin, overlap))
-        rows, capped = _history_pages(
-            self._client,
-            path,
-            _ms(since),
-            end_ms,
-            self._pace,
-            self._retry,
-            self._max_pages,
-            project=True,
-        )
+        if path == _FUNDING:
+            rows, capped = self._funding_slices(since, end_ms)
+        else:
+            rows, capped = _history_pages(
+                self._client,
+                path,
+                _ms(since),
+                end_ms,
+                self._pace,
+                self._retry,
+                self._max_pages,
+                project=True,
+            )
         if capped:
             self._log_page_cap(path, since, len(rows))
         return rows, capped
+
+    def _funding_slices(self, since: datetime, end_ms: str) -> tuple[list[dict[str, Any]], bool]:
+        """Funding rows for ``since``..``end_ms``, read newest slice first, no slice over
+        ``_FUNDING_MAX_SPAN``. A row seen in two slices is kept once (by ``billId``)."""
+        since_ms = int(_ms(since))
+        slice_end = int(end_ms)
+        span_ms = int(_FUNDING_MAX_SPAN.total_seconds() * 1000)
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        capped = False
+        while True:
+            slice_begin = max(since_ms, slice_end - span_ms)
+            found, slice_capped = _history_pages(
+                self._client,
+                _FUNDING,
+                str(slice_begin),
+                str(slice_end),
+                self._pace,
+                self._retry,
+                self._max_pages,
+                project=True,
+            )
+            capped = capped or slice_capped
+            for row in found:
+                key = row.get(_CURSOR[_FUNDING])
+                if key is not None:
+                    if str(key) in seen:
+                        continue
+                    seen.add(str(key))
+                rows.append(row)
+            del found
+            if slice_begin <= since_ms:
+                return rows, capped
+            slice_end = slice_begin - 1
 
     def _log_page_cap(self, path: str, since: datetime, rows: int) -> None:
         # BloFin pages newest first, so the unread rows are the oldest ones.
