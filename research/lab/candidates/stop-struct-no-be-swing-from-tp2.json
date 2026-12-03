@@ -1,0 +1,1 @@
+{"id": "stop-struct-no-be-swing-from-tp2", "hypothesis": "The break-even after TP1 costs more Nested winners than it saves losers, so no break-even and a structure stop from TP2 on should beat both the live trial and S1.", "stop": {"mode": "structure", "level": "swing", "tf": "trade", "be_after_tp1": false, "from_tp": 2, "families": ["nested"]}}

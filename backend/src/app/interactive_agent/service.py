@@ -71,6 +71,7 @@ from app.interactive_agent.conversation_context import (
     resolve_trade_followup,
 )
 from app.interactive_agent.daily_review import read_daily_review, render_daily_review
+from app.interactive_agent.fact_budget import assemble_facts
 from app.interactive_agent.knowledge_context import build_knowledge_context
 from app.interactive_agent.orchestration import propose_action
 from app.interactive_agent.paper_execution_explanation import read_paper_execution
@@ -615,20 +616,28 @@ class InteractiveAgentService:
             and not (action is not None and action[0].name == "paper_trade.prepare_execution")
         ):
             self.pending_reply_warnings = recorded_trade.warnings if recorded_trade else ()
-            factual = _with_trading_profile(
-                self._session,
+            # The two small authoritative blocks go first so the 16,000-character bound
+            # cannot cut them off behind long passages or document text (audit H-2).
+            factual = assemble_facts(
+                [
+                    _trading_profile_block(
+                        self._session,
+                        request.message,
+                        organization_id=organization_id,
+                        user_id=user_id,
+                    ),
+                    _live_bot_settings_block(
+                        self._session,
+                        self._settings,
+                        request.message,
+                        organization_id=organization_id,
+                        user_id=user_id,
+                    ),
+                    _loss_review_block(
+                        self._session, request.message, organization_id=organization_id
+                    ),
+                ],
                 factual,
-                request.message,
-                organization_id=organization_id,
-                user_id=user_id,
-            )
-            factual = _with_live_bot_settings(
-                self._session,
-                self._settings,
-                factual,
-                request.message,
-                organization_id=organization_id,
-                user_id=user_id,
             )
             memory_context = render_memory_context(
                 AgentMemoryService(self._session).confirmed(
@@ -1331,15 +1340,15 @@ _PROFILE_TOPIC = re.compile(
 )
 
 
-def _with_trading_profile(
-    session: Session, factual: str, message: str, *, organization_id: uuid.UUID, user_id: uuid.UUID
+def _trading_profile_block(
+    session: Session, message: str, *, organization_id: uuid.UUID, user_id: uuid.UUID
 ) -> str:
-    """Append the computed trading profile when the message is about trading decisions.
+    """The computed trading profile when the message is about trading decisions, else "".
 
     Read-only. Bounded by ``trading_profile.CONTEXT_CHARS`` (about 500 tokens).
     """
     if not _PROFILE_TOPIC.search(message):
-        return factual
+        return ""
     from app.services.trading_profile import load_profile, profile_context
 
     try:
@@ -1350,8 +1359,42 @@ def _with_trading_profile(
             )
     except SQLAlchemyError:
         logger.warning("interactive_agent_trading_profile_unavailable")
-        return factual
-    return f"{factual}\n\n{profile_context(profile)}"
+        return ""
+    return profile_context(profile)
+
+
+def _with_trading_profile(
+    session: Session, factual: str, message: str, *, organization_id: uuid.UUID, user_id: uuid.UUID
+) -> str:
+    """Append the trading profile block to ``factual`` (kept for callers that append)."""
+    block = _trading_profile_block(
+        session, message, organization_id=organization_id, user_id=user_id
+    )
+    return f"{factual}\n\n{block}" if block else factual
+
+
+_LOSS_REVIEW_TOPIC = re.compile(
+    r"\b(?:loss(?:es)?|losers?|losing|lost|stopped|stop[- ]?outs?|break-?even|"
+    r"swing|what[- ]?ifs?|take[- ]?profit|tp1|review)\b",
+    re.IGNORECASE,
+)
+
+
+def _loss_review_block(session: Session, message: str, *, organization_id: uuid.UUID) -> str:
+    """The stored weekly Loss review summary when the message is about losing trades, else "".
+
+    Read-only: one stored row of compact, templated text (no model wrote it).
+    """
+    if not _LOSS_REVIEW_TOPIC.search(message):
+        return ""
+    from app.services.loss_review import latest_agent_summary
+
+    try:
+        with session.begin_nested():
+            return latest_agent_summary(session, organization_id=organization_id)
+    except SQLAlchemyError:
+        logger.warning("interactive_agent_loss_review_unavailable")
+        return ""
 
 
 _BOT_SETTINGS_TOPIC = re.compile(
@@ -1360,6 +1403,27 @@ _BOT_SETTINGS_TOPIC = re.compile(
     r"bot|coins?|forward[- ]test|breakeven|break-even|trailing)\b",
     re.IGNORECASE,
 )
+
+
+def _live_bot_settings_block(
+    session: Session,
+    settings: Settings,
+    message: str,
+    *,
+    organization_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> str:
+    """The read-only Live bot settings block when the message asks about the bot, else "".
+
+    No secrets: only operator-chosen values (see ``services.live_bot_settings``).
+    """
+    if not _BOT_SETTINGS_TOPIC.search(message):
+        return ""
+    from app.services.live_bot_settings import load_live_bot_settings
+
+    return load_live_bot_settings(
+        session, settings, organization_id=organization_id, user_id=user_id
+    )
 
 
 def _with_live_bot_settings(
@@ -1371,18 +1435,11 @@ def _with_live_bot_settings(
     organization_id: uuid.UUID,
     user_id: uuid.UUID,
 ) -> str:
-    """Append the read-only Live bot settings block when the message asks about the bot.
-
-    No secrets: only operator-chosen values (see ``services.live_bot_settings``).
-    """
-    if not _BOT_SETTINGS_TOPIC.search(message):
-        return factual
-    from app.services.live_bot_settings import load_live_bot_settings
-
-    block = load_live_bot_settings(
-        session, settings, organization_id=organization_id, user_id=user_id
+    """Append the Live bot settings block to ``factual`` (kept for callers that append)."""
+    block = _live_bot_settings_block(
+        session, settings, message, organization_id=organization_id, user_id=user_id
     )
-    return f"{factual}\n\n{block}"
+    return f"{factual}\n\n{block}" if block else factual
 
 
 def _context_token(value: str | None) -> str | None:

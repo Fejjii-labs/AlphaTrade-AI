@@ -10,8 +10,9 @@ nothing is queued.
 Pages are queued on the caller's session and sent after commit, so a
 rolled-back write never notifies. They are sent at most once, on a background
 thread (each HTTP attempt times out within 5 seconds), so a worker cycle never
-waits on Telegram; a failed send is logged and not retried. Partial
-take-profit fills are not paged; they stay in the journal.
+waits on Telegram; a failed send is logged and not retried. Stepped-exit
+take-profit fills and stop moves have their own message
+(``services/demo_ladder_telegram.py``).
 
 Stop, size and strategy family come from the immutable trade plan, not the
 editable Journal row. Pages are plain text: coin, direction, strategy family,

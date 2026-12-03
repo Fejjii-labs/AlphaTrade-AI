@@ -18,6 +18,7 @@ import type { VoiceProvider } from "@/lib/voice/types";
 import type { BrowserRecognition } from "@/lib/voice/browser-voice-provider";
 import { agentTurnFixture } from "@/test/pilot-fixtures";
 import { agentTurn } from "@/lib/api/generated/client";
+import { ApiError } from "@/lib/api/client";
 import { clearPendingTurns, pendingFor, terminalFor } from "./turn-recovery";
 
 const recoveryScope = "00000000-0000-0000-0000-000000000001:00000000-0000-0000-0000-000000000002";
@@ -852,19 +853,68 @@ describe("Agent workspace", () => {
       message: "Use my rules", attachment_ids: [documentAttachment.attachment_id],
     });
   });
-  it("shows a plain message when an upload fails and retries it from the tray", async () => {
+  it("shows the specific reason when an upload fails and retries it from the tray", async () => {
     apiMocks.uploadAttachment
-      .mockRejectedValueOnce(new Error("File parsing is busy. Try the preview again shortly."))
+      .mockRejectedValueOnce(new ApiError("File parsing is busy. Try the preview again shortly.", 503, null))
       .mockResolvedValueOnce(documentAttachment);
     render(<AgentWorkspace />);
     const file = new File(["My rules"], "rules.txt", { type: "text/plain" });
     fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [file] } });
-    await screen.findByText("Couldn't read the file. Try again.");
-    expect(screen.queryByText(/busy/i)).not.toBeInTheDocument();
+    await screen.findByText("The file reader is busy. Retry in a moment.");
     fireEvent.click(screen.getByRole("button", { name: "Retry rules.txt" }));
     await screen.findByText("1 KB");
-    expect(screen.queryByText("Couldn't read the file. Try again.")).not.toBeInTheDocument();
+    expect(screen.queryByText("The file reader is busy. Retry in a moment.")).not.toBeInTheDocument();
     expect(apiMocks.uploadAttachment).toHaveBeenCalledTimes(2);
+  });
+  it("says the allowance is full, keeps the failed file with a retry, and blocks Send until it is dealt with", async () => {
+    apiMocks.agentTurn.mockResolvedValue({ ...agentTurnFixture, user_message_id: "m1", assistant_message_id: "m2" });
+    apiMocks.uploadAttachment.mockRejectedValueOnce(
+      new ApiError("Your unsent attachment allowance is full. Remove files you no longer need; unsent files are cleared after 24 hours.", 413, null));
+    render(<AgentWorkspace />);
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "compare these" } });
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["x"], "rules.txt")] } });
+    await screen.findByText(/attachment allowance is full/i);
+    expect(screen.getByRole("button", { name: "Retry rules.txt" })).toBeInTheDocument();
+    expect(screen.getByTestId("agent-failed-upload-hint")).toHaveTextContent("One file didn't upload.");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Remove rules.txt" }));
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  });
+  it("does not offer a retry for a file the server rejected", async () => {
+    apiMocks.uploadAttachment.mockRejectedValueOnce(new ApiError("The file could not be parsed safely.", 422, null));
+    render(<AgentWorkspace />);
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["x"], "scan.pdf")] } });
+    await screen.findByText("The file could not be parsed safely.");
+    expect(screen.queryByRole("button", { name: "Retry scan.pdf" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove scan.pdf" })).toBeInTheDocument();
+  });
+  it("after a reply clears only the files that were sent, not one added while it ran", async () => {
+    let reply!: (value: unknown) => void;
+    apiMocks.agentTurn.mockImplementation(() => new Promise((resolve) => { reply = resolve; }));
+    const second = { ...documentAttachment, attachment_id: "88888888-8888-4888-8888-888888888888", filename: "later.txt" };
+    apiMocks.uploadAttachment.mockResolvedValueOnce(documentAttachment).mockResolvedValueOnce(second);
+    render(<AgentWorkspace />);
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["x"], "rules.txt")] } });
+    await screen.findByText("rules.txt");
+    await waitFor(() => expect(screen.getAllByText("1 KB").length).toBe(1));
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Use my rules" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(apiMocks.agentTurn).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["y"], "later.txt")] } });
+    await screen.findByText("later.txt");
+    await act(async () => reply({ ...agentTurnFixture, user_message_id: "m1", assistant_message_id: "m2",
+      conversation_id: "11111111-1111-4111-8111-111111111111" }));
+    await waitFor(() => expect(screen.queryByLabelText("Remove rules.txt")).toBeNull());
+    expect(screen.getByLabelText("Remove later.txt")).toBeInTheDocument();
+  });
+  it("deletes stored uploads when the tray is cleared with New conversation instead of sending", async () => {
+    apiMocks.uploadAttachment.mockResolvedValue(documentAttachment);
+    render(<AgentWorkspace />);
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [new File(["x"], "rules.txt")] } });
+    await screen.findByText("1 KB");
+    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    await waitFor(() => expect(apiMocks.deleteAttachment).toHaveBeenCalledWith(documentAttachment.attachment_id));
+    expect(screen.queryByTestId("agent-pending-attachments")).toBeNull();
   });
   it("retains a timed-out generated request across remount and only replays it on explicit recovery", async () => {
     apiMocks.agentTurn.mockImplementation(agentTurn);

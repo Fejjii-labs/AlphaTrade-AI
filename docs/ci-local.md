@@ -18,6 +18,15 @@ and runs focused pytest targets. The selector compares the working tree
 contract drift detection, and a production build. Use a development checkout
 without deployment environment settings.
 
+Test selection: a changed `backend/src/app/` file selects `tests/test_<file stem>*.py`.
+For the agent, router, retrieval, guardrail, voice and capture code
+(`AGENT_SOURCE_PATHS` in `scripts/run_backend_focused.py`) it also selects every test
+that imports the file, or an agent module that imports it, found by reading the
+tests' imports; no test list is kept by hand. A change under `backend/prompts/` selects
+the prompt registry, prompt hash and version-manifest tests. A prompt edit needs a
+`# version` bump and a matching entry in `backend/tests/fixtures/prompt_manifest.json`
+(the failing test prints the entry to paste).
+
 ## Optional pre-push hook
 
 ```sh

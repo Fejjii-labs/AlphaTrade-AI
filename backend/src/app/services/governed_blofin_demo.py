@@ -111,6 +111,11 @@ from app.services.canonical_paper_execution import CanonicalPaperExecutionServic
 from app.services.canonical_serialization import canonical_sha256
 from app.services.demo_account_history import has_demo_entry_history
 from app.services.demo_data_mode import demo_data_mode_enabled
+from app.services.demo_ladder_telegram import (
+    demo_ladder_pages_enabled,
+    ladder_update,
+    queue_demo_ladder_update_telegram,
+)
 from app.services.demo_leverage_config import DemoLeverageConfig
 from app.services.demo_lifecycle_resolution import resolve_verified_demo_exit
 from app.services.demo_risk_v2 import (
@@ -136,6 +141,7 @@ from app.services.execution_service import ExecutionService
 from app.services.paper_alert_service import PaperAlertService
 from app.services.partial_exits.demo import (
     STOP_ONLY_HOLD_REASONS,
+    DemoExitRecord,
     DemoExitStore,
     DemoLadderPosition,
     GovernedDemoPartialExitManager,
@@ -150,6 +156,7 @@ from app.services.partial_exits.demo_wiring import (
 from app.services.partial_exits.flags import BLOFIN_DEMO_VENUE, partial_exits_enabled
 from app.services.partial_exits.ladder import LadderRefusal
 from app.services.partial_exits.paper_terms import PartialExitTerms
+from app.services.partial_exits.position import rebuild_position_state
 from app.services.planned_reward_risk import PlannedRewardRiskError, planned_reward_risk
 from app.services.risk.kill_switch import KillSwitchService
 from app.services.risk.settings_service import RiskSettingsService
@@ -2635,7 +2642,11 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         hold = self._demo_ladder_hold(session, command)
         if hold is not None and hold not in STOP_ONLY_HOLD_REASONS:
             return f"demo_ladder_held_{hold}"
+        before: DemoExitRecord | None = None
         try:
+            store = self._demo_ladder_store(session, command, terms)
+            if demo_ladder_pages_enabled(self._settings):
+                before = store.load(command.id)  # what is new after the step gets a message
             backup_stop = bool(getattr(self._settings, "governed_demo_ladder_backup_stop", False))
             # With the backup stop off, nothing changes: no entry identity is passed.
             venue = (
@@ -2657,10 +2668,14 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             manager = GovernedDemoPartialExitManager(
                 settings=self._settings,
                 venue=venue,
-                store=self._demo_ladder_store(session, command, terms),
+                store=store,
                 hold=lambda organization_id: self._demo_ladder_hold(session, command),
                 backup_stop=backup_stop,
                 breakeven=bool(getattr(self._settings, "governed_demo_ladder_breakeven", True)),
+                resting_targets=getattr(
+                    self._settings, "governed_demo_ladder_resting_targets", False
+                )
+                is True,
             )
             report = manager.step(
                 DemoLadderPosition(command.organization_id, command.id, terms),
@@ -2688,6 +2703,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             ",".join(report.placed),
             ",".join(report.alerts),
         )
+        if before is not None:
+            self._queue_ladder_update(session, command, plan, terms, before, store)
         if report.status == "held":
             reason = report.reason.split(":", 1)[0]
             if reason in OPERATOR_HOLD_REASONS or reason == "fill_refused":
@@ -2697,6 +2714,53 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         if report.status == "closed":
             return "demo_ladder_flat_awaiting_exit_proof"
         return f"demo_ladder_{report.status}"
+
+    def _queue_ladder_update(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        terms: PartialExitTerms,
+        before: DemoExitRecord,
+        store: DemoExitStore,
+    ) -> None:
+        """Queue the take-profit / stop update for what this step newly recorded.
+
+        The event is a fill id or stop-move key entering the durable record for the
+        first time, and the message is queued on this session (sent after commit), so
+        a replay or restart that records nothing new sends nothing. Fail-soft like
+        ``_queue_trade_telegram``: a database error is re-raised, anything else logged.
+        """
+
+        try:
+            after = store.load(command.id)
+            state = rebuild_position_state(
+                terms.open_state(), fills=after.fills, stop_moves=after.stop_moves
+            )
+            update = ladder_update(
+                before_fill_ids=frozenset(fill.fill_id for fill in before.fills),
+                before_move_keys=frozenset(move.key for move in before.stop_moves),
+                after=state,
+            )
+            if update is None:
+                return
+            queue_demo_ladder_update_telegram(
+                session,
+                self._settings,
+                organization_id=command.organization_id,
+                trade_key=command.id,
+                update=update,
+                symbol=plan.execution_instrument,
+                strategy=_strategy_name(session, plan, command.organization_id),
+                timeframe=plan.timeframe,
+                contract_multiplier=plan.instrument_rules.contract_multiplier,
+            )
+        except SQLAlchemyError:
+            raise
+        except Exception:
+            logger.warning(
+                "demo_ladder_update_telegram_failed command_id=%s", command.id, exc_info=True
+            )
 
     def _protect_unsplittable(
         self,
@@ -3264,6 +3328,11 @@ _LADDER_PROBLEMS = {
     ),
     "backup_stop_failed": "the backup stop on BloFin could not be placed or moved",
     "close_place_failed": "BloFin refused a closing order (a target or the stop)",
+    "resting_target_place_failed": (
+        "a take-profit order could not be rested on BloFin; that target is checked each "
+        "cycle instead and can miss a short wick"
+    ),
+    "resting_cancel_failed": "a resting take-profit order on BloFin could not be cancelled",
     "step_failed": "the bot could not run its exit check (stop and targets) this cycle",
 }
 

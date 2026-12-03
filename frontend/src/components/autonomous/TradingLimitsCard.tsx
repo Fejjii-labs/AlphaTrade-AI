@@ -275,7 +275,8 @@ export function TradingLimitsCard({ bot, account, owner, ownerReason, onBotSaved
         <form className="space-y-6" onSubmit={(e) => void handleSubmit(e)}>
           <p className="text-xs text-text-muted">
             Account limits apply to every trade, manual or bot. Bot limits apply to the autonomous bot and are held to
-            the account limits.
+            the account limits. Trades per day and risk per trade are enforced; daily loss figures are warnings, and
+            the account equity stop (pause) is the only daily loss brake.
           </p>
           <Section id="caps" title="Daily loss and trade caps">
             <div className="grid gap-4 md:grid-cols-2">
@@ -305,7 +306,10 @@ export function TradingLimitsCard({ bot, account, owner, ownerReason, onBotSaved
                   onChange={(e) => setBot({ max_trades_per_day: e.target.value })}
                 />
               </Field>
-              <Field label="Account: daily loss limit (amount)">
+              <Field
+                label="Account: daily loss limit (amount)"
+                hint="Warning only. It does not stop trading; the account equity stop (pause) does."
+              >
                 <Input
                   data-testid="risk-daily-loss-limit"
                   placeholder="e.g. 50"
@@ -313,7 +317,10 @@ export function TradingLimitsCard({ bot, account, owner, ownerReason, onBotSaved
                   onChange={(e) => setAccount({ daily_loss_limit: e.target.value })}
                 />
               </Field>
-              <Field label="Bot: daily loss limit (%)" hint={`Max ${botDailyMax}% of equity`}>
+              <Field
+                label="Bot: daily loss limit (%)"
+                hint={`Max ${botDailyMax}% of equity. Reference only: it does not stop the bot. The account equity stop is the only daily loss brake.`}
+              >
                 <Input
                   data-testid="autonomous-daily-loss-percent"
                   inputMode="decimal"
@@ -335,7 +342,13 @@ export function TradingLimitsCard({ bot, account, owner, ownerReason, onBotSaved
               </Field>
               <Field
                 label="Bot: risk per trade (%)"
-                hint={`Max ${botRiskMax}% of portfolio. Empty uses grade risk (below).`}
+                hint={`Max ${botRiskMax}% of portfolio. ${
+                  bot.using_defaults
+                    ? "Applies once you save."
+                    : bot.risk_per_trade_percent
+                      ? `The bot sizes every trade at ${bot.risk_per_trade_percent}%.`
+                      : "Empty: the bot sizes by trade grade."
+                }`}
               >
                 <Input
                   data-testid="autonomous-risk-per-trade"

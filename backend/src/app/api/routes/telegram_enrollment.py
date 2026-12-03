@@ -16,8 +16,10 @@ from pydantic import BaseModel, ConfigDict
 from app.core.config import Environment
 from app.core.dependencies import SettingsDep
 from app.core.errors import ConflictError
+from app.core.guest_sandbox import ensure_not_guest
 from app.db.session import get_session_factory
 from app.persistence.composition import build_postgres_telegram_security_store
+from app.security.guest import forbid_guest_sandbox
 from app.security.rate_limit import tenant_rate_limit_dependency
 from app.security.rbac import TraderDep
 from app.telegram_activation.policy import PAPER_ACTIVATION_BACKOFF
@@ -25,7 +27,11 @@ from app.telegram_activation.runtime import _NoSend
 from app.telegram_security.clock import SystemClock
 from app.telegram_security.protocol import TelegramSecurityProtocol
 
-router = APIRouter(prefix="/telegram-paper", tags=["telegram-paper"])
+router = APIRouter(
+    prefix="/telegram-paper",
+    tags=["telegram-paper"],
+    dependencies=[Depends(forbid_guest_sandbox)],  # guest sandboxes never reach this router
+)
 
 # The protocol's own limiter is rebuilt per request; this shared one holds across
 # requests and instances (L16).
@@ -55,6 +61,8 @@ def start_telegram_enrollment(
     settings: SettingsDep,
 ) -> EnrollmentStartResponse:
     """Issue one enrollment token for an OWNER or TRADER. Does not log the token."""
+
+    ensure_not_guest(tenant, what="telegram_enrollment")
 
     if settings.environment is Environment.PRODUCTION and not settings.production_demo_active:
         raise ConflictError(

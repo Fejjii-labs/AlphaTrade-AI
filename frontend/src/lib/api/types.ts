@@ -1272,8 +1272,11 @@ export interface StrategyTradeStats {
   closed_trades: number;
   wins: number;
   losses: number;
+  breakeven: number;
+  /** wins / (wins + losses), the same as the Dashboard and Trades → Stats. */
   win_rate: number | null;
-  net_pnl: string;
+  /** Null when no counted trade has a recorded net P&L (never zero). */
+  net_pnl: string | null;
   open_positions: number;
   last_trade_at: string | null;
 }
@@ -1292,8 +1295,10 @@ export interface StrategyStatsRow {
 export interface AutonomousStrategyStatsView {
   strategies: StrategyStatsRow[];
   unattributed: StrategyTradeStats;
+  /** Account scope the figures are for (same scopes as the Dashboard calendar). */
+  scope: JournalDashboardScope;
   excluded_sources: string[];
-  // Allowlist of journal sources counted in the totals.
+  // Journal sources counted in the totals for this scope.
   counted_sources: string[];
 }
 
@@ -2326,6 +2331,17 @@ export interface Organization {
   id: string;
   name: string;
   created_at: string;
+  /** True for a "Try the demo" guest sandbox: synthetic data, no outside connections. */
+  is_guest_sandbox?: boolean;
+  /** When the guest sandbox is cleaned up; null for real workspaces. */
+  guest_expires_at?: string | null;
+}
+
+/** GET /auth/guest-demo/status (public). */
+export interface GuestDemoStatus {
+  enabled: boolean;
+  ttl_hours: number;
+  daily_message_limit: number;
 }
 
 export interface TokenPair {
@@ -3770,12 +3786,18 @@ export interface TelegramPolicyOptions {
   strategy_families?: TelegramFilterOption[];
 }
 
-/** On/off for the four server-chat Telegram messages; all default on. */
+/** On/off for the server-chat Telegram messages; all default on except the daily loss review. */
 export interface TelegramMessageSwitches {
   trade_opened: boolean;
   trade_closed: boolean;
+  /** Stepped-exit take-profit fills and stop moves on a bot demo trade. */
+  trade_updates: boolean;
   daily_summary: boolean;
   sfp_setup: boolean;
+  /** Sunday evening; default on. Absent on older APIs. */
+  weekly_loss_review?: boolean;
+  /** Optional daily review; default off. Absent on older APIs. */
+  daily_loss_review?: boolean;
 }
 
 export interface NotificationPreferences {
@@ -4600,9 +4622,13 @@ export interface JournalTradeStatsMetrics {
   win_rate: number | null;
   pnl_sample_count: number;
   net_pnl_total: string | null;
-  /** Liquidated closes. Every other figure still includes them. */
+  /** Liquidations (BloFin orderCategory) and their net P&L. Every other figure still includes them. */
   liquidation_count?: number;
-  /** Set only when liquidation_count is above 0. */
+  liquidation_net_pnl?: string | null;
+  /** Not liquidated, final close lost its whole margin (ratio <= -1), and its net P&L. */
+  full_margin_loss_count?: number;
+  full_margin_loss_net_pnl?: string | null;
+  /** Net P&L without both; set only when either count is above 0. */
   net_pnl_excluding_liquidations?: string | null;
   gross_pnl_total: string | null;
   expectancy: string | null;
@@ -4677,6 +4703,8 @@ export type JournalStatsParams = {
   execution_actor?: ExecutionActor;
   /** Account the figures are about. Server default: demo. */
   account?: "demo" | "real_money";
+  /** Same scopes as the Dashboard calendar; when set, the rows are exactly the calendar's rows. */
+  scope?: JournalDashboardScope;
   date_from?: string;
   date_to?: string;
   limit?: number;
@@ -4724,9 +4752,13 @@ export interface JournalDashboardSummary {
   breakeven: number;
   win_rate: number | null;
   net_pnl: string | null;
-  /** Liquidated closes. Every other figure still includes them. */
+  /** Liquidations (BloFin orderCategory) and their net P&L. Every other figure still includes them. */
   liquidation_count?: number;
-  /** Set only when liquidation_count is above 0. */
+  liquidation_net_pnl?: string | null;
+  /** Not liquidated, final close lost its whole margin (ratio <= -1), and its net P&L. */
+  full_margin_loss_count?: number;
+  full_margin_loss_net_pnl?: string | null;
+  /** Net P&L without both; set only when either count is above 0. */
   net_pnl_excluding_liquidations?: string | null;
   gross_profit: string | null;
   gross_loss: string | null;

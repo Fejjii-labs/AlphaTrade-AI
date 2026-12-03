@@ -170,14 +170,14 @@ it("shows Trades and Stats as URL tabs that keep the account; Stats follows the 
   expect(stats).toHaveTextContent("Net P&L+42.50");
   expect(screen.queryByRole("region", { name: "By source" })).not.toBeInTheDocument();
   expect(within(screen.getByRole("region", { name: "By symbol" })).getByText("-3.00")).toHaveClass("text-negative");
-  expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "strategy", source: "paper_execution" });
+  expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "strategy", source: "paper_execution", scope: "demo" });
   vi.mocked(api.journal.statistics).mockClear();
   cleanup();
   params.set("account", "demo");
   render(<JournalPage />);
   await screen.findByTestId("trade-stats");
-  expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "strategy", source: "blofin_demo_manual" });
-  expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "symbol", source: "blofin_demo_manual" });
+  expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "strategy", source: "blofin_demo_manual", scope: "demo" });
+  expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "symbol", source: "blofin_demo_manual", scope: "demo" });
   expect(api.journal.listTrades).not.toHaveBeenCalled();
 });
 

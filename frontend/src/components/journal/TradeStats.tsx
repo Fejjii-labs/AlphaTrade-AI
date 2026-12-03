@@ -8,6 +8,7 @@ import { Stat, StatStrip } from "@/components/ui/stat-strip";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { api } from "@/lib/api";
 import type {
+  JournalDashboardScope,
   JournalStatsBucket,
   JournalTradeSource,
   JournalTradeStatsMetrics,
@@ -27,6 +28,7 @@ import type { AccountView } from "@/lib/journal-account";
 import { cn } from "@/lib/utils";
 
 import { LiveMirrorStatusLine, RealMoneyBadge } from "./AccountPicker";
+import { LossReviewSection } from "./LossReviewSection";
 
 function signedMoney(value: string | null | undefined): string | null {
   if (value == null) return null;
@@ -173,7 +175,13 @@ function StrategyBreakdown({ buckets, filters }: { buckets: JournalStatsBucket[]
   );
 }
 
-// One source per account tab; backtest, imported and other sources stay out.
+// One source per account tab; backtest, imported and other sources stay out. Each tab asks for
+// the same account scope as the Dashboard, so both screens count exactly the same trades.
+const TAB_SCOPE: Record<AccountView, JournalDashboardScope> = {
+  bot: "demo",
+  demo: "demo",
+  real_money: "real_money",
+};
 const TAB_SOURCE: Record<AccountView, JournalTradeSource> = {
   bot: "paper_execution",
   demo: "blofin_demo_manual",
@@ -190,8 +198,7 @@ export function TradeStats({ account = "bot" }: { account?: AccountView }) {
   const source = TAB_SOURCE[account];
   const [filters, setFilters] = useState<Filters>({ family: ALL, coin: ALL, timeframe: ALL, direction: ALL, sort: "net" });
   const loader = useCallback(async () => {
-    // Real money must be asked for explicitly; demo and bot send no account parameter.
-    const scoped = { source, ...(account === "real_money" ? { account } : {}) };
+    const scoped = { source, scope: TAB_SCOPE[account] };
     const [strategy, symbol] = await Promise.allSettled([
       api.journal.statistics({ group_by: "strategy", ...scoped }),
       api.journal.statistics({ group_by: "symbol", ...scoped }),
@@ -242,19 +249,45 @@ export function TradeStats({ account = "bot" }: { account?: AccountView }) {
           }
         />
         {(m.liquidation_count ?? 0) > 0 ? (
-          <>
-            <Stat label="Liquidations" value={String(m.liquidation_count)} />
-            <Stat
-              label="Net P&L excl. liquidations"
-              value={
-                signedMoney(m.net_pnl_excluding_liquidations) == null ? null : (
-                  <span className={pnlClass(m.net_pnl_excluding_liquidations)}>
-                    {signedMoney(m.net_pnl_excluding_liquidations)}
+          <Stat
+            label="Liquidations"
+            value={
+              <span>
+                {m.liquidation_count}
+                {signedMoney(m.liquidation_net_pnl) == null ? null : (
+                  <span className={pnlClass(m.liquidation_net_pnl)}> · {signedMoney(m.liquidation_net_pnl)}</span>
+                )}
+              </span>
+            }
+          />
+        ) : null}
+        {(m.full_margin_loss_count ?? 0) > 0 ? (
+          <Stat
+            label="Lost full margin"
+            value={
+              <span>
+                {m.full_margin_loss_count}
+                {signedMoney(m.full_margin_loss_net_pnl) == null ? null : (
+                  <span className={pnlClass(m.full_margin_loss_net_pnl)}>
+                    {" "}
+                    · {signedMoney(m.full_margin_loss_net_pnl)}
                   </span>
-                )
-              }
-            />
-          </>
+                )}
+              </span>
+            }
+          />
+        ) : null}
+        {(m.liquidation_count ?? 0) + (m.full_margin_loss_count ?? 0) > 0 ? (
+          <Stat
+            label="Net P&L excl. both"
+            value={
+              signedMoney(m.net_pnl_excluding_liquidations) == null ? null : (
+                <span className={pnlClass(m.net_pnl_excluding_liquidations)}>
+                  {signedMoney(m.net_pnl_excluding_liquidations)}
+                </span>
+              )
+            }
+          />
         ) : null}
         <Stat label="Profit factor" value={m.profit_factor == null ? null : m.profit_factor.toFixed(2)} />
         <Stat label="Avg R" value={m.average_r == null ? null : m.average_r.toFixed(2)} />
@@ -265,6 +298,7 @@ export function TradeStats({ account = "bot" }: { account?: AccountView }) {
         title="By symbol"
         buckets={data.bySymbol && sortBuckets(data.bySymbol.filter((b) => !filters.coin || coinOf(b.key) === filters.coin), filters.sort)}
       />
+      {account === "bot" ? <LossReviewSection /> : null}
     </div>
   );
 }

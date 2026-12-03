@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from typing import Protocol
 
 import structlog
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
@@ -47,6 +47,7 @@ from app.api.routes import (
     knowledge,
     learning_analytics,
     lessons,
+    loss_review,
     manual_levels,
     market,
     market_watcher,
@@ -77,6 +78,7 @@ from app.api.routes import (
     watcher_paper,
     worker,
 )
+from app.core.body_limit import BodySizeLimitMiddleware, build_body_limit_rules
 from app.core.config import Environment, Settings, get_settings
 from app.core.deployment_safety import deployment_posture
 from app.core.errors import UnhandledErrorMiddleware, register_exception_handlers
@@ -86,6 +88,7 @@ from app.core.middleware import RequestContextMiddleware
 from app.providers.factory import resolve_providers
 from app.providers.qdrant import get_process_vector_store
 from app.providers.registry import build_default_registry, get_provider_registry
+from app.security.guest import guest_sandbox_gate
 from app.strategies.registry import build_default_registry as build_strategy_registry
 from app.strategies.registry import get_strategy_registry
 from app.tools.registry import build_default_registry as build_tool_registry
@@ -234,6 +237,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url="/redoc" if docs_enabled else None,
         openapi_url="/openapi.json" if docs_enabled else None,
         lifespan=_lifespan,
+        dependencies=[Depends(guest_sandbox_gate)],
     )
     app.state.settings = settings
     app.state.telegram_paper_activation = None
@@ -251,6 +255,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Innermost first: unhandled errors become a JSON 500 *inside* CORS so the
     # browser sees the envelope (with request id) instead of "Failed to fetch".
+    # Body caps sit innermost so their 413 passes through CORS and request-id like any answer.
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        default_max_bytes=settings.max_request_body_bytes,
+        rules=build_body_limit_rules(settings),
+    )
     app.add_middleware(UnhandledErrorMiddleware)
     app.add_middleware(
         CORSMiddleware,
@@ -318,6 +328,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         experiments.router,
         trendpulse_screening.router,
         positions.router,
+        loss_review.router,
         journal.router,
         lessons.router,
         analytics.router,

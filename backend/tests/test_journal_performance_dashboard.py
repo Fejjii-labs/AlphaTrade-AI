@@ -43,14 +43,13 @@ from app.schemas.journal_performance_dashboard import (
 from app.schemas.journal_statistics import SampleConfidence
 from app.services.journal_performance_dashboard_service import (
     SCOPE_LABELS,
-    SCOPE_RULES,
     JournalPerformanceDashboardService,
     ScoreTargets,
     _local_date,
     build_dashboard,
-    classify,
     local_day_bounds,
 )
+from app.services.journal_trade_figures import SCOPE_RULES, classify
 from tests.test_at031_journal_statistics import (
     _BASE,
     ORG_A,
@@ -199,8 +198,8 @@ def test_expectancy_divides_by_pnl_sample_not_closed_trades() -> None:
     ]
     s = _build(rows).summary
     assert (s.trade_count, s.pnl_sample_count) == (6, 5)
-    # The label still counts toward win/loss counts (one classifier) ...
-    assert (s.wins, s.losses, s.breakeven) == (3, 2, 1)
+    # A stored WIN label with no net PnL is undecided: win/loss come from net PnL only.
+    assert (s.wins, s.losses, s.breakeven) == (2, 2, 1)
     # ... but expectancy is over the 5 trades with PnL: 100 / 5 = 20, not 100 / 6.
     assert s.net_pnl == Decimal("100")
     assert s.expectancy == Decimal("20")
@@ -288,7 +287,7 @@ def test_classifier_counts_match_average_buckets() -> None:
     assert [classify(r) for r in rows] == [
         TradeResult.WIN,
         TradeResult.BREAKEVEN,
-        TradeResult.LOSS,  # no PnL: recorded label
+        None,  # no PnL: undecided, the stored label is not trusted
         TradeResult.LOSS,
     ]
     s = _build(rows).summary
@@ -296,7 +295,7 @@ def test_classifier_counts_match_average_buckets() -> None:
     losers = [r for r in rows_with_pnl if classify(r) == TradeResult.LOSS]
     assert s.average_win == sum((r.net_pnl or Decimal(0)) for r in winners) / len(winners)
     assert s.average_loss == sum((r.net_pnl or Decimal(0)) for r in losers) / len(losers)
-    assert (s.wins, s.losses, s.breakeven) == (1, 2, 1)
+    assert (s.wins, s.losses, s.breakeven) == (1, 1, 1)
 
 
 # Fee/funding fixtures. Convention (BloFin demo mirror, canonical close):
@@ -359,7 +358,9 @@ def test_missing_pnl_is_counted_but_not_summed() -> None:
     assert result.summary.pnl_sample_count == 0
     assert result.summary.net_pnl is None
     assert result.summary.expectancy is None
-    assert result.summary.wins == 1
+    # Neither row has a net PnL, so neither is a win or a loss (the WIN label is not trusted).
+    assert (result.summary.wins, result.summary.losses) == (0, 0)
+    assert result.summary.win_rate is None
     assert result.days[0].net_pnl is None
     assert result.cumulative == []
     assert any("no recorded net PnL" in w for w in result.warnings)

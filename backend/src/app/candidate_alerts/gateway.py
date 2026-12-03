@@ -141,6 +141,16 @@ class CandidateAlertGateway:
                 "chat": recipient.chat_id,
             }
         )
+        key = _outbox_key(identity)
+        # The key names the setup event, not its wording. After a worker restart the
+        # Watcher replays the scan and rebuilds the summary, and time-varying text
+        # (for example a level age) must not turn that into a second, conflicting
+        # payload. A row already queued for this setup event means it was alerted once.
+        existing = self._protocol.store.get_outbox_by_idempotency(
+            organization_id=recipient.organization_id, idempotency_key=key
+        )
+        if existing is not None:
+            return existing
         return self._protocol.enqueue_outbound(
             organization_id=recipient.organization_id,
             user_id=recipient.user_id,
@@ -148,7 +158,7 @@ class CandidateAlertGateway:
             chat_id=recipient.chat_id,
             binding_id=recipient.binding_id,
             text=summary.text(),
-            idempotency_key=_outbox_key(identity),
+            idempotency_key=key,
             notification_event=event,
         )
 

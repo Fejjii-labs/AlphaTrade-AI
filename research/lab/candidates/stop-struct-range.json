@@ -1,0 +1,1 @@
+{"id": "stop-struct-range", "hypothesis": "Trailing the stop to structure formed during the trade gives back less of the move on trades that reach TP2/TP3 and then reverse, while staying far enough from price not to cut many winners short.", "stop": {"mode": "structure", "level": "range", "tf": "trade", "families": ["nested"], "be_after_tp1": true}}

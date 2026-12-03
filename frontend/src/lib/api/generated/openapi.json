@@ -4453,6 +4453,10 @@
             "title": "Excluded Sources",
             "type": "array"
           },
+          "scope": {
+            "$ref": "#/components/schemas/JournalDashboardScope",
+            "default": "demo"
+          },
           "strategies": {
             "items": {
               "$ref": "#/components/schemas/StrategyStatsRow"
@@ -18169,6 +18173,30 @@
         "title": "GroupBreakdownSchema",
         "type": "object"
       },
+      "GuestDemoStatus": {
+        "description": "Public: whether the login page may offer \"Try the demo\", and what a sandbox allows.",
+        "properties": {
+          "daily_message_limit": {
+            "title": "Daily Message Limit",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "ttl_hours": {
+            "title": "Ttl Hours",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "ttl_hours",
+          "daily_message_limit"
+        ],
+        "title": "GuestDemoStatus",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -20626,6 +20654,23 @@
             ],
             "title": "Expectancy"
           },
+          "full_margin_loss_count": {
+            "default": 0,
+            "title": "Full Margin Loss Count",
+            "type": "integer"
+          },
+          "full_margin_loss_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Margin Loss Net Pnl"
+          },
           "gross_loss": {
             "anyOf": [
               {
@@ -20654,6 +20699,18 @@
             "default": 0,
             "title": "Liquidation Count",
             "type": "integer"
+          },
+          "liquidation_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Liquidation Net Pnl"
           },
           "losses": {
             "default": 0,
@@ -22671,6 +22728,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/TradeRuleCompliance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JournalDashboardScope"
               },
               {
                 "type": "null"
@@ -25195,6 +25262,23 @@
             ],
             "title": "Fees Total"
           },
+          "full_margin_loss_count": {
+            "default": 0,
+            "title": "Full Margin Loss Count",
+            "type": "integer"
+          },
+          "full_margin_loss_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Margin Loss Net Pnl"
+          },
           "funding_total": {
             "anyOf": [
               {
@@ -25223,6 +25307,18 @@
             "default": 0,
             "title": "Liquidation Count",
             "type": "integer"
+          },
+          "liquidation_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Liquidation Net Pnl"
           },
           "losses": {
             "default": 0,
@@ -27319,6 +27415,282 @@
           "planned_loss_amount"
         ],
         "title": "LossAcceptanceUpdate",
+        "type": "object"
+      },
+      "LossReviewGroup": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tally": {
+            "$ref": "#/components/schemas/LossReviewTally"
+          }
+        },
+        "required": [
+          "name",
+          "tally"
+        ],
+        "title": "LossReviewGroup",
+        "type": "object"
+      },
+      "LossReviewResponse": {
+        "properties": {
+          "available": {
+            "description": "False for guest sandboxes, which are never reviewed.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "by_coin": {
+            "items": {
+              "$ref": "#/components/schemas/LossReviewGroup"
+            },
+            "title": "By Coin",
+            "type": "array"
+          },
+          "by_strategy": {
+            "items": {
+              "$ref": "#/components/schemas/LossReviewGroup"
+            },
+            "title": "By Strategy",
+            "type": "array"
+          },
+          "by_timeframe": {
+            "items": {
+              "$ref": "#/components/schemas/LossReviewGroup"
+            },
+            "title": "By Timeframe",
+            "type": "array"
+          },
+          "headline": {
+            "title": "Headline",
+            "type": "string"
+          },
+          "overall": {
+            "$ref": "#/components/schemas/LossReviewTally"
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/LossReviewTrade"
+            },
+            "title": "Trades",
+            "type": "array"
+          },
+          "week_end": {
+            "format": "date",
+            "title": "Week End",
+            "type": "string"
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "week_start",
+          "week_end",
+          "headline",
+          "overall",
+          "by_strategy",
+          "by_timeframe",
+          "by_coin",
+          "trades"
+        ],
+        "title": "LossReviewResponse",
+        "type": "object"
+      },
+      "LossReviewTally": {
+        "description": "Counts over the losing and break-even trades of a group. ``*_known`` is the\ndenominator: trades where the answer could be decided.",
+        "properties": {
+          "against_trend": {
+            "title": "Against Trend",
+            "type": "integer"
+          },
+          "half_r_known": {
+            "title": "Half R Known",
+            "type": "integer"
+          },
+          "half_r_positive": {
+            "title": "Half R Positive",
+            "type": "integer"
+          },
+          "half_r_reached": {
+            "title": "Half R Reached",
+            "type": "integer"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "net_r": {
+            "title": "Net R",
+            "type": "number"
+          },
+          "original_stop_known": {
+            "title": "Original Stop Known",
+            "type": "integer"
+          },
+          "original_stop_positive": {
+            "title": "Original Stop Positive",
+            "type": "integer"
+          },
+          "swing_known": {
+            "title": "Swing Known",
+            "type": "integer"
+          },
+          "swing_positive": {
+            "title": "Swing Positive",
+            "type": "integer"
+          },
+          "swing_reached": {
+            "title": "Swing Reached",
+            "type": "integer"
+          },
+          "trend_known": {
+            "title": "Trend Known",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "n",
+          "net_r",
+          "half_r_known",
+          "half_r_reached",
+          "half_r_positive",
+          "swing_known",
+          "swing_reached",
+          "swing_positive",
+          "original_stop_known",
+          "original_stop_positive",
+          "trend_known",
+          "against_trend"
+        ],
+        "title": "LossReviewTally",
+        "type": "object"
+      },
+      "LossReviewTrade": {
+        "properties": {
+          "best_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best R"
+          },
+          "coin": {
+            "title": "Coin",
+            "type": "string"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "exit_time": {
+            "format": "date-time",
+            "title": "Exit Time",
+            "type": "string"
+          },
+          "half_r_what_if_positive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Half R What If Positive"
+          },
+          "net_r": {
+            "description": "R after estimated taker fees",
+            "title": "Net R",
+            "type": "number"
+          },
+          "original_stop_what_if_positive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Stop What If Positive"
+          },
+          "outcome": {
+            "description": "loss or breakeven",
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reached_half_r": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reached Half R"
+          },
+          "sentence": {
+            "title": "Sentence",
+            "type": "string"
+          },
+          "strategy_family": {
+            "title": "Strategy Family",
+            "type": "string"
+          },
+          "swing_what_if_positive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Swing What If Positive"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "trend": {
+            "description": "with, against or unknown (4h trend at entry)",
+            "title": "Trend",
+            "type": "string"
+          },
+          "vol_percentile": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol Percentile"
+          }
+        },
+        "required": [
+          "exit_time",
+          "coin",
+          "direction",
+          "strategy_family",
+          "timeframe",
+          "outcome",
+          "net_r",
+          "trend",
+          "sentence"
+        ],
+        "title": "LossReviewTrade",
         "type": "object"
       },
       "ManualChartLevel": {
@@ -34178,10 +34550,27 @@
             "title": "Created At",
             "type": "string"
           },
+          "guest_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest Expires At"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "is_guest_sandbox": {
+            "default": false,
+            "title": "Is Guest Sandbox",
+            "type": "boolean"
           },
           "name": {
             "title": "Name",
@@ -50065,6 +50454,23 @@
             ],
             "title": "Fees Total"
           },
+          "full_margin_loss_count": {
+            "default": 0,
+            "title": "Full Margin Loss Count",
+            "type": "integer"
+          },
+          "full_margin_loss_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Margin Loss Net Pnl"
+          },
           "funding_total": {
             "anyOf": [
               {
@@ -50105,6 +50511,18 @@
             "default": 0,
             "title": "Liquidation Count",
             "type": "integer"
+          },
+          "liquidation_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Liquidation Net Pnl"
           },
           "losses": {
             "default": 0,
@@ -52482,6 +52900,11 @@
         "additionalProperties": false,
         "description": "Journal-trade totals for one strategy (or for trades with no strategy).",
         "properties": {
+          "breakeven": {
+            "default": 0,
+            "title": "Breakeven",
+            "type": "integer"
+          },
           "closed_trades": {
             "default": 0,
             "title": "Closed Trades",
@@ -52505,10 +52928,16 @@
             "type": "integer"
           },
           "net_pnl": {
-            "default": "0",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Net Pnl",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
           },
           "open_positions": {
             "default": 0,
@@ -53430,8 +53859,13 @@
       },
       "TelegramMessageSwitches": {
         "additionalProperties": false,
-        "description": "On/off for the four server-chat Telegram messages. All default ON.\n\nSafety alerts are always sent and have no switch.",
+        "description": "On/off for the server-chat Telegram messages. All default ON except the daily loss\nreview.\n\nSafety alerts are always sent and have no switch.",
         "properties": {
+          "daily_loss_review": {
+            "default": false,
+            "title": "Daily Loss Review",
+            "type": "boolean"
+          },
           "daily_summary": {
             "default": true,
             "title": "Daily Summary",
@@ -53450,6 +53884,16 @@
           "trade_opened": {
             "default": true,
             "title": "Trade Opened",
+            "type": "boolean"
+          },
+          "trade_updates": {
+            "default": true,
+            "title": "Trade Updates",
+            "type": "boolean"
+          },
+          "weekly_loss_review": {
+            "default": true,
+            "title": "Weekly Loss Review",
             "type": "boolean"
           }
         },
@@ -65036,6 +65480,60 @@
         ]
       }
     },
+    "/auth/guest-demo": {
+      "post": {
+        "description": "Create an isolated, synthetic-data guest sandbox and sign its owner in (flag-gated).",
+        "operationId": "start_guest_demo_auth_guest_demo_post",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Guest Demo",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/guest-demo/status": {
+      "get": {
+        "description": "Public: lets the login page show \"Try the demo\" only when the flag is on.",
+        "operationId": "guest_demo_status_route_auth_guest_demo_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestDemoStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Guest Demo Status Route",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/auth/login": {
       "post": {
         "description": "Password login. With two-factor on, returns a challenge for ``/auth/login/two-factor``.",
@@ -65080,6 +65578,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Login",
         "tags": [
           "auth"
@@ -65122,6 +65625,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Login Two Factor",
         "tags": [
           "auth"
@@ -65281,6 +65789,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Request Password Reset",
         "tags": [
           "auth"
@@ -65322,6 +65835,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Refresh",
         "tags": [
           "auth"
@@ -65363,6 +65881,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Register",
         "tags": [
           "auth"
@@ -65645,6 +66168,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Confirm Verify Email",
         "tags": [
           "auth"
@@ -65822,6 +66350,37 @@
     "/autonomous/strategy-stats": {
       "get": {
         "operationId": "get_autonomous_strategy_stats_autonomous_strategy_stats_get",
+        "parameters": [
+          {
+            "description": "Account scope; the same rows as the Dashboard calendar for that scope.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/JournalDashboardScope",
+              "default": "demo",
+              "description": "Account scope; the same rows as the Dashboard calendar for that scope."
+            }
+          },
+          {
+            "description": "Optional single-source narrowing; must belong to the scope.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/JournalTradeSource"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional single-source narrowing; must belong to the scope.",
+              "title": "Source"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -65832,6 +66391,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -66477,6 +67046,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Billing provider webhook",
         "tags": [
           "billing"
@@ -70918,6 +71492,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Liveness probe",
         "tags": [
           "health"
@@ -70940,6 +71519,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Paper worker heartbeat",
         "tags": [
           "health"
@@ -70961,6 +71545,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Readiness probe",
         "tags": [
           "health"
@@ -70983,6 +71572,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Paper Telegram activation posture",
         "tags": [
           "health"
@@ -71884,6 +72478,64 @@
         ]
       }
     },
+    "/journal/loss-review": {
+      "get": {
+        "description": "Stored reviews and totals, computed in code from candles at entry and the Journal.\n\nReads only. Guest sandboxes are never reviewed and get ``available = false``.",
+        "operationId": "get_loss_review_journal_loss_review_get",
+        "parameters": [
+          {
+            "description": "Any day of the week to show (Monday to Sunday, UTC).",
+            "in": "query",
+            "name": "week_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any day of the week to show (Monday to Sunday, UTC).",
+              "title": "Week Start"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LossReviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Loss review of losing and break-even bot demo trades for one week (read-only)",
+        "tags": [
+          "journal"
+        ]
+      }
+    },
     "/journal/prefill": {
       "get": {
         "operationId": "prefill_journal_entry_journal_prefill_get",
@@ -72231,6 +72883,24 @@
             "schema": {
               "$ref": "#/components/schemas/JournalAccountScope",
               "default": "demo"
+            }
+          },
+          {
+            "description": "Same account scopes as the calendar (demo, paper, real, real_money, ...). When set, the rows are exactly the calendar's rows for that scope and ``source``; ``account`` is ignored.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/JournalDashboardScope"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Same account scopes as the calendar (demo, paper, real, real_money, ...). When set, the rows are exactly the calendar's rows for that scope and ``source``; ``account`` is ignored.",
+              "title": "Scope"
             }
           },
           {
@@ -79816,6 +80486,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Provider status",
         "tags": [
           "providers"
@@ -84012,6 +84687,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "TradingView signed webhook intake",
         "tags": [
           "tradingview"

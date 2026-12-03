@@ -320,3 +320,81 @@ def test_trading_safety_code_selects_its_tests_whatever_its_file_name(changed):
     present = {t for t in scope.DEMO_SAFETY_TESTS if (ROOT / "backend" / t).is_file()}
     assert present and present.issubset(selected)
     assert "tests/test_partial_exit_demo.py" in selected
+
+
+@pytest.mark.parametrize(
+    ("changed", "expected"),
+    [
+        ("backend/src/app/interactive_agent/memory.py", "tests/test_agent_memory.py"),
+        (
+            "backend/src/app/interactive_agent/document_suggestion.py",
+            "tests/test_agent_document_suggestion.py",
+        ),
+        ("backend/src/app/services/model_router.py", "tests/test_model_call_prompt_hash.py"),
+        ("backend/src/app/services/model_router.py", "tests/test_phase2_model_router.py"),
+        ("backend/src/app/guardrails/injection.py", "tests/test_guardrails.py"),
+        ("backend/src/app/guardrails/apply.py", "tests/test_agent_graph.py"),
+        ("backend/src/app/rag/indexing.py", "tests/test_knowledge_indexing.py"),
+        ("backend/src/app/core/prompt_registry.py", "tests/test_prompt_registry.py"),
+        ("backend/prompts/agent_memory_proposal.txt", "tests/test_prompt_registry.py"),
+        ("backend/prompts/agent_memory_proposal.txt", "tests/test_model_call_prompt_hash.py"),
+    ],
+)
+def test_agent_files_select_the_tests_that_import_them(changed: str, expected: str) -> None:
+    """Audit H-3: these files have no test named after them, so file-name matching missed them."""
+    selected = scope.select_tests([changed], ROOT / "backend")
+    assert expected in selected
+    assert set(scope.BASE_TESTS).issubset(selected)
+
+
+def test_prompt_changes_select_the_version_manifest_test() -> None:
+    backend = ROOT / "backend"
+    assert (backend / "tests/test_prompt_version_manifest.py").is_file()
+    selected = scope.select_tests(["backend/prompts/voice_trade_refusal.txt"], backend)
+    assert set(scope.PROMPT_TESTS).issubset(selected)
+
+
+def test_every_test_importing_an_agent_module_is_selected_when_that_module_changes() -> None:
+    backend = ROOT / "backend"
+    index = scope.import_index(backend)
+    checked = 0
+    for path in sorted((backend / "src/app").rglob("*.py")):
+        relative = path.relative_to(ROOT).as_posix()
+        if not relative.startswith(scope.AGENT_SOURCE_PATHS):
+            continue
+        module = scope._module_name(relative)
+        importers = {test for test, names in index.items() if module in names}
+        assert importers <= set(scope.select_tests([relative], backend, index)), relative
+        checked += bool(importers)
+    assert checked > 30  # the scan really found the agent's tests
+
+
+def test_agent_source_paths_exist_and_the_hosted_filter_runs_the_backend_job_for_them() -> None:
+    sources = [p.relative_to(ROOT).as_posix() for p in (ROOT / "backend/src").rglob("*.py")]
+    for entry in scope.AGENT_SOURCE_PATHS + scope.DEMO_SAFETY_PATHS:
+        # A prefix, not always a directory (governed_blofin_*.py): it must match a real file.
+        assert any(source.startswith(entry) for source in sources), entry
+    for test in scope.DEMO_SAFETY_TESTS:
+        assert (ROOT / "backend" / test).is_file(), test
+    workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+    steps = {step.get("name"): step for step in workflow["jobs"]["backend"]["steps"]}
+    script = steps["Select checks by path"]["run"]
+    # Same bash `case` the workflow uses: a `backend/*` arm turns the backend job on.
+    arm = next(line for line in script.splitlines() if line.strip().startswith("backend/*)"))
+    assert arm.strip().startswith("backend/*)")
+    focused = steps["Focused backend development tests"]["run"]
+    assert "run_backend_focused.py" in focused
+
+
+def test_full_backend_job_checks_out_the_history_the_rollback_test_archives() -> None:
+    """Audit H-4: test_pr237 runs `git archive` on three old commits; depth 1 lacks them."""
+    workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+    checkout = next(
+        step
+        for step in workflow["jobs"]["backend-full"]["steps"]
+        if str(step.get("uses", "")).startswith("actions/checkout@")
+    )
+    assert checkout.get("with", {}).get("fetch-depth") == "0"
+    rollback = (ROOT / "backend/tests/test_pr237_migration_aware_rollback.py").read_text()
+    for sha in ("BASELINE", "ROLLBACK_BASE", "REVIEWED_BASE"):
+        assert f"{sha} = " in rollback

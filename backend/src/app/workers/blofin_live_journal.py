@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from app.core.config import ExecutionMode, Settings
+from app.guardrails.redaction import redact_text
 from app.providers.exchange.errors import (
     ExchangeAuthError,
     ExchangeRateLimitError,
@@ -310,7 +311,11 @@ class BloFinLiveJournalCycle:
             )
         except Exception as exc:
             session.rollback()
-            logger.warning("blofin_live_journal_current_read_failed", error_type=type(exc).__name__)
+            logger.warning(
+                "blofin_live_journal_current_read_failed",
+                error_type=type(exc).__name__,
+                **_safe_read_reason(exc),
+            )
             self._record_failed_cycle()
             self._arm_backoff(now)
             return False
@@ -387,6 +392,21 @@ class BloFinLiveJournalCycle:
             endpoints=",".join(p.rsplit("/", 1)[-1] for p in capped),
             max_pages=self.settings.blofin_demo_manual_mirror_max_pages,
         )
+
+
+def _safe_read_reason(exc: Exception) -> dict[str, str]:
+    """The reason text of a ``MirrorReadError``, so the log says why the read stopped.
+
+    Mirror read errors carry only fixed phrases (for example "history cursor did not
+    advance") or an exception class name. Any other exception type may carry ids, keys
+    or response text, so it yields nothing. The text is redacted and capped regardless.
+    """
+
+    from app.services.blofin_demo_manual_mirror import MirrorReadError
+
+    if not isinstance(exc, MirrorReadError):
+        return {}
+    return {"reason": redact_text(str(exc))[:200]}
 
 
 def _owner_user(session: Any, organization_id: uuid.UUID) -> uuid.UUID | None:

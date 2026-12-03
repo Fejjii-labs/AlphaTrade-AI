@@ -1042,6 +1042,16 @@ def build_paper_worker_supervisor(settings: Settings) -> PaperWorkerSupervisor:
             poll_seconds=60.0,
             request_stop=retention.request_stop,
         )
+    if settings.guest_demo_enabled and not settings_are_disarmed_paper_worker(settings):
+        from app.workers.guest_demo_cleanup import GuestDemoCleanupCycle
+
+        guest_cleanup = GuestDemoCleanupCycle(settings.model_copy(deep=True))
+        supervisor.attach_auxiliary(
+            "guest_demo_cleanup",
+            guest_cleanup,
+            poll_seconds=600.0,
+            request_stop=guest_cleanup.request_stop,
+        )
     if settings.database_disk_limit_mb and not settings_are_disarmed_paper_worker(settings):
         from app.workers.db_storage_check import DbStorageCheck
 

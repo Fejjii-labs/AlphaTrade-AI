@@ -69,6 +69,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import ExecutionMode, Settings
 from app.core.errors import ExchangeDemoInactiveError
+from app.core.guest_sandbox import ensure_not_guest_organization
 from app.db.models import JournalTrade
 from app.providers.exchange.errors import ExchangeRateLimitError, ExchangeUnavailableError
 from app.schemas.common import (
@@ -82,9 +83,12 @@ from app.schemas.common import (
 from app.schemas.dashboard_demo_account import DashboardDemoAccount
 from app.security.tenant import TenantContext
 from app.services.journal_liquidation import (
+    FULL_MARGIN_LOSS_EXIT_REASON,
+    FULL_MARGIN_LOSS_TAG,
     LIQUIDATION_EXIT_REASON,
     LIQUIDATION_RATIO_THRESHOLD,
     LIQUIDATION_TAG,
+    is_liquidation_category,
 )
 from app.services.risk.mirror_economics import RECONCILED_TAG, exact_prefix
 
@@ -143,6 +147,7 @@ _ROW_FIELDS = (
     "liquidationPositions",
     "maxPositions",
     "openAveragePrice",
+    "orderCategory",
     "orderId",
     "positionId",
     "positionSide",
@@ -373,6 +378,7 @@ class MirrorDraft:
     order_ids: tuple[str, ...]
     open_tracker: bool
     liquidated: bool = False
+    full_margin_loss: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -460,24 +466,27 @@ class _Slice:
     liquidation_positions: Decimal | None = None
 
 
-def _slice_liquidated(sliver: _Slice) -> bool:
-    """Liquidation size reported, or this close lost its whole margin (ratio <= -1)."""
-    if sliver.liquidation_positions is not None and sliver.liquidation_positions > 0:
-        return True
-    return sliver.pnl_ratio is not None and sliver.pnl_ratio <= LIQUIDATION_RATIO_THRESHOLD
-
-
-def _group_liquidated(group: list[_Slice]) -> bool:
-    """A position is liquidated when any slice reports liquidated size, or its final close
-    (a liquidation closes whatever is left, so it is always the last slice) lost the margin.
-    An earlier partial close with a deep ratio is a manual close, not a liquidation."""
-    ordered = sorted(group, key=lambda item: (item.closed_at, item.history_id))
+def _group_liquidated(group: list[_Slice], linked_orders: list[dict[str, Any]]) -> bool:
+    """BloFin says so: a linked order has a liquidation ``orderCategory``, or any closing slice
+    reports ``liquidationPositions`` above 0. ``adl`` is not a liquidation. Without the closing
+    orders in the read window nothing here can say liquidated."""
     if any(
-        item.liquidation_positions is not None and item.liquidation_positions > 0
-        for item in ordered
+        item.liquidation_positions is not None and item.liquidation_positions > 0 for item in group
     ):
         return True
-    return bool(ordered) and _slice_liquidated(ordered[-1])
+    return any(is_liquidation_category(row.get("orderCategory")) for row in linked_orders)
+
+
+def _group_lost_full_margin(group: list[_Slice]) -> bool:
+    """The final close (the last slice) lost the whole margin: realizedPnlRatio <= -1. An
+    earlier partial close with a deep ratio does not count."""
+    ordered = sorted(group, key=lambda item: (item.closed_at, item.history_id))
+    last = ordered[-1] if ordered else None
+    return (
+        last is not None
+        and last.pnl_ratio is not None
+        and last.pnl_ratio <= LIQUIDATION_RATIO_THRESHOLD
+    )
 
 
 def _money(value: Decimal) -> Decimal:
@@ -978,9 +987,6 @@ def _draft_from_slice(sliver: _Slice) -> MirrorDraft:
     reason = "closed" if sliver.contracts == sliver.max_contracts else "partially_closed"
     if not verified:
         reason = "unverified"
-    liquidated = _slice_liquidated(sliver)
-    if liquidated:
-        reason = LIQUIDATION_EXIT_REASON
     return MirrorDraft(
         external_ref=f"blofin-demo-history:{sliver.history_id}",
         position_id=sliver.position_id,
@@ -1008,7 +1014,6 @@ def _draft_from_slice(sliver: _Slice) -> MirrorDraft:
         price_matches=price_matches,
         order_ids=sliver.order_ids,
         open_tracker=False,
-        liquidated=liquidated,
     )
 
 
@@ -1053,7 +1058,8 @@ def _position_draft(
         funding = sum((item.funding or Decimal(0) for item in group), Decimal(0))
     # Order ids only link the journal row to its BloFin orders; they do not
     # gate or change the BloFin P&L.
-    order_ids = _position_order_ids(group, all_slices, orders, conflicting_order_ids)
+    linked = _position_orders(group, all_slices, orders, conflicting_order_ids)
+    order_ids = tuple(linked)
     net = None if reason else _money(realized)
     gross = realized + fees + (funding or Decimal(0))
     result = (
@@ -1064,7 +1070,8 @@ def _position_draft(
         )
     )
     size = _money(quantity)
-    liquidated = _group_liquidated(group)
+    liquidated = _group_liquidated(group, list(linked.values()))
+    full_margin_loss = not liquidated and _group_lost_full_margin(group)
     return replace(
         drafts[0],
         history_ids=tuple(item.history_id for item in group),
@@ -1081,24 +1088,30 @@ def _position_draft(
         result=result,
         verified=net is not None,
         order_ids=order_ids,
-        exit_reason=LIQUIDATION_EXIT_REASON
-        if liquidated
-        else (
+        exit_reason=_label_exit_reason(liquidated, full_margin_loss)
+        or (
             f"unverified:{reason}"
             if reason
             else ("closed" if quantity == first.max_contracts else "partially_closed")
         ),
         liquidated=liquidated,
+        full_margin_loss=full_margin_loss,
     )
 
 
-def _position_order_ids(
+def _label_exit_reason(liquidated: bool, full_margin_loss: bool) -> str | None:
+    if liquidated:
+        return LIQUIDATION_EXIT_REASON
+    return FULL_MARGIN_LOSS_EXIT_REASON if full_margin_loss else None
+
+
+def _position_orders(
     group: list[_Slice],
     all_slices: list[_Slice],
     orders: list[dict[str, Any]],
     conflicting_order_ids: set[str],
-) -> tuple[str, ...]:
-    """BloFin order ids that belong to this position lifetime, to link the row.
+) -> dict[str, dict[str, Any]]:
+    """BloFin orders (by id) that belong to this position lifetime, to link the row.
 
     Without an explicit positionId, only an exclusive instrument/time window
     permits attribution; an ambiguous, unnamed or conflicting order links
@@ -1132,7 +1145,7 @@ def _position_order_ids(
                 if when is None or not start <= when <= end:
                     continue
                 if any(opened <= when <= closed for opened, closed in other_lifetimes.items()):
-                    return ()
+                    return {}
         else:
             when = _time(row.get("createTime"))
             if when is None or not start <= when <= end:
@@ -1144,14 +1157,14 @@ def _position_order_ids(
                 and start <= other.closed_at
                 for other in all_slices
             ):
-                return ()
+                return {}
         oid = row.get("orderId")
         if not isinstance(oid, str) or not oid:
-            return ()
+            return {}
         if oid in conflicting_order_ids:
-            return ()
+            return {}
         by_id[oid] = row
-    return tuple(by_id)
+    return by_id
 
 
 def _open_direction(row: dict[str, Any], quantity: Decimal) -> TradeDirection | None:
@@ -1458,7 +1471,7 @@ def _tags(draft: MirrorDraft, existing: list[str], *, reconciled: bool) -> list[
         for tag in existing
         if isinstance(tag, str)
         and not tag.startswith("blofin-")
-        and tag not in {_VERIFIED, _UNVERIFIED, LIQUIDATION_TAG}
+        and tag not in {_VERIFIED, _UNVERIFIED, LIQUIDATION_TAG, FULL_MARGIN_LOSS_TAG}
     ]
     mirror = [f"blofin-history:{item}" for item in draft.history_ids]
     mirror.append(
@@ -1476,6 +1489,8 @@ def _tags(draft: MirrorDraft, existing: list[str], *, reconciled: bool) -> list[
         mirror.append(RECONCILED_TAG)
     if draft.liquidated:
         mirror.append(LIQUIDATION_TAG)
+    elif draft.full_margin_loss:
+        mirror.append(FULL_MARGIN_LOSS_TAG)
     return kept + mirror
 
 
@@ -1760,6 +1775,8 @@ class BloFinDemoManualMirror:
         settings: Settings,
     ) -> MirrorReport:
         """Write journal rows. Flag off performs no venue read and no write."""
+        # A guest sandbox never reaches an exchange, whatever the pins say.
+        ensure_not_guest_organization(session, organization_id, what="exchange_mirror")
         if settings.enable_real_trading or settings.execution_mode is not ExecutionMode.PAPER:
             raise ExchangeDemoInactiveError("BloFin manual mirror stays paper-only.")
         if not getattr(settings, self._account.enabled_setting):
@@ -2315,9 +2332,8 @@ def _without_verified_economics(built: BuildResult) -> BuildResult:
             gross_pnl=None,
             net_pnl=None,
             result=TradeResult.OPEN,
-            exit_reason=LIQUIDATION_EXIT_REASON
-            if draft.liquidated
-            else "unverified:history_read_incomplete",
+            exit_reason=_label_exit_reason(draft.liquidated, draft.full_margin_loss)
+            or "unverified:history_read_incomplete",
             verified=False,
             planned_risk=None,
         )

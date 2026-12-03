@@ -27,6 +27,7 @@ from app.core.execution_credentials import (
     governed_demo_worker_access_requested,
     manual_demo_access_requested,
 )
+from app.core.guest_sandbox import ensure_not_guest_organization
 from app.db.models import (
     AccountSafetyEpoch,
     ExecutionCommand,
@@ -313,6 +314,7 @@ class VenueSubmitDispatcher:
             organization_id=command.organization_id, account_id=command.account_id
         )
         effect = self._require_effect_locked(command_id)
+        ensure_not_guest_organization(self._session, command.organization_id, what="venue_dispatch")
         if effect.state is not VenueSubmitEffectState.DISPATCH_AUTHORIZED:
             raise ConflictError("Demo send already consumed; reconciliation required.")
         if (

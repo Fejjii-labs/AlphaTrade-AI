@@ -179,6 +179,9 @@ class _FakeSupervisor:
     def memory_watchdog_tripped(self) -> bool:
         return self.memory_watchdog is not None and self.memory_watchdog.tripped
 
+    def alive_components(self) -> list[str]:
+        return []  # nothing outlived the join budget
+
     def run_round(self) -> None:
         if self._fail:
             raise RuntimeError("crash")

@@ -42,12 +42,13 @@ def _rendered() -> dict[str, str]:
     }
 
 
-@pytest.mark.parametrize("name", sorted(p.name.removesuffix(".v1.txt") for p in LEGACY.iterdir()))
-def test_rendered_prompt_is_byte_identical_to_legacy_while_version_is_1(name: str) -> None:
-    version = load_prompt_record(name).version
-    if version > 1:
-        pytest.skip(f"{name} was deliberately bumped to v{version}; v1 snapshot no longer applies")
-    assert _rendered()[name].encode("utf-8") == _legacy(name).encode("utf-8")
+def test_prompts_still_at_version_1_are_byte_identical_to_their_legacy_snapshot() -> None:
+    # One test over the prompts still at v1, so bumping a prompt shrinks the loop instead
+    # of adding a skipped case: the full gate's skip baseline stays at zero (audit M-3).
+    rendered = _rendered()
+    for name in sorted(p.name.removesuffix(".v1.txt") for p in LEGACY.iterdir()):
+        if load_prompt_record(name).version == 1:
+            assert rendered[name].encode("utf-8") == _legacy(name).encode("utf-8"), name
 
 
 # interactive_agent_system v1 -> v2 (Griller C1): the only change is the
@@ -93,10 +94,11 @@ _V4_PROFILE = (
 )
 
 
-def test_interactive_prompt_v4_is_v3_memory_edits_plus_the_profile_paragraph() -> None:
-    record = load_prompt_record("interactive_agent_system")
+def test_interactive_prompt_history_up_to_v4_is_derived_from_v1() -> None:
+    # A fixed derivation of v1..v4 from the legacy snapshot. It does not read the current
+    # file, so a later bump does not break it; tests/test_prompt_version_manifest.py pins
+    # whatever the current version is.
     v1 = _legacy("interactive_agent_system")
-    assert record.version == 4
     assert v1.count(_V1_CITATION) == 1
     v2 = v1.replace(_V1_CITATION, _V2_CITATION)
     assert hashlib.sha256(v2.encode("utf-8")).hexdigest() == (
@@ -107,18 +109,15 @@ def test_interactive_prompt_v4_is_v3_memory_edits_plus_the_profile_paragraph() -
     assert hashlib.sha256(v3.encode("utf-8")).hexdigest() == (
         "f69b4bdab92a8a110ca1f6c6d473476f533a9a16156c0de2875566ff0992e5c8"
     )
-    assert record.text == v3 + _V4_PROFILE
-    assert record.sha256 == "078a8cf4b6d77e19607e652e0c445dbf5db53b339d069852223771d9b11fdebf"
+    v4 = v3 + _V4_PROFILE
+    assert hashlib.sha256(v4.encode("utf-8")).hexdigest() == (
+        "078a8cf4b6d77e19607e652e0c445dbf5db53b339d069852223771d9b11fdebf"
+    )
+    record = load_prompt_record("interactive_agent_system")
+    assert record.version >= 4
+    if record.version == 4:
+        assert record.text == v4
     assert "[K1]" in record.text and "never invent labels" in record.text
-
-
-def test_only_the_interactive_prompt_was_bumped() -> None:
-    bumped = {
-        p.name.removesuffix(".v1.txt")
-        for p in LEGACY.iterdir()
-        if load_prompt_record(p.name.removesuffix(".v1.txt")).version > 1
-    }
-    assert bumped == {"interactive_agent_system"}
 
 
 # Prompts added after the move to files; they have no inline legacy snapshot.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 
 from app.core.dependencies import (
     BacktestServiceDep,
@@ -47,12 +47,20 @@ from app.schemas.structured_rules import (
     StructureFromTextRequest,
     StructureFromTextResponse,
 )
+from app.security.rate_limit import embedding_budget_dependency
 from app.security.rbac import TraderDep
 
 router = APIRouter(prefix="/strategies", tags=["strategies"])
+# M-3: create/update/version sync the card into the vector store (paid embeddings).
+_EMBEDDING_BUDGET = Depends(embedding_budget_dependency("strategies:embed"))
 
 
-@router.post("", response_model=UserStrategy, summary="Create user strategy")
+@router.post(
+    "",
+    response_model=UserStrategy,
+    summary="Create user strategy",
+    dependencies=[_EMBEDDING_BUDGET],
+)
 def create_strategy(
     body: StrategyLibraryCreate,
     tenant: TraderDep,
@@ -98,7 +106,12 @@ def get_strategy(
     return service.get(strategy_id, organization_id=tenant.organization_id, user_id=tenant.user_id)
 
 
-@router.patch("/{strategy_id}", response_model=UserStrategy, summary="Update user strategy")
+@router.patch(
+    "/{strategy_id}",
+    response_model=UserStrategy,
+    summary="Update user strategy",
+    dependencies=[_EMBEDDING_BUDGET],
+)
 def update_strategy(
     strategy_id: uuid.UUID,
     body: UserStrategyUpdate,
@@ -120,6 +133,7 @@ def update_strategy(
     "/{strategy_id}/versions",
     response_model=UserStrategyVersion,
     summary="Create strategy version",
+    dependencies=[_EMBEDDING_BUDGET],
 )
 def create_strategy_version(
     strategy_id: uuid.UUID,

@@ -12,6 +12,8 @@ import { AGENT_TURN_TIMEOUT_MS, waitForAgent } from "@/lib/agent-turn-budget";
 import type { VoiceTurn, VoiceTurnResult } from "@/lib/voice/conversation-types";
 import { createAgentVoiceTransport } from "./agent-voice-transport";
 import { ApiError } from "@/lib/api/client";
+import { useGuestSandbox } from "@/hooks/useGuestSandbox";
+import { isDemoLimitError } from "@/lib/guest-sandbox";
 import { agentTurnRequest, agentTurnResponse } from "@/lib/api/generated/validators";
 import { clearPendingTurns, pendingFor, persistPending, persistPendingDurably, pendingTurn, persistTypedDraft, typedDraftFor, recordTerminal, subscribeRecovery, recoveryDetails, removePending, type PendingTurn, type TurnBody } from "./turn-recovery";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -19,7 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { acknowledgedMessages, mergeProposals, proposalsFromMessages, reconcileMessages } from "./acknowledged-turn";
 import { AgentMessageContent } from "./AgentMessageContent";
 import {
-  ATTACHMENT_ACCEPT, MAX_ATTACHMENTS, MessageAttachments, PendingAttachmentTray, UPLOAD_FAILED_MESSAGE, attachmentProblem,
+  ATTACHMENT_ACCEPT, MAX_ATTACHMENTS, MessageAttachments, PendingAttachmentTray, attachmentProblem, uploadFailure,
   messageAttachments, type PendingAttachment,
 } from "./AgentAttachments";
 import { VoiceConversationControls } from "./VoiceConversationControls";
@@ -98,11 +100,21 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([]);
   const pendingKeys = useRef(new Set<string>());
   pendingKeys.current = new Set(pendingFiles.map((item) => item.key));
+  const pendingFilesRef = useRef(pendingFiles);
+  pendingFilesRef.current = pendingFiles;
+  /** Empty the tray without sending: stored uploads are deleted so they stop counting against the allowance. */
+  const discardPendingFiles = useCallback(() => {
+    for (const item of pendingFilesRef.current) {
+      if (item.attachment) void api.agent.deleteAttachment(item.attachment.attachment_id).catch(() => undefined);
+    }
+    setPendingFiles([]);
+  }, []);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const uploading = pendingFiles.some((item) => item.status === "uploading");
   const readyAttachments = pendingFiles.flatMap((item) => item.status === "ready" && item.attachment ? [item.attachment] : []);
   const attached = pendingFiles.length > 0;
+  const failedUploads = pendingFiles.filter((item) => item.status === "error").length;
   // Opened from a Journal trade: the first message may read that trade's screenshots.
   const journalTradeId = params.get("journal_trade");
   const sendInFlight = useRef(false);
@@ -155,6 +167,9 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
   const [sendOrigin, setSendOrigin] = useState<"text" | "voice" | null>(null);
   const [realtimeActive, setRealtimeActive] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  // Message of the last 429 "Demo limit reached" / quota answer, so it can be shown as a limit notice.
+  const [limitMessage, setLimitMessage] = useState<string | null>(null);
+  const { isGuest } = useGuestSandbox();
   const [latest, setLatest] = useState<AgentTurnResult | null>(null);
   const [proposals, setProposals] = useState<AgentStructuredProposal[]>([]);
   const [decidingId, setDecidingId] = useState<string | null>(null);
@@ -235,11 +250,11 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
     setDecidingId(null);
     setDecisionErrors({});
     setDraft(typedDrafts.current.get(id) ?? (recoveryScope ? typedDraftFor(recoveryScope, id) : ""));
-    setPendingFiles([]);
+    discardPendingFiles();
     setSendError(null);
     setStrategyContext(null);
     setStrategyError(null);
-  }, [recoveryScope, sessionLive]);
+  }, [discardPendingFiles, recoveryScope, sessionLive]);
 
   useLayoutEffect(() => {
     if (historyScope.current === recoveryScope) return;
@@ -474,7 +489,11 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
         // Keep replies in their own conversation; a late A response cannot mutate B.
         if (mounted.current && (isCurrent() || activeConversation.current === result.conversation_id)) {
           if (isCurrent()) {
-            if (sentAttachments.length) setPendingFiles([]);
+            if (sentAttachments.length) {
+              const sentIds = new Set(sentAttachments.map((item) => item.attachment_id));
+              // Keep failed files and files added while the reply was running.
+              setPendingFiles((current) => current.filter((item) => !(item.attachment && sentIds.has(item.attachment.attachment_id))));
+            }
             if (source === "text") setDraft(current => current.trim() === text ? "" : current);
           }
           setLatest(result);
@@ -507,9 +526,12 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
       if (!isSameSession()) return { outcome: "uncertain" };
       const conflict = error instanceof ApiError && error.status === 409 ? recoveryDetails(error.body) : null;
       if (conflict && request) persistPending(scope, { ...request, state: conflict.reason, conversationId: conflict.conversation_id });
-      if (isCurrent()) setSendError(controller.signal.aborted
-        ? "Agent response timed out or was interrupted. Keep this request and recover its saved result."
-        : error instanceof Error ? error.message : "Message failed");
+      if (isCurrent()) {
+        if (isDemoLimitError(error) && error instanceof Error) setLimitMessage(error.message);
+        setSendError(controller.signal.aborted
+          ? "Agent response timed out or was interrupted. Keep this request and recover its saved result."
+          : error instanceof Error ? error.message : "Message failed");
+      }
       return { outcome: request ? "uncertain" : "rejected" };
     } finally {
       clearTimeout(timeout);
@@ -556,10 +578,11 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
         }
         setPendingFiles((current) => current.map((item) => item.key === key ? { ...item, status: "ready", attachment } : item));
       },
-      () => {
+      (problem) => {
         if (!mounted.current || currentScope.current !== scope) return;
+        const failure = uploadFailure(problem);
         setPendingFiles((current) => current.map((item) => item.key === key
-          ? { ...item, status: "error", error: UPLOAD_FAILED_MESSAGE, retryable: true } : item));
+          ? { ...item, status: "error", error: failure.message, retryable: failure.retryable } : item));
       },
     );
   }
@@ -725,7 +748,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
             setLatest(null);
             setProposals([]);
             setSendError(null);
-            setPendingFiles([]);
+            discardPendingFiles();
           }}
         >
           New conversation
@@ -1011,6 +1034,12 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                 ) : null}
                 <PendingAttachmentTray items={pendingFiles} disabled={sending}
                   onRemove={removeAttachment} onRetry={retryUpload} />
+                {failedUploads > 0 ? (
+                  <p className="text-caption text-danger" role="status" data-testid="agent-failed-upload-hint">
+                    {failedUploads === 1 ? "One file didn't upload." : `${failedUploads} files didn't upload.`} Retry or remove
+                    {failedUploads === 1 ? " it" : " them"} before sending.
+                  </p>
+                ) : null}
                 {pendingFiles.length > 0 ? (
                   <p className="text-caption text-text-muted">
                     Files are read with the message you send them with. Attach them again to discuss them later.
@@ -1023,7 +1052,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                       !sessionLive || sending || Boolean(pending) ||
                       Boolean(!conversationId && strategyId && !strategyContext) ||
                       (messagesLoading && messages.length === 0) ||
-                      (!draft.trim() && readyAttachments.length === 0) || uploading
+                      (!draft.trim() && readyAttachments.length === 0) || uploading || failedUploads > 0
                     }
                   >
                     <Send className="h-4 w-4" aria-hidden="true" />
@@ -1050,7 +1079,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                       event.target.value = "";
                     }}
                   />
-                  <RealtimeVoiceControls
+                  {isGuest ? null : <RealtimeVoiceControls
                     conversationId={conversationId} sessionKey={recoveryScope} contextKey={voiceContextKey}
                     authenticated={Boolean(recoveryScope) && sessionLive}
                     disabled={sending || Boolean(pending) || Boolean(attached) || Boolean(!conversationId && strategyId && !strategyContext)}
@@ -1058,7 +1087,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                     ensureConversation={ensureConversation} onPending={retainRealtimeTurn}
                     onResult={acknowledgeRealtimeTurn} onActive={setRealtimeActive}
                     onAvailability={setLiveVoice}
-                  />
+                  />}
                 </div>
 
                 {strategyIntent ? (
@@ -1067,7 +1096,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                   </p>
                 ) : null}
                 {/* One mic: browser dictation only when live voice is not known to be available. */}
-                {liveVoice !== true ? <VoiceConversationControls
+                {liveVoice !== true && !isGuest ? <VoiceConversationControls
                   conversationId={conversationId}
                   sessionKey={recoveryScope}
                   authenticated={Boolean(recoveryScope) && sessionLive}
@@ -1082,7 +1111,15 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                   ensureConversation={ensureConversation}
                   showReply={false}
                 /> : null}
-                {sendError ? (
+                {sendError && sendError === limitMessage ? (
+                  <p
+                    role="alert"
+                    data-testid="agent-limit-notice"
+                    className="rounded-control border border-warning-border bg-warning-muted p-3 text-sm font-medium text-warning"
+                  >
+                    {sendError}
+                  </p>
+                ) : sendError ? (
                   <p
                     role="alert"
                     className="rounded-control border border-danger-border bg-danger-muted p-3 text-sm text-danger"

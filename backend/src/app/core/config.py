@@ -370,6 +370,10 @@ class Settings(BaseSettings):
     # at the bot's current stop, moved with it (break-even, trail): a safety net if the
     # bot is down. BloFin cancels it when the position closes. Off by default.
     governed_demo_ladder_backup_stop: bool = False
+    # Audit H-2: each stepped-exit target also rests on BloFin as a reduce-only limit order,
+    # so a wick that touches it fills it (as in the backtest) between worker cycles. Off by
+    # default; a failed placement pages and that leg falls back to the cycle check.
+    governed_demo_ladder_resting_targets: bool = False
     # Settings with ladder families and the backup stop off are refused at startup
     # (audit M-1), so a lost variable cannot leave stepped exits with no BloFin stop.
     # Only this clearly named override allows it (for example a test environment).
@@ -715,6 +719,8 @@ class Settings(BaseSettings):
     agent_turn_image_budget_bytes: int = Field(default=20_971_520, ge=1_048_576, le=41_943_040)
     # Upload bytes one user may hold that are not yet sent with a message.
     agent_attachment_unsent_max_bytes: int = Field(default=41_943_040, ge=1_048_576, le=209_715_200)
+    # An upload never sent with a message is deleted after this many hours.
+    agent_attachment_unsent_ttl_hours: int = Field(default=24, ge=1, le=720)
     # Journal trade screenshots the agent may add when a turn reads that trade.
     agent_journal_images_max: int = Field(default=3, ge=0, le=10)
     llm_tier_a_model: str = "gpt-6.1-sol"
@@ -892,15 +898,43 @@ class Settings(BaseSettings):
     # --- LLM narrative polish (Slice 21 — explanation only, not decision authority) ---
     narrative_llm_enabled: bool = True
 
+    # --- Guest demo sandbox ("Try the demo") ---
+    # Off by default: a deliberate switch on staging. A guest gets its own organization with
+    # synthetic data, no exchange, Telegram, billing or admin access (docs/guest_demo.md).
+    guest_demo_enabled: bool = False
+    guest_demo_ttl_hours: int = Field(default=24, ge=1, le=168)
+    guest_demo_max_live_sandboxes: int = Field(default=50, ge=1, le=10_000)
+    guest_demo_creations_per_ip_per_hour: int = Field(default=3, ge=1, le=1000)
+    guest_demo_daily_message_limit: int = Field(default=30, ge=1, le=10_000)
+    guest_demo_daily_token_cap: int = Field(default=60_000, ge=1_000, le=10_000_000)
+    guest_demo_chat_per_minute: int = Field(default=6, ge=1, le=600)
+    guest_demo_upload_per_hour: int = Field(default=6, ge=1, le=600)
+    guest_demo_search_per_minute: int = Field(default=10, ge=1, le=600)
+    guest_demo_upload_max_bytes: int = Field(default=262_144, ge=1_024, le=5_000_000)
+    guest_demo_upload_max_count: int = Field(default=3, ge=0, le=50)
+
     # --- Rate limiting ---
     rate_limit_use_redis: bool = True
     rate_limit_allow_in_memory_fallback: bool = True
     # Production registration stays at 10/hour/IP. The disposable e2e server raises
     # this because one loopback worker legitimately registers for the whole smoke suite.
     auth_register_rate_limit: int = Field(default=10, ge=1, le=10_000)
-    # L13: failed logins per submitted email, across all client IPs.
+    # L13/M-5: failed logins per (submitted email, client IP) pair. The email alone is never
+    # locked, so a stranger cannot keep the real owner out from another IP.
     auth_login_email_failure_limit: int = Field(default=10, ge=1, le=10_000)
+    # M-5: failed logins from one client IP across all emails.
+    auth_login_ip_failure_limit: int = Field(default=30, ge=1, le=10_000)
     auth_login_email_window_seconds: int = Field(default=900, ge=60, le=86_400)
+    # M-3: routes that call the shared paid embedding API (knowledge search, strategy library
+    # sync, lesson accept, journal entry sync). Hourly limits per user and per IP, plus one
+    # daily quota per organization across all of those routes.
+    embedding_route_user_limit_per_hour: int = Field(default=120, ge=1, le=100_000)
+    embedding_route_ip_limit_per_hour: int = Field(default=240, ge=1, le=100_000)
+    embedding_daily_quota_per_org: int = Field(default=500, ge=1, le=1_000_000)
+    # L-1/M-4: hard request-body caps, enforced before any handler reads the body.
+    # The default covers every route; public webhooks get the much smaller cap.
+    max_request_body_bytes: int = Field(default=10_485_760, ge=1024, le=104_857_600)
+    webhook_max_body_bytes: int = Field(default=262_144, ge=1024, le=10_485_760)
     redis_connect_timeout_seconds: float = 1.0
     jwt_secret_min_length: int = 32
 
@@ -979,6 +1013,7 @@ class Settings(BaseSettings):
         "paper_partial_exits_enabled",
         "governed_demo_partial_exits_enabled",
         "governed_demo_ladder_backup_stop",
+        "governed_demo_ladder_resting_targets",
         "governed_demo_ladder_allow_no_backup_stop",
         mode="before",
     )

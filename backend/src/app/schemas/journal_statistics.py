@@ -17,6 +17,7 @@ from pydantic import Field
 
 from app.schemas.common import (
     JournalAccountScope,
+    JournalDashboardScope,
     JournalEntryMethod,
     JournalTradeSource,
     MarketRegime,
@@ -129,6 +130,9 @@ class JournalStatsFilters(StrictModel):
     # Which account the figures are about. Default is the demo view (bot + manual
     # demo); real_money is the read-only mirror of the owner's live hand trades.
     account: JournalAccountScope = JournalAccountScope.DEMO
+    # Same account scopes as the Dashboard calendar. When set, the rows are exactly the
+    # Dashboard's rows for that scope (and ``source``); ``account`` is then ignored.
+    scope: JournalDashboardScope | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -158,6 +162,11 @@ class JournalTradeStatsMetrics(StrictModel):
     # Liquidated closes (exit_reason "liquidation"). Everything else here still includes them;
     # the exclusion figure is set only when the count is above 0.
     liquidation_count: int = 0
+    liquidation_net_pnl: Decimal | None = None
+    # Lost full margin (exit_reason "full_margin_loss"): not liquidated, final close ratio <= -1.
+    full_margin_loss_count: int = 0
+    full_margin_loss_net_pnl: Decimal | None = None
+    # Set only when either count is above 0.
     net_pnl_excluding_liquidations: Decimal | None = None
     gross_pnl_total: Decimal | None = None
     expectancy: Decimal | None = None  # mean net PnL per trade with recorded PnL

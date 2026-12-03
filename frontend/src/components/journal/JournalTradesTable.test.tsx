@@ -130,6 +130,7 @@ describe("liquidation badge", () => {
       <JournalTradesTable
         trades={[
           { ...base, id: "t-liq", symbol: "BEATUSDT", exit_reason: "liquidation", net_pnl: "-6000" },
+          { ...base, id: "t-full", symbol: "HBARUSDT", exit_reason: "full_margin_loss", net_pnl: "-2000" },
           { ...base, id: "t-ok", symbol: "ETHUSDT", exit_reason: "closed", net_pnl: "-3.25" },
         ]}
         onOpen={vi.fn()}
@@ -139,5 +140,10 @@ describe("liquidation badge", () => {
     expect(badges).toHaveLength(1);
     expect(badges[0]).toHaveTextContent("Liquidated");
     expect(badges[0].closest("tr")).toHaveTextContent("BEATUSDT");
+    const lost = screen.getAllByTestId("full-margin-loss-badge");
+    expect(lost).toHaveLength(1);
+    expect(lost[0]).toHaveTextContent("Lost full margin");
+    expect(lost[0].closest("tr")).toHaveTextContent("HBARUSDT");
+    expect(lost[0].closest("tr")).not.toContainElement(badges[0]);
   });
 });

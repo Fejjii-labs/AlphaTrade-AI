@@ -977,6 +977,15 @@ async def test_large_saved_note_lookup_reaches_playback(live_ledger, monkeypatch
         "app.agent_voice.service.resolve_providers", lambda _: SimpleNamespace(llm=SyntheticLLM())
     )
     monkeypatch.setattr("app.agent_voice.service.voice_llm", lambda provider, _settings: provider)
+    # The eight large notes plus the system prompt are about 20.5 KB, just over the fixture's
+    # 20,000-byte context cap, which would refuse the model call before playback. This test is
+    # about large notes reaching playback, so it gets headroom; the cap itself is enforced
+    # (and tested) separately, and no production limit changes.
+    ledger.limits = ledger.limits.model_copy(
+        update={
+            "reasoning": ledger.limits.reasoning.model_copy(update={"maximum_input_tokens": 40000})
+        }
+    )
     session, _, sent, upstream = live_session(ledger.limits, shared_turn)
     session.ledger = ledger
     session.start = session.start.model_copy(update={"conversation_id": ledger.conversation_id})
@@ -1011,16 +1020,24 @@ async def test_large_saved_note_lookup_reaches_playback(live_ledger, monkeypatch
             )
         ).one()
         receipt = reservation.payload[RESERVATION]
-        assert len(receipt["response"]["recorded_evidence"]) == RECORDED_EVIDENCE_LIMIT
+        stored = receipt["response"]["recorded_evidence"]
+        # Cut on a line end with a visible notice (audit H-2), so at most the limit.
+        assert len(stored) <= RECORDED_EVIDENCE_LIMIT
+        assert "[Stored facts were cut here:" in stored
         reservation.payload = {
             **reservation.payload,
             RESERVATION: {
                 **receipt,
                 "response": {
                     **receipt["response"],
-                    "recorded_evidence": receipt["response"]["recorded_evidence"] + " extra",
+                    # Pad past the limit: an old oversized receipt must still replay, trimmed.
+                    "recorded_evidence": stored + " extra" * RECORDED_EVIDENCE_LIMIT,
                 },
             },
         }
         database.commit()
-    assert shared_turn(ledger, pending["request_key"], pending["body"]) == result
+    replayed = shared_turn(ledger, pending["request_key"], pending["body"])
+    # Trimmed to the limit (replay also strips trailing whitespace).
+    assert len(stored) < len(replayed["recorded_evidence"]) <= RECORDED_EVIDENCE_LIMIT
+    assert replayed["recorded_evidence"].startswith(stored)
+    assert replayed == {**result, "recorded_evidence": replayed["recorded_evidence"]}
