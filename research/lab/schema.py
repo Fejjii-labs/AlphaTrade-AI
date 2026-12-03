@@ -12,7 +12,9 @@ import json
 SCHEMA_VERSION = 1
 TOP = {"schema", "id", "hypothesis", "tp", "legs", "stop", "filters", "skip", "enforce_live_checks"}
 TP_MODES = {"baseline", "fixed_r", "swing"}
-STOP_MODES = {"baseline", "none", "be_after_tp1", "minus_half_r_after_tp1", "be_at_r"}
+STOP_MODES = {"baseline", "none", "be_after_tp1", "minus_half_r_after_tp1", "be_at_r", "structure"}
+STRUCTURE_LEVELS = {"swing", "range", "step"}  # see replay.structure_stop
+STRUCTURE_TFS = {"trade", "x4"}  # the trigger timeframe, or the chart 4x up
 LEVEL_TFS = {"trade", "1h", "4h"}
 FILTER_KEYS = {"trend_4h", "vol_pct", "hours_utc", "min_opposing_level_r"}
 SKIP_KEYS = {"symbols", "families", "timeframes", "directions", "stages"}
@@ -38,6 +40,37 @@ def _num(value, where, lo=None, hi=None):
     if (lo is not None and value < lo) or (hi is not None and value > hi):
         raise CandidateError(f"{where} must be within [{lo}, {hi}]")
     return float(value)
+
+
+STRUCTURE_KEYS = {"level", "tf", "be_after_tp1", "from_tp", "families"}
+
+
+def _structure(stop: dict) -> dict:
+    """stop.mode = structure: move the stop to market structure after filled targets.
+
+    level: swing | range | step; tf: trade | x4; be_after_tp1: bool (default true);
+    from_tp: 1-3 (first target after which structure moves apply, default 1);
+    families: the families the rule applies to (default all; others replay the baseline stop).
+    The fixed numbers (pivot width 2, 0.1 ATR buffer, 6-candle range under 1.5 ATR) live in
+    replay.py and are not candidate parameters (no sweeping).
+    """
+    level = stop.get("level")
+    if level not in STRUCTURE_LEVELS:
+        raise CandidateError(f"stop.level must be one of {sorted(STRUCTURE_LEVELS)}")
+    tf = stop.get("tf", "trade")
+    if tf not in STRUCTURE_TFS:
+        raise CandidateError(f"stop.tf must be one of {sorted(STRUCTURE_TFS)}")
+    be = stop.get("be_after_tp1", True)
+    if not isinstance(be, bool):
+        raise CandidateError("stop.be_after_tp1 must be true or false")
+    from_tp = stop.get("from_tp", 1)
+    if isinstance(from_tp, bool) or not isinstance(from_tp, int) or not 1 <= from_tp <= 3:
+        raise CandidateError("stop.from_tp must be an integer 1-3")
+    fams = stop.get("families", sorted(FAMILIES))
+    if not isinstance(fams, list) or not fams or not set(fams) <= FAMILIES:
+        raise CandidateError(f"stop.families must be a non-empty list within {sorted(FAMILIES)}")
+    return {"level": level, "tf": tf, "be_after_tp1": be, "from_tp": from_tp,
+            "families": sorted(set(fams))}
 
 
 def normalize(raw: dict) -> dict:
@@ -90,7 +123,7 @@ def normalize(raw: dict) -> dict:
             raise CandidateError("legs and tp.r must have the same length")
 
     stop = dict(raw.get("stop") or {"mode": "baseline"})
-    _keys(stop, {"mode", "x"}, "stop")
+    _keys(stop, {"mode", "x", *STRUCTURE_KEYS}, "stop")
     smode = stop.get("mode", "baseline")
     if smode not in STOP_MODES:
         raise CandidateError(f"stop.mode must be one of {sorted(STOP_MODES)}")
@@ -99,6 +132,11 @@ def normalize(raw: dict) -> dict:
         out_stop["x"] = _num(stop.get("x"), "stop.x", 0.1, 10)
     elif "x" in stop:
         raise CandidateError("stop.x is only valid with stop.mode = be_at_r")
+    if smode == "structure":
+        out_stop.update(_structure(stop))
+    elif set(stop) & STRUCTURE_KEYS:
+        raise CandidateError(
+            f"stop.{sorted(set(stop) & STRUCTURE_KEYS)} only valid with stop.mode = structure")
 
     filters = dict(raw.get("filters") or {})
     _keys(filters, FILTER_KEYS, "filters")
