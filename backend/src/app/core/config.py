@@ -692,6 +692,9 @@ class Settings(BaseSettings):
     db_statement_timeout_seconds: int = Field(default=300, ge=0, le=86400)
     db_lock_timeout_seconds: int = Field(default=60, ge=0, le=3600)
     db_idle_in_transaction_timeout_seconds: int = Field(default=600, ge=0, le=86400)
+    # The API runs ``SELECT 1`` this often (seconds) so a free Supabase project is not
+    # paused for inactivity while the worker is stopped. 0 (default) = off.
+    database_keepalive_interval_seconds: int = Field(default=0, ge=0, le=7 * 86400)
     redis_url: str = "redis://localhost:6379/0"
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: str = ""
@@ -1296,6 +1299,13 @@ class Settings(BaseSettings):
     def _demo_snapshot_days_unset_is_unlimited(cls, value: object) -> object:
         if value is None or (isinstance(value, str) and not value.strip()):
             return 0
+        return value
+
+    @field_validator("database_keepalive_interval_seconds")
+    @classmethod
+    def _keepalive_is_off_or_at_least_a_minute(cls, value: int) -> int:
+        if 0 < value < 60:
+            raise ValueError("DATABASE_KEEPALIVE_INTERVAL_SECONDS must be 0 (off) or >= 60")
         return value
 
     @model_validator(mode="after")

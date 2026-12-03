@@ -10,7 +10,8 @@ Pruned:
 - 7 days: canonical candidates that never became a plan or trade (summary row
   written first, in the same transaction), candidate/eligibility-stage paper
   evaluation rows, and Telegram setup notifications.
-- 90 days: audit_logs not referenced by an approval or lifecycle resolution.
+- 90 days: audit_logs not referenced by an approval or lifecycle resolution and
+  not trade evidence the app reads back (``AUDIT_EVIDENCE_RESOURCE_TYPES``).
 - 24 hours: agent chat uploads never sent with a message, watcher observability
   events, watcher attempts, scan-stage paper evaluation rows, Brain
   ``system_observation`` events of finished setups and public market receipts
@@ -99,6 +100,17 @@ CANDIDATE_TABLES = (
     "action_eligibility_evaluations",
     "canonical_candidates",
 )
+# Audit rows the app reads back as durable state or trade evidence, so they are
+# kept past the audit window: demo experiment origin claims (governed demo
+# admission after a close), manual demo trade receipts (journal history and
+# recovery), setup-lifetime pins and the SFP forward-test stop marker.
+AUDIT_EVIDENCE_RESOURCE_TYPES = (
+    "experiment_execution",
+    "manual_demo_test",
+    "setup_lifetime_pin",
+    "sfp_forward_test_stop",
+)
+_AUDIT_EVIDENCE_SQL = ", ".join(f"'{name}'" for name in AUDIT_EVIDENCE_RESOURCE_TYPES)
 _PURGE_SETTING = "alphatrade.retention_purge"
 _TERMINAL_SETUP_STATES = "('INVALIDATED', 'EXPIRED', 'COMPLETED')"
 _SUCCESSFUL_SNAPSHOT = "('ok', 'degraded', 'stale')"
@@ -400,7 +412,8 @@ def retention_policies(settings: Settings) -> tuple[RetentionPolicy, ...]:
             timestamp="event_at",
             window=timedelta(days=settings.retention_audit_log_days),
             keep_predicate=(
-                "NOT EXISTS (SELECT 1 FROM approvals AS a WHERE a.audit_event_id = t.id) "
+                f"t.resource_type NOT IN ({_AUDIT_EVIDENCE_SQL}) "
+                "AND NOT EXISTS (SELECT 1 FROM approvals AS a WHERE a.audit_event_id = t.id) "
                 "AND NOT EXISTS (SELECT 1 FROM governed_demo_lifecycle_resolutions AS g "
                 "WHERE g.audit_event_id = t.id) "
                 "AND NOT EXISTS (SELECT 1 FROM manual_demo_lifecycle_resolutions AS m "
