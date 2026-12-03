@@ -5,6 +5,7 @@ import type { DayReviewSetup } from "@/lib/api/research-day-review";
 import {
   dayWindow,
   filterSetups,
+  formatPrice,
   formatR,
   setupResult,
   setupWindow,
@@ -90,5 +91,12 @@ describe("day review helpers", () => {
     expect(setupResult({ ...base, outcome: "traded", real: { status: "closed", r: -1 } }).text).toBe("−1.00 R (real, after fees)");
     expect(setupResult({ ...base, outcome: "traded", real: { status: "open", r: null } }).text).toBe("Open (real trade)");
     expect(setupResult(base).text).toBe("No plan to simulate");
+  });
+});
+
+describe("formatPrice", () => {
+  it("rounds large prices to cents and keeps small ones precise", () => {
+    expect(formatPrice(2525.8975)).toBe("2,525.9");
+    expect(formatPrice(0.1234567)).toBe("0.123457");
   });
 });

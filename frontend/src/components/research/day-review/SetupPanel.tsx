@@ -18,6 +18,7 @@ import {
 import {
   EVENT_LABEL,
   FAMILY_LABEL,
+  formatPrice,
   OUTCOME_LABEL,
   setupResult,
   setupTitle,
@@ -264,7 +265,7 @@ function PanelBody({
         </Fact>
         {lines.map((line) => (
           <Fact key={line.title} label={line.title}>
-            {line.price.toLocaleString("en-US", { maximumFractionDigits: 6 })}
+            {formatPrice(line.price)}
           </Fact>
         ))}
       </dl>

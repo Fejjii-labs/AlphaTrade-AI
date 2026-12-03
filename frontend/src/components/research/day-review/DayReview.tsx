@@ -141,7 +141,7 @@ export function DayReview({ initialDay }: { initialDay?: string }) {
               Day (UTC)
               <input
                 type="date"
-                value={day}
+                value={data?.sample ? data.day : day}
                 max={todayUtc()}
                 onChange={(e) => {
                   if (e.target.value) {

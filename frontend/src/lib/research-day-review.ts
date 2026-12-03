@@ -17,6 +17,14 @@ const PAD_DAYS: Record<ChartTimeframe, [number, number]> = {
   "4h": [30, 5],
 };
 
+// Setup charts are tighter: the pattern and the trade, not the whole week.
+const SETUP_PAD_DAYS: Record<ChartTimeframe, [number, number]> = {
+  "15m": [0.5, 1],
+  "30m": [1, 1.5],
+  "1h": [2, 3],
+  "4h": [10, 10],
+};
+
 export const OUTCOME_LABEL: Record<DayReviewOutcome, string> = {
   traded: "Traded",
   turned_down: "Turned down",
@@ -94,11 +102,11 @@ export function setupTime(setup: DayReviewSetup): string {
 
 /** Candle window centred on one setup. */
 export function setupWindow(setup: DayReviewSetup, tf: ChartTimeframe): { start: string; end: string } {
-  const [before, after] = PAD_DAYS[tf];
+  const [before, after] = SETUP_PAD_DAYS[tf];
   const at = Date.parse(setupTime(setup));
   return {
     start: new Date(at - before * DAY_MS).toISOString(),
-    end: new Date(at + (1 + after) * DAY_MS).toISOString(),
+    end: new Date(at + after * DAY_MS).toISOString(),
   };
 }
 
@@ -168,4 +176,9 @@ export function setupTitle(setup: DayReviewSetup): string {
   const time = new Date(setupTime(setup)).toISOString().slice(11, 16);
   const stage = setup.stage && !setup.stage.startsWith("dline_") ? ` ${setup.stage}` : "";
   return `${time} UTC · ${FAMILY_LABEL[setup.family]}${stage} ${setup.direction} ${setup.timeframe}`;
+}
+
+/** A price for display: 2 decimals from 100 up, otherwise up to 6 decimals. */
+export function formatPrice(value: number): string {
+  return value.toLocaleString("en-US", { maximumFractionDigits: Math.abs(value) >= 100 ? 2 : 6 });
 }
