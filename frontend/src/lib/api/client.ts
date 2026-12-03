@@ -45,9 +45,11 @@ export function friendlyError(error: unknown, fallback = "Couldn't load."): stri
   if (error instanceof ApiError) {
     if (error.status === 401) return "Signed out.";
     if (error.status === 403) {
-      // A demo sandbox refusal carries its own friendly text; keep it instead of a bare "No access."
+      // A demo sandbox refusal (feature closed, or the AI agent switched off) carries its own
+      // friendly text; keep it instead of a bare "No access."
       const code = (error.body as { error?: { code?: unknown } } | null)?.error?.code;
-      return code === "guest_sandbox_blocked" && error.message ? error.message : "No access.";
+      const demo = code === "guest_sandbox_blocked" || code === "guest_demo_agent_disabled";
+      return demo && error.message ? error.message : "No access.";
     }
     if (error.status >= 400 && error.status < 500 && error.status !== 408) {
       return error.message && !RAW_NETWORK_TEXT.test(error.message) ? error.message : fallback;

@@ -29,8 +29,12 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => testParams,
 }));
 
+let testGuest = false;
 vi.mock("@/contexts/AuthContext", () => ({
-  useAuth: () => ({ user: { id: testIdentity.user }, organization: { id: testIdentity.organization } }),
+  useAuth: () => ({
+    user: { id: testIdentity.user },
+    organization: { id: testIdentity.organization, is_guest_sandbox: testGuest },
+  }),
 }));
 const apiMocks = vi.hoisted(() => ({
   listConversations: vi.fn(),
@@ -95,6 +99,7 @@ const documentAttachment = {
 describe("Agent workspace", () => {
   beforeEach(() => {
     testIdentity = { user: "00000000-0000-0000-0000-000000000002", organization: "00000000-0000-0000-0000-000000000001" };
+    testGuest = false;
     clearPendingTurns();
     sessionStorage.clear();
     apiMocks.createConversation.mockResolvedValue({ id: "11111111-1111-4111-8111-111111111111" });
@@ -176,6 +181,35 @@ describe("Agent workspace", () => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
     apiMocks.killSwitchActive = false;
+  });
+
+  it("shows guests a calm 'agent off' notice instead of the message box, upload and memory suggestions", async () => {
+    testGuest = true;
+    testParams.set("conversation", "11111111-1111-4111-8111-111111111111");
+    render(<AgentWorkspace />);
+    // History still renders: reads never call a model.
+    await screen.findByText("Paper only: wait for confirmation.");
+    const notice = screen.getByTestId("agent-guest-off-notice");
+    expect(notice).toHaveTextContent("AI agent: off in the demo");
+    expect(notice).toHaveTextContent(
+      "The AI agent is switched off in the demo for security and cost reasons. The rest of the app is open to explore with sample data.",
+    );
+    expect(screen.queryByTestId("agent-composer")).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Send/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Attach/ })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Attach files")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Suggest memory notes" })).not.toBeInTheDocument();
+    expect(apiMocks.agentTurn).not.toHaveBeenCalled();
+    expect(apiMocks.uploadAttachment).not.toHaveBeenCalled();
+  });
+
+  it("keeps the message box for real workspaces and shows no demo notice", async () => {
+    render(<AgentWorkspace />);
+    expect(await screen.findByRole("textbox", { name: "Message" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Attach/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Suggest memory notes" })).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-guest-off-notice")).not.toBeInTheDocument();
   });
 
   it("opens the current tail beyond one API page and explicitly retains older messages", async () => {

@@ -5,6 +5,11 @@ import type { GuestDemoStatus, Organization } from "@/lib/api/types";
 export const GUEST_UNAVAILABLE_MESSAGE = "Not available in the demo";
 
 export const GUEST_BLOCKED_CODE = "guest_sandbox_blocked";
+/** 403 code when a guest asks for anything that would call a model (the demo agent is off). */
+export const GUEST_AGENT_DISABLED_CODE = "guest_demo_agent_disabled";
+export const GUEST_AGENT_OFF_TITLE = "AI agent: off in the demo";
+export const GUEST_AGENT_OFF_MESSAGE =
+  "The AI agent is switched off in the demo for security and cost reasons. The rest of the app is open to explore with sample data.";
 export const GUEST_LIMIT_CODES: readonly string[] = ["guest_demo_limit_reached", "quota_exceeded"];
 
 export type GuestState = {

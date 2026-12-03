@@ -6,6 +6,7 @@ import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { Paperclip, Send } from "lucide-react";
 import { MemorySuggestions } from "@/components/agent/MemorySuggestions";
 import { SavedReceipt } from "@/components/agent/SavedReceipt";
+import { GuestAgentOffNotice } from "@/components/guest/GuestGate";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import { AGENT_TURN_TIMEOUT_MS, waitForAgent } from "@/lib/agent-turn-budget";
@@ -761,7 +762,8 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
           History
         </Button>
       </div>
-      <MemorySuggestions conversationId={conversationId} />
+      {/* Suggesting notes calls a model: off with the rest of the agent in the demo. */}
+      {isGuest ? null : <MemorySuggestions conversationId={conversationId} />}
 
       <div
         className={
@@ -984,7 +986,8 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                     }}
                   />
                 )}
-              <form
+              {/* The demo agent is off (no model calls for guests): a notice replaces the message box. */}
+              {isGuest ? <GuestAgentOffNotice /> : <form
                 ref={viewport.composer}
                 data-testid="agent-composer"
                 className="scroll-mb-[calc(5rem+env(safe-area-inset-bottom,0px))] space-y-3 border-t border-border-subtle pt-4 lg:scroll-mb-4"
@@ -1079,7 +1082,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                       event.target.value = "";
                     }}
                   />
-                  {isGuest ? null : <RealtimeVoiceControls
+                  <RealtimeVoiceControls
                     conversationId={conversationId} sessionKey={recoveryScope} contextKey={voiceContextKey}
                     authenticated={Boolean(recoveryScope) && sessionLive}
                     disabled={sending || Boolean(pending) || Boolean(attached) || Boolean(!conversationId && strategyId && !strategyContext)}
@@ -1087,7 +1090,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                     ensureConversation={ensureConversation} onPending={retainRealtimeTurn}
                     onResult={acknowledgeRealtimeTurn} onActive={setRealtimeActive}
                     onAvailability={setLiveVoice}
-                  />}
+                  />
                 </div>
 
                 {strategyIntent ? (
@@ -1096,7 +1099,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                   </p>
                 ) : null}
                 {/* One mic: browser dictation only when live voice is not known to be available. */}
-                {liveVoice !== true && !isGuest ? <VoiceConversationControls
+                {liveVoice !== true ? <VoiceConversationControls
                   conversationId={conversationId}
                   sessionKey={recoveryScope}
                   authenticated={Boolean(recoveryScope) && sessionLive}
@@ -1128,7 +1131,7 @@ export function AgentWorkspace({ tabs }: { tabs?: ReactNode } = {}) {
                     send.
                   </p>
                 ) : null}
-              </form>
+              </form>}
             </CardContent>
           </Card>
           {messages.length > 0 && viewport.away ? <Button type="button"

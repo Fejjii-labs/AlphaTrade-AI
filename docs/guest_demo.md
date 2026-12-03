@@ -20,14 +20,25 @@ Off by default (`GUEST_DEMO_ENABLED=false`); turning it on is a deliberate act o
   guest). Search over the seeded playbook is therefore empty in production-like config.
 
 A guest can use the dashboard, Trades, Stats, journal, Strategies (read-only strategy brain), Risk
-settings, Knowledge (small uploads), the Agent (capped), alerts (in-app) and Settings (account tabs minus
+settings, Knowledge (read-only while the agent is off), alerts (in-app) and Settings (account tabs minus
 security).
+
+**The AI agent is off in the demo** (owner decision, 2026-12-03: jailbreak attempts and model cost).
+With `GUEST_DEMO_AGENT_ENABLED=false` (the default) the global gate refuses, with 403
+`guest_demo_agent_disabled`, every guest write under `/agent`, `/chat`, `/conversations` and
+`/knowledge` except a short reviewed list that never calls a model (create a conversation, structured
+strategy proposals, memory notes, saved-entry edits, Knowledge document metadata and deletes). So agent
+turns, chat, attachments, document suggestions, memory proposals, capture retry, agent proposal
+decisions, Knowledge search, ingest, file preview/import and indexing retry are refused before any
+dependency, quota check or model call. Reads stay open so the agent page renders. The agent page shows
+an "AI agent: off in the demo" notice to guests instead of the message box.
 
 ## Guardrails (server-side; the UI only hides things)
 
 | Guardrail | Where |
 | --- | --- |
 | Global gate: a guest token reaches only `GUEST_ALLOWED_PREFIXES`; everything else is 403 `guest_sandbox_blocked`. New routers are closed by default. | `core/guest_sandbox.py` (`guest_path_blocked`), `security/guest.py` (`guest_sandbox_gate`), wired in `main.py` |
+| Agent off: no guest request reaches a model (LLM or embeddings) unless `GUEST_DEMO_AGENT_ENABLED=true`; 403 `guest_demo_agent_disabled`. New agent/chat/Knowledge writes are refused until reviewed. | `core/guest_sandbox.py` (`guest_agent_path_blocked`), `security/guest.py`, `tests/test_guest_demo_agent_off.py` |
 | Token marker must match the org row; expired sandboxes sign nobody in; guests cannot log in by password | `services/auth_service.py` (`resolve_tenant`, `login`, `refresh`) |
 | No exchange: exchange, execution (incl. manual demo preview/confirm), BloFin activity, worker, organizations, Telegram routers refuse guests a second time | router `dependencies=[Depends(forbid_guest_sandbox)]` |
 | No exchange in services: demo-account org check (audit M-1), sync, manual mirror (also the live read-only journal), manual demo scope, venue dispatch | `core/exchange_demo_access.py`, `services/blofin_sync_service.py`, `services/blofin_demo_manual_mirror.py`, `services/manual_demo_service.py`, `services/venue_submit_dispatcher.py` |
@@ -44,6 +55,7 @@ security).
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `GUEST_DEMO_ENABLED` | `false` | Master switch; also shows the login button |
+| `GUEST_DEMO_AGENT_ENABLED` | `false` | AI agent inside the sandbox (turns, chat, Knowledge search and uploads). The UI shows the agent as off for every guest. |
 | `GUEST_DEMO_TTL_HOURS` | 24 | Sandbox lifetime |
 | `GUEST_DEMO_MAX_LIVE_SANDBOXES` | 50 | Cap on live sandboxes (friendly "demo is full" 503) |
 | `GUEST_DEMO_CREATIONS_PER_IP_PER_HOUR` | 3 | Sandbox creations per client IP |
