@@ -382,10 +382,21 @@ stop, and R per planned target. The close page has the exit reason and the
 final R. Both R values are gross: from prices against the immutable plan
 stop, before fees and funding; the final R uses the size-weighted average
 exit price. Net P&L is shown only when the Journal has stored it (governed
-demo closes do not store it today). Partial take-profit fills are not paged;
-each is recorded in `position_exit_events` (not as a Journal lifecycle event),
+demo closes do not store it today). Each partial take-profit fill and stop move
+is recorded in `position_exit_events` (not as a Journal lifecycle event),
 counted in the daily summary, and listed with any stop moves under "Exits" on
-the Journal trade page (`exit_events` on `GET /journal/trades/{id}`). Only the reconciler that writes the lifecycle
+the Journal trade page (`exit_events` on `GET /journal/trades/{id}`). A
+stepped-exit trade also gets one ``demo_trade_update`` message (a default code;
+Settings -> Alerts "Take-profit and stop updates", default on) per ladder step
+that records a new take-profit fill (TP1, TP2, ..., partial fills, the runner
+closing at its trailing stop) or a stop move (break-even after TP1; a trailing
+move only once it is at least 0.25R from the last messaged stop). A fill and a
+move in the same step make one message. The message is queued in the step's
+transaction only when a fill id or move key first enters `position_exit_events`,
+so a replay or restart sends nothing again. Dollars use the BloFin fill price and
+size with fees estimated at the taker rate; R is over the whole position's
+plan-stop risk. Never for a guest sandbox. See
+`app/services/demo_ladder_telegram.py`. Only the reconciler that writes the lifecycle
 resolution queues the close page, so competing reconcilers page once.
 Pages are queued with the reconcile commit and sent at most once on a
 background thread: a failed send is logged and not retried, and a page still
