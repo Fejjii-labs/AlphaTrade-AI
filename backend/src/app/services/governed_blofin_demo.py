@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from typing import Literal
 from uuid import UUID, uuid5
 
 from sqlalchemy import ColumnElement, String, and_, select
@@ -110,6 +111,11 @@ from app.services.canonical_execution_journal import canonical_planned_targets
 from app.services.canonical_paper_execution import CanonicalPaperExecutionService
 from app.services.canonical_serialization import canonical_sha256
 from app.services.demo_account_history import has_demo_entry_history
+from app.services.demo_close_requests import (
+    OWNER_CLOSE_EXIT_REASON,
+    demo_close_state,
+    record_demo_close_event,
+)
 from app.services.demo_data_mode import demo_data_mode_enabled
 from app.services.demo_ladder_telegram import (
     demo_ladder_pages_enabled,
@@ -149,6 +155,7 @@ from app.services.partial_exits.demo import (
 )
 from app.services.partial_exits.demo_wiring import (
     OPERATOR_HOLD_REASONS,
+    OWNER_CLOSE_REFUSALS,
     PositionExitDemoStore,
     demo_entry_terms,
     demo_ladder_hold_reason,
@@ -2443,6 +2450,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                         _page_ladder_stopped(
                             self._settings, session, command, envelope.plan, "position_lineage"
                         )
+                        self._refuse_demo_close(session, command, envelope.plan, "position_lineage")
                     session.commit()
                     return "demo_position_lineage_operator_hold"
                 except Exception:
@@ -2454,6 +2462,10 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                     exit_evidence = None
                     exit_unavailable = True
                 if exit_evidence is not None:
+                    # The owner's close finished it, unless BloFin's stop fired too.
+                    owner_closed = self._demo_close_sent(session, command) and not any(
+                        fill.category == "sl" for fill in exit_evidence.fills
+                    )
                     try:
                         with session.begin_nested():
                             _, created = resolve_verified_demo_exit(
@@ -2464,6 +2476,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                                 command=command,
                                 envelope=envelope,
                                 evidence=exit_evidence,
+                                exit_reason=OWNER_CLOSE_EXIT_REASON if owner_closed else None,
                             )
                         if created:  # a competing reconciler that lost does not page again
                             _queue_trade_telegram(
@@ -2562,6 +2575,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         if status is None:
             if fills:
                 _page_ladder_stopped(self._settings, session, command, plan, "entry_unreadable")
+                self._refuse_demo_close(session, command, plan, "entry_unreadable")
             session.commit()
             return reason
         recorded = DemoOrderEvidence(
@@ -2633,6 +2647,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             return "demo_ladder_entry_open"  # a live entry remainder can still add size
         if isinstance(terms, LadderRefusal):
             self._arm_ladder_kill_switch(session, command, f"ladder unmanageable: {terms.reason}")
+            self._refuse_demo_close(session, command, plan, "ladder_unmanageable")
             if evidence.fills:  # no fill, nothing of ours to guard
                 self._protect_unsplittable(session, command, plan, evidence)
             return "demo_ladder_unmanageable_operator_hold"
@@ -2641,7 +2656,9 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         # (the manager blocks targets only); any other hold touches no venue.
         hold = self._demo_ladder_hold(session, command)
         if hold is not None and hold not in STOP_ONLY_HOLD_REASONS:
-            return f"demo_ladder_held_{hold}"
+            return f"demo_ladder_held_{hold}"  # an owner's close waits too
+        # The owner's "Close now": runs under the kill switch, pause and loss lock.
+        close_requested = self._demo_close_open(session, command)
         before: DemoExitRecord | None = None
         try:
             store = self._demo_ladder_store(session, command, terms)
@@ -2681,6 +2698,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 DemoLadderPosition(command.organization_id, command.id, terms),
                 bars=bars,  # type: ignore[arg-type]
                 evaluated_at=now,
+                close_requested=close_requested,
             )
         except Exception:
             logger.warning("demo_ladder_step_failed command_id=%s", command.id, exc_info=True)
@@ -2705,15 +2723,73 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         )
         if before is not None:
             self._queue_ladder_update(session, command, plan, terms, before, store)
+        if close_requested and report.reason == "owner_close_sent":
+            self._note_demo_close(session, command, "sent", placed=report.placed)
         if report.status == "held":
             reason = report.reason.split(":", 1)[0]
             if reason in OPERATOR_HOLD_REASONS or reason == "fill_refused":
                 self._arm_ladder_kill_switch(session, command, f"ladder held: {report.reason}")
+                if close_requested and reason in OWNER_CLOSE_REFUSALS:
+                    self._refuse_demo_close(session, command, plan, reason)
                 return "demo_ladder_operator_hold"
             return f"demo_ladder_held_{reason}"
         if report.status == "closed":
             return "demo_ladder_flat_awaiting_exit_proof"
         return f"demo_ladder_{report.status}"
+
+    def _demo_close_open(self, session: Session, command: ExecutionCommand) -> bool:
+        """An owner's close request waits for this trade. An unreadable record reads as none."""
+
+        try:
+            return demo_close_state(
+                session, organization_id=command.organization_id, command_id=command.id
+            ).open
+        except SQLAlchemyError:
+            raise
+        except Exception:
+            logger.warning("demo_close_request_unreadable command_id=%s", command.id)
+            return False
+
+    def _demo_close_sent(self, session: Session, command: ExecutionCommand) -> bool:
+        try:
+            return (
+                demo_close_state(
+                    session, organization_id=command.organization_id, command_id=command.id
+                ).status
+                == "sent"
+            )
+        except SQLAlchemyError:
+            raise
+        except Exception:
+            return False
+
+    def _refuse_demo_close(
+        self, session: Session, command: ExecutionCommand, plan: PlanRevision, reason: str
+    ) -> None:
+        """The bot cannot explain this position: an open owner's close is refused (once)."""
+
+        if self._demo_close_open(session, command) and self._note_demo_close(
+            session, command, "refused", reason=reason
+        ):
+            _alert_ladder_problem(self._settings, session, command, plan, "owner_close_refused")
+
+    def _note_demo_close(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        event: Literal["sent", "refused"],
+        *,
+        reason: str | None = None,
+        placed: tuple[str, ...] = (),
+    ) -> bool:
+        return record_demo_close_event(
+            session,
+            command=command,
+            event=event,
+            at=self._clock.now(),
+            reason=reason,
+            client_order_ids=placed,
+        )
 
     def _queue_ladder_update(
         self,
@@ -3333,6 +3409,14 @@ _LADDER_PROBLEMS = {
         "cycle instead and can miss a short wick"
     ),
     "resting_cancel_failed": "a resting take-profit order on BloFin could not be cancelled",
+    "backup_stop_cancel_failed": (
+        "the backup stop on BloFin could not be cancelled after the owner's close emptied "
+        "the position; the journal stays open until it is gone (cancel it on BloFin)"
+    ),
+    "owner_close_refused": (
+        "your Close now request was refused: the bot cannot explain this position, so it "
+        "will not trade it. Clear the hold, then request the close again"
+    ),
     "step_failed": "the bot could not run its exit check (stop and targets) this cycle",
 }
 

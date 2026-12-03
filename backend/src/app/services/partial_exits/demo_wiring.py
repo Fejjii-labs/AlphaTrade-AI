@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from app.repositories.position_exit_events import PositionExitEventRepository
 from app.schemas.common import TradeDirection
 from app.schemas.trade_plan import EntrySide
-from app.services.partial_exits.demo import DemoExitRecord
+from app.services.partial_exits.demo import OWNER_CLOSE_REASON, DemoExitRecord
 from app.services.partial_exits.flags import BLOFIN_DEMO_VENUE
 from app.services.partial_exits.ladder import LadderRefusal
 from app.services.partial_exits.paper_terms import (
@@ -38,6 +38,14 @@ from app.services.partial_exits.position import PositionExitState
 OPERATOR_HOLD_REASONS = frozenset(
     {"unexplained_order", "unexplained_fill", "order_shape_unexpected"}
 )
+# Step and loop outcomes under which an owner's close request is refused, not
+# deferred: the bot cannot explain the position, so it must not trade it.
+OWNER_CLOSE_REFUSALS = OPERATOR_HOLD_REASONS | {
+    "fill_refused",
+    "ladder_unmanageable",
+    "position_lineage",
+    "entry_unreadable",
+}
 
 
 def demo_ladder_hold_reason(
@@ -97,5 +105,8 @@ class PositionExitDemoStore:
             base=self._base,
             fills=record.fills,
             stop_moves=record.stop_moves,
-            evidence={},
+            # Only new rows take evidence: an owner close fill keeps its reason.
+            evidence={
+                fill_id: {"reason": OWNER_CLOSE_REASON} for fill_id in record.owner_close_fill_ids
+            },
         )

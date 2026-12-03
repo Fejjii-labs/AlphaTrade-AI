@@ -1,0 +1,279 @@
+"""Owner "Close now" requests for the bot's open BloFin demo ladder trades.
+
+The request is durable intent, recorded as an audit event on the trade's execution
+command (resource ``governed_demo_close``), like the manual demo cancel request. No
+venue call is made here: the worker's ladder step (``partial_exits/demo.py``) closes
+the position with the bot's own reduce-only orders, so the close reconciles like any
+other ladder exit. Events, each carrying the request's ``sequence``:
+
+- ``demo_close_requested``: the owner asked (API). A second request while one is
+  open is a no-op; a new one after a refusal opens the next sequence.
+- ``demo_close_sent``: the bot sent (or tried to send) its closing order.
+- ``demo_close_refused``: the bot could not explain the position (an operator hold,
+  position lineage, an unreadable entry), so it did not close it.
+
+Only the configured governed demo account (organization, user, account) is in scope,
+and only while demo partial exits are on (which require the demo exchange mode and
+real trading off). Nothing here can reach a live account.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.core.errors import ConflictError, NotFoundError
+from app.db.models import AuditLog, ExecutionCommand, JournalTrade, TradePlanRevision
+from app.schemas.audit import AuditRecordCreate
+from app.schemas.common import ActorType, AuditEventType, JournalTradeStatus
+from app.schemas.demo_close import DemoCloseStatus, DemoCloseTrade, DemoCloseTradesView
+from app.security.tenant import TenantContext
+from app.services.audit_service import AuditService
+from app.services.partial_exits.flags import BLOFIN_DEMO_VENUE, partial_exits_enabled
+from app.services.partial_exits.paper_terms import is_ladder_payload
+
+RESOURCE_TYPE = "governed_demo_close"
+# Journal exit reason of a trade the owner's close finished (demo_trade_telegram words it).
+OWNER_CLOSE_EXIT_REASON = "verified_blofin_demo_owner_close"
+_EVENTS = (
+    AuditEventType.DEMO_CLOSE_REQUESTED,
+    AuditEventType.DEMO_CLOSE_SENT,
+    AuditEventType.DEMO_CLOSE_REFUSED,
+)
+_GOVERNED_DEMO_POLICY = "governed-blofin-demo/v1"
+_LIST_LIMIT = 50
+
+
+@dataclass(frozen=True, slots=True)
+class DemoCloseState:
+    status: DemoCloseStatus = "none"
+    reason: str | None = None
+    sequence: int = 0
+
+    @property
+    def open(self) -> bool:
+        """The bot should close this trade (requested, or sent and not yet closed)."""
+
+        return self.status in ("requested", "sent")
+
+
+def _sequence(metadata: object) -> int:
+    try:
+        return int(str(metadata.get("sequence")))  # type: ignore[attr-defined]
+    except (AttributeError, TypeError, ValueError):
+        return 0
+
+
+def demo_close_state(
+    session: Session, *, organization_id: UUID, command_id: UUID
+) -> DemoCloseState:
+    """The latest request for this command and what became of it."""
+
+    rows = session.execute(
+        select(AuditLog.action, AuditLog.redacted_metadata).where(
+            AuditLog.organization_id == organization_id,
+            AuditLog.resource_type == RESOURCE_TYPE,
+            AuditLog.resource_id == str(command_id),
+            AuditLog.action.in_(_EVENTS),
+        )
+    ).all()
+    sequence = max(
+        (_sequence(meta) for action, meta in rows if action == AuditEventType.DEMO_CLOSE_REQUESTED),
+        default=0,
+    )
+    if sequence == 0:
+        return DemoCloseState()
+    current = [(action, meta) for action, meta in rows if _sequence(meta) == sequence]
+    for action, meta in current:
+        if action == AuditEventType.DEMO_CLOSE_REFUSED:
+            reason = meta.get("reason") if isinstance(meta, dict) else None
+            return DemoCloseState("refused", str(reason or "refused")[:80], sequence)
+    sent = any(action == AuditEventType.DEMO_CLOSE_SENT for action, _ in current)
+    return DemoCloseState("sent" if sent else "requested", None, sequence)
+
+
+def record_demo_close_event(
+    session: Session,
+    *,
+    command: ExecutionCommand,
+    event: Literal["sent", "refused"],
+    at: datetime,
+    reason: str | None = None,
+    client_order_ids: tuple[str, ...] = (),
+) -> bool:
+    """Worker side: note that the open request was sent or refused, once per request."""
+
+    state = demo_close_state(
+        session, organization_id=command.organization_id, command_id=command.id
+    )
+    if not state.open or (event == "sent" and state.status == "sent"):
+        return False
+    _audit(
+        session,
+        event=AuditEventType.DEMO_CLOSE_SENT
+        if event == "sent"
+        else AuditEventType.DEMO_CLOSE_REFUSED,
+        command_id=command.id,
+        organization_id=command.organization_id,
+        user_id=command.user_id,
+        actor=ActorType.SYSTEM,
+        at=at,
+        metadata={
+            "operation": f"governed_demo_close_{event}",
+            "sequence": state.sequence,
+            **({"reason": reason} if reason else {}),
+            **({"client_order_ids": list(client_order_ids)} if client_order_ids else {}),
+        },
+    )
+    return True
+
+
+def _audit(
+    session: Session,
+    *,
+    event: AuditEventType,
+    command_id: UUID,
+    organization_id: UUID,
+    user_id: UUID,
+    actor: ActorType,
+    at: datetime | None,
+    metadata: dict[str, object],
+) -> None:
+    sequence = metadata.get("sequence")
+    AuditService(session, strict_mode=True).record(
+        AuditRecordCreate(
+            request_id=f"{command_id}:{event.value}:{sequence}"[:64],
+            trace_id=str(command_id),
+            event_type=event,
+            resource_type=RESOURCE_TYPE,
+            resource_id=str(command_id),
+            actor_type=actor,
+            organization_id=organization_id,
+            user_id=user_id,
+            timestamp=at,
+            metadata=metadata,
+        )
+    )
+
+
+def _governed_scope(settings: Settings, organization_id: UUID) -> tuple[UUID, UUID, UUID] | None:
+    try:
+        scope = (
+            UUID(settings.governed_blofin_demo_organization_id),
+            UUID(settings.governed_blofin_demo_user_id),
+            UUID(settings.governed_blofin_demo_account_id),
+        )
+    except (TypeError, ValueError):
+        return None
+    return scope if scope[0] == organization_id else None
+
+
+def _open_ladder_trades(
+    session: Session, settings: Settings, organization_id: UUID, command_id: UUID | None = None
+) -> list[tuple[JournalTrade, ExecutionCommand]]:
+    scope = _governed_scope(settings, organization_id)
+    if scope is None:
+        return []
+    query = (
+        select(JournalTrade, ExecutionCommand, TradePlanRevision.semantic_payload)
+        .join(ExecutionCommand, ExecutionCommand.id == JournalTrade.execution_lifecycle_id)
+        .join(TradePlanRevision, TradePlanRevision.id == ExecutionCommand.revision_id)
+        .where(
+            JournalTrade.organization_id == scope[0],
+            JournalTrade.status == JournalTradeStatus.OPEN,
+            ExecutionCommand.organization_id == scope[0],
+            ExecutionCommand.user_id == scope[1],
+            ExecutionCommand.account_id == scope[2],
+            TradePlanRevision.execution_venue == BLOFIN_DEMO_VENUE,
+            TradePlanRevision.execution_policy_version == _GOVERNED_DEMO_POLICY,
+        )
+        .order_by(JournalTrade.entry_time, JournalTrade.id)
+        .limit(_LIST_LIMIT)
+    )
+    if command_id is not None:
+        query = query.where(ExecutionCommand.id == command_id)
+    trades: list[tuple[JournalTrade, ExecutionCommand]] = []
+    for trade, command, payload in session.execute(query).all():
+        risk = payload.get("risk_and_exits") if isinstance(payload, dict) else None
+        if isinstance(risk, dict) and is_ladder_payload(risk):
+            trades.append((trade, command))
+    return trades
+
+
+def _item(trade: JournalTrade, command: ExecutionCommand, state: DemoCloseState) -> DemoCloseTrade:
+    return DemoCloseTrade(
+        command_id=command.id,
+        journal_trade_id=trade.id,
+        symbol=trade.symbol,
+        direction=trade.direction.value,
+        entry_price=trade.entry_price,
+        entry_time=trade.entry_time,
+        close_status=state.status,
+        close_reason=state.reason,
+    )
+
+
+def list_demo_close_trades(
+    session: Session, settings: Settings, *, organization_id: UUID
+) -> DemoCloseTradesView:
+    enabled = partial_exits_enabled(settings, BLOFIN_DEMO_VENUE)
+    items = [
+        _item(
+            trade,
+            command,
+            demo_close_state(session, organization_id=organization_id, command_id=command.id),
+        )
+        for trade, command in _open_ladder_trades(session, settings, organization_id)
+    ]
+    return DemoCloseTradesView(enabled=enabled, items=items)
+
+
+def request_demo_close(
+    session: Session,
+    settings: Settings,
+    tenant: TenantContext,
+    *,
+    command_id: UUID | None = None,
+) -> list[DemoCloseTrade]:
+    """Record the owner's close request for one open trade (or every one). Idempotent.
+
+    The caller has checked the owner role and refused guests; the caller commits.
+    """
+
+    if not partial_exits_enabled(settings, BLOFIN_DEMO_VENUE):
+        raise ConflictError(
+            "The bot cannot close demo trades while demo partial exits are off.",
+            details={"reason": "demo_partial_exits_disabled"},
+        )
+    trades = _open_ladder_trades(session, settings, tenant.organization_id, command_id)
+    if command_id is not None and not trades:
+        raise NotFoundError("No open bot demo trade with that id.")
+    items: list[DemoCloseTrade] = []
+    for trade, command in trades:
+        state = demo_close_state(
+            session, organization_id=command.organization_id, command_id=command.id
+        )
+        if not state.open:
+            state = DemoCloseState("requested", None, state.sequence + 1)
+            _audit(
+                session,
+                event=AuditEventType.DEMO_CLOSE_REQUESTED,
+                command_id=command.id,
+                organization_id=command.organization_id,
+                user_id=tenant.user_id,
+                actor=ActorType.USER,
+                at=None,
+                metadata={
+                    "operation": "governed_demo_close_requested",
+                    "sequence": state.sequence,
+                    "symbol": trade.symbol,
+                },
+            )
+        items.append(_item(trade, command, state))
+    return items

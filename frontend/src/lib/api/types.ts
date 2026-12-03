@@ -1267,6 +1267,27 @@ export interface AutonomousActivityView {
   recent_actions: BotAction[];
 }
 
+/** Owner "Close now" state of one open bot demo ladder trade. */
+export type DemoCloseStatus = "none" | "requested" | "sent" | "refused";
+
+/** One open bot demo ladder trade (GET /autonomous/demo-trades). */
+export interface DemoCloseTrade {
+  command_id: string;
+  journal_trade_id: string;
+  symbol: string;
+  direction: string;
+  entry_price?: string | null;
+  entry_time?: string | null;
+  close_status: DemoCloseStatus;
+  close_reason?: string | null;
+}
+
+/** GET /autonomous/demo-trades: open bot demo ladder trades the owner can close now. */
+export interface DemoCloseTradesView {
+  enabled: boolean;
+  items: DemoCloseTrade[];
+}
+
 /** Journal-trade totals for one strategy (GET /autonomous/strategy-stats). */
 export interface StrategyTradeStats {
   closed_trades: number;

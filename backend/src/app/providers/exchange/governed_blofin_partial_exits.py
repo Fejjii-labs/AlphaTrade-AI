@@ -25,6 +25,12 @@ market on trigger) named ``backup_stop_client_id(entry client id)``, moved in pl
 with ``POST /api/v1/trade/amend-tpsl``. Checked on the demo on 26 Nov 2026 (SOL):
 size -1 is accepted and follows the position after a partial close, the amend
 moves the trigger in place, and BloFin cancels the stop when the position closes.
+
+Owner close ("Close now", 3 Dec 2026): a reduce-only market close with client id
+``<prefix>cn<attempt>``, sent by the bot through ``place_reduce_only_market`` or placed
+by hand with that exact id, is read as ours. Once its fills close the ladder and the
+position is flat, a backup stop still resting is cancelled with
+``POST /api/v1/trade/cancel-tpsl`` (``cancel_backup_stop``, our ``bs`` id only).
 """
 
 from __future__ import annotations
@@ -276,6 +282,32 @@ class BloFinDemoReduceOnlyVenue:
         rows = _rows(data)
         if not rows or any(str(row.get("code", "0")) != "0" for row in rows):
             raise ValueError("Demo backup stop move rejected.")
+
+    def cancel_backup_stop(self, tpsl_id: str) -> None:
+        """Cancel our resting backup stop once an owner close has emptied the position.
+
+        Only our own ``bs`` id, read as resting this call. The caller checks first that
+        the ladder is closed by recorded fills and the position on our side is flat.
+        BloFin normally cancels it itself on the close; a leftover one keeps the exit
+        proof waiting. ``POST /api/v1/trade/cancel-tpsl`` takes a list of TP/SL orders
+        (docs.blofin.com). Not yet exercised on the demo.
+        """
+
+        if not is_allowlisted_demo_host(self._client.base_url):
+            raise ValueError("Backup stops are allowed on the BloFin demo host only.")
+        current = self.backup_stop()
+        if self._backup_id is None or current is None or current[0] != tpsl_id:
+            raise ValueError("Only our own resting backup stop can be cancelled.")
+        self._require_identity()
+        # The client types bodies as objects; this endpoint's is a JSON list (sent as is).
+        body: Any = [
+            {"instId": self._instrument, "tpslId": tpsl_id, "clientOrderId": self._backup_id}
+        ]
+        rows = _rows(
+            self._client.request("POST", "/api/v1/trade/cancel-tpsl", body=body, signed=True)
+        )
+        if not rows or any(str(row.get("code", "0")) != "0" for row in rows):
+            raise ValueError("Demo backup stop cancel rejected.")
 
     def _backup_guard(self, trigger: Decimal) -> None:
         if not is_allowlisted_demo_host(self._client.base_url):

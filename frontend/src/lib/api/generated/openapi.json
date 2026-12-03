@@ -4035,6 +4035,9 @@
           "execution_account_registered",
           "manual_demo_cancel_requested",
           "demo_lifecycle_reconciled",
+          "demo_close_requested",
+          "demo_close_sent",
+          "demo_close_refused",
           "paper_order_rejected",
           "exchange_demo_order_created",
           "exchange_demo_order_failed",
@@ -11468,6 +11471,109 @@
           "margin_mode"
         ],
         "title": "DemoBotRiskSettings",
+        "type": "object"
+      },
+      "DemoCloseTrade": {
+        "additionalProperties": false,
+        "description": "One open bot demo ladder trade and the state of the owner's close request.",
+        "properties": {
+          "close_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a request was refused, e.g. 'unexplained_order'.",
+            "title": "Close Reason"
+          },
+          "close_status": {
+            "description": "none: no request; requested: waiting for the next bot cycle; sent: the bot's own closing order is on BloFin; refused: the bot could not close it (see reason).",
+            "enum": [
+              "none",
+              "requested",
+              "sent",
+              "refused"
+            ],
+            "title": "Close Status",
+            "type": "string"
+          },
+          "command_id": {
+            "format": "uuid",
+            "title": "Command Id",
+            "type": "string"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "entry_price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Price"
+          },
+          "entry_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Time"
+          },
+          "journal_trade_id": {
+            "format": "uuid",
+            "title": "Journal Trade Id",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "journal_trade_id",
+          "symbol",
+          "direction",
+          "close_status"
+        ],
+        "title": "DemoCloseTrade",
+        "type": "object"
+      },
+      "DemoCloseTradesView": {
+        "additionalProperties": false,
+        "description": "Open bot demo ladder trades the owner can close now.",
+        "properties": {
+          "enabled": {
+            "description": "False when demo partial exits are off: the bot cannot close a trade.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DemoCloseTrade"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "DemoCloseTradesView",
         "type": "object"
       },
       "DemoLeverageOverride": {
@@ -66246,6 +66352,110 @@
           }
         ],
         "summary": "What the autonomous paper bot did today",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
+    "/autonomous/demo-trades": {
+      "get": {
+        "operationId": "list_open_bot_demo_trades_autonomous_demo_trades_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoCloseTradesView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Open bot demo ladder trades the owner can close now",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
+    "/autonomous/demo-trades/close-all": {
+      "post": {
+        "operationId": "close_all_bot_demo_trades_autonomous_demo_trades_close_all_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DemoCloseTrade"
+                  },
+                  "title": "Response Close All Bot Demo Trades Autonomous Demo Trades Close All Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask the bot to close every open demo ladder trade now",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
+    "/autonomous/demo-trades/{command_id}/close": {
+      "post": {
+        "operationId": "close_bot_demo_trade_autonomous_demo_trades__command_id__close_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "command_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Command Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoCloseTrade"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask the bot to close one open demo ladder trade now",
         "tags": [
           "autonomous-trading"
         ]

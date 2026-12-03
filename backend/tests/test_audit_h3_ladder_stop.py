@@ -226,11 +226,14 @@ def _backup_never_loosened_or_cancelled(venue: BackupVenue) -> None:
     assert venue.resting is None or venue.resting[1] >= Decimal("95")
 
 
-def test_the_demo_venue_port_has_no_way_to_cancel_the_backup_stop() -> None:
+def test_the_demo_venue_port_cancels_only_resting_targets_and_an_emptied_backup_stop() -> None:
     # H-2 added one cancel: ``cancel_closing_order``, for our own resting limit targets only
     # It refuses any id not read as a live ``r`` order (test_partial_exit_resting_targets).
+    # Owner close (3 Dec 2026) added ``cancel_backup_stop``: called by the step only once an
+    # owner close's fills closed the ladder and the position is flat (test_demo_owner_close).
     assert [name for name in dir(BloFinDemoReduceOnlyVenue) if "cancel" in name.lower()] == [
-        "cancel_closing_order"
+        "cancel_backup_stop",
+        "cancel_closing_order",
     ]
 
 
