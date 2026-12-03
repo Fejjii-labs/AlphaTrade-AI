@@ -130,6 +130,9 @@ in the PR description instead. One agent per issue.
 **Single-owner hot files.** Change these one PR at a time, and only one open
 migration PR at any time. Owners are listed in `.github/CODEOWNERS`.
 - Alembic migrations: `backend/src/app/db/migrations/`, `backend/alembic.ini`
+  An `upgrade()` that drops or renames a table, column or constraint, or runs DROP/TRUNCATE/DELETE
+  SQL, fails `backend/tests/test_migration_safety.py` unless the migration file carries a
+  `# destructive-ok: <reason>` comment.
 - BloFin client and safety: `backend/src/app/providers/exchange/blofin*.py`,
   `backend/src/app/providers/exchange/governed_blofin*.py`,
   `backend/src/app/core/blofin_readonly_access.py`, `backend/src/app/core/exchange_safety.py`
