@@ -32,6 +32,24 @@ class S3Error(RuntimeError):
     """An S3 call failed. Carries the operation, HTTP status and S3 error code only."""
 
 
+def endpoint_allowed(endpoint: str) -> bool:
+    """https with a host and no credentials, path, query or fragment; plain http only
+    for a local test server (exact host 127.0.0.1 or localhost)."""
+    try:
+        parts = urlsplit(endpoint)
+        port = parts.port  # raises on a malformed port
+    except ValueError:
+        return False
+    del port
+    if not parts.hostname or parts.username or parts.password:
+        return False
+    if parts.path not in {"", "/"} or parts.query or parts.fragment:
+        return False
+    if parts.scheme == "https":
+        return True
+    return parts.scheme == "http" and parts.hostname in {"127.0.0.1", "localhost"}
+
+
 @dataclass(frozen=True, slots=True)
 class S3Config:
     endpoint: str
@@ -52,7 +70,7 @@ class S3Config:
         if missing:
             raise S3Error(f"missing settings: {', '.join(missing)}")
         endpoint = values["endpoint"].rstrip("/")
-        if not endpoint.startswith("https://") and not endpoint.startswith("http://127.0.0.1"):
+        if not endpoint_allowed(endpoint):
             raise S3Error("BACKUP_S3_ENDPOINT must be an https:// URL")
         return cls(
             endpoint=endpoint,

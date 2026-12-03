@@ -36,7 +36,13 @@ None of them prints a database URL, password or key. They print the host suffix 
    `SUPABASE_DATABASE_URL` with that string. Save without redeploying if Render offers it
    (the worker does not read this variable).
    - Never paste the string in chat, Telegram, GitHub or a document.
-5. Tell the operator it is done.
+5. Turn off the Data API before the move (B4). Supabase can publish every table in `public`
+   (users with password hashes, trades, audit) over its REST API to anyone holding the
+   project's public key. The app never uses it. In the Supabase dashboard open **Project
+   Settings**, then **Data API**, switch **Enable Data API** off and save (or confirm it is
+   already off). The move also removes every privilege the API roles (`anon`,
+   `authenticated`) have on `public`; this switch is the second lock.
+6. Tell the operator it is done.
 
 ## B. Operator: the move
 
@@ -63,6 +69,10 @@ the app after the copy starts (step B5) are not carried over.
      `ALTER ROLE postgres SET statement_timeout = '300s'; ALTER ROLE postgres SET lock_timeout = '60s'; ALTER ROLE postgres SET idle_in_transaction_session_timeout = '600s';`
      (the same values as the app's defaults).
    - `open_rows positions=... journal_trades=...`.
+   - `target_data_api_roles=anon,authenticated` and `anon_public_privileges=N`. On a new
+     Supabase project N is above 0 (Supabase's default grants on new tables); the move
+     revokes them right after it creates the schema and ends with `anon_public_privileges=0`.
+   - `target_marker=none` (this tool has never written to the project).
 2. Optional: run `backend/scripts/db_retention.py` (dry run) to see live and dead rows per
    table. Dead rows and empty space are not copied, so Supabase starts smaller than Render.
 
@@ -92,20 +102,27 @@ What it does:
 
 1. Refuses unless `ENVIRONMENT` is staging or local and real trading is off, the two URLs are
    different databases, and the Supabase `public` schema is empty.
-2. Creates the schema on Supabase with Alembic at the source's revision (no `pg_dump`: the
-   PostgreSQL 18 dump format cannot be restored into 17).
+2. Marks the project `in_progress` (table `alphatrade_move.state`, outside `public`), creates
+   the schema with Alembic at the source's revision (no `pg_dump`: the PostgreSQL 18 dump
+   format cannot be restored into 17), and removes every privilege `anon` and `authenticated`
+   have on `public`.
 3. Reads Render inside one read-only snapshot and copies each table with `COPY`, parents first.
-   Tables that reference each other or themselves are loaded together in one transaction with
-   those foreign keys deferred until the end. Append-only triggers are switched off only inside
-   that transaction.
-4. Sets sequences, then checks every table's row count and a checksum of its first and last
-   500 rows, and that `alembic_version` matches.
+   Tables that reference each other are loaded together in one transaction with those foreign
+   keys deferred until the end. Append-only triggers are switched off only inside that
+   transaction.
+4. Sets sequences, then checks every table's row count and the SHA-256 of its whole content,
+   that `alembic_version` matches and that the API roles have no privileges; then marks the
+   project `complete`.
 
 The last line must say `ok=True`, and the exit code must be 0. Any `verify_failed` line or a
 `problem:` line means stop: keep Render as the database and send the output for review.
 
-If the job stops part way (network, timeout), run the same command with `--resume`. Finished
-tables are skipped; a half-loaded table is emptied and loaded again.
+If the job stops part way (network, timeout), run the same command with `--resume`. It works
+only while the project is marked `in_progress`. Tables whose content already matches Render are
+kept; any other table is emptied, together with the tables that reference it, and copied again.
+If a Supabase table has more rows than Render, it stops and deletes nothing. A project marked
+`complete` (the app may be writing to it) is never touched again; to redo the move, use a new,
+empty project.
 
 ### B5. Switch
 
@@ -145,13 +162,18 @@ The free Supabase plan has no backups we can rely on. Back up to Cloudflare R2 (
 2. Backup (one-off job on the worker, for example weekly and before any migration):
    `python -m app.operations.db_backup --keep 7`
    It writes one `.tar` (gzip'd COPY per table plus a manifest with the Alembic revision, row
-   counts and checksums) under `alphatrade-db/` and deletes older archives beyond 7. It holds
-   every row, including emails and password hashes: keep the bucket private.
-3. List: `python -m app.operations.db_backup --list`
+   counts and a SHA-256 of each table's content) as
+   `alphatrade-db/alphatrade-<environment>-<UTC time>.tar`. It then deletes this
+   environment's archives beyond the newest 7, never the one it just uploaded and never
+   another environment's. It holds every row, including emails and password hashes: keep the
+   bucket private.
+3. List: `python -m app.operations.db_backup --list` (this environment; `--environment staging`
+   for another).
 4. Restore into a new, EMPTY database:
    `python -m app.operations.db_backup --restore latest --target-env TARGET_DATABASE_URL`
-   (`--resume` continues an interrupted restore). It uses the move tool's loader and checks
-   counts and checksums against the manifest.
+   (`latest` is the newest archive of this environment, or of `--environment`). `--resume`
+   continues only a restore this tool left in progress. It uses the move tool's loader: Data
+   API privileges are revoked, and counts and content hashes are checked against the manifest.
 
 ## Risks
 
@@ -162,5 +184,6 @@ The free Supabase plan has no backups we can rely on. Back up to Cloudflare R2 (
 | 500 MB cap | Over 500 MB the project goes read-only, so the worker's writes fail. | Retention stays on. `DATABASE_DISK_LIMIT_MB=500` pages at 80% and 90%. The move copies live rows only, so it starts below Render's 262 MB. Growth is in kept-forever tables (Brain setups, decisions, journal); watch the weekly size. |
 | Pooler mode | The transaction pooler breaks session advisory locks and prepared statements; the direct address is IPv6 only. Per-connection `options` may be dropped by the pooler. | Session pooler on port 5432 only. The dry run reports `target_startup_options`; if `ignored`, set the role defaults in B1. |
 | Version gap (18 to 17) | A PostgreSQL 18 `pg_dump` cannot be restored into 17. | The move does not use `pg_dump`: Alembic builds the schema and data moves as COPY text. CI already runs the app on PostgreSQL 16. |
+| Data API exposure | Supabase's REST API can publish `public` to anyone with the project's public key; our tables have no row-level security. | Data API switched off (A5). The move revokes all `anon` / `authenticated` privileges on `public` (tables, sequences, functions and default privileges) and fails verification if any remain. |
 | Outage window | Trading loops stop while the worker is suspended (about 30 to 45 minutes). App writes after the copy starts are lost. | Move with no open demo positions, worker suspended, Sofien not using the app. Rollback is a `DATABASE_URL` change. |
 | Frankfurt latency | Render and Supabase are separate networks in the same region; each query adds a little latency. | Same region chosen. Watch worker cycle times after the switch. |

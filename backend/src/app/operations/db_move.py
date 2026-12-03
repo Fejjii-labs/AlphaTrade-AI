@@ -5,21 +5,26 @@ no ``pg_dump``: the target schema comes from Alembic at the source's revision an
 the rows are streamed table by table with ``COPY`` in plain text form, which reads
 the same on both major versions.
 
-Steps (``run_move``):
+Steps (``run_move``, shared with the backup restore through ``load``):
 
 1. Refuse unless the environment is staging/local and real trading is off, the two
-   URLs point at different servers, and (without ``--resume``) the target's
-   ``public`` schema has no tables.
-2. ``alembic upgrade <source revision>`` on the target.
-3. Copy every table, parents before children. Tables that reference each other
-   (including self references) are copied in one transaction with those foreign
-   keys made ``DEFERRABLE`` for the load and restored afterwards; the
-   append-only/immutability triggers are disabled per table inside that same
-   transaction, so a crash leaves them enabled. Only the table owner rights the
-   Alembic run already gives are needed, not superuser.
+   URLs point at different servers, and the target's ``public`` schema has no
+   tables. ``--resume`` is accepted only on a target this tool marked
+   ``in_progress`` (``alphatrade_move.state``) at the same revision.
+2. Mark the target ``in_progress``, then ``alembic upgrade <source revision>``, then
+   revoke every privilege the Supabase Data API roles (``anon``, ``authenticated``)
+   have on ``public``.
+3. Copy every table, parents before children, each as one ordered COPY stream that
+   is hashed (SHA-256) on the way through. Tables that reference each other
+   (including self references) are loaded in one transaction with those foreign
+   keys deferred; the append-only triggers are disabled only inside that
+   transaction. Only table-owner rights are needed, not superuser.
+   On ``--resume`` a table is recopied when its full hash differs from the source;
+   it and every table that references it are truncated first. A target table with
+   more rows than the source stops the run; nothing is deleted.
 4. Set every sequence to at least the source value and the column maximum.
-5. Verify row counts for every table and a checksum of the first/last rows by
-   primary key, and that ``alembic_version`` matches.
+5. Verify every table's row count and full-content hash, ``alembic_version`` and
+   the Data API privileges, then mark the target ``complete``.
 
 URLs are read from the environment and never printed: logs show the host suffix
 (for example ``*.supabase.com``) only.
@@ -44,10 +49,15 @@ SOURCE_ENV = "SOURCE_DATABASE_URL"
 TARGET_ENV = "TARGET_DATABASE_URL"
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "db" / "migrations"
 OPEN_POSITION_TABLES = ("positions", "journal_trades")
+# Roles Supabase's Data API (PostgREST) uses for client keys. None may touch public.
+PUBLIC_API_ROLES = ("anon", "authenticated")
+# The tool's own bookkeeping lives outside public, so table checks never see it.
+MARKER_SCHEMA = "alphatrade_move"
+IN_PROGRESS, COMPLETE = "in_progress", "complete"
 # One mover per target database at a time (session advisory lock).
 _MOVE_LOCK_KEY = 0x41544D4F5645
 _SESSION_SETTINGS = (
-    # Identical text output on both servers (COPY and checksums), no time limits.
+    # Identical text output on both servers (COPY and hashes), no time limits.
     "SET statement_timeout = 0",
     "SET lock_timeout = '30s'",
     "SET idle_in_transaction_session_timeout = 0",
@@ -60,8 +70,6 @@ _SESSION_SETTINGS = (
 )
 
 Log = Callable[[str], None]
-# table, columns -> COPY text chunks for that table.
-Feed = Callable[[str, Sequence[str]], Iterator[bytes]]
 
 
 class MoveRefusedError(RuntimeError):
@@ -78,16 +86,31 @@ class ForeignKey:
 
 @dataclass(frozen=True, slots=True)
 class Catalog:
-    """What the loader needs to know about the target schema (``public`` only)."""
+    """What the loader needs to know about a schema (``public`` only)."""
 
     tables: tuple[str, ...]
     columns: Mapping[str, tuple[str, ...]]
+    types: Mapping[str, Mapping[str, str]]
     primary_keys: Mapping[str, tuple[str, ...]]
-    foreign_keys: tuple[ForeignKey, ...]
-    triggers: Mapping[str, tuple[str, ...]]
+    foreign_keys: tuple[ForeignKey, ...] = ()
+    triggers: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     def groups(self) -> list[tuple[str, ...]]:
         return copy_groups(self.tables, self.foreign_keys)
+
+    def with_dependents(self, tables: Iterable[str]) -> set[str]:
+        """``tables`` plus every table that references one of them, transitively."""
+        children: dict[str, set[str]] = {}
+        for fk in self.foreign_keys:
+            children.setdefault(fk.parent, set()).add(fk.table)
+        result = set(tables)
+        pending = list(result)
+        while pending:
+            for child in children.get(pending.pop(), ()):
+                if child not in result:
+                    result.add(child)
+                    pending.append(child)
+        return result
 
 
 @dataclass(slots=True)
@@ -95,11 +118,11 @@ class TableCheck:
     table: str
     source_rows: int
     target_rows: int
-    checksum_match: bool | None
+    hash_match: bool
 
     @property
     def ok(self) -> bool:
-        return self.source_rows == self.target_rows and self.checksum_match is not False
+        return self.source_rows == self.target_rows and self.hash_match
 
 
 @dataclass(slots=True)
@@ -112,7 +135,29 @@ class MoveReport:
 
     @property
     def ok(self) -> bool:
-        return not self.problems and all(check.ok for check in self.checks)
+        return not self.problems and bool(self.checks) and all(c.ok for c in self.checks)
+
+
+@dataclass(slots=True)
+class DataSource:
+    """Rows to load: a live source snapshot (move) or a backup archive (restore).
+
+    ``stream(table)`` yields the table's rows as COPY text ordered by primary key;
+    ``hashes`` holds the SHA-256 of each full stream once known.
+    """
+
+    revision: tuple[str, ...]
+    catalog: Catalog
+    counts: Mapping[str, int]
+    sequences: Mapping[str, int]
+    stream: Callable[[str], Iterator[bytes]]
+    hashes: dict[str, str] = field(default_factory=dict)
+
+    def full_hash(self, table: str) -> str:
+        if table not in self.hashes:
+            for _ in self.stream(table):
+                pass
+        return self.hashes[table]
 
 
 # --- URLs -----------------------------------------------------------------------------
@@ -196,6 +241,19 @@ def server_identity(conn: psycopg.Connection[Any]) -> tuple[str, ...]:
     return tuple(str(value) for value in row) if row else ()
 
 
+def describe_error(exc: BaseException) -> str:
+    """Error class, SQLSTATE and object names only: driver, SQLAlchemy, Alembic and
+    HTTP messages can carry hosts, user names, endpoints or row values."""
+    parts = [type(exc).__name__]
+    if isinstance(exc, psycopg.Error):
+        parts.append(f"sqlstate={exc.sqlstate or '-'}")
+        for name in ("table_name", "column_name", "constraint_name"):
+            value = getattr(exc.diag, name, None)
+            if value:
+                parts.append(f"{name}={value}")
+    return " ".join(parts)
+
+
 # --- Catalog --------------------------------------------------------------------------
 
 
@@ -226,14 +284,16 @@ def read_catalog(conn: psycopg.Connection[Any]) -> Catalog:
     tables = tuple(name for name in list_tables(conn) if name != "alembic_version")
     wanted = set(tables)
     columns: dict[str, list[str]] = {name: [] for name in tables}
-    for table, column in conn.execute(
-        "SELECT c.relname, a.attname FROM pg_attribute a "
+    types: dict[str, dict[str, str]] = {name: {} for name in tables}
+    for table, column, type_name in conn.execute(
+        "SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
         "JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace "
         "WHERE n.nspname = 'public' AND a.attnum > 0 AND NOT a.attisdropped "
         "AND a.attgenerated = '' ORDER BY c.relname, a.attnum"
     ).fetchall():
         if table in wanted:
             columns[str(table)].append(str(column))
+            types[str(table)][str(column)] = str(type_name)
     primary: dict[str, tuple[str, ...]] = {}
     for table, keys in conn.execute(
         "SELECT c.relname, array_agg(a.attname ORDER BY k.ord) FROM pg_index i "
@@ -266,6 +326,7 @@ def read_catalog(conn: psycopg.Connection[Any]) -> Catalog:
     return Catalog(
         tables=tables,
         columns={name: tuple(cols) for name, cols in columns.items()},
+        types=types,
         primary_keys=primary,
         foreign_keys=foreign,
         triggers={name: tuple(names) for name, names in triggers.items()},
@@ -331,7 +392,28 @@ def copy_groups(tables: Iterable[str], foreign_keys: Iterable[ForeignKey]) -> li
     return groups
 
 
-# --- Schema ---------------------------------------------------------------------------
+def schema_problems(source: Catalog, target: Catalog) -> list[str]:
+    """Differences in tables, column names or column types."""
+    problems: list[str] = []
+    if set(source.tables) != set(target.tables):
+        problems.append(
+            "table sets differ: only on source "
+            f"{sorted(set(source.tables) - set(target.tables))}, only on target "
+            f"{sorted(set(target.tables) - set(source.tables))}"
+        )
+    for table in sorted(set(source.tables) & set(target.tables)):
+        if set(source.columns[table]) != set(target.columns[table]):
+            problems.append(f"columns differ on {table}")
+            continue
+        for column in source.columns[table]:
+            source_type = source.types.get(table, {}).get(column)
+            target_type = target.types.get(table, {}).get(column)
+            if source_type != target_type:
+                problems.append(f"type differs on {table}.{column}")
+    return problems
+
+
+# --- Schema and marker ----------------------------------------------------------------
 
 
 def read_revisions(conn: psycopg.Connection[Any]) -> tuple[str, ...]:
@@ -372,6 +454,93 @@ def upgrade_schema(target_url: str, revisions: Sequence[str]) -> None:
             os.environ["ALEMBIC_DATABASE_URL"] = previous
 
 
+def read_marker(conn: psycopg.Connection[Any]) -> tuple[str, str, str] | None:
+    """``(kind, state, revision)`` this tool left on the target, or None."""
+    row = conn.execute("SELECT to_regclass(%s)::text", (f"{MARKER_SCHEMA}.state",)).fetchone()
+    if not row or row[0] is None:
+        return None
+    query = sql.SQL("SELECT kind, state, revision FROM {}.state WHERE id = 1").format(
+        sql.Identifier(MARKER_SCHEMA)
+    )
+    found = conn.execute(query).fetchone()
+    return (str(found[0]), str(found[1]), str(found[2])) if found else None
+
+
+def write_marker(conn: psycopg.Connection[Any], kind: str, state: str, revision: str) -> None:
+    schema = sql.Identifier(MARKER_SCHEMA)
+    with conn.transaction():
+        conn.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(schema))
+        conn.execute(
+            sql.SQL(
+                "CREATE TABLE IF NOT EXISTS {}.state (id integer PRIMARY KEY CHECK (id = 1), "
+                "kind text NOT NULL, state text NOT NULL, revision text NOT NULL, "
+                "updated_at timestamptz NOT NULL DEFAULT now())"
+            ).format(schema)
+        )
+        conn.execute(
+            sql.SQL(
+                "INSERT INTO {}.state (id, kind, state, revision) VALUES (1, %s, %s, %s) "
+                "ON CONFLICT (id) DO UPDATE SET kind = EXCLUDED.kind, state = EXCLUDED.state, "
+                "revision = EXCLUDED.revision, updated_at = now()"
+            ).format(schema),
+            (kind, state, revision),
+        )
+
+
+def existing_roles(conn: psycopg.Connection[Any], names: Sequence[str]) -> list[str]:
+    rows = conn.execute(
+        "SELECT rolname FROM pg_roles WHERE rolname = ANY(%s) ORDER BY rolname", (list(names),)
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+def revoke_public_api(
+    conn: psycopg.Connection[Any], roles: Sequence[str] = PUBLIC_API_ROLES
+) -> list[str]:
+    """Remove every privilege the Data API roles have on public, now and by default
+    for objects this role creates later. Roles that do not exist are skipped."""
+    present = existing_roles(conn, roles)
+    with conn.transaction():
+        for role in present:
+            name = sql.Identifier(role)
+            for kind in ("TABLES", "SEQUENCES", "FUNCTIONS"):
+                conn.execute(
+                    sql.SQL("REVOKE ALL ON ALL {} IN SCHEMA public FROM {}").format(
+                        sql.SQL(kind), name
+                    )
+                )
+                conn.execute(
+                    sql.SQL(
+                        "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON {} FROM {}"
+                    ).format(sql.SQL(kind), name)
+                )
+    return present
+
+
+def public_api_privileges(
+    conn: psycopg.Connection[Any], roles: Sequence[str] = PUBLIC_API_ROLES
+) -> dict[str, int]:
+    """Per existing role: grants on public objects plus default grants this role
+    would hand it on new public objects. 0 means the role can read nothing."""
+    result: dict[str, int] = {}
+    for role in existing_roles(conn, roles):
+        row = conn.execute(
+            "SELECT (SELECT count(*) FROM pg_class c "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a "
+            "WHERE n.nspname = 'public' AND a.grantee = %(r)s::regrole) "
+            "+ (SELECT count(*) FROM pg_proc p "
+            "JOIN pg_namespace n ON n.oid = p.pronamespace, aclexplode(p.proacl) a "
+            "WHERE n.nspname = 'public' AND a.grantee = %(r)s::regrole) "
+            "+ (SELECT count(*) FROM pg_default_acl d "
+            "JOIN pg_namespace n ON n.oid = d.defaclnamespace, aclexplode(d.defaclacl) a "
+            "WHERE n.nspname = 'public' AND d.defaclrole = current_user::regrole "
+            "AND a.grantee = %(r)s::regrole)",
+            {"r": role},
+        ).fetchone()
+        result[role] = int(row[0]) if row else 0
+    return result
+
+
 # --- Data -----------------------------------------------------------------------------
 
 
@@ -379,93 +548,46 @@ def _ident_list(names: Sequence[str]) -> sql.Composable:
     return sql.SQL(", ").join(sql.Identifier(name) for name in names)
 
 
+def _order_by(catalog: Catalog, table: str) -> sql.Composable:
+    """A total order both servers agree on: key columns as text in the "C" collation
+    (whole-row text for a table without a primary key)."""
+    key = catalog.primary_keys.get(table, ())
+    if not key:
+        return sql.SQL('(ROW({})::text) COLLATE "C"').format(_ident_list(catalog.columns[table]))
+    return sql.SQL(", ").join(
+        sql.SQL('({}::text) COLLATE "C"').format(sql.Identifier(name)) for name in key
+    )
+
+
 def count_rows(conn: psycopg.Connection[Any], table: str) -> int:
     row = conn.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))).fetchone()
     return int(row[0]) if row else 0
 
 
-def copy_out(conn: psycopg.Connection[Any], table: str, columns: Sequence[str]) -> Iterator[bytes]:
-    """Stream one table as COPY text chunks (memory-bounded)."""
-    query = sql.SQL("COPY (SELECT {} FROM {}) TO STDOUT").format(
-        _ident_list(columns), sql.Identifier(table)
+def copy_out(conn: psycopg.Connection[Any], catalog: Catalog, table: str) -> Iterator[bytes]:
+    """Stream one table as COPY text in key order (memory-bounded)."""
+    query = sql.SQL("COPY (SELECT {} FROM {} ORDER BY {}) TO STDOUT").format(
+        _ident_list(catalog.columns[table]), sql.Identifier(table), _order_by(catalog, table)
     )
     with conn.cursor().copy(query) as copy:
         for chunk in copy:
             yield bytes(chunk)
 
 
-def connection_feed(conn: psycopg.Connection[Any]) -> Feed:
-    return lambda table, columns: copy_out(conn, table, columns)
+def hashed(chunks: Iterable[bytes], done: Callable[[str], None]) -> Iterator[bytes]:
+    """Pass chunks through; call ``done`` with the SHA-256 once fully consumed."""
+    digest = hashlib.sha256()
+    for chunk in chunks:
+        digest.update(chunk)
+        yield chunk
+    done(digest.hexdigest())
 
 
-def load_group(
-    target: psycopg.Connection[Any],
-    group: Sequence[str],
-    catalog: Catalog,
-    feed: Feed,
-    expected: Mapping[str, int],
-    *,
-    resume: bool,
-) -> dict[str, str]:
-    """Load one dependency group in one target transaction.
-
-    With ``resume`` a table whose row count already equals ``expected`` is
-    skipped; otherwise any rows on the target (an interrupted copy, or rows a
-    migration seeded) are deleted first. Returns ``table -> copied|skipped``.
-    """
-    members = set(group)
-    internal = [
-        fk
-        for fk in catalog.foreign_keys
-        if fk.table in members and fk.parent in members and not fk.deferrable
-    ]
-    outcome: dict[str, str] = {}
-    with target.transaction():
-        for fk in internal:
-            target.execute(
-                sql.SQL("ALTER TABLE {} ALTER CONSTRAINT {} DEFERRABLE INITIALLY DEFERRED").format(
-                    sql.Identifier(fk.table), sql.Identifier(fk.name)
-                )
-            )
-        target.execute("SET CONSTRAINTS ALL DEFERRED")
-        for table in group:
-            for trigger in catalog.triggers.get(table, ()):
-                target.execute(
-                    sql.SQL("ALTER TABLE {} DISABLE TRIGGER {}").format(
-                        sql.Identifier(table), sql.Identifier(trigger)
-                    )
-                )
-        for table in group:
-            present = count_rows(target, table)
-            if resume and present == expected.get(table, -1):
-                outcome[table] = "skipped"
-                continue
-            if present:
-                target.execute(sql.SQL("DELETE FROM {}").format(sql.Identifier(table)))
-            columns = catalog.columns[table]
-            query = sql.SQL("COPY {} ({}) FROM STDIN").format(
-                sql.Identifier(table), _ident_list(columns)
-            )
-            with target.cursor().copy(query) as copy:
-                for chunk in feed(table, columns):
-                    copy.write(chunk)
-            outcome[table] = "copied"
-        # Check every deferred foreign key now, while the transaction can still fail.
-        target.execute("SET CONSTRAINTS ALL IMMEDIATE")
-        for fk in internal:
-            target.execute(
-                sql.SQL("ALTER TABLE {} ALTER CONSTRAINT {} NOT DEFERRABLE").format(
-                    sql.Identifier(fk.table), sql.Identifier(fk.name)
-                )
-            )
-        for table in group:
-            for trigger in catalog.triggers.get(table, ()):
-                target.execute(
-                    sql.SQL("ALTER TABLE {} ENABLE TRIGGER {}").format(
-                        sql.Identifier(table), sql.Identifier(trigger)
-                    )
-                )
-    return outcome
+def table_hash(conn: psycopg.Connection[Any], catalog: Catalog, table: str) -> str:
+    digest = hashlib.sha256()
+    for chunk in copy_out(conn, catalog, table):
+        digest.update(chunk)
+    return digest.hexdigest()
 
 
 def sequence_values(conn: psycopg.Connection[Any]) -> dict[str, int]:
@@ -475,6 +597,96 @@ def sequence_values(conn: psycopg.Connection[Any]) -> dict[str, int]:
         "WHERE schemaname = 'public' AND last_value IS NOT NULL"
     ).fetchall()
     return {str(name): int(value) for name, value in rows}
+
+
+def connection_source(conn: psycopg.Connection[Any]) -> DataSource:
+    """Data source over a source snapshot (``connect(..., autocommit=False)``)."""
+    catalog = read_catalog(conn)
+    data = DataSource(
+        revision=read_revisions(conn),
+        catalog=catalog,
+        counts={table: count_rows(conn, table) for table in catalog.tables},
+        sequences=sequence_values(conn),
+        stream=lambda table: iter(()),
+    )
+
+    def stream(table: str) -> Iterator[bytes]:
+        return hashed(copy_out(conn, catalog, table), lambda h: data.hashes.__setitem__(table, h))
+
+    data.stream = stream
+    return data
+
+
+def _toggle_triggers(
+    target: psycopg.Connection[Any], catalog: Catalog, tables: Iterable[str], action: str
+) -> None:
+    for table in tables:
+        for trigger in catalog.triggers.get(table, ()):
+            target.execute(
+                sql.SQL("ALTER TABLE {} {} TRIGGER {}").format(
+                    sql.Identifier(table), sql.SQL(action), sql.Identifier(trigger)
+                )
+            )
+
+
+def truncate_tables(target: psycopg.Connection[Any], catalog: Catalog, tables: set[str]) -> None:
+    """Empty ``tables`` in one statement (callers include every referencing table)."""
+    if not tables:
+        return
+    ordered = sorted(tables)
+    with target.transaction():
+        _toggle_triggers(target, catalog, ordered, "DISABLE")
+        target.execute(sql.SQL("TRUNCATE TABLE {}").format(_ident_list(ordered)))
+        _toggle_triggers(target, catalog, ordered, "ENABLE")
+
+
+def load_group(
+    target: psycopg.Connection[Any],
+    group: Sequence[str],
+    catalog: Catalog,
+    stream: Callable[[str], Iterator[bytes]],
+    *,
+    tables: set[str],
+) -> list[str]:
+    """Load the members of one dependency group named in ``tables``, in one target
+    transaction. Each must be empty: this function never deletes. Returns them."""
+    load = [table for table in group if table in tables]
+    if not load:
+        return []
+    members = set(group)
+    internal = [
+        fk
+        for fk in catalog.foreign_keys
+        if fk.table in members and fk.parent in members and not fk.deferrable
+    ]
+    with target.transaction():
+        for fk in internal:
+            target.execute(
+                sql.SQL("ALTER TABLE {} ALTER CONSTRAINT {} DEFERRABLE INITIALLY DEFERRED").format(
+                    sql.Identifier(fk.table), sql.Identifier(fk.name)
+                )
+            )
+        target.execute("SET CONSTRAINTS ALL DEFERRED")
+        _toggle_triggers(target, catalog, load, "DISABLE")
+        for table in load:
+            if count_rows(target, table):
+                raise MoveRefusedError(f"{table} is not empty on the target; refusing to load")
+            query = sql.SQL("COPY {} ({}) FROM STDIN").format(
+                sql.Identifier(table), _ident_list(catalog.columns[table])
+            )
+            with target.cursor().copy(query) as copy:
+                for chunk in stream(table):
+                    copy.write(chunk)
+        # Check every deferred foreign key now, while the transaction can still fail.
+        target.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        for fk in internal:
+            target.execute(
+                sql.SQL("ALTER TABLE {} ALTER CONSTRAINT {} NOT DEFERRABLE").format(
+                    sql.Identifier(fk.table), sql.Identifier(fk.name)
+                )
+            )
+        _toggle_triggers(target, catalog, load, "ENABLE")
+    return load
 
 
 def reset_sequences(
@@ -509,97 +721,17 @@ def reset_sequences(
     return applied
 
 
-def sample_checksum(
-    conn: psycopg.Connection[Any],
-    table: str,
-    columns: Sequence[str],
-    key: Sequence[str],
-    sample: int,
-) -> str | None:
-    """SHA-256 over the first and last ``sample`` rows by primary key.
-
-    Keys are ordered as text in the "C" collation so both servers pick the same
-    rows whatever their locale. Tables without a primary key return None.
-    """
-    if not key or sample <= 0:
-        return None
-    digest = hashlib.sha256()
-    for direction in (sql.SQL("ASC"), sql.SQL("DESC")):
-        order_by = sql.SQL(", ").join(
-            sql.SQL('({}::text) COLLATE "C" {}').format(sql.Identifier(name), direction)
-            for name in key
+def verify(target: psycopg.Connection[Any], catalog: Catalog, data: DataSource) -> list[TableCheck]:
+    """Row count and full-content hash of every table against the data source."""
+    return [
+        TableCheck(
+            table,
+            data.counts.get(table, -1),
+            count_rows(target, table),
+            table_hash(target, catalog, table) == data.full_hash(table),
         )
-        query = sql.SQL("SELECT md5(ROW({})::text) FROM {} ORDER BY {} LIMIT %s").format(
-            _ident_list(columns), sql.Identifier(table), order_by
-        )
-        for (row_hash,) in conn.execute(query, (sample,)).fetchall():
-            digest.update(str(row_hash).encode())
-        digest.update(b"|")
-    return digest.hexdigest()
-
-
-def verify(
-    source: psycopg.Connection[Any] | None,
-    target: psycopg.Connection[Any],
-    catalog: Catalog,
-    expected: Mapping[str, int],
-    *,
-    sample: int,
-    source_checksums: Mapping[str, str | None] | None = None,
-) -> list[TableCheck]:
-    """Row counts for every table; checksum sample against the source connection
-    (move) or stored checksums (restore)."""
-    checks: list[TableCheck] = []
-    for table in catalog.tables:
-        columns = catalog.columns[table]
-        key = catalog.primary_keys.get(table, ())
-        target_sum = sample_checksum(target, table, columns, key, sample)
-        if source is not None:
-            source_sum = sample_checksum(source, table, columns, key, sample)
-        else:
-            source_sum = (source_checksums or {}).get(table)
-        match = None if target_sum is None or source_sum is None else target_sum == source_sum
-        checks.append(TableCheck(table, expected.get(table, -1), count_rows(target, table), match))
-    return checks
-
-
-def probe_target(target_url: str, log: Log) -> None:
-    """Check what a pooler in front of the target supports, writing nothing.
-
-    COPY into a temporary table (rolled back), and whether libpq ``options`` (the
-    app's per-connection statement and lock timeouts) reach the server.
-    """
-    try:
-        with psycopg.connect(target_url, connect_timeout=15) as conn:
-            conn.execute("CREATE TEMP TABLE db_move_probe (n integer)")
-            with conn.cursor().copy("COPY db_move_probe (n) FROM STDIN") as copy:
-                copy.write(b"1\n2\n")
-            row = conn.execute("SELECT count(*) FROM db_move_probe").fetchone()
-            conn.rollback()
-            log(f"target_copy_probe={'ok' if row and row[0] == 2 else 'wrong_count'}")
-    except psycopg.Error as exc:
-        log(f"target_copy_probe=failed {describe_error(exc)}")
-    try:
-        with psycopg.connect(
-            target_url, connect_timeout=15, options="-c statement_timeout=123457"
-        ) as conn:
-            row = conn.execute("SHOW statement_timeout").fetchone()
-            honoured = row is not None and str(row[0]) in {"123457ms", "123457"}
-            log(f"target_startup_options={'honoured' if honoured else 'ignored'}")
-    except psycopg.Error as exc:
-        log(f"target_startup_options=refused {describe_error(exc)}")
-
-
-def describe_error(exc: psycopg.Error) -> str:
-    """Error class, SQLSTATE and object names only: driver messages can carry
-    connection details or row values."""
-    diag = exc.diag
-    parts = [type(exc).__name__, f"sqlstate={exc.sqlstate or '-'}"]
-    for name in ("table_name", "column_name", "constraint_name"):
-        value = getattr(diag, name, None)
-        if value:
-            parts.append(f"{name}={value}")
-    return " ".join(parts)
+        for table in catalog.tables
+    ]
 
 
 # --- Orchestration --------------------------------------------------------------------
@@ -618,51 +750,41 @@ def target_lock(target: psycopg.Connection[Any]) -> Iterator[None]:
             target.execute("SELECT pg_advisory_unlock(%s)", (_MOVE_LOCK_KEY,))
 
 
-def prepare_target(
-    target: psycopg.Connection[Any], target_url: str, revisions: Sequence[str], *, resume: bool
-) -> None:
-    """Refuse a non-empty target (unless resuming at the same revision); create the schema."""
-    if not revisions:
-        raise MoveRefusedError("source has no alembic_version; refusing")
-    unknown = [revision for revision in revisions if not known_revision(revision)]
-    if unknown:
-        raise MoveRefusedError(
-            f"source revision {unknown} is not in this code's migrations; deploy matching code"
-        )
-    existing = list_tables(target)
-    if existing and not resume:
-        raise MoveRefusedError(
-            f"target is not empty ({len(existing)} tables in public); use an empty database "
-            "or --resume after an interrupted run"
-        )
-    if existing:
-        found = read_revisions(target)
-        if found != tuple(revisions):
-            raise MoveRefusedError(
-                f"--resume: target revision {list(found)} != source {list(revisions)}"
+def probe_target(target_url: str, log: Log, roles: Sequence[str] = PUBLIC_API_ROLES) -> None:
+    """Check the target without writing: COPY through the pooler (temporary table,
+    rolled back), whether libpq ``options`` reach the server (the app's statement
+    and lock timeouts), Data API role privileges on public, and the move marker."""
+    try:
+        with psycopg.connect(target_url, connect_timeout=15) as conn:
+            conn.execute("CREATE TEMP TABLE db_move_probe (n integer)")
+            with conn.cursor().copy("COPY db_move_probe (n) FROM STDIN") as copy:
+                copy.write(b"1\n2\n")
+            row = conn.execute("SELECT count(*) FROM db_move_probe").fetchone()
+            conn.rollback()
+            log(f"target_copy_probe={'ok' if row and row[0] == 2 else 'wrong_count'}")
+            present = existing_roles(conn, roles)
+            grants = public_api_privileges(conn, roles)
+            log(
+                f"target_data_api_roles={','.join(present) or 'none'} "
+                + " ".join(f"{role}_public_privileges={n}" for role, n in grants.items())
             )
-        return
-    upgrade_schema(target_url, revisions)
-    if read_revisions(target) != tuple(revisions):
-        raise MoveRefusedError("target alembic_version does not match after upgrade")
+            marker = read_marker(conn)
+            log(f"target_marker={'none' if marker is None else marker[0] + ':' + marker[1]}")
+    except psycopg.Error as exc:
+        log(f"target_probe=failed {describe_error(exc)}")
+    try:
+        with psycopg.connect(
+            target_url, connect_timeout=15, options="-c statement_timeout=123457"
+        ) as conn:
+            row = conn.execute("SHOW statement_timeout").fetchone()
+            honoured = row is not None and str(row[0]) in {"123457ms", "123457"}
+            log(f"target_startup_options={'honoured' if honoured else 'ignored'}")
+    except psycopg.Error as exc:
+        log(f"target_startup_options=refused {describe_error(exc)}")
 
 
-def schema_problems(source: Catalog, target: Catalog) -> list[str]:
-    problems: list[str] = []
-    if set(source.tables) != set(target.tables):
-        problems.append(
-            "table sets differ: only on source "
-            f"{sorted(set(source.tables) - set(target.tables))}, only on target "
-            f"{sorted(set(target.tables) - set(source.tables))}"
-        )
-    for table in sorted(set(source.tables) & set(target.tables)):
-        if set(source.columns[table]) != set(target.columns[table]):
-            problems.append(f"columns differ on {table}")
-    return problems
-
-
-def describe_source(source: psycopg.Connection[Any], catalog: Catalog, log: Log) -> dict[str, int]:
-    """Per-table rows and sizes, in copy order. Returns the row counts."""
+def describe_source(source: psycopg.Connection[Any], data: DataSource, log: Log) -> None:
+    """Per-table rows and sizes, in copy order."""
     size_row = source.execute("SELECT pg_database_size(current_database())").fetchone()
     log(f"source_database_bytes={int(size_row[0]) if size_row else 0}")
     sizes = dict(
@@ -672,16 +794,118 @@ def describe_source(source: psycopg.Connection[Any], catalog: Catalog, log: Log)
             "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')"
         ).fetchall()
     )
-    counts: dict[str, int] = {}
-    for position, group in enumerate(catalog.groups(), start=1):
+    for position, group in enumerate(data.catalog.groups(), start=1):
         for table in group:
-            counts[table] = count_rows(source, table)
             log(
-                f"order={position} table={table} rows={counts[table]} "
+                f"order={position} table={table} rows={data.counts[table]} "
                 f"total_bytes={int(sizes.get(table, 0))}"
                 + (" group=" + "+".join(group) if len(group) > 1 else "")
             )
-    return counts
+
+
+def _prepare(
+    target: psycopg.Connection[Any], target_url: str, data: DataSource, kind: str, resume: bool
+) -> None:
+    revision = ",".join(data.revision)
+    if not data.revision:
+        raise MoveRefusedError("source has no alembic_version; refusing")
+    unknown = [rev for rev in data.revision if not known_revision(rev)]
+    if unknown:
+        raise MoveRefusedError(
+            f"source revision {unknown} is not in this code's migrations; deploy matching code"
+        )
+    marker = read_marker(target)
+    if resume:
+        if marker is None or marker[1] != IN_PROGRESS:
+            raise MoveRefusedError(
+                "--resume needs a target this tool left in progress "
+                f"(found {'no marker' if marker is None else marker[1]}); refusing"
+            )
+        if marker[2] != revision or read_revisions(target) != data.revision:
+            raise MoveRefusedError("--resume: target revision differs from the source")
+        return
+    existing = list_tables(target)
+    if existing:
+        raise MoveRefusedError(
+            f"target is not empty ({len(existing)} tables in public); use an empty database "
+            "or --resume after an interrupted run"
+        )
+    write_marker(target, kind, IN_PROGRESS, revision)
+    upgrade_schema(target_url, data.revision)
+    if read_revisions(target) != data.revision:
+        raise MoveRefusedError("target alembic_version does not match after upgrade")
+
+
+def load(
+    target: psycopg.Connection[Any],
+    target_url: str,
+    data: DataSource,
+    *,
+    kind: str,
+    resume: bool,
+    log: Log = print,
+    roles: Sequence[str] = PUBLIC_API_ROLES,
+) -> MoveReport:
+    """Load ``data`` into the target (move and restore). Caller holds ``target_lock``."""
+    report = MoveReport(revision=data.revision)
+    _prepare(target, target_url, data, kind, resume)
+    revoked = revoke_public_api(target, roles)
+    log(f"data_api_privileges_revoked={','.join(revoked) or 'none (roles absent)'}")
+    live = read_catalog(target)
+    report.problems.extend(schema_problems(data.catalog, live))
+    if report.problems:
+        return report
+    # Same columns and types (checked above); COPY both ends in the source's order.
+    catalog = replace(live, columns=data.catalog.columns)
+    present = {table: count_rows(target, table) for table in catalog.tables}
+    if resume:
+        over = [t for t in catalog.tables if present[t] > data.counts.get(t, 0)]
+        if over:
+            raise MoveRefusedError(
+                f"target has more rows than the source in {over}; refusing to delete"
+            )
+        stale = {
+            table
+            for table in catalog.tables
+            if present[table] != data.counts.get(table, 0)
+            or (present[table] and table_hash(target, catalog, table) != data.full_hash(table))
+        }
+    else:
+        stale = set(catalog.tables)
+    # A stale table is emptied together with every table that references it (their
+    # rows would block the TRUNCATE or point at rows about to be reloaded); all of
+    # them are reloaded. Rows a migration seeded are replaced the same way.
+    reload = catalog.with_dependents(stale)
+    if any(present[table] for table in reload):
+        truncate_tables(target, catalog, reload)
+    for group in catalog.groups():
+        for table in load_group(target, group, catalog, data.stream, tables=reload):
+            report.copied[table] = "copied"
+            log(f"load table={table} rows={data.counts.get(table, 0)}")
+    for table in catalog.tables:
+        report.copied.setdefault(table, "unchanged")
+    report.sequences = reset_sequences(target, data.sequences)
+    log(f"sequences_reset={len(report.sequences)}")
+    report.checks = verify(target, catalog, data)
+    if read_revisions(target) != data.revision:
+        report.problems.append("alembic_version differs between source and target")
+    grants = public_api_privileges(target, roles)
+    log(" ".join(f"{role}_public_privileges={n}" for role, n in grants.items()) or "no_api_roles")
+    if any(grants.values()):
+        report.problems.append(f"Data API roles still have privileges on public: {grants}")
+    for check in report.checks:
+        if not check.ok:
+            log(
+                f"verify_failed table={check.table} source_rows={check.source_rows} "
+                f"target_rows={check.target_rows} hash_match={check.hash_match}"
+            )
+    if report.ok:
+        write_marker(target, kind, COMPLETE, ",".join(data.revision))
+    log(
+        f"verified_tables={len(report.checks)} "
+        f"copied={sum(1 for s in report.copied.values() if s == 'copied')} ok={report.ok}"
+    )
+    return report
 
 
 def run_move(
@@ -692,67 +916,40 @@ def run_move(
     dry_run: bool,
     resume: bool = False,
     allow_open_positions: bool = False,
-    checksum_sample: int = 500,
     log: Log = print,
+    roles: Sequence[str] = PUBLIC_API_ROLES,
 ) -> MoveReport:
     refusals = settings_refusals(settings)
     if refusals:
         raise MoveRefusedError("; ".join(refusals))
     log(f"source_host={host_label(source_url)} target_host={host_label(target_url)}")
-    report = MoveReport()
     with connect(source_url, autocommit=False) as source, connect(target_url) as target:
         if server_identity(source) == server_identity(target):
             raise MoveRefusedError("source and target are the same database")
         for name, conn in (("source", source), ("target", target)):
             row = conn.execute("SHOW server_version").fetchone()
             log(f"{name}_server_version={row[0] if row else 'unknown'}")
-        report.revision = read_revisions(source)
-        log(f"source_revision={','.join(report.revision) or 'none'}")
+        data = connection_source(source)
+        log(f"source_revision={','.join(data.revision) or 'none'}")
         open_rows = open_position_counts(source)
         log("open_rows " + " ".join(f"{t}={n}" for t, n in open_rows.items()))
-        source_catalog = read_catalog(source)
-        counts = describe_source(source, source_catalog, log)
+        describe_source(source, data, log)
         log(f"target_tables_in_public={len(list_tables(target))}")
         if dry_run:
             source.rollback()
-            probe_target(target_url, log)
+            probe_target(target_url, log, roles)
             log("dry_run=true; nothing written")
-            return report
+            return MoveReport(revision=data.revision)
         if any(open_rows.values()) and not allow_open_positions:
             raise MoveRefusedError(
                 "open positions or journal trades on the source; close them, pause the "
                 "worker, or pass --allow-open-positions"
             )
         with target_lock(target):
-            prepare_target(target, target_url, report.revision, resume=resume)
-            live = read_catalog(target)
-            report.problems.extend(schema_problems(source_catalog, live))
-            if report.problems:
-                return report
-            # Same column sets (checked above); COPY both ends in the source's order.
-            catalog = replace(live, columns=source_catalog.columns)
-            feed = connection_feed(source)
-            for group in catalog.groups():
-                outcome = load_group(target, group, catalog, feed, counts, resume=resume)
-                report.copied.update(outcome)
-                for table, state in outcome.items():
-                    log(f"load table={table} state={state} rows={counts.get(table, 0)}")
-            report.sequences = reset_sequences(target, sequence_values(source))
-            log(f"sequences_reset={len(report.sequences)}")
-            report.checks = verify(source, target, catalog, counts, sample=checksum_sample)
-            if read_revisions(target) != report.revision:
-                report.problems.append("alembic_version differs between source and target")
-        source.rollback()
-    for check in report.checks:
-        if not check.ok:
-            log(
-                f"verify_failed table={check.table} source_rows={check.source_rows} "
-                f"target_rows={check.target_rows} checksum_match={check.checksum_match}"
+            report = load(
+                target, target_url, data, kind="move", resume=resume, log=log, roles=roles
             )
-    log(
-        f"verified_tables={len(report.checks)} "
-        f"checksummed={sum(1 for c in report.checks if c.checksum_match)} ok={report.ok}"
-    )
+        source.rollback()
     return report
 
 
@@ -763,7 +960,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="report sizes and order only")
     parser.add_argument("--resume", action="store_true", help="continue an interrupted move")
     parser.add_argument("--allow-open-positions", action="store_true")
-    parser.add_argument("--checksum-sample", type=int, default=500)
     parser.add_argument(
         "--source-env", default=SOURCE_ENV, help="name of the env var holding the source URL"
     )
@@ -782,17 +978,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             dry_run=args.dry_run,
             resume=args.resume,
             allow_open_positions=args.allow_open_positions,
-            checksum_sample=args.checksum_sample,
         )
     except MoveRefusedError as exc:
         print(f"refused: {exc}")
         return 2
-    except psycopg.Error as exc:
+    except Exception as exc:
+        # psycopg, SQLAlchemy (Alembic) and other errors: class and SQLSTATE only.
         print(f"failed: {describe_error(exc)}")
         return 1
     for problem in report.problems:
         print(f"problem: {problem}")
-    return 0 if report.ok else 1
+    return 0 if report.ok or args.dry_run else 1
 
 
 if __name__ == "__main__":

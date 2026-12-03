@@ -1,14 +1,17 @@
-"""Database move and backup kit against two real local PostgreSQL databases.
+"""Database move and backup kit against real local PostgreSQL databases.
 
-Creates ``alphatrade_move_src_<worker>`` / ``alphatrade_move_dst_<worker>`` (and a
-restore database) on the server named by ``DB_MOVE_TEST_SERVER`` (or the CI
-fixture URL's server), never the shared test templates, and drops them after.
+Creates ``alphatrade_move_*_<worker>`` databases and two ``alphatrade_move_*_<worker>``
+roles (standing in for Supabase's ``anon`` / ``authenticated``) on the server named
+by ``DB_MOVE_TEST_SERVER`` (or the CI fixture URL's server), never the shared test
+templates, and drops them after.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
+import re
 import tarfile
 import uuid
 from collections.abc import Iterator
@@ -23,9 +26,11 @@ from sqlalchemy.engine import make_url
 
 from app.core.config import Environment, Settings
 from app.operations import db_backup, db_move
-from app.operations.s3_client import S3Client, S3Config
+from app.operations.s3_client import S3Client, S3Config, S3Error, endpoint_allowed
 
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+WORKER = os.environ.get("PYTEST_XDIST_WORKER", "master")
+ROLES = (f"alphatrade_move_anon_{WORKER}", f"alphatrade_move_auth_{WORKER}")
 
 
 def _server() -> Any:
@@ -59,8 +64,14 @@ def _drop(server: Any, name: str) -> None:
 
 
 ORG, USER = uuid.uuid4(), uuid.uuid4()
-TOKEN_PARENT, TOKEN_CHILD = uuid.uuid4(), uuid.uuid4()
+# COPY streams rows in key order, so the child (00...) is emitted before its parent
+# (ff...). Postgres checks a foreign key at the end of the COPY statement, so a
+# self-reference inside one table loads either way; the cycle across two tables
+# is what needs the deferred load (see the control test below).
+TOKEN_PARENT = uuid.UUID("ffffffff-0000-4000-8000-000000000001")
+TOKEN_CHILD = uuid.UUID("00000000-0000-4000-8000-000000000002")
 ACCOUNT, PROPOSAL, REVISION = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+AUDIT_ROWS = 25
 
 
 def _seed(url: str) -> None:
@@ -84,8 +95,8 @@ def _seed(url: str) -> None:
             "updated_at, replaced_by_id) VALUES (%s, %s, 'child', now(), now(), now(), %s)",
             (TOKEN_CHILD, USER, TOKEN_PARENT),
         )
-        # The update writes a new parent tuple after the child: COPY now emits the
-        # child first, which only a deferred self-reference accepts.
+        # The update also stores the parent tuple after the child on disk, so a
+        # physical-order copy would emit the child first too.
         conn.execute(
             "UPDATE refresh_tokens SET token_hash = 'parent2' WHERE id = %s", (TOKEN_PARENT,)
         )
@@ -120,7 +131,7 @@ def _seed(url: str) -> None:
             "UPDATE trade_proposals SET latest_plan_revision_id = %s WHERE id = %s",
             (REVISION, PROPOSAL),
         )
-        for index in range(25):
+        for index in range(AUDIT_ROWS):
             conn.execute(
                 "INSERT INTO audit_logs (id, actor, action, resource_type, event_at, "
                 "organization_id, redacted_metadata) VALUES (%s, 'system', 'LOGIN', "
@@ -136,16 +147,24 @@ def server() -> Any:
 
 @pytest.fixture(scope="module")
 def names() -> dict[str, str]:
-    worker = os.environ.get("PYTEST_XDIST_WORKER", "master")
-    return {
-        "src": f"alphatrade_move_src_{worker}",
-        "dst": f"alphatrade_move_dst_{worker}",
-        "restore": f"alphatrade_move_rst_{worker}",
-    }
+    return {kind: f"alphatrade_move_{kind}_{WORKER}" for kind in ("src", "dst", "rst", "rtsrc")}
 
 
 @pytest.fixture(scope="module")
-def source(server: Any, names: dict[str, str]) -> Iterator[str]:
+def roles(server: Any) -> Iterator[tuple[str, str]]:
+    """Two login-less roles standing in for Supabase's Data API roles."""
+    with psycopg.connect(_url(server, "postgres"), autocommit=True) as admin:
+        for role in ROLES:
+            if not admin.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone():
+                admin.execute(f'CREATE ROLE "{role}" NOLOGIN')
+    yield ROLES
+    with psycopg.connect(_url(server, "postgres"), autocommit=True) as admin:
+        for role in ROLES:
+            admin.execute(f'DROP ROLE IF EXISTS "{role}"')
+
+
+@pytest.fixture(scope="module")
+def source(server: Any, names: dict[str, str], roles: tuple[str, str]) -> Iterator[str]:
     url = _recreate(server, names["src"])
     with psycopg.connect(url, autocommit=True) as conn:
         assert db_move.list_tables(conn) == []
@@ -155,9 +174,20 @@ def source(server: Any, names: dict[str, str]) -> Iterator[str]:
     _drop(server, names["src"])
 
 
+def _grant_like_supabase(url: str) -> None:
+    """Supabase grants the API roles everything new in public by default."""
+    with psycopg.connect(url, autocommit=True) as conn:
+        for role in ROLES:
+            for kind in ("TABLES", "SEQUENCES", "FUNCTIONS"):
+                conn.execute(
+                    f'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON {kind} TO "{role}"'
+                )
+
+
 @pytest.fixture
-def target(server: Any, names: dict[str, str]) -> Iterator[str]:
+def target(server: Any, names: dict[str, str], roles: tuple[str, str]) -> Iterator[str]:
     url = _recreate(server, names["dst"])
+    _grant_like_supabase(url)
     yield url
     _drop(server, names["dst"])
 
@@ -170,6 +200,36 @@ def settings() -> Settings:
 def _rows(url: str, query: str) -> list[tuple[Any, ...]]:
     with psycopg.connect(url) as conn:
         return list(conn.execute(query).fetchall())
+
+
+def _move(source: str, target: str, settings: Settings, **kwargs: Any) -> db_move.MoveReport:
+    return db_move.run_move(
+        source, target, settings, dry_run=False, roles=ROLES, log=lambda _: None, **kwargs
+    )
+
+
+def _marker(url: str) -> tuple[str, str, str] | None:
+    with psycopg.connect(url) as conn:
+        return db_move.read_marker(conn)
+
+
+def _interrupt_at_refresh_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the next move fail just before it loads refresh_tokens (the last seeded
+    table in dependency order; audit_logs and the plan cycle load before it)."""
+    real = db_move.load_group
+
+    def failing(target: Any, group: Any, *args: Any, **kwargs: Any) -> list[str]:
+        if "refresh_tokens" in group:
+            raise RuntimeError("simulated network drop")
+        return real(target, group, *args, **kwargs)
+
+    monkeypatch.setattr(db_move, "load_group", failing)
+
+
+AUDIT_MIDDLE = 'SELECT id FROM audit_logs ORDER BY id::text COLLATE "C" OFFSET 12 LIMIT 1'
+
+
+# --- Pure functions -------------------------------------------------------------------
 
 
 def test_copy_groups_put_parents_first_and_merge_cycles() -> None:
@@ -187,6 +247,10 @@ def test_copy_groups_put_parents_first_and_merge_cycles() -> None:
     assert position["root"] < position["parent"] < position["child"]
     assert position["parent"] < position["x"]
     assert sorted(t for g in groups for t in g) == ["child", "lonely", "parent", "root", "x", "y"]
+    catalog = db_move.Catalog(
+        tables=tuple(position), columns={}, types={}, primary_keys={}, foreign_keys=tuple(fks)
+    )
+    assert catalog.with_dependents({"parent"}) == {"parent", "child", "x", "y"}
 
 
 def test_host_label_never_shows_credentials_or_full_host() -> None:
@@ -207,29 +271,70 @@ def test_refuses_production_and_real_trading(settings: Settings) -> None:
         db_move.run_move("postgresql://h/a", "postgresql://h/b", production, dry_run=True)
 
 
-def test_dry_run_reports_order_and_writes_nothing(
+def test_schema_check_compares_types() -> None:
+    def catalog(kind: str) -> db_move.Catalog:
+        return db_move.Catalog(
+            tables=("t",),
+            columns={"t": ("id", "v")},
+            types={"t": {"id": "uuid", "v": kind}},
+            primary_keys={"t": ("id",)},
+        )
+
+    assert db_move.schema_problems(catalog("text"), catalog("text")) == []
+    assert db_move.schema_problems(catalog("text"), catalog("integer")) == ["type differs on t.v"]
+
+
+def test_main_prints_no_connection_details(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    secret = "postgres.abcdef:pw@aws-0-eu-central-1.pooler.supabase.com"
+    monkeypatch.setenv("SOURCE_DATABASE_URL", f"postgresql://{secret}:5432/postgres")
+    monkeypatch.setenv("TARGET_DATABASE_URL", "postgresql://u:p@127.0.0.1/other")
+
+    def boom(*args: Any, **kwargs: Any) -> None:
+        raise OperationalError("SELECT 1", {}, Exception(f"could not connect to {secret}"))
+
+    monkeypatch.setattr(db_move, "run_move", boom)
+    assert db_move.main([]) == 1
+    out = capsys.readouterr().out
+    assert "OperationalError" in out
+    assert "supabase" not in out and "abcdef" not in out
+
+
+# --- Move -----------------------------------------------------------------------------
+
+
+def test_dry_run_reports_order_privileges_and_writes_nothing(
     source: str, target: str, settings: Settings
 ) -> None:
     lines: list[str] = []
-    report = db_move.run_move(source, target, settings, dry_run=True, log=lines.append)
+    report = db_move.run_move(source, target, settings, dry_run=True, roles=ROLES, log=lines.append)
     assert report.copied == {}
     text = "\n".join(lines)
     assert "group=trade_plan_revisions+trade_proposals" in text
     assert "target_copy_probe=ok" in text
     assert "target_startup_options=honoured" in text
+    assert f"target_data_api_roles={ROLES[0]},{ROLES[1]}" in text
+    assert re.search(rf"{ROLES[0]}_public_privileges=[1-9]", text)  # Supabase-like defaults
+    assert "target_marker=none" in text
     assert "alphatrade:alphatrade" not in text and "127.0.0.1:5432" not in text
     order = [line.split()[1].split("=")[1] for line in lines if line.startswith("order=")]
     assert order.index("organizations") < order.index("execution_accounts")
     assert order.index("users") < order.index("refresh_tokens")
-    assert db_move.list_tables(psycopg.connect(target)) == []
+    with psycopg.connect(target) as conn:
+        assert db_move.list_tables(conn) == []
+        assert db_move.read_marker(conn) is None
 
 
-def test_move_copies_everything_and_verifies(source: str, target: str, settings: Settings) -> None:
-    lines: list[str] = []
-    report = db_move.run_move(source, target, settings, dry_run=False, log=lines.append)
+def test_move_copies_everything_verifies_and_locks_out_the_data_api(
+    source: str, target: str, settings: Settings
+) -> None:
+    report = _move(source, target, settings)
     assert report.ok, (report.problems, [c for c in report.checks if not c.ok])
-    assert report.copied["refresh_tokens"] == "copied"
-    assert any(check.checksum_match for check in report.checks if check.table == "audit_logs")
+    assert set(report.copied.values()) == {"copied"}
+    assert all(check.hash_match for check in report.checks)
     query_tokens = "SELECT id, replaced_by_id, token_hash FROM refresh_tokens ORDER BY id"
     assert _rows(target, query_tokens) == _rows(source, query_tokens)
     query_plan = "SELECT semantic_payload::text, content_hash FROM trade_plan_revisions"
@@ -246,13 +351,133 @@ def test_move_copies_everything_and_verifies(source: str, target: str, settings:
     assert _rows(target, "SELECT version_num FROM alembic_version") == _rows(
         source, "SELECT version_num FROM alembic_version"
     )
+    with psycopg.connect(target) as conn:
+        assert db_move.public_api_privileges(conn, ROLES) == {ROLES[0]: 0, ROLES[1]: 0}
+    assert _marker(target) == ("move", "complete", report.revision[0])
 
-    # Without --resume a non-empty target is refused; with it, nothing is recopied.
+
+def test_complete_target_refuses_rerun_and_resume_and_keeps_new_rows(
+    source: str, target: str, settings: Settings
+) -> None:
+    assert _move(source, target, settings).ok
+    with psycopg.connect(target, autocommit=True) as conn:
+        for _ in range(3):  # the app has started writing to the new database
+            conn.execute(
+                "INSERT INTO audit_logs (id, actor, action, resource_type, event_at) "
+                "VALUES (%s, 'app', 'LOGIN', 'user', now())",
+                (uuid.uuid4(),),
+            )
     with pytest.raises(db_move.MoveRefusedError, match="not empty"):
-        db_move.run_move(source, target, settings, dry_run=False, log=lines.append)
-    again = db_move.run_move(source, target, settings, dry_run=False, resume=True, log=print)
-    assert again.ok
-    assert set(again.copied.values()) == {"skipped"}
+        _move(source, target, settings)
+    with pytest.raises(db_move.MoveRefusedError, match="found complete"):
+        _move(source, target, settings, resume=True)
+    assert _rows(target, "SELECT count(*) FROM audit_logs") == [(AUDIT_ROWS + 3,)]
+
+
+def test_interrupted_move_resumes_and_finishes(
+    source: str, target: str, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _interrupt_at_refresh_tokens(monkeypatch)
+    with pytest.raises(RuntimeError, match="network"):
+        _move(source, target, settings)
+    assert _marker(target)[1] == "in_progress"  # type: ignore[index]
+    assert _rows(target, "SELECT count(*) FROM refresh_tokens") == [(0,)]
+    monkeypatch.undo()
+    with pytest.raises(db_move.MoveRefusedError, match="not empty"):
+        _move(source, target, settings)  # without --resume
+    report = _move(source, target, settings, resume=True)
+    assert report.ok, (report.problems, [c for c in report.checks if not c.ok])
+    assert report.copied["refresh_tokens"] == "copied"
+    assert report.copied["users"] == report.copied["audit_logs"] == "unchanged"
+    query = "SELECT id, replaced_by_id, token_hash FROM refresh_tokens ORDER BY id"
+    assert _rows(target, query) == _rows(source, query)
+    assert _marker(target)[1] == "complete"  # type: ignore[index]
+
+
+def test_resume_recopies_a_table_whose_source_changed(
+    source: str, target: str, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _interrupt_at_refresh_tokens(monkeypatch)
+    with pytest.raises(RuntimeError):
+        _move(source, target, settings)
+    monkeypatch.undo()
+    assert _rows(target, "SELECT count(*) FROM audit_logs") == [(AUDIT_ROWS,)]
+    # Same row count, one middle row changed: only a full hash notices.
+    marker = uuid.uuid4().hex
+    with psycopg.connect(source, autocommit=True) as conn:
+        conn.execute(f"UPDATE audit_logs SET actor = %s WHERE id = ({AUDIT_MIDDLE})", (marker,))
+    report = _move(source, target, settings, resume=True)
+    assert report.ok
+    assert report.copied["audit_logs"] == "copied"
+    assert report.copied["users"] == "unchanged"
+    assert _rows(target, f"SELECT actor FROM audit_logs WHERE id = ({AUDIT_MIDDLE})") == [(marker,)]
+
+
+def test_resume_refuses_a_target_with_more_rows_and_deletes_nothing(
+    source: str, target: str, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _interrupt_at_refresh_tokens(monkeypatch)
+    with pytest.raises(RuntimeError):
+        _move(source, target, settings)
+    monkeypatch.undo()
+    with psycopg.connect(target, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO audit_logs (id, actor, action, resource_type, event_at) "
+            "VALUES (%s, 'app', 'LOGIN', 'user', now())",
+            (uuid.uuid4(),),
+        )
+    with pytest.raises(db_move.MoveRefusedError, match="more rows"):
+        _move(source, target, settings, resume=True)
+    assert _rows(target, "SELECT count(*) FROM audit_logs") == [(AUDIT_ROWS + 1,)]
+
+
+def test_verification_catches_a_changed_row(source: str, target: str, settings: Settings) -> None:
+    assert _move(source, target, settings).ok
+    with psycopg.connect(target, autocommit=True) as conn:
+        conn.execute(f"UPDATE audit_logs SET actor = 'tampered' WHERE id = ({AUDIT_MIDDLE})")
+    with db_move.connect(source, autocommit=False) as src, db_move.connect(target) as dst:
+        data = db_move.connection_source(src)
+        catalog = replace(db_move.read_catalog(dst), columns=data.catalog.columns)
+        failed = [check for check in db_move.verify(dst, catalog, data) if not check.ok]
+    assert [(c.table, c.source_rows == c.target_rows) for c in failed] == [("audit_logs", True)]
+
+
+@pytest.mark.parametrize(
+    ("table", "constraint"),
+    [
+        ("trade_plan_revisions", "fk_trade_plan_revision_plan_tenant"),
+    ],
+)
+def test_failed_load_leaves_triggers_enabled_then_resumes(
+    source: str,
+    target: str,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    table: str,
+    constraint: str,
+) -> None:
+    """Control: without deferral of that table's foreign keys, the seeded self
+    reference / cycle fails to load. The failed group rolls back with its triggers
+    and constraints as they were, and --resume then finishes."""
+    real = db_move.read_catalog
+
+    def no_deferral(conn: psycopg.Connection[Any]) -> db_move.Catalog:
+        catalog = real(conn)
+        keys = tuple(
+            replace(fk, deferrable=True) if fk.table == table else fk for fk in catalog.foreign_keys
+        )
+        return replace(catalog, foreign_keys=keys)
+
+    monkeypatch.setattr(db_move, "read_catalog", no_deferral)
+    with pytest.raises(psycopg.errors.ForeignKeyViolation) as excinfo:
+        _move(source, target, settings)
+    assert excinfo.value.diag.constraint_name == constraint
+    monkeypatch.undo()
+    assert _rows(target, "SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal") != [(0,)]
+    assert _rows(target, "SELECT count(*) FROM pg_trigger WHERE tgenabled <> 'O'") == [(0,)]
+    assert _rows(target, "SELECT count(*) FROM pg_constraint WHERE condeferrable") == [(0,)]
+    assert _marker(target)[1] == "in_progress"  # type: ignore[index]
+    assert _move(source, target, settings, resume=True).ok
 
 
 def test_refuses_same_database(source: str, settings: Settings) -> None:
@@ -272,6 +497,62 @@ def test_reset_sequences_uses_source_value_and_column_max(target: str) -> None:
         assert row == (91,)
 
 
+_ROUND_TRIP_TABLE = (
+    "CREATE TABLE rt (id integer PRIMARY KEY, t text, b bytea, arr text[], iarr integer[], "
+    "n numeric(40, 12), f double precision, r real, ts timestamptz, tsn timestamp, d date, "
+    "j jsonb, js json, iv interval, u uuid, bo boolean)"
+)
+_ROUND_TRIP_ROWS = (
+    "INSERT INTO rt VALUES "
+    "(1, '', '\\x'::bytea, '{}', '{}', 0, 0, 0, '2026-12-03 10:00:00.123456+00', "
+    "'2026-12-03 10:00:00.5', '2026-12-03', '{}', '{}', '0', gen_random_uuid(), false), "
+    "(2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, "
+    "NULL), "
+    "(3, E'tab\\tnew\\nline back\\\\slash \"q\" café é\U0001f600 \\\\N', "
+    "'\\x00ff5c0a0d'::bytea, ARRAY['a,b', NULL, '', 'quote\"', 'back\\\\', 'NULL'], "
+    "ARRAY[1, NULL, -3], 12345678901234567890.123456789012, 'NaN', '-Infinity', "
+    "'infinity', '-infinity', '0001-01-01', '{\"k\": [1, 2.50, null, \"\\\\u00e9\"]}', "
+    "'{ \"spaced\" :  1 }', '1 year 2 mons -3 days 04:05:06.7', gen_random_uuid(), true), "
+    "(4, 'NULL', '\\x5c4e'::bytea, ARRAY['\\\\N'], ARRAY[2147483647], -0.000000000001, "
+    "1e-300, 3.4e38, '1970-01-01 00:00:00+00', '2026-02-28 23:59:59.999999', "
+    "'9999-12-31', 'null', '\"s\"', '-1 microseconds', gen_random_uuid(), NULL), "
+    "(5, NULL, NULL, NULL, NULL, '-0', '-0', 1.5, NULL, NULL, NULL, NULL, NULL, NULL, NULL, "
+    "NULL)"
+)
+
+
+def test_round_trip_keeps_nulls_empty_strings_bytes_arrays_and_numbers(
+    server: Any, names: dict[str, str], target: str
+) -> None:
+    source = _recreate(server, names["rtsrc"])
+    try:
+        for url in (source, target):
+            with psycopg.connect(url, autocommit=True) as conn:
+                conn.execute(_ROUND_TRIP_TABLE)
+        with psycopg.connect(source, autocommit=True) as conn:
+            conn.execute(_ROUND_TRIP_ROWS)
+        with db_move.connect(source, autocommit=False) as src, db_move.connect(target) as dst:
+            data = db_move.connection_source(src)
+            catalog = replace(db_move.read_catalog(dst), columns=data.catalog.columns)
+            assert db_move.load_group(dst, ("rt",), catalog, data.stream, tables={"rt"}) == ["rt"]
+            assert all(check.ok for check in db_move.verify(dst, catalog, data))
+        # Python values where they compare cleanly (NaN != NaN; infinite timestamps
+        # do not load), then the exact text of every row.
+        query = "SELECT id, t, b, arr, iarr, n, j, js, iv, u, bo FROM rt ORDER BY id"
+        assert _rows(target, query) == _rows(source, query)
+        assert _rows(target, "SELECT t IS NULL, t = '' FROM rt WHERE id IN (1, 2) ORDER BY id") == [
+            (False, True),
+            (True, None),
+        ]
+        text_query = "SELECT rt::text FROM rt ORDER BY id"  # float/NaN/-0/infinity exactly
+        assert _rows(target, text_query) == _rows(source, text_query)
+    finally:
+        _drop(server, names["rtsrc"])
+
+
+# --- Backup ---------------------------------------------------------------------------
+
+
 class FakeS3:
     """In-memory S3 that checks every request carries a SigV4 header for our key."""
 
@@ -288,8 +569,6 @@ class FakeS3:
         if request.method == "PUT":
             body = request.read()
             assert len(body) == int(request.headers["content-length"])
-            import hashlib
-
             assert hashlib.sha256(body).hexdigest() == request.headers["x-amz-content-sha256"]
             self.objects[key] = body
             return httpx.Response(200)
@@ -315,25 +594,68 @@ class FakeS3:
         )
 
 
+S3_ENV = {
+    "BACKUP_S3_ENDPOINT": "https://r2.example.test",
+    "BACKUP_S3_BUCKET": "bucket",
+    "BACKUP_S3_ACCESS_KEY_ID": "test-key",
+    "BACKUP_S3_SECRET_ACCESS_KEY": "secret",
+}
+
+
 @pytest.fixture
 def fake_s3() -> tuple[FakeS3, S3Client]:
     fake = FakeS3()
-    config = S3Config.from_env(
-        {
-            "BACKUP_S3_ENDPOINT": "https://r2.example.test",
-            "BACKUP_S3_BUCKET": "bucket",
-            "BACKUP_S3_ACCESS_KEY_ID": "test-key",
-            "BACKUP_S3_SECRET_ACCESS_KEY": "secret",
-        }
-    )
+    config = S3Config.from_env(S3_ENV)
     assert "secret" not in repr(config)
     return fake, S3Client(config, httpx.Client(transport=httpx.MockTransport(fake.handler)))
 
 
 def test_s3_config_names_missing_settings_only() -> None:
-    with pytest.raises(Exception, match="BACKUP_S3_BUCKET") as excinfo:
+    with pytest.raises(S3Error, match="BACKUP_S3_BUCKET") as excinfo:
         S3Config.from_env({"BACKUP_S3_ENDPOINT": "https://x", "BACKUP_S3_ACCESS_KEY_ID": "k"})
     assert "https://x" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "allowed"),
+    [
+        ("https://acct.r2.cloudflarestorage.com", True),
+        ("http://127.0.0.1:9000", True),
+        ("http://localhost:9000", True),
+        ("http://127.0.0.1.evil.example", False),
+        ("http://localhost.evil.example", False),
+        ("http://r2.example.test", False),
+        ("https://user:pw@r2.example.test", False),
+        ("https://r2.example.test/bucket", False),
+        ("ftp://127.0.0.1", False),
+        ("https://", False),
+    ],
+)
+def test_endpoint_check(endpoint: str, allowed: bool) -> None:
+    assert endpoint_allowed(endpoint) is allowed
+
+
+def test_prune_and_latest_stay_inside_one_environment(fake_s3: tuple[FakeS3, S3Client]) -> None:
+    fake, client = fake_s3
+    keys = {
+        "staging-old": "alphatrade-db/alphatrade-staging-20261201T000000Z.tar",
+        "staging-new": "alphatrade-db/alphatrade-staging-20261203T000000Z.tar",
+        "local-old": "alphatrade-db/alphatrade-local-20261101T000000Z.tar",
+        "local-new": "alphatrade-db/alphatrade-local-20261202T000000Z.tar",
+    }
+    for key in keys.values():
+        fake.objects[key] = b"x"
+    fake.objects["alphatrade-db/notes.txt"] = b"keep me"
+    # "staging" sorts after "local" as text; latest must still be per environment.
+    assert db_backup.backup_keys(client, "local") == [keys["local-old"], keys["local-new"]]
+    assert db_backup.backup_keys(client, "staging")[-1] == keys["staging-new"]
+    # A clock-skewed upload that sorts oldest is still never deleted by its own run.
+    skewed = "alphatrade-db/alphatrade-local-20200101T000000Z.tar"
+    fake.objects[skewed] = b"just uploaded"
+    deleted = db_backup.prune(client, 1, "local", protect=skewed, log=lambda _: None)
+    assert deleted == [keys["local-old"]]
+    assert skewed in fake.objects and keys["local-new"] in fake.objects
+    assert keys["staging-old"] in fake.objects and "alphatrade-db/notes.txt" in fake.objects
 
 
 def test_backup_uploads_prunes_and_restores(
@@ -345,42 +667,57 @@ def test_backup_uploads_prunes_and_restores(
     tmp_path: Path,
 ) -> None:
     fake, client = fake_s3
-    # Two stale archives and one unrelated object under the prefix.
-    for stamp in ("20260101T000000Z", "20260102T000000Z"):
-        fake.objects[f"alphatrade-db/alphatrade-local-{stamp}.tar"] = b"old"
+    stale = "alphatrade-db/alphatrade-local-20260101T000000Z.tar"
+    other_env = "alphatrade-db/alphatrade-staging-20990101T000000Z.tar"
+    fake.objects[stale] = b"old"
+    fake.objects[other_env] = b"staging"
     fake.objects["alphatrade-db/notes.txt"] = b"keep me"
 
-    key = db_backup.run_backup(source, client, settings, keep=2, workdir=tmp_path, log=print)
-    assert key in fake.objects
-    assert sorted(fake.objects) == [
-        "alphatrade-db/alphatrade-local-20260102T000000Z.tar",
-        key,
-        "alphatrade-db/notes.txt",
-    ]
+    key = db_backup.run_backup(source, client, settings, keep=1, workdir=tmp_path, log=print)
+    assert sorted(fake.objects) == sorted([key, other_env, "alphatrade-db/notes.txt"])
     with tarfile.open(fileobj=io.BytesIO(fake.objects[key])) as archive:
         manifest = db_backup.read_manifest(archive)
     assert manifest["tables"]["refresh_tokens"]["rows"] == 2
     assert manifest["revision"]
 
-    restore_url = _recreate(server, names["restore"])
+    restore_url = _recreate(server, names["rst"])
     try:
-        report = db_backup.run_restore(
-            "latest", restore_url, client, settings, resume=False, workdir=tmp_path, log=print
-        )
+        _grant_like_supabase(restore_url)
+        # --resume on a database this tool never touched is refused.
+        with pytest.raises(db_move.MoveRefusedError, match="no marker"):
+            _restore(client, settings, tmp_path, restore_url, resume=True)
+        report = _restore(client, settings, tmp_path, restore_url)
         assert report.ok, (report.problems, [c for c in report.checks if not c.ok])
         query = "SELECT id, replaced_by_id, token_hash FROM refresh_tokens ORDER BY id"
         assert _rows(restore_url, query) == _rows(source, query)
-        assert _rows(restore_url, "SELECT count(*) FROM audit_logs") == [(25,)]
-        # A second restore into the now non-empty database is refused.
+        assert _rows(restore_url, "SELECT count(*) FROM audit_logs") == [(AUDIT_ROWS,)]
+        with psycopg.connect(restore_url) as conn:
+            assert db_move.public_api_privileges(conn, ROLES) == {ROLES[0]: 0, ROLES[1]: 0}
+            assert db_move.read_marker(conn)[:2] == ("restore", "complete")  # type: ignore[index]
         with pytest.raises(db_move.MoveRefusedError, match="not empty"):
-            db_backup.run_restore(
-                key, restore_url, client, settings, resume=False, workdir=tmp_path, log=print
-            )
+            _restore(client, settings, tmp_path, restore_url)
+        with pytest.raises(db_move.MoveRefusedError, match="found complete"):
+            _restore(client, settings, tmp_path, restore_url, resume=True)
     finally:
-        _drop(server, names["restore"])
+        _drop(server, names["rst"])
 
 
-def test_restore_rejects_a_corrupt_archive(source: str, settings: Settings, tmp_path: Path) -> None:
+def _restore(
+    client: S3Client, settings: Settings, workdir: Path, url: str, *, resume: bool = False
+) -> db_move.MoveReport:
+    return db_backup.run_restore(
+        "latest",
+        url,
+        client,
+        settings,
+        resume=resume,
+        workdir=workdir,
+        roles=ROLES,
+        log=lambda _: None,
+    )
+
+
+def test_restore_rejects_a_corrupt_archive(source: str, tmp_path: Path) -> None:
     path = tmp_path / "a.tar"
     db_backup.create_archive(source, path, log=lambda _: None)
     with tarfile.open(path) as archive:
@@ -390,17 +727,19 @@ def test_restore_rejects_a_corrupt_archive(source: str, settings: Settings, tmp_
         db_backup.check_members(archive, manifest)
 
 
-def test_layout_needs_the_deferred_load(
-    source: str, target: str, settings: Settings, monkeypatch: pytest.MonkeyPatch
+def test_backup_main_prints_no_endpoint_or_bucket(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Control: if no foreign key is made deferrable, the seeded layout fails to load."""
-    real = db_move.read_catalog
+    for name, value in S3_ENV.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("BACKUP_S3_BUCKET", "private-bucket-name")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@127.0.0.1/db")
 
-    def no_deferral(conn: psycopg.Connection[Any]) -> db_move.Catalog:
-        catalog = real(conn)
-        keys = tuple(replace(fk, deferrable=True) for fk in catalog.foreign_keys)
-        return replace(catalog, foreign_keys=keys)
+    def boom(*args: Any, **kwargs: Any) -> str:
+        raise httpx.ConnectError("https://r2.example.test/private-bucket-name unreachable")
 
-    monkeypatch.setattr(db_move, "read_catalog", no_deferral)
-    with pytest.raises(psycopg.errors.ForeignKeyViolation):
-        db_move.run_move(source, target, settings, dry_run=False, log=lambda _: None)
+    monkeypatch.setattr(db_backup, "run_backup", boom)
+    assert db_backup.main([]) == 1
+    out = capsys.readouterr().out
+    assert "ConnectError" in out
+    assert "r2.example.test" not in out and "private-bucket-name" not in out
