@@ -20,7 +20,7 @@ type CommandEntry = {
   group: string;
 };
 
-/** The five pages and the four Settings tabs; nothing else. */
+/** The trader pages and the four Settings tabs; nothing else. */
 function buildEntries(isGuest: boolean): CommandEntry[] {
   return [
     ...PRIMARY_DESTINATIONS.map((d) => ({ href: d.href, label: d.label, group: "Pages" })),

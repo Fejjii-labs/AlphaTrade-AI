@@ -24,6 +24,7 @@ python -I research/lab/run.py --candidate research/lab/candidates/<file>.json --
 | `signals.py` | Trade sets, step 1: raw signals from the bot's own detectors (Nested 15m/30m/1h, D-line 1h). Needs the backend on the path. |
 | `build_trades.py` | Trade sets, step 2: builds `<data>/trades/dev.json` / `holdout.json` and `manifest.json`. Maintainer only. |
 | `export_live.py` | Exports live demo trades from the journal. Run by the owner against a DB URL. |
+| `export_web.py` | Writes the web app's Research lab data (`frontend/src/lib/research-lab/research-lab.json`) from `leaderboard.csv`, `config.json` and `candidates/`. Run after every run; `backend/tests/test_research_lab_web_export.py` fails when it is stale. |
 | `candidates/` | One JSON file per candidate. |
 | `leaderboard.csv` | Every run, dev and holdout. The number of rows per set is the number of trials. |
 | `JOURNAL.md` | One short note per attempt, appended by the agent. |
