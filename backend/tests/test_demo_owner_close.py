@@ -12,7 +12,7 @@ the loss lock (it only reduces the position) and is refused under the operator h
 from __future__ import annotations
 
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -26,9 +26,11 @@ from app.schemas.common import TradeDirection
 from app.services import governed_blofin_demo as loop_module
 from app.services.demo_close_requests import OWNER_CLOSE_EXIT_REASON, DemoCloseState
 from app.services.partial_exits.demo import (
+    _SUFFIX,
     MAX_OWNER_CLOSE_ATTEMPTS,
     GovernedDemoPartialExitManager,
     VenueCloseOrder,
+    VenueExitFill,
 )
 from app.services.partial_exits.demo_wiring import PositionExitDemoStore
 from tests.test_audit_h3_ladder_stop import World
@@ -36,6 +38,7 @@ from tests.test_ladder_backup_stop import BackupVenue, _backup_adapter
 from tests.test_partial_exit_demo import (
     COMMAND,
     ORG,
+    T0,
     MemoryStore,
     _client,
     _position,
@@ -189,15 +192,39 @@ def test_a_refused_send_retries_with_the_same_client_id() -> None:
     assert venue.placed == [(_client("c"), "sell", D("1.000"))]
 
 
+def _unfilled_sends(manager: Any, count: int = MAX_OWNER_CLOSE_ATTEMPTS) -> None:
+    """``count`` owner sends of one request (the loop passes the sends so far)."""
+
+    for attempts in range(count):
+        manager.step(_position(), close_requested=True, owner_attempts=attempts)
+
+
 def test_repeated_unfilled_closes_stop_after_the_attempt_cap() -> None:
     venue, store = CloseVenue(mark=D("105"), fill_ratio=D("0")), MemoryStore()
     manager = _mgr(venue, store, resting_targets=False)
-    for _ in range(MAX_OWNER_CLOSE_ATTEMPTS):
-        manager.step(_position(), close_requested=True)
-    report = manager.step(_position(), close_requested=True)
+    _unfilled_sends(manager)
+    report = manager.step(
+        _position(), close_requested=True, owner_attempts=MAX_OWNER_CLOSE_ATTEMPTS
+    )
     assert report.owner_close == "exhausted" and "close_place_failed" in report.alerts
     assert len(venue.placed) == MAX_OWNER_CLOSE_ATTEMPTS
     assert [c for c, _s, _z in venue.placed] == [_client("c", n) for n in range(5)]
+
+
+def test_a_new_request_after_an_exhausted_one_sends_again() -> None:
+    """The cap is per request: earlier requests' cn orders never block a new one."""
+
+    venue, store = CloseVenue(mark=D("105"), fill_ratio=D("0")), MemoryStore()
+    manager = _mgr(venue, store, resting_targets=False)
+    _unfilled_sends(manager)  # cn0..cn4, nothing filled
+    exhausted = manager.step(
+        _position(), close_requested=True, owner_attempts=MAX_OWNER_CLOSE_ATTEMPTS
+    )
+    assert exhausted.owner_close == "exhausted"  # the loop refuses this request
+    venue.fill_ratio = D("1")
+    report = manager.step(_position(), close_requested=True, owner_attempts=0)  # new request
+    assert report.owner_close == "sent" and report.owner_sent == (_client("c", 5),)
+    assert venue.placed[-1] == (_client("c", 5), "sell", D("1.000"))
 
 
 def test_the_backup_stop_stays_until_the_close_fill_is_recorded_then_is_cancelled() -> None:
@@ -241,14 +268,16 @@ def test_any_cn_order_of_ours_is_read_as_an_owner_close() -> None:
     assert [o.client_order_id for o in venue.orders.values() if o.state == "live"] == []
     assert venue.backup_calls[-1] == ("cancel", D("95"))
     assert venue.placed == []  # the bot sent nothing itself
-    assert GovernedDemoPartialExitManager.is_owner_close_id(COMMAND, _client("c", 1))
-    assert not GovernedDemoPartialExitManager.is_owner_close_id(COMMAND, _client("x", 1))
 
 
 def test_the_cn_suffix_is_reserved_for_owner_closes() -> None:
     """No target, resting target or stop id of the bot can read as an owner close, and back."""
 
-    is_owner = GovernedDemoPartialExitManager.is_owner_close_id
+    def is_owner(command_id: UUID, client_order_id: str) -> bool:
+        prefix = GovernedDemoPartialExitManager.client_prefix(command_id)
+        match = _SUFFIX.fullmatch(client_order_id.removeprefix(prefix))
+        return client_order_id.startswith(prefix) and bool(match and match["owner"])
+
     for attempt in (0, 1, 999):
         assert is_owner(COMMAND, _client("c", attempt))
         for leg in ("t1", "t12", "r1", "r99", "x"):
@@ -302,10 +331,11 @@ def test_a_crossed_stop_still_closes_while_the_request_is_stuck_on_a_mismatch() 
 def test_a_crossed_stop_still_closes_after_the_attempts_ran_out() -> None:
     venue, store = CloseVenue(mark=D("105"), fill_ratio=D("0")), MemoryStore()
     manager = _mgr(venue, store, resting_targets=False)
-    for _ in range(MAX_OWNER_CLOSE_ATTEMPTS):
-        manager.step(_position(), close_requested=True)
+    _unfilled_sends(manager)
     venue.mark, venue.fill_ratio = D("94"), D("1")
-    report = manager.step(_position(), close_requested=True)
+    report = manager.step(
+        _position(), close_requested=True, owner_attempts=MAX_OWNER_CLOSE_ATTEMPTS
+    )
     assert report.owner_close == "exhausted"
     assert venue.placed[-1] == (_client("x"), "sell", D("1.000"))
 
@@ -313,7 +343,7 @@ def test_a_crossed_stop_still_closes_after_the_attempts_ran_out() -> None:
 def test_rejected_sends_count_as_attempts_and_the_stop_still_closes() -> None:
     venue, store = CloseVenue(mark=D("94")), MemoryStore()
     report = _mgr(venue, store, resting_targets=False).step(
-        _position(), close_requested=True, owner_failed_sends=MAX_OWNER_CLOSE_ATTEMPTS
+        _position(), close_requested=True, owner_attempts=MAX_OWNER_CLOSE_ATTEMPTS
     )
     assert report.owner_close == "exhausted"
     assert venue.placed == [(_client("x"), "sell", D("1.000"))]
@@ -336,7 +366,7 @@ def test_the_backup_stop_is_placed_when_the_request_predates_the_first_step() ->
 def test_the_backup_stop_is_placed_while_the_request_cannot_send() -> None:
     venue, store = CloseVenue(mark=D("105")), MemoryStore()
     report = _mgr(venue, store, resting_targets=False).step(
-        _position(), close_requested=True, owner_failed_sends=MAX_OWNER_CLOSE_ATTEMPTS
+        _position(), close_requested=True, owner_attempts=MAX_OWNER_CLOSE_ATTEMPTS
     )
     assert report.owner_close == "exhausted" and venue.placed == []
     assert venue.backup_calls == [("place", D("95"))]
@@ -357,6 +387,101 @@ def test_without_a_request_a_step_with_new_fills_still_rests_targets() -> None:
     venue.mark = D("105")
     manager.step(_position())
     assert venue.limits[-1][0] == _client("r2", 1)
+
+
+@dataclass
+class RaceVenue(CloseVenue):
+    """A resting target fills partly while it is being cancelled; another will not cancel."""
+
+    fill_during_cancel: dict[str, D] = field(default_factory=dict)
+    stuck: set[str] = field(default_factory=set)
+
+    def cancel_closing_order(self, order_id: str) -> None:
+        o = self.orders[order_id]
+        if o.client_order_id in self.stuck:
+            raise RuntimeError("cancel failed")
+        part = self.fill_during_cancel.get(o.client_order_id, D("0"))
+        if part:
+            self.minute += 1
+            self.fills.append(
+                VenueExitFill(
+                    order_id, f"tr-{order_id}", o.client_order_id, part, self.prices[order_id], T0
+                )
+            )
+            self.position -= part
+        self.events.append(f"cancel:{order_id}")
+        self.orders[order_id] = VenueCloseOrder(
+            o.order_id, o.client_order_id, o.side, o.size, part, True, "canceled"
+        )
+
+
+def test_a_target_cancelled_by_the_owner_close_is_not_also_closed_at_market() -> None:
+    """r1 fills 0.1 during its cancel and r4 will not cancel: t1 must not send 0.3."""
+
+    venue = RaceVenue(
+        mark=D("105"), fill_during_cancel={_client("r1"): D("0.100")}, stuck={_client("r4")}
+    )
+    store = MemoryStore()
+    manager = _mgr(venue, store)
+    manager.step(_position())  # r1..r4 rest
+    venue.mark = D("111")  # TP1 reached, the r1 limit has not filled on its own
+    report = manager.step(_position(), close_requested=True)
+    assert report.owner_close == "waiting" and "resting_cancel_failed" in report.alerts
+    assert venue.placed == []  # no t1 market close for the leg it just cancelled
+    assert report.owner_cancelled  # recorded so they never count as failed rests
+    venue.stuck.clear()
+    report = manager.step(_position(), close_requested=True)
+    assert report.status == "managed" and report.owner_close == "sent"
+    assert venue.placed == [(_client("c"), "sell", D("0.900"))]
+    assert [(f.kind, f.leg_order, f.quantity) for f in store.load(COMMAND).fills] == [
+        ("target", 1, D("0.100"))
+    ]  # the partial r1 fill, folded with no leg overfill and no operator hold
+
+
+def test_resting_orders_an_owner_close_cancelled_do_not_count_as_failed_rests() -> None:
+    venue, store = CloseVenue(mark=D("105")), MemoryStore()
+    for n in range(3):  # three r1 orders, all cancelled by owner closes
+        venue.orders[f"own-r1-{n}"] = VenueCloseOrder(
+            f"own-r1-{n}", _client("r1", n), "sell", D("0.3"), D("0"), True, "canceled"
+        )
+    cancelled = frozenset(f"own-r1-{n}" for n in range(3))
+    report = _mgr(venue, store).step(_position(), owner_cancelled_resting=cancelled)
+    assert "resting_target_place_failed" not in report.alerts
+    assert (_client("r1", 3), D("0.300"), D("110")) in venue.limits  # id past every one seen
+    venue2 = CloseVenue(mark=D("105"))
+    venue2.orders.update(venue.orders)
+    for order_id in [o for o in venue2.orders if not o.startswith("own-")]:
+        del venue2.orders[order_id]
+    plain = _mgr(venue2, MemoryStore()).step(_position())  # not excluded: capped as before
+    assert "resting_target_place_failed" in plain.alerts
+
+
+def test_resting_targets_stay_live_while_the_request_waits_on_a_mismatch() -> None:
+    venue, store = CloseVenue(mark=D("105")), MemoryStore()
+    manager = _mgr(venue, store)
+    manager.step(_position())
+    venue.events.clear()
+    venue.position = D("0.900")  # BloFin differs from the record
+    report = manager.step(_position(), close_requested=True)
+    assert report.owner_close == "mismatch"
+    assert not any(e.startswith("cancel") for e in venue.events)
+    assert len([o for o in venue.orders.values() if o.state == "live"]) == 4
+
+
+def test_no_owner_id_past_999_is_ever_sent() -> None:
+    venue, store = CloseVenue(mark=D("105")), MemoryStore()
+    venue.orders["last"] = VenueCloseOrder(
+        "last", _client("c", 999), "sell", D("1"), D("0"), True, "canceled"
+    )
+    report = _mgr(venue, store, resting_targets=False).step(_position(), close_requested=True)
+    assert report.owner_close == "no_id" and venue.placed == []
+
+
+def test_the_sent_ids_never_include_backup_stop_labels() -> None:
+    venue, store = CloseVenue(mark=D("105"), defer=True), MemoryStore()
+    report = _mgr(venue, store, resting_targets=False).step(_position(), close_requested=True)
+    assert report.placed == (_client("c"), "backup_stop")
+    assert report.owner_sent == (_client("c"),)
 
 
 def test_the_next_owner_id_is_past_every_one_seen() -> None:
@@ -468,7 +593,7 @@ def _close_loop(hold: str | None = None, venue: CloseVenue | None = None) -> Any
     loop, store = _loop(_demo_settings(True), venue, hold=hold)
     notes: list[tuple[str, str | None, tuple[str, ...]]] = []
     loop._demo_close = lambda session, command: OPEN
-    loop._note_demo_close = lambda session, command, event, reason=None, placed=(): (
+    loop._note_demo_close = lambda session, command, event, reason=None, placed=(), order_ids=(): (
         notes.append((event, reason, placed)) or True
     )
     return loop, store, venue, notes
@@ -523,8 +648,10 @@ def _world(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, list[tuple[str, str | 
     world = World(monkeypatch)
     notes: list[tuple[str, str | None]] = []
     world.loop._demo_close = lambda session, command: OPEN
-    world.loop._note_demo_close = lambda session, command, event, reason=None, placed=(): (
-        notes.append((event, reason)) or True
+    world.loop._note_demo_close = (
+        lambda session, command, event, reason=None, placed=(), order_ids=(): (
+            notes.append((event, reason)) or True
+        )
     )
     return world, notes
 
@@ -618,6 +745,41 @@ def test_loop_refuses_once_the_attempts_ran_out(monkeypatch: pytest.MonkeyPatch)
     assert loop._manage_demo_ladder(None, command, plan, evidence) == "demo_ladder_managed"
     assert venue.placed == [] and notes == [("refused", "owner_close_attempts_exhausted", ())]
     assert pages == ["close_place_failed", "owner_close_refused"]
+
+
+def test_loop_refuses_when_no_owner_id_is_left(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "app.services.governed_blofin_demo._alert_ladder_problem", lambda *args: None
+    )
+    loop, _store, venue, notes = _close_loop()
+    venue.orders["last"] = VenueCloseOrder(
+        "last", _client("c", 999), "sell", D("1"), D("0"), True, "canceled"
+    )
+    plan, command, evidence = _ladder_inputs()
+    loop._manage_demo_ladder(None, command, plan, evidence)
+    assert venue.placed == [] and notes == [("refused", "owner_close_ids_exhausted", ())]
+
+
+def test_loop_records_resting_targets_the_owner_close_cancelled() -> None:
+    loop, _store, venue, _notes = _close_loop(venue=CloseVenue(mark=D("105")))
+    recorded: list[tuple[str, tuple[str, ...]]] = []
+    loop._note_demo_close = lambda session, command, event, reason=None, placed=(), order_ids=(): (
+        recorded.append((event, order_ids or placed)) or True
+    )
+    GovernedDemoPartialExitManager(
+        settings=_settings(),
+        venue=venue,
+        store=MemoryStore(),
+        hold=lambda o: None,
+        resting_targets=True,
+    ).step(_position())  # four resting targets
+    loop._settings = loop._settings.model_copy(
+        update={"governed_demo_ladder_resting_targets": True}
+    )
+    plan, command, evidence = _ladder_inputs()
+    loop._manage_demo_ladder(None, command, plan, evidence)
+    cancelled = sorted(o.order_id for o in venue.orders.values() if o.state == "canceled")
+    assert recorded == [("cancelled", tuple(cancelled)), ("sent", (_client("c"),))]
 
 
 def test_loop_refuses_a_mismatch_that_lasts(monkeypatch: pytest.MonkeyPatch) -> None:

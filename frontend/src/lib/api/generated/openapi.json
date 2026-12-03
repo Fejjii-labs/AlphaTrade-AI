@@ -4038,6 +4038,7 @@
           "demo_close_requested",
           "demo_close_sent",
           "demo_close_send_failed",
+          "demo_close_targets_cancelled",
           "demo_close_refused",
           "paper_order_rejected",
           "exchange_demo_order_created",

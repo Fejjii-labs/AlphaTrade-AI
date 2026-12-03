@@ -2709,7 +2709,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 bars=bars,  # type: ignore[arg-type]
                 evaluated_at=now,
                 close_requested=close_requested,
-                owner_failed_sends=close.failed_sends,
+                owner_attempts=close.attempts,
+                owner_cancelled_resting=close.cancelled_resting,
             )
         except Exception:
             logger.warning("demo_ladder_step_failed command_id=%s", command.id, exc_info=True)
@@ -2808,6 +2809,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         """
 
         outcome = report.owner_close
+        if report.owner_cancelled:  # never counted as failed resting attempts later
+            self._note_demo_close(session, command, "cancelled", order_ids=report.owner_cancelled)
         if outcome in ("waiting", "mismatch"):
             since = _OWNER_STUCK_SINCE.setdefault(command.id, now)
             if now - since >= OWNER_CLOSE_STUCK_AFTER:
@@ -2819,11 +2822,13 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             return
         _OWNER_STUCK_SINCE.pop(command.id, None)
         if outcome == "sent":
-            self._note_demo_close(session, command, "sent", placed=report.placed)
+            self._note_demo_close(session, command, "sent", placed=report.owner_sent)
         elif outcome == "failed":
             self._note_demo_close(session, command, "failed")
         elif outcome == "exhausted":
             self._refuse_demo_close(session, command, plan, "owner_close_attempts_exhausted")
+        elif outcome == "no_id":
+            self._refuse_demo_close(session, command, plan, "owner_close_ids_exhausted")
 
     def _refuse_demo_close(
         self, session: Session, command: ExecutionCommand, plan: PlanRevision, reason: str
@@ -2839,10 +2844,11 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         self,
         session: Session,
         command: ExecutionCommand,
-        event: Literal["sent", "failed", "refused"],
+        event: Literal["sent", "failed", "cancelled", "refused"],
         *,
         reason: str | None = None,
         placed: tuple[str, ...] = (),
+        order_ids: tuple[str, ...] = (),
     ) -> bool:
         return record_demo_close_event(
             session,
@@ -2851,6 +2857,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             at=self._clock.now(),
             reason=reason,
             client_order_ids=placed,
+            order_ids=order_ids,
         )
 
     def _queue_ladder_update(

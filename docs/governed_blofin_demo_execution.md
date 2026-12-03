@@ -331,21 +331,25 @@ stays held. "Close now" makes the bot close it with its own order instead.
 - The request is durable intent, an audit event on the execution command
   (`demo_close_requested`, resource `governed_demo_close`); a second request while one is open is a
   no-op. No migration: the same pattern as the manual demo cancel request.
-- On its next cycle the ladder step cancels the trade's own resting targets (and does not rest
-  them again), then sends ONE reduce-only market close for exactly the recorded remainder (client
-  id `pe<20 hex>cn<attempt>`, one past the highest `cn` attempt seen), only when the BloFin
-  position equals the record. The fills are recorded as `stop` fills with the reason
+- On its next cycle, only when the BloFin position equals the record and the request has sends
+  left, the ladder step cancels the trade's own resting targets (and does not rest them again while
+  the request is open; while it waits on a mismatch they stay live), then sends ONE reduce-only
+  market close for exactly the recorded remainder (client
+  id `pe<20 hex>cn<attempt>`, one past the highest `cn` attempt seen; past `cn999` the request is
+  refused, `owner_close_ids_exhausted`). The fills are recorded as `stop` fills with the reason
   `owner_close` (position exit evidence). A close still live, or with an unknown send outcome, is
   read back by client id and never doubled; a partial fill is completed by the next attempt for
   the remainder only.
 - **Protection never stops.** When the owner close sends nothing in a step (position mismatch, a
   target that will not cancel, attempts used up), the normal step runs in the same call: a crossed
   stop closes (on a mismatch, never more than BloFin holds), reached targets close, and the backup
-  stop is placed if missing and only tightened. After a send, or a send that raised, no other close
-  goes in that step, but the backup stop is still placed if missing.
-- Attempts: every `cn` order BloFin shows plus every send that raised (`demo_close_send_failed`);
-  `demo_close_sent` is recorded only once BloFin accepted the order. At 5 attempts the request is
-  refused (`owner_close_attempts_exhausted`); a mismatch or an uncancellable target lasting 5
+  stop is placed if missing and only tightened. A leg whose resting order the owner close just
+  cancelled is never also closed at market that step (it may have filled during the cancel). After
+  a send, or a send that raised, no other close goes in that step, but the backup stop is still
+  placed if missing. Resting orders an owner close cancelled (`demo_close_targets_cancelled`) never
+  count toward the 3-attempt resting limit.
+- Attempts are per request: every send of that request BloFin accepted (`demo_close_sent`, one
+  per client id) or that raised (`demo_close_send_failed`). At 5 the request is refused (`owner_close_attempts_exhausted`); a mismatch or an uncancellable target lasting 5
   minutes refuses it too. A refusal records `demo_close_refused` and pages once
   (`owner_close_refused`); the owner can ask again after fixing the cause.
 - The kill switch, the worker pause and the daily loss lock do not stop it (it only reduces the

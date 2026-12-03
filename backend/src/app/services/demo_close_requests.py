@@ -8,9 +8,11 @@ other ladder exit. Events, each carrying the request's ``sequence``:
 
 - ``demo_close_requested``: the owner asked (API). A second request while one is
   open is a no-op; a new one after a refusal opens the next sequence.
-- ``demo_close_sent``: BloFin accepted the bot's closing order (recorded once).
+- ``demo_close_sent``: BloFin accepted the bot's closing order (once per client id).
 - ``demo_close_send_failed``: a send raised (BloFin refused it, or the outcome was
-  unknown); each counts as an attempt toward the step's attempt cap.
+  unknown). Accepted and raised sends count toward this request's attempt cap.
+- ``demo_close_targets_cancelled``: resting targets the owner close cancelled; they never
+  count as failed resting attempts afterwards.
 - ``demo_close_refused``: the bot did not close it: it could not explain the position
   (an operator hold, position lineage, an unreadable entry), the attempts ran out, or
   the position differed from the record (or a target would not cancel) for too long.
@@ -49,13 +51,16 @@ _EVENTS = (
     AuditEventType.DEMO_CLOSE_REQUESTED,
     AuditEventType.DEMO_CLOSE_SENT,
     AuditEventType.DEMO_CLOSE_SEND_FAILED,
+    AuditEventType.DEMO_CLOSE_TARGETS_CANCELLED,
     AuditEventType.DEMO_CLOSE_REFUSED,
 )
 _EVENT_OF = {
     "sent": AuditEventType.DEMO_CLOSE_SENT,
     "failed": AuditEventType.DEMO_CLOSE_SEND_FAILED,
+    "cancelled": AuditEventType.DEMO_CLOSE_TARGETS_CANCELLED,
     "refused": AuditEventType.DEMO_CLOSE_REFUSED,
 }
+CloseEvent = Literal["sent", "failed", "cancelled", "refused"]
 _GOVERNED_DEMO_POLICY = "governed-blofin-demo/v1"
 _LIST_LIMIT = 50
 
@@ -65,8 +70,12 @@ class DemoCloseState:
     status: DemoCloseStatus = "none"
     reason: str | None = None
     sequence: int = 0
-    # Sends of this request that raised (BloFin refused, or the outcome was unknown).
-    failed_sends: int = 0
+    # Sends of THIS request: accepted by BloFin, or raised (refused or unknown outcome).
+    # A new request starts at zero, whatever earlier requests sent.
+    attempts: int = 0
+    sent_ids: frozenset[str] = frozenset()
+    # Resting target orders any owner close of this trade cancelled (all requests).
+    cancelled_resting: frozenset[str] = frozenset()
 
     @property
     def open(self) -> bool:
@@ -95,38 +104,64 @@ def demo_close_state(
             AuditLog.action.in_(_EVENTS),
         )
     ).all()
+    cancelled = frozenset(
+        str(order_id)
+        for action, meta in rows
+        if action == AuditEventType.DEMO_CLOSE_TARGETS_CANCELLED
+        for order_id in _strings(meta, "order_ids")
+    )
     sequence = max(
         (_sequence(meta) for action, meta in rows if action == AuditEventType.DEMO_CLOSE_REQUESTED),
         default=0,
     )
     if sequence == 0:
-        return DemoCloseState()
+        return DemoCloseState(cancelled_resting=cancelled)
     current = [(action, meta) for action, meta in rows if _sequence(meta) == sequence]
     for action, meta in current:
         if action == AuditEventType.DEMO_CLOSE_REFUSED:
             reason = meta.get("reason") if isinstance(meta, dict) else None
-            return DemoCloseState("refused", str(reason or "refused")[:80], sequence)
-    sent = any(action == AuditEventType.DEMO_CLOSE_SENT for action, _ in current)
+            return DemoCloseState(
+                "refused", str(reason or "refused")[:80], sequence, cancelled_resting=cancelled
+            )
+    sent = [meta for action, meta in current if action == AuditEventType.DEMO_CLOSE_SENT]
     failed = sum(1 for action, _ in current if action == AuditEventType.DEMO_CLOSE_SEND_FAILED)
-    return DemoCloseState("sent" if sent else "requested", None, sequence, failed)
+    return DemoCloseState(
+        "sent" if sent else "requested",
+        None,
+        sequence,
+        attempts=len(sent) + failed,
+        sent_ids=frozenset(i for meta in sent for i in _strings(meta, "client_order_ids")),
+        cancelled_resting=cancelled,
+    )
+
+
+def _strings(metadata: object, key: str) -> tuple[str, ...]:
+    values = metadata.get(key) if isinstance(metadata, dict) else None
+    return tuple(str(v) for v in values) if isinstance(values, list) else ()
 
 
 def record_demo_close_event(
     session: Session,
     *,
     command: ExecutionCommand,
-    event: Literal["sent", "failed", "refused"],
+    event: CloseEvent,
     at: datetime,
     reason: str | None = None,
     client_order_ids: tuple[str, ...] = (),
+    order_ids: tuple[str, ...] = (),
 ) -> bool:
-    """Worker side: the open request's close was accepted (once), a send raised (each
-    time; counted as an attempt), or the request was refused (once)."""
+    """Worker side, for the open request: a close BloFin accepted (once per client id),
+    a send that raised (each time), resting targets cancelled for it, or the refusal
+    (once). Sends of both kinds count toward this request's attempt cap."""
 
     state = demo_close_state(
         session, organization_id=command.organization_id, command_id=command.id
     )
-    if not state.open or (event == "sent" and state.status == "sent"):
+    if not state.open:
+        return False
+    if event == "sent" and set(client_order_ids) <= state.sent_ids:
+        return False
+    if event == "cancelled" and not order_ids:
         return False
     _audit(
         session,
@@ -139,9 +174,10 @@ def record_demo_close_event(
         metadata={
             "operation": f"governed_demo_close_{event}",
             "sequence": state.sequence,
-            **({"attempt": state.failed_sends + 1} if event == "failed" else {}),
+            **({"attempt": state.attempts + 1} if event in ("sent", "failed") else {}),
             **({"reason": reason} if reason else {}),
             **({"client_order_ids": list(client_order_ids)} if client_order_ids else {}),
+            **({"order_ids": list(order_ids)} if order_ids else {}),
         },
     )
     return True
