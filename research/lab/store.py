@@ -1,0 +1,108 @@
+"""Leaderboard, holdout lock, trade-set integrity and the pass rule. Stdlib only."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import os
+from datetime import UTC, datetime
+
+COLUMNS = [
+    "timestamp_utc", "candidate_id", "candidate_hash", "set", "set_sha12", "config_sha12",
+    "slippage_bps", "slots", "trades_base", "trades_cand", "r_per_slot_base", "r_per_slot_cand",
+    "diff_per_trade", "ci_low", "ci_high", "net_r_base", "net_r_cand", "max_dd_base",
+    "max_dd_cand", "win_rate_base", "win_rate_cand", "losers_fixed", "winners_broken",
+    "periods_better", "periods_total", "passed",
+]
+
+
+class LabError(RuntimeError):
+    """A refusal: the run must stop and say why (exit code 2)."""
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def load_config(path: str) -> tuple[dict, str]:
+    with open(path) as handle:
+        cfg = json.load(handle)
+    return cfg, sha256_file(path)
+
+
+def load_trade_set(data: str, set_name: str, config: dict) -> tuple[list[dict], str]:
+    """Trades of one set, verified against ``<data>/trades/manifest.json`` (written by build_trades)."""
+    folder = os.path.join(data, "trades")
+    name = config["sets"][set_name]["file"]
+    path = os.path.join(folder, name)
+    manifest_path = os.path.join(folder, "manifest.json")
+    if not os.path.exists(path):
+        raise LabError(f"trade set missing: {path} (build it with build_trades.py)")
+    if not os.path.exists(manifest_path):
+        raise LabError(f"{manifest_path} missing: sets must be built by build_trades.py")
+    with open(manifest_path) as handle:
+        manifest = json.load(handle)
+    actual = sha256_file(path)
+    if manifest.get(name) != actual:
+        raise LabError(f"{name} does not match the manifest: the set was edited. Refusing to run.")
+    with open(path) as handle:
+        return json.load(handle), actual
+
+
+def read_leaderboard(path: str) -> list[dict]:
+    if not os.path.exists(path):
+        return []
+    with open(path, newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def append_leaderboard(path: str, row: dict) -> None:
+    new = not os.path.exists(path) or os.path.getsize(path) == 0
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "a", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=COLUMNS, extrasaction="raise")
+        if new:
+            writer.writeheader()
+        writer.writerow({k: row.get(k, "") for k in COLUMNS})
+
+
+def now_utc() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def holdout_trials(rows: list[dict]) -> int:
+    """Number of distinct candidates that have used the holdout so far."""
+    return len({r["candidate_hash"] for r in rows if r["set"] == "holdout"})
+
+
+def check_holdout_allowed(rows: list[dict], cand_hash: str, config_sha: str) -> None:
+    """The lock: a passing dev run under the CURRENT config must exist, and no holdout use yet."""
+    if any(r["set"] == "holdout" and r["candidate_hash"] == cand_hash for r in rows):
+        raise LabError("holdout already used by this candidate: one holdout run per candidate")
+    ok = [r for r in rows if r["set"] == "dev" and r["candidate_hash"] == cand_hash
+          and r["passed"] == "1" and r["config_sha12"] == config_sha[:12]
+          and r["slippage_bps"] != ""]
+    if not ok:
+        raise LabError(
+            "holdout is locked: this candidate (hash " + cand_hash[:12] + ") has no passing dev "
+            "result on the leaderboard under the current config. Run it on --set dev first.")
+
+
+def evaluate_pass(rule: dict, primary: dict, period_rows: dict, report_only: set) -> tuple[bool, list[str]]:
+    """Apply the fixed pass rule. ``primary`` = compare() output at the primary slippage;
+    ``period_rows`` = its by_period block. Returns (passed, reasons for failing)."""
+    fails = []
+    if primary["diff_per_trade"] < rule["min_diff_r_per_trade"]:
+        fails.append(f"diff {primary['diff_per_trade']:+.4f}R < {rule['min_diff_r_per_trade']}R per trade")
+    if rule["ci_low_must_exceed_zero"] and not primary["diff_ci_low"] > 0:
+        fails.append(f"paired 95% interval low {primary['diff_ci_low']:+.4f} is not above zero")
+    scored = {k: v for k, v in period_rows.items() if k not in report_only}
+    better = sum(1 for v in scored.values() if v["diff_per_trade"] > 0)
+    if better < rule["min_periods_better"]:
+        fails.append(f"better in {better} of {len(scored)} periods; needs {rule['min_periods_better']}")
+    return not fails, fails
