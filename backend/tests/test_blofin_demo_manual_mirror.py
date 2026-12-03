@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 import uuid
 from collections.abc import Callable, Iterator
@@ -3093,4 +3094,60 @@ def test_full_read_lookback_for_an_old_open_is_bounded(session: Session) -> None
     client = _WindowClient(bundle)
     _mirror(session, client, NOW)
     floor = _ms(WINDOW_BEGIN - timedelta(days=30))
-    assert {begin for path, begin in client.reads if path in _DEPENDENT_PATHS} == {floor}
+    unsliced = [p for p in _DEPENDENT_PATHS if p != _FUNDING_PATH]
+    assert {begin for path, begin in client.reads if path in unsliced} == {floor}
+    # Funding is read in slices; the oldest slice still starts at the bound.
+    assert min(int(b) for path, b in client.reads if path == _FUNDING_PATH) == int(floor)
+
+
+_FUNDING_PATH = "/api/v1/account/funding-fees"
+
+
+class _FundingSpanClient(_WindowClient):
+    """Refuses a funding-fees read whose begin..end span is over 30 days, like BloFin."""
+
+    def __init__(self, bundle: dict[str, list[dict[str, object]]]) -> None:
+        super().__init__(bundle)
+        self.funding_spans: list[tuple[int, int]] = []
+
+    def request(self, method: str, path: str, **kwargs: object) -> list[dict[str, object]]:
+        params = kwargs.get("params")
+        if path == _FUNDING_PATH and isinstance(params, dict):
+            begin, end = int(params["begin"]), int(params["end"])
+            self.funding_spans.append((begin, end))
+            if end - begin > 30 * 86_400_000:
+                raise ExchangeRequestError("BloFin rejected the funding-fees span.")
+        return super().request(method, path, **kwargs)
+
+
+def test_funding_read_longer_than_thirty_days_goes_in_slices(session: Session) -> None:
+    # Live account, 3 Dec 2026: a backfill window whose dependent reads reached 37 days
+    # back sent one funding-fees request over that span. BloFin refuses spans over 30
+    # days, so the window failed every retry and paged "skipped a window".
+    opened = WINDOW_BEGIN - timedelta(days=25)
+    straddle = {
+        **_OLD_ETH,
+        "historyId": "h-long-held",
+        "positionId": "p-long-held",
+        "createTime": _ms(opened),
+        "updateTime": _ms(WINDOW_BEGIN + timedelta(hours=6)),
+    }
+    old_funding = {
+        "billId": "f-old",
+        "instId": "ETH-USDT",
+        "positionSide": "long",
+        "fundingFee": "-0.01",
+        "fundingTime": _ms(opened + timedelta(hours=8)),
+    }
+    bundle = _paths(_FIXTURE["long"])
+    bundle[_HISTORY_PATH] = [*bundle[_HISTORY_PATH], straddle]
+    bundle[_FUNDING_PATH] = [*bundle.get(_FUNDING_PATH, []), old_funding]
+    client = _FundingSpanClient(bundle)
+    _mirror(session, client, NOW)
+    assert len(client.funding_spans) >= 2
+    assert all(end - begin <= 30 * 86_400_000 for begin, end in client.funding_spans)
+    # Slices are contiguous and do not overlap, newest first.
+    for newer, older in itertools.pairwise(client.funding_spans):
+        assert older[1] == newer[0] - 1
+    rows = {row.external_ref: row for row in _rows(session)}
+    assert _money(rows["blofin-demo-history:h-long"].net_pnl) == Decimal("0.18600000")
