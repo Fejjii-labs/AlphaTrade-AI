@@ -1,5 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import ResearchPage from "@/app/(app)/research/page";
 import { RESEARCH_LAB_INTRO, ResearchLab } from "@/components/research/ResearchLab";
@@ -33,6 +33,9 @@ function run(overrides: Partial<ResearchRun>): ResearchRun {
 function lab(runs: ResearchRun[]): ResearchLabData {
   return { ...RESEARCH_LAB, updated: runs[0]?.timestamp ?? null, runs };
 }
+
+// The page is the Research section; the lab log is its Results tab.
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("tab=results") }));
 
 const table = () => screen.getByTestId("data-table");
 

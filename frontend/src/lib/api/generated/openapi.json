@@ -10802,6 +10802,843 @@
         "title": "DataQualityFacts",
         "type": "object"
       },
+      "DayReviewCandle": {
+        "properties": {
+          "close": {
+            "title": "Close",
+            "type": "number"
+          },
+          "high": {
+            "title": "High",
+            "type": "number"
+          },
+          "low": {
+            "title": "Low",
+            "type": "number"
+          },
+          "open": {
+            "title": "Open",
+            "type": "number"
+          },
+          "time": {
+            "description": "Candle open, UTC epoch seconds",
+            "title": "Time",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "open",
+          "high",
+          "low",
+          "close"
+        ],
+        "title": "DayReviewCandle",
+        "type": "object"
+      },
+      "DayReviewCandles": {
+        "properties": {
+          "candles": {
+            "items": {
+              "$ref": "#/components/schemas/DayReviewCandle"
+            },
+            "title": "Candles",
+            "type": "array"
+          },
+          "sample": {
+            "title": "Sample",
+            "type": "boolean"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframe": {
+            "enum": [
+              "15m",
+              "30m",
+              "1h",
+              "4h"
+            ],
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "timeframe",
+          "source",
+          "sample",
+          "candles"
+        ],
+        "title": "DayReviewCandles",
+        "type": "object"
+      },
+      "DayReviewFeedback": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "good_call",
+              "bot_wrong"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict",
+          "updated_at"
+        ],
+        "title": "DayReviewFeedback",
+        "type": "object"
+      },
+      "DayReviewFeedbackWrite": {
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 280,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "verdict": {
+            "enum": [
+              "good_call",
+              "bot_wrong"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "verdict"
+        ],
+        "title": "DayReviewFeedbackWrite",
+        "type": "object"
+      },
+      "DayReviewGate": {
+        "properties": {
+          "gate": {
+            "title": "Gate",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "refused": {
+            "title": "Refused",
+            "type": "integer"
+          },
+          "setup_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Setup Keys",
+            "type": "array"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "integer"
+          },
+          "total_r": {
+            "title": "Total R",
+            "type": "number"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "gate",
+          "label",
+          "refused",
+          "simulated",
+          "wins",
+          "losses",
+          "open",
+          "total_r",
+          "setup_keys"
+        ],
+        "title": "DayReviewGate",
+        "type": "object"
+      },
+      "DayReviewLadder": {
+        "description": "The live ladder switches the simulation used (read from settings when computed).",
+        "properties": {
+          "breakeven": {
+            "title": "Breakeven",
+            "type": "boolean"
+          },
+          "ladder_families": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ladder Families",
+            "type": "array"
+          },
+          "nested_targets": {
+            "title": "Nested Targets",
+            "type": "string"
+          },
+          "runner_lookback_bars": {
+            "title": "Runner Lookback Bars",
+            "type": "integer"
+          },
+          "tp1_r": {
+            "title": "Tp1 R",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ladder_families",
+          "tp1_r",
+          "nested_targets",
+          "breakeven",
+          "runner_lookback_bars"
+        ],
+        "title": "DayReviewLadder",
+        "type": "object"
+      },
+      "DayReviewMarker": {
+        "properties": {
+          "kind": {
+            "description": "pattern_start | impulse | pullback | confirmation",
+            "title": "Kind",
+            "type": "string"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "time": {
+            "format": "date-time",
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "time"
+        ],
+        "title": "DayReviewMarker",
+        "type": "object"
+      },
+      "DayReviewPlan": {
+        "properties": {
+          "confirmed_at": {
+            "format": "date-time",
+            "title": "Confirmed At",
+            "type": "string"
+          },
+          "entry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Detector entry; the simulation fills at market",
+            "title": "Entry"
+          },
+          "stop": {
+            "title": "Stop",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "confirmed_at",
+          "entry",
+          "stop",
+          "targets"
+        ],
+        "title": "DayReviewPlan",
+        "type": "object"
+      },
+      "DayReviewReal": {
+        "properties": {
+          "r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Journal R after fees; null while open or unknown",
+            "title": "R"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "closed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "r"
+        ],
+        "title": "DayReviewReal",
+        "type": "object"
+      },
+      "DayReviewResponse": {
+        "description": "One UTC day. ``available`` is false until the worker has computed it; ``sample`` is\ntrue for a guest demo sandbox (synthetic data, never real).",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "candle_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candle Source"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "final": {
+            "title": "Final",
+            "type": "boolean"
+          },
+          "ladder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DayReviewLadder"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sample": {
+            "title": "Sample",
+            "type": "boolean"
+          },
+          "setups": {
+            "items": {
+              "$ref": "#/components/schemas/DayReviewSetup"
+            },
+            "title": "Setups",
+            "type": "array"
+          },
+          "sim_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sim Version"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DayReviewSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "what_if": {
+            "items": {
+              "$ref": "#/components/schemas/DayReviewGate"
+            },
+            "title": "What If",
+            "type": "array"
+          }
+        },
+        "required": [
+          "available",
+          "sample",
+          "day",
+          "computed_at",
+          "final",
+          "sim_version",
+          "candle_source",
+          "ladder",
+          "summary",
+          "setups",
+          "what_if"
+        ],
+        "title": "DayReviewResponse",
+        "type": "object"
+      },
+      "DayReviewSetup": {
+        "properties": {
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "family": {
+            "enum": [
+              "nested",
+              "sfp",
+              "d_line"
+            ],
+            "title": "Family",
+            "type": "string"
+          },
+          "feedback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DayReviewFeedback"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gate"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "markers": {
+            "items": {
+              "$ref": "#/components/schemas/DayReviewMarker"
+            },
+            "title": "Markers",
+            "type": "array"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "traded",
+              "turned_down",
+              "never_confirmed"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DayReviewPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reached_final_check": {
+            "title": "Reached Final Check",
+            "type": "boolean"
+          },
+          "real": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DayReviewReal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DayReviewSim"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "skip_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded reason code; the app shows plain words",
+            "title": "Skip Reason"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "symbol",
+          "timeframe",
+          "direction",
+          "family",
+          "stage",
+          "observed_at",
+          "state",
+          "outcome",
+          "reached_final_check",
+          "skip_reason",
+          "gate",
+          "duplicates",
+          "plan",
+          "markers",
+          "real",
+          "sim"
+        ],
+        "title": "DayReviewSetup",
+        "type": "object"
+      },
+      "DayReviewSim": {
+        "properties": {
+          "entry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry"
+          },
+          "entry_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Time"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/DayReviewSimEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "exit_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Time"
+          },
+          "ladder_rule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ladder Rule"
+          },
+          "last_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Price"
+          },
+          "r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "R"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "runner_fraction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner Fraction"
+          },
+          "status": {
+            "enum": [
+              "closed",
+              "open",
+              "not_simulated"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/DayReviewTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "DayReviewSim",
+        "type": "object"
+      },
+      "DayReviewSimEvent": {
+        "properties": {
+          "fraction": {
+            "title": "Fraction",
+            "type": "string"
+          },
+          "kind": {
+            "description": "entry | tp1 | tp2 | tp3 | stop | breakeven | trail | open",
+            "title": "Kind",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          },
+          "time": {
+            "format": "date-time",
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "time",
+          "price",
+          "fraction"
+        ],
+        "title": "DayReviewSimEvent",
+        "type": "object"
+      },
+      "DayReviewSummary": {
+        "properties": {
+          "all_eligible_open": {
+            "title": "All Eligible Open",
+            "type": "integer"
+          },
+          "all_eligible_r": {
+            "description": "Simulated R of every setup that reached the final check",
+            "title": "All Eligible R",
+            "type": "number"
+          },
+          "all_eligible_simulated": {
+            "title": "All Eligible Simulated",
+            "type": "integer"
+          },
+          "coins": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Coins",
+            "type": "array"
+          },
+          "never_confirmed": {
+            "title": "Never Confirmed",
+            "type": "integer"
+          },
+          "reached_final_check": {
+            "title": "Reached Final Check",
+            "type": "integer"
+          },
+          "setups": {
+            "title": "Setups",
+            "type": "integer"
+          },
+          "traded": {
+            "title": "Traded",
+            "type": "integer"
+          },
+          "turned_down": {
+            "title": "Turned Down",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "setups",
+          "reached_final_check",
+          "traded",
+          "turned_down",
+          "never_confirmed",
+          "all_eligible_simulated",
+          "all_eligible_r",
+          "all_eligible_open",
+          "coins"
+        ],
+        "title": "DayReviewSummary",
+        "type": "object"
+      },
+      "DayReviewTarget": {
+        "properties": {
+          "fraction": {
+            "title": "Fraction",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "price",
+          "fraction"
+        ],
+        "title": "DayReviewTarget",
+        "type": "object"
+      },
       "DecisionActor": {
         "description": "Who produced the lifecycle event. Not a second execution actor system.",
         "enum": [
@@ -80889,6 +81726,247 @@
         "summary": "Promote eligible research evidence into the paper validation candidate queue",
         "tags": [
           "research-validation"
+        ]
+      }
+    },
+    "/research/day-review": {
+      "get": {
+        "operationId": "get_day_review_research_day_review_get",
+        "parameters": [
+          {
+            "description": "UTC day; default today",
+            "in": "query",
+            "name": "day",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "UTC day; default today",
+              "title": "Day"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayReviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Day review: every setup of one UTC day and what it would have done (read-only)",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/day-review/candles": {
+      "get": {
+        "operationId": "get_day_review_candles_research_day_review_candles_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Z0-9]{2,30}$",
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "timeframe",
+            "required": true,
+            "schema": {
+              "enum": [
+                "15m",
+                "30m",
+                "1h",
+                "4h"
+              ],
+              "title": "Timeframe",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window start (UTC)",
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "description": "Window start (UTC)",
+              "format": "date-time",
+              "title": "Start",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window end (UTC); clipped to now",
+            "in": "query",
+            "name": "end",
+            "required": true,
+            "schema": {
+              "description": "Window end (UTC); clipped to now",
+              "format": "date-time",
+              "title": "End",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayReviewCandles"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Closed candles for the Day review charts (Binance USD-M public data)",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/day-review/feedback/{setup_key}": {
+      "delete": {
+        "operationId": "delete_day_review_feedback_research_day_review_feedback__setup_key__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "setup_key",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Setup Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Clear the owner's verdict on one setup",
+        "tags": [
+          "research"
+        ]
+      },
+      "put": {
+        "operationId": "put_day_review_feedback_research_day_review_feedback__setup_key__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "setup_key",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Setup Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DayReviewFeedbackWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayReviewFeedback"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Store the owner's verdict on one setup (Good call / Bot was wrong)",
+        "tags": [
+          "research"
         ]
       }
     },
