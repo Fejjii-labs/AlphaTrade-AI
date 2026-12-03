@@ -1,0 +1,13 @@
+{
+  "id": "runner-swing-from-tp2",
+  "hypothesis": "R2 (PREREG_runner_rules.md): Between TP2 and TP3 the open 35% of a Nested trade sits at its stop, so trailing the last confirmed trigger-chart swing from TP2 on locks in profit on trades that reach TP2 and then reverse; no break-even after TP1 (harness baseline).",
+  "stop": {
+    "mode": "runner",
+    "be_after_tp1": false,
+    "trail": "swing",
+    "trail_from": "tp2",
+    "families": [
+      "nested"
+    ]
+  }
+}

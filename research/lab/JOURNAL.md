@@ -80,3 +80,41 @@ Holdout: not run (did not pass dev)
 Note: Same as the harness baseline (the structure part does almost nothing). Vs the live trial (break-even after TP1): +0.038 R per Nested trade [-0.015, +0.090], better in both periods, +28.3R; the break-even trial is the lever, not structure. Unproven (interval spans zero), consistent with stop-be-after-tp1.
 
 (Holdout trials so far: 0. Dev trials: 11 distinct candidates.)
+
+## 2026-12-03 runner-swing-x4 (84acc7d4b98e) - R1
+Hypothesis: see candidates/runner-swing-x4.json (no break-even; after the last target the 15% runner trails the last confirmed swing on the chart 4x up, 0.1 ATR buffer; Nested only)
+Dev: -0.001 R per trade [-0.010, +0.008], periods better 0/2, passed no; trades 1128->1128, losers fixed 0, winners broken 162
+Holdout: not run (did not pass dev)
+Note: Runners stay open longer and see bigger peaks (TP2 trades: best 4.62R vs 3.33R) but give it back (kept 1.49R vs 1.50R). The runner is only 15%, so the trail choice barely moves R per trade.
+
+## 2026-12-03 runner-swing-x4-be (17d131f9ddee) - R1-BE
+Hypothesis: R1 plus break-even after TP1 (as the live trial)
+Dev: -0.025 R per trade [-0.061, +0.011], periods better 0/2, passed no; trades 1128->1128, losers fixed 143, winners broken 217
+Holdout: not run (did not pass dev)
+Note: Same as the live trial (vs live -0.001 R per Nested trade). The break-even sets the result, not the runner trail.
+
+## 2026-12-03 runner-swing-from-tp2 (2ddf88602b84) - R2
+Hypothesis: see candidates/runner-swing-from-tp2.json (no break-even; from TP2 the open TP3 leg and runner trail the last confirmed trigger-chart swing)
+Dev: +0.002 R per trade [-0.010, +0.013], periods better 1/2, passed no; trades 1128->1128, losers fixed 0, winners broken 196
+Holdout: not run (did not pass dev)
+Note: Noise: worse in 2023-11..2024-10 (-0.024 per Nested trade), better in 2024-11..2025-10 (+0.021). TP2 give-back unchanged (1.85R vs 1.83R).
+
+## 2026-12-03 runner-swing-from-tp2-be (320a2892c97e) - R2-BE
+Hypothesis: R2 plus break-even after TP1
+Dev: -0.023 R per trade [-0.059, +0.013], periods better 0/2, passed no; trades 1128->1128, losers fixed 143, winners broken 228
+Holdout: not run (did not pass dev)
+Note: vs live trial +0.002 R per Nested trade [-0.008, +0.011]: no real difference.
+
+## 2026-12-03 runner-giveback-lock (6944c2bac534) - R3
+Hypothesis: see candidates/runner-giveback-lock.json (no break-even; once best open profit reaches +2R the stop keeps 50% of it)
+Dev: -0.009 R per trade [-0.026, +0.008], periods better 0/2, passed no; trades 1128->1128, losers fixed 7, winners broken 55
+Holdout: not run (did not pass dev)
+Note: Lowest give-back on TP2 trades (1.48R vs 1.83R) but keeps less (1.44R vs 1.50R): 55 winners cut (-43.7R) to save 7 losers (+12.4R); 15 fewer trades reach TP2. Avoid tighter-lock variants: the cost is cut winners.
+
+## 2026-12-03 runner-giveback-lock-be (355e6435565c) - R3-BE
+Hypothesis: R3 plus break-even after TP1
+Dev: -0.029 R per trade [-0.065, +0.007], periods better 0/2, passed no; trades 1128->1128, losers fixed 143, winners broken 145
+Holdout: not run (did not pass dev)
+Note: The worst of the six; vs live trial -0.007 R per Nested trade. Third independent dev reading that break-even after TP1 costs about -0.035 R per Nested trade (unproven: intervals span zero).
+
+(Holdout trials so far: 0. Dev trials: 17 distinct candidates.)
