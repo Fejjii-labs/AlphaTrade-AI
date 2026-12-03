@@ -148,9 +148,13 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings, monitor=getattr(app.state, "market_monitor", None)
     )
     app.state.watcher_paper_runtime = paper_runtime
+    from app.db.keepalive import start_database_keepalive, stop_database_keepalive
+
+    keepalive = start_database_keepalive(settings)
 
     yield
 
+    await stop_database_keepalive(keepalive)
     if paper_runtime is not None:
         paper_runtime.stop()
     if worker_driver is not None:
