@@ -3,8 +3,9 @@
 A guest sandbox is an organization flagged ``is_guest_sandbox`` and filled with synthetic data.
 It must never reach an exchange (BloFin demo or live), Telegram, billing, user management or any
 paper/bot worker. This module holds the pieces that need no FastAPI import so workers and
-services can use them: the refusal error, SQL and session helpers, and the path rules the API
-gate applies (``app.security.guest``). See ``docs/guest_demo.md``.
+services can use them: the refusal errors, SQL and session helpers, and the path rules the API
+gate applies (``app.security.guest``), including the "agent off" rule that keeps guest requests
+away from every model call. See ``docs/guest_demo.md``.
 """
 
 from __future__ import annotations
@@ -22,6 +23,13 @@ from app.core.errors import AppError, ForbiddenError
 GUEST_SEED_SOURCE = "guest-demo-seed"
 GUEST_BLOCKED_CODE = "guest_sandbox_blocked"
 GUEST_BLOCKED_MESSAGE = "This feature is not available in the demo sandbox."
+
+
+GUEST_AGENT_DISABLED_CODE = "guest_demo_agent_disabled"
+GUEST_AGENT_DISABLED_MESSAGE = (
+    "The AI agent is switched off in the demo for security and cost reasons. "
+    "Everything else is open to explore."
+)
 
 
 GUEST_DEMO_LIMIT_MESSAGE = (
@@ -48,6 +56,15 @@ class GuestSandboxBlockedError(ForbiddenError):
     def __init__(self, what: str | None = None) -> None:
         details = {"reason": "guest_sandbox"} if what is None else {"reason": what}
         super().__init__(GUEST_BLOCKED_MESSAGE, details=details)
+
+
+class GuestDemoAgentDisabledError(ForbiddenError):
+    """A guest asked for something that calls a model while the demo agent is switched off."""
+
+    code = GUEST_AGENT_DISABLED_CODE
+
+    def __init__(self) -> None:
+        super().__init__(GUEST_AGENT_DISABLED_MESSAGE, details={"reason": "guest_demo_agent_off"})
 
 
 class _HasGuestFlag(Protocol):
@@ -166,4 +183,40 @@ def guest_path_blocked(method: str, path: str) -> bool:
     return any(
         (rule_method == "*" or rule_method == verb) and pattern.match(clean)
         for rule_method, pattern in _GUEST_BLOCKED_RULES
+    )
+
+
+# While ``guest_demo_agent_enabled`` is off, every non-GET request under these prefixes is refused
+# for a guest unless it is listed in ``_GUEST_AGENT_OFF_WRITES``. Fail closed: a new agent, chat or
+# Knowledge write counts as a model call until reviewed. Reads (GET) never call a model and stay
+# open, so the agent page, history, memory and Knowledge lists still render.
+_GUEST_AGENT_PREFIXES: tuple[str, ...] = ("/agent", "/chat", "/conversations", "/knowledge")
+
+# Writes reviewed to never call a model (LLM or embeddings), directly or through a queued job.
+_GUEST_AGENT_OFF_WRITES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("POST", re.compile(r"^/conversations$")),
+    ("POST", re.compile(r"^/conversations/[^/]+/proposals$")),
+    ("POST", re.compile(r"^/conversations/[^/]+/proposals/[^/]+/(confirm|reject)$")),
+    ("DELETE", re.compile(r"^/agent/attachments/[^/]+$")),
+    ("POST", re.compile(r"^/agent/memory$")),
+    ("PATCH", re.compile(r"^/agent/memory/[^/]+$")),
+    ("POST", re.compile(r"^/agent/memory/[^/]+/(confirm|reject)$")),
+    ("DELETE", re.compile(r"^/agent/memory/[^/]+$")),
+    ("PATCH", re.compile(r"^/agent/saved/[^/]+$")),
+    ("POST", re.compile(r"^/knowledge/documents$")),
+    ("DELETE", re.compile(r"^/knowledge/documents/[^/]+$")),
+)
+
+
+def guest_agent_path_blocked(method: str, path: str) -> bool:
+    """True when a guest request must be refused because the demo agent is switched off."""
+    clean = path.rstrip("/") or "/"
+    if not any(clean == p or clean.startswith(p + "/") for p in _GUEST_AGENT_PREFIXES):
+        return False
+    verb = method.upper()
+    if verb in {"GET", "HEAD", "OPTIONS"}:
+        return False
+    return not any(
+        rule_method == verb and pattern.match(clean)
+        for rule_method, pattern in _GUEST_AGENT_OFF_WRITES
     )

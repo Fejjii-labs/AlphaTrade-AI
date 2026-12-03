@@ -63,7 +63,10 @@ test("guest demo: login, populated dashboard, main pages", async ({ page }) => {
   await expectCalmPage(page, blocked);
 
   await page.goto("/agent");
-  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+  // The AI agent is off in the demo: a notice replaces the message box and upload.
+  await expect(page.getByTestId("agent-guest-off-notice")).toContainText("AI agent: off in the demo");
+  await expect(page.getByRole("button", { name: "Send" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /attach/i })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /voice|microphone/i })).toHaveCount(0);
   await expectCalmPage(page, blocked);
 

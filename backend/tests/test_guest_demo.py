@@ -85,6 +85,9 @@ _BASE: dict[str, Any] = {
     "worker_enabled": False,
     "market_watcher_enabled": False,
     "guest_demo_enabled": True,
+    # These tests cover the agent-on behaviour (quota, rate limits, uploads, search isolation).
+    # The default, agent off, is covered in test_guest_demo_agent_off.py.
+    "guest_demo_agent_enabled": True,
 }
 
 

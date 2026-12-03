@@ -17,9 +17,11 @@ from app.core.dependencies import SessionDep
 from app.core.errors import AuthError
 from app.core.guest_sandbox import (
     GUEST_SEED_SOURCE,
+    GuestDemoAgentDisabledError,
     GuestDemoLimitError,
     GuestSandboxBlockedError,
     ensure_not_guest,
+    guest_agent_path_blocked,
     guest_path_blocked,
 )
 from app.security.tenant import TenantContext
@@ -37,7 +39,8 @@ def guest_sandbox_gate(
 
     Reads the guest marker from the verified JWT (no DB hit for ordinary users).
     ``AuthService.resolve_tenant`` re-checks the marker against the organization row, so a
-    guest token without the marker, or a marker on a non-guest org, is refused there.
+    guest token without the marker, or a marker on a non-guest org, is refused there. While
+    ``guest_demo_agent_enabled`` is off, guest requests that would call a model are refused too.
     """
     if credentials is None or credentials.scheme.lower() != "bearer":
         return
@@ -45,8 +48,15 @@ def guest_sandbox_gate(
         payload = decode_access_token(credentials.credentials, settings)
     except AuthError:
         return  # The route's own tenant dependency answers an invalid token.
-    if payload.get(GUEST_CLAIM) and guest_path_blocked(request.method, request.url.path):
+    if not payload.get(GUEST_CLAIM):
+        return
+    if guest_path_blocked(request.method, request.url.path):
         raise GuestSandboxBlockedError("route_not_available_in_demo")
+    # Agent off: refused here, before any route dependency, quota check or model call.
+    if not settings.guest_demo_agent_enabled and guest_agent_path_blocked(
+        request.method, request.url.path
+    ):
+        raise GuestDemoAgentDisabledError()
 
 
 def forbid_guest_sandbox(tenant: TenantDep) -> TenantContext:

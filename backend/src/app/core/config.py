@@ -902,6 +902,9 @@ class Settings(BaseSettings):
     # Off by default: a deliberate switch on staging. A guest gets its own organization with
     # synthetic data, no exchange, Telegram, billing or admin access (docs/guest_demo.md).
     guest_demo_enabled: bool = False
+    # AI agent inside the sandbox: off (owner decision 2026-12-03, jailbreak risk and model
+    # cost). Off refuses every guest route that calls a model (core/guest_sandbox.py).
+    guest_demo_agent_enabled: bool = False
     guest_demo_ttl_hours: int = Field(default=24, ge=1, le=168)
     guest_demo_max_live_sandboxes: int = Field(default=50, ge=1, le=10_000)
     guest_demo_creations_per_ip_per_hour: int = Field(default=3, ge=1, le=1000)
