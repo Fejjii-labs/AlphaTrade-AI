@@ -35,14 +35,14 @@ The supporting numbers are in *AlphaTrade: one-year strategy backtest report* (2
 
 | Setting | Value |
 |---|---|
-| Risk per trade | 1% of the demo account |
-| Daily loss lock | 5% of the account |
+| Risk per trade | fixed, set in the app |
+| Daily loss lock | on, set in the app |
 | Leverage and margin | 10×, isolated |
 | Positions | one per coin, across all strategies |
 | Strategies scanned | 50: 5 coins × long/short × (D-line 30m and 1h, Nested 30m and 1h, SFP 15m) |
 | Stepped exits for Nested and SFP | built, **switched off** (`GOVERNED_DEMO_LADDER_FAMILIES` empty) |
 
-These are demo settings. The review proposes 0.25% risk per trade, at most 2R open in one direction and a 3R daily stop for real money; that is decided before any real-money start.
+These are demo settings. The review proposes a lower fixed risk per trade, at most 2R open in one direction and a 3R daily stop for real money; that is decided before any real-money start.
 
 ## Exits (target design: the same for all three)
 
@@ -171,7 +171,7 @@ These are demo settings. The review proposes 0.25% risk per trade, at most 2R op
 # Changes in v1.1 (26 Nov, after the external review)
 
 - Fee rule: about 0.7%, not 0.6%.
-- Live configuration table added (risk 1%, daily lock 5%, leverage 10× isolated, 50 strategies).
+- Live configuration table added (fixed risk per trade, daily loss lock, leverage 10× isolated, 50 strategies).
 - Break-even is entry plus costs; TP1's fee coverage and the runner start are stated.
 - D-line: full-size breakout entry and second attempts stated.
 - Nested: N2+ is a 30m/1h result, mostly 1h.

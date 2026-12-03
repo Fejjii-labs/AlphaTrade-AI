@@ -185,7 +185,7 @@ Internal fills are simulation facts. Native demo order acknowledgment is insuffi
 
 ```mermaid
 flowchart TD
-  User["Message or reviewed voice transcript"] --> Scope["Authenticate and scope conversation"]
+  User["Message with optional<br/>chart or PDF"] --> Scope["Authenticate and scope conversation"]
   Scope --> Route["Deterministic intent and typed action registry"]
   Route --> Reads["Scoped read tools<br/>Strategy / Journal / portfolio / market"]
   Route --> Lexical["Default Agent retrieval<br/>Bounded SQL lexical search"]
@@ -214,7 +214,7 @@ The Agent reads exact recorded trade/assessment lineage for historical questions
 
 The conversational responder requests `GENERAL_AGENT_SYNTHESIS` through ModelRouter, whose Tier A default is `gpt-6.1-sol`. Base (`LLM_MODEL`) and Tier B default to `gpt-6-luna`; embedding default is `text-embedding-3-small`. These are configuration defaults, not observed deployed model identities. Local mock providers and hosted fail-closed providers have different policies. The earlier LangGraph `/chat/message` path remains a compatibility surface.
 
-Sending a turn stores conversation records and supported drafts; it does not apply the proposed domain mutation. Confirm/Reject are separate requests. Confirmation revalidates ownership, exact content and action-specific state, then calls the supported domain service. A knowledge-save confirmation does not authorize trading; strategy drafting does not confer canonical lifecycle approval. Browser dictation/playback uses the same text flow; backend voice/image-analysis contracts remain unimplemented.
+Sending a turn stores conversation records and supported drafts; it does not apply the proposed domain mutation. Confirm/Reject are separate requests. Confirmation revalidates ownership, exact content and action-specific state, then calls the supported domain service. A knowledge-save confirmation does not authorize trading; strategy drafting does not confer canonical lifecycle approval.
 
 ## The demo bot's strategy loop
 
@@ -237,7 +237,7 @@ flowchart TD
   Journal --> Tele["Telegram: opened / closed / daily summary"]
 ```
 
-Each strategy family has its own gates on top of the shared risk checks: Nested trades stage N2 and later only; D-line needs a stop at least 1.5% away and 2R to TP2; SFP runs as a 0.25%-risk forward test that switches itself off. Which charts each family trades is a server setting (`GOVERNED_DEMO_*_TIMEFRAMES`), so a change is one setting plus enabling the matching strategies, with no deploy of new code.
+Each strategy family has its own gates on top of the shared risk checks: Nested trades stage N2 and later only; D-line needs a stop at least 1.5% away and 2R to TP2; SFP runs as a reduced-size forward test that switches itself off. Which charts each family trades is a server setting (`GOVERNED_DEMO_*_TIMEFRAMES`), so a change is one setting plus enabling the matching strategies, with no deploy of new code.
 
 ## The Agent: chat, documents, memory and trading profile
 
@@ -302,7 +302,7 @@ Manifest/lock versions identify the inspected repository, not running managed-se
 
 | Component | Declared or locked source baseline | Responsibility |
 | --- | --- | --- |
-| Frontend | package.json: Next.js `15.5.18`, React `^19.0.0`, TypeScript `^5`, Tailwind `^3.4.1`; lock: React `19.2.6`, TypeScript `5.9.3`, Tailwind `3.4.19`. | Seven primary destinations (Dashboard, Autonomous, Strategies, Trades, Agent, Knowledge, Settings), charts, action review and browser speech controls. |
+| Frontend | package.json: Next.js `15.5.18`, React `^19.0.0`, TypeScript `^5`, Tailwind `^3.4.1`; lock: React `19.2.6`, TypeScript `5.9.3`, Tailwind `3.4.19`. | Seven primary destinations (Dashboard, Autonomous, Strategies, Trades, Agent, Knowledge, Settings), charts and action review. |
 | Backend | pyproject.toml: Python `>=3.12`; uv.lock: FastAPI `0.136.3`, Pydantic `2.13.4`, SQLAlchemy `2.0.50`, LangGraph `1.2.2`. | Authenticated API, Agent, scoped services and deterministic authority. |
 | Worker | Same backend package/image; Render runs `app.workers.paper_worker`. | Watcher/Telegram supervision, leases and separately authorized continuation. |
 | PostgreSQL | Local Compose: `postgres:16-alpine`; Alembic head `a26equitystop002`. | Durable ledger and application records. Managed-server version is not established here. |

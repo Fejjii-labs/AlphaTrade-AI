@@ -74,7 +74,7 @@ broke for real" (round 1's `classify.py`).
 with t ≥ 2, and ≥ 4 trades a month on BTC alone or on all coins together. F2 and F3 cannot
 rescue a failed F1; they only show which anchor carries the effect.
 
-- If F1 passes: recommend a small demo forward test (0.25% risk per trade, about 100 trades,
+- If F1 passes: recommend a small demo forward test (reduced fixed risk per trade, about 100 trades,
   stop if negative after 50 trades or a drawdown beyond 8R), plus a round 4 adding
   point-of-control and value-area confluence.
 - If F1 fails: recommend SFP stays paused, and state how big the effect was against its noise.
@@ -421,7 +421,7 @@ F1 would have filtered out all 13, mostly shorts at daily highs taken while pric
 
 **F1 fails. SFP stays paused.**
 
-- **Do not start the demo forward test.** It was conditional on F1 passing (0.25% risk per trade, about 100 trades, stop if negative after 50 or beyond an 8R drawdown).
+- **Do not start the demo forward test.** It was conditional on F1 passing (reduced fixed risk per trade, about 100 trades, stop if negative after 50 or beyond an 8R drawdown).
 - **Do not build the per-strategy risk setting for SFP.** It is still not needed.
 - **Do not run round 4 on top of this filter.** Round 4 (POC and value-area confluence) was conditional on F1 passing.
 - **The effect, in plain words:** on Blind A, the BTC trades F1 kept were +0.09R per trade better than the ones it removed, with a standard error of 0.31R. That is about a third of one standard error: no evidence either way. The filter's main measurable effect is to remove about 89% of the candidate signals.

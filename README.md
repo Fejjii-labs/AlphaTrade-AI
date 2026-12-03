@@ -9,100 +9,52 @@
 <img alt="Agentic engineering" src="https://img.shields.io/badge/agentic-engineering-F97316">
 <img alt="Evals" src="https://img.shields.io/badge/evals-agent%20%7C%20RAG%20%7C%20guardrails-10B981">
 <img alt="Telegram" src="https://img.shields.io/badge/Telegram-real--time%20alerts-26A5E4?logo=telegram&logoColor=white">
+<img alt="Research: pre-registered, unseen data" src="https://img.shields.io/badge/research-pre--registered%20%7C%20unseen%20data-64748B">
 </p>
 
-<p align="center"><b>An AI trading copilot with two modes, autonomous and manual, an AI agent that learns how I trade,<br>and one dashboard that journals and measures every trade. Designed, built and run end to end.</b></p>
+<p align="center"><b>An AI trading copilot I designed, built and run end to end.<br>An autonomous bot trades my strategies, my real trades are mirrored read-only, and an AI agent learns how I trade.</b></p>
 
 > [!NOTE]
-> This is the **public showcase** of AlphaTrade AI. The source code is private; **code access is available on request** for interviews and technical reviews.
+> This is the **public showcase** of AlphaTrade AI. The source code is private. **Code access is available on request** for interviews and technical reviews: reach out on LinkedIn.
 
 ---
 
 ## From gut feeling to a system
 
-I used to trade on gut feeling. Early wins, a lot of confidence, and then the market took it all back. The setups weren't the problem. The problem was **no system**: no rules I actually followed, no journal, no way to know what really worked, and hours spent staring at charts.
+I used to trade on gut feeling. Early wins, then the market took them back. The setups were not the problem. The problem was **no system**: no rules I followed, no journal, and hours in front of charts.
 
-**AlphaTrade AI is that system.** Every trade has a reason, a plan, a stop and a review. Every strategy is tested before it trades. An AI agent learns how I trade and keeps me honest.
+**AlphaTrade AI is that system.** Every trade has a reason, a plan, a stop and a review. Every strategy is tested before it trades.
 
 ![Dashboard: performance KPIs, P&L calendar, performance score and equity curve](screenshots/01-dashboard.png)
 <sub>Screenshots show synthetic sample data, not a real account.</sub>
-
-## Two ways to trade
-
-| 🤖 **Autonomous mode** | ✋ **Manual mode** |
-| --- | --- |
-| The bot watches the markets **24/7**, applies my strategies on every candle and trades only when every rule passes. It manages each position itself: stop, take-profit steps and trailing exit. | I trade by hand on my **real account**. Every trade is **mirrored read-only into the same journal**, kept apart from the bot's demo results, so my own trading gets the same reviews and stats. |
-
-Both modes share the same **risk management, journal, dashboard, Telegram alerts and AI agent**.
 
 ## What it changed
 
 | | Before | With AlphaTrade AI |
 | --- | --- | --- |
-| ⏱️ **Screen time** | Hours a day watching charts | **Near zero.** The bot watches the markets **24/7** and checks for setups **about every 60 seconds** |
-| 📲 **Staying informed** | Constantly checking charts and the exchange | **Real-time Telegram messages** when a trade opens or closes, plus a daily summary and a monthly review |
+| ⏱️ **Screen time** | Hours a day watching charts | The bot watches **5 markets on several timeframes, 24/7**. I only react to Telegram messages |
+| 📲 **Staying informed** | Checking charts and the exchange all day | A Telegram message when a trade opens or closes, and **the moment a take-profit step fills or the stop moves**, with the P&L locked in and what is left |
 | 🧭 **Discipline** | Rules bent in the moment | **Every rule checked on every trade.** A setup that fails a check is skipped, with the reason recorded |
-| 🛡️ **Risk** | Decided by feel | **Systematic risk management** on every trade, with automatic safeguards at trade, day and account level |
-| 📓 **Journaling** | Rarely, and only the good trades | **Every trade journaled automatically**, bot and manual, with an automatic post-trade review |
-| 🧠 **Learning from mistakes** | The same mistakes, again | An **AI agent that learns from my behaviour**: it remembers my lessons, tracks which of my decisions pay off, and calls me out before I repeat a mistake |
-| 🔬 **Strategy decisions** | Based on the last few trades | Based on **44,000+ historical setups**, with new tests **pre-registered** and judged on **data it never saw** |
-| 📊 **Knowing where I stand** | Guesswork | **One dashboard:** equity curve, P&L calendar, win rate, profit factor, a performance score, and stats per strategy |
+| 🛡️ **Risk** | Decided by feel | Fixed risk per trade, a daily loss lock, an account equity stop and a kill switch |
+| 📓 **Journaling** | Rarely, and only the good trades | **100% automatic**, bot and real money, with the exchange's own figures. 398 real-money trades imported since September, with no manual entry |
+| 🔍 **Learning from losses** | The same mistakes, again | A **weekly loss review**: every losing or break-even bot trade is analysed automatically and summarised in the app and on Telegram |
+| 💡 **Insight** | Guesswork | The journal showed that a few over-sized, high-leverage trades caused almost all my losses, while the rest of my trading was positive. Those trades are now **flagged automatically**, and the agent warns me before similar positions |
+| 🔬 **Strategy decisions** | Based on the last few trades | Tested on **44,000+ historical setups**. New ideas are **pre-registered** and judged on **data they never saw**. A **nightly AI research loop** looks for improvements, and nothing changes without my approval |
 
-**Results so far:** the strategies running on the bot are **profitable so far** on the demo account. Markets change, so the strategies keep evolving, and **I refine them inside the app** with no code and no redeploy.
+**Results so far:** the bot is net positive on demo, with 9 closed trades since 25 Nov 2026. That is a small sample. The bot trades real money only after the stats validate each strategy.
 
-## Features
+## How it works
 
-**🤖 Autonomous trading bot**
-- Watches the markets **24/7 on several timeframes** and confirms setups on closed candles.
-- Manages every position end to end: **stop at entry**, profits taken **in steps**, and a **trailing** exit.
-- Strategies, markets, timeframes and risk settings can be changed **in the app at any time**.
+1. **Watch.** A separate trading worker scans 5 markets on several timeframes, 24/7, and confirms setups on closed candles.
+2. **Check.** Every strategy rule and risk limit is checked. A failed check means a skip, with the reason recorded.
+3. **Trade.** On the demo account, the entry and the stop are placed together. Profits are taken in steps, with a trailing runner.
+4. **Mirror.** My real-money trades are read through a separate read-only client and journaled next to the bot's, kept apart.
+5. **Review.** Every trade gets an automatic review. Telegram keeps me informed. The AI agent answers from my own playbook and history.
 
-**✋ Real-money trading, same discipline**
-- My hand trades on my **real account** are **mirrored read-only** into the same journal: entry, exit, size, fees, funding and P&L, straight from the exchange, including past trades.
-- A **Demo / Bot / Real money** switch keeps each account's stats apart, so real money and the bot's demo results never mix.
-- **Liquidations and full-margin losses are flagged automatically**, using the exchange's own records, and shown separately in the stats.
-- The agent reads them too, so its advice and warnings are based on how I actually trade with real money. It remembers costly lessons and **warns me before I repeat them**.
+Diagrams: [system architecture](screenshots/06-system-architecture.png) · [trade workflow](screenshots/07-trade-workflow.png) · [AI agent answer flow](screenshots/08-agent-grounding.png) · full write-up in [docs/architecture.md](docs/architecture.md).
 
-**🧠 An AI agent that learns how I trade**
-- **Chat**, **chart screenshots** and PDFs.
-- Answers from **my own playbook, rules, notes and trade history**, with citations (RAG).
-- **Memory:** my rules, preferences and lessons, read in every conversation. I correct and refine them as I go.
-- **Trading profile:** learns from my behaviour by comparing the setups I'd take with the ones I'd skip, and shows which instincts make money.
-
-**📓 Journal & analytics**
-- Every trade journaled with an **automatic post-trade review**.
-- Dashboard KPIs, a **P&L calendar**, an **equity curve** and a **performance score**.
-- Stats by **strategy, market, timeframe and source** (bot or manual).
-
-**🔬 Research & backtesting**
-- The bot's own strategy code is replayed on **7 years of market data** (2020–2026), with fees and slippage included.
-- New tests are **pre-registered**: the variants and the pass rule are written down before any result exists.
-- Settings are chosen on one period and judged on data they never saw: a **blind year**, then **four more years** (2020–2023).
-- Weak ideas are caught early and **switched off or rebuilt**, before any real money is at risk.
-- Example: a **higher-timeframe trend filter**, found in research and validated on three years of data, now guards the fastest strategy live.
-
-**📲 Real-time Telegram**
-- Trade opened and closed, a daily summary and a **monthly review with lessons**.
-- **One-tap Take / Skip** ratings on setups, which feed the agent's trading profile.
-- Each message can be switched on or off; safety alerts are always on.
-
-**🛡️ Risk management**
-- Risk limits per trade, per day and per account, a **kill switch**, and a **backup stop** held at the exchange.
-- **The bot can't trade real money**: that stays off by design until the data proves a strategy.
-- My real account is connected **read-only**: the system can see my trades but can never place, change or cancel one.
-
-## A closer look
-
-| | |
-| --- | --- |
-| ![Trades: every bot and hand trade with strategy, prices, fees and P&L](screenshots/02-trades.png) | ![Stats by strategy, market and source](screenshots/03-stats-by-strategy.png) |
-| **Trades:** every trade journaled automatically | **Stats:** by strategy, market, timeframe and source |
-| ![Agent memory: my rules and preferences](screenshots/04-agent-memory.png) | ![Telegram alerts with per-message switches](screenshots/05-telegram-alerts.png) |
-| **Agent memory:** my rules, read in every conversation | **Telegram:** real-time alerts, each one switchable |
-
-<!-- Add real screenshots here: agent answering a chart, Bot page scanning, Telegram messages on the phone. -->
-
-## Architecture
+<details>
+<summary><b>System overview</b></summary>
 
 ```mermaid
 flowchart LR
@@ -139,75 +91,81 @@ flowchart LR
   TG -->|"Take / Skip"| BOT
 ```
 
-The **web app**, the **API** and an independent **trading worker** share one database. The worker runs on its own, 24/7. Only one worker instance can trade at a time, and every order passes layered safety checks first.
+</details>
 
-## How a trade happens
+## Features
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant M as Market data
-  participant S as Scanner
-  participant R as Rules & risk
-  participant X as Exchange
-  participant J as Journal
-  participant T as Telegram
-  M->>S: Candle closes (15m / 30m / 1h)
-  S->>S: Check my strategies on every market
-  S->>R: Setup confirmed
-  R->>R: Strategy rules and risk limits
-  alt any check fails
-    R->>J: Skip, and record why
-  else all checks pass
-    R->>X: Entry + stop placed together
-    R-->>T: "Trade opened"
-    loop every few seconds
-      X->>X: Take profit in steps, trail the rest
-    end
-    X-->>J: Fills, fees and P&L
-    J->>J: Automatic trade review
-    J-->>T: "Trade closed" with $ and R
-  end
-```
+**🤖 Autonomous trading bot**
+- 46 strategy versions from three families: D-line breakouts, Nested trend continuation and SFP (swing failure).
+- The entry and the stop are placed together. Profits are taken in steps, with a trailing runner.
+- Take-profit orders **rest on the exchange**, so a quick wick fills them. A backup stop is held there too.
+- Strategies, markets, timeframes and settings change **in the app**, with no code and no redeploy.
 
-## How strategies improve
+**✋ Real-money trades, mirrored read-only**
+- My hand trades are journaled automatically: entry, exit, size, fees, funding and P&L, straight from the exchange.
+- A **Demo / Bot / Real money** switch keeps each account's results apart.
+- Liquidations and full-margin losses are **flagged automatically** and shown separately in the stats.
 
-```mermaid
-flowchart LR
-  I["💡 Idea or refinement<br/>from charts and journal"] --> B["🔬 Backtest<br/>7 years · fees · unseen data"]
-  B -->|fails| X["❌ Rejected early<br/>no money at risk"]
-  B -->|passes| D["🧪 Demo trading<br/>live market, small risk"]
-  D --> J["📓 Journal + review<br/>every trade measured"]
-  J --> A["🧠 AI agent + trading profile<br/>what works, what doesn't"]
-  A --> I
-```
+**🧠 An AI agent that learns how I trade**
+- Answers from **my own playbook, rules, notes and trade history** (RAG), with citations.
+- Reads **chart screenshots** and PDFs. Saved documents are categorised automatically.
+- **Memory:** up to 50 confirmed notes, read in every conversation. It warns me before I repeat a costly mistake.
+- **Trading profile:** learns from my Take / Skip ratings, my real trades and my reviews.
+- **Advice only:** the model has no tools. Any action is a draft that I confirm separately.
 
-## How the AI agent answers
+**📓 Journal and analytics**
+- Every trade journaled with an **automatic post-trade review**.
+- A **weekly loss review** that explains what went wrong in each losing or break-even bot trade.
+- Dashboard KPIs, a P&L calendar, an equity curve and stats by strategy, market, timeframe and source.
 
-```mermaid
-flowchart LR
-  Q(["My question<br/>+ chart or PDF"]) --> AG{{"AI agent"}}
-  K["📚 My documents<br/>playbook · risk rules · notes"] --> AG
-  ME["🧠 Memory<br/>my rules and lessons"] --> AG
-  P["📈 Trading profile<br/>my Take / Skip record"] --> AG
-  H[("Trade history<br/>and live settings")] --> AG
-  AG --> A["Answer with sources<br/>and real numbers"]
-  AG -.->|"advice only"| N["Never places orders<br/>or changes settings"]
-```
+**📲 Telegram**
+- Trade opened and closed, with $ P&L and R.
+- **Instant updates** when a take-profit step fills or the stop moves.
+- A daily summary, the weekly loss review and a monthly review with lessons.
+- One-tap **Take / Skip** ratings that feed the agent's trading profile.
+- Each message can be switched off. Safety alerts are always on.
 
-## How it's built: agentic engineering
+**👀 Try the demo**
+- A **guest mode** gives each visitor their own sandbox with sample data. My real data is never shown.
 
-AlphaTrade AI was built with an **agentic engineering workflow**: several AI coding agents work in parallel on separate branches, and **every change is reviewed and tested before it ships**.
+## A closer look
 
 | | |
 | --- | --- |
-| **AI evaluations** | Evaluation suites for the AI agent's answers, retrieval quality (RAG) and guardrails, run against curated datasets |
-| **Independent reviews** | Every change gets an independent review by a separate AI reviewer, focused on correctness and security, plus a full code and safety audit of the trading paths |
-| **Automated testing** | **10,700+ automated tests** (9,300+ backend, 1,350+ frontend), with CI gates on every change |
-| **Reliability** | 24/7 health monitoring with Telegram paging and automatic recovery of the trading worker |
-| **Security** | Two-factor sign-in, every record scoped to its owner, and secrets only in environment variables |
-| **Safety by design** | Layered checks before any order; the bot can't reach real money through a configuration mistake, and the link to my real account is read-only |
-| **Traceability** | Every trade is linked from market data to setup, plan, order, fills and review; every AI answer is tied to a versioned prompt |
+| ![Trades: every bot and hand trade with strategy, prices, fees and P&L](screenshots/02-trades.png) | ![Stats by strategy, market and source](screenshots/03-stats-by-strategy.png) |
+| **Trades:** every trade journaled automatically | **Stats:** by strategy, market, timeframe and source |
+| ![Agent memory: my rules and preferences](screenshots/04-agent-memory.png) | ![Telegram alerts with per-message switches](screenshots/05-telegram-alerts.png) |
+| **Agent memory:** my rules, read in every conversation | **Telegram:** real-time alerts, each one switchable |
+
+## How I test strategies
+
+- **Real code, real costs.** Backtests replay the bot's own strategy code, with fees and slippage, on 44,000+ historical setups (2023–2026). Settings are chosen on two years and judged on a blind year.
+- **Pre-registered.** The variants and the pass rule are written down before any result exists. Then they are judged on 2020–2023 data that no earlier choice saw.
+- **Failures count.** On 2 Dec 2026, two fast Nested timeframes failed the unseen-data test. They are being rebuilt from my own hand-marked charts, not tuned until they pass.
+- **Nightly AI research loop**, inspired by the "autoresearch" idea. Each night an AI agent proposes small rule changes. A fixed harness scores them on two years of trades. Only ideas that pass are confirmed once on locked, unseen 2020–2023 data. Every run is logged on a leaderboard, and nothing reaches the bot without my approval.
+- **First finding**, from a research harness for failed trades: exits were not the weak point. Most losing trades never reach the first target, so the work moved to entries.
+
+```mermaid
+flowchart LR
+  A["🤖 AI agent<br/>proposes a small rule change"] --> H["🔬 Fixed harness<br/>2 years of trades"]
+  H -->|fails| L["📋 Logged on<br/>the leaderboard"]
+  H -->|passes| U["🔒 Confirmed once<br/>on unseen 2020–2023 data"]
+  U --> M["✅ My approval"]
+  M --> D["🧪 Demo trading"]
+  U -->|fails| L
+```
+
+## How it's built
+
+| | |
+| --- | --- |
+| **Agentic engineering** | Several AI coding agents (Claude Code, Cursor, Codex) work in parallel on separate branches. I own the product, the architecture and every merge decision |
+| **Reviews and tests** | Every change gets an adversarial AI review and CI gates: lint, type checks on safety modules, unit, integration and end-to-end tests. 10,000+ automated tests in total |
+| **AI evals** | Custom evals for answer quality, RAG retrieval (pass thresholds: recall@3 ≥ 0.80, MRR ≥ 0.70) and guardrails |
+| **Audits** | Independent code and safety audits. The latest, on 1 Dec 2026, found 0 critical issues, and the top items were fixed within a day |
+| **Safety** | **The bot can never trade real money.** That is refused in five independent layers. My real account is reached only through a separate client that can read, never trade |
+| **Reliability** | 24/7 health monitoring with Telegram paging and automatic recovery. Only one worker can trade at a time |
+| **Traceability** | Every trade is linked from market data to setup, plan, order, fills and review. Every AI answer is tied to a versioned prompt |
 
 ## Tech stack
 
@@ -216,15 +174,16 @@ AlphaTrade AI was built with an **agentic engineering workflow**: several AI cod
 | Web app | Next.js, React, TypeScript, Tailwind CSS, Recharts · Vercel |
 | Backend | Python 3.12, FastAPI, Pydantic, SQLAlchemy, Alembic, LangGraph · Render |
 | Data | PostgreSQL, Redis, Qdrant |
-| AI | LLM and embeddings behind a model router · RAG · vision · memory |
+| AI | Tiered LLMs and embeddings behind a model router · RAG · vision · memory |
 | Integrations | Binance and Bybit market data · BloFin (bot on demo, my real account read-only) · Telegram |
 | Quality | Pytest, Ruff, mypy, ESLint, Vitest, Playwright |
 
 ## What's next
 
-- **Rebuilding the fastest strategies from my own hand-marked charts**: research showed the coded version of one setup doesn't match how I trade it, so the rule is rewritten with the AI agent and re-tested on unseen data.
-- **Live A/B trials on demo**, such as stop management after the first take-profit, checked against the backtest before they're kept.
-- **Letting the bot trade real money**, only after each strategy has enough demo trades to confirm its backtest.
+- **Better entries.** The research loop showed most losing trades never reach the first target, so entries come first.
+- **Rebuild the fast Nested timeframes** from my hand-marked charts, then re-test them on unseen data.
+- **More demo evidence**, including the live trial of moving the stop to break-even after the first take-profit.
+- **Real money for the bot**, only once the stats validate each strategy.
 
 ## Read more
 
@@ -233,10 +192,6 @@ AlphaTrade AI was built with an **agentic engineering workflow**: several AI cod
 - [Strategy rules](docs/strategies/strategy_spec_v1.md) ([PDF](docs/strategies/strategy_spec_v1.pdf))
 - [SFP research](docs/strategies/sfp_research_round3.md)
 - [Limitations and roadmap](docs/limitations_roadmap.md)
-
-## Code access
-
-The source code is private. For an interview or a technical review, I'm happy to grant temporary read access to the full repository, with its history, tests and CI. Reach out on LinkedIn.
 
 ---
 
