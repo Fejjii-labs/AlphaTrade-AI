@@ -70,6 +70,8 @@ PURGE_TABLES: dict[str, str] = {
     "exchange_fills": "old BloFin demo fills",
     "paper_validation_drafts": "drafts from old paper alerts",
     "market_watcher_observations": "watcher observations (evidence)",
+    "loss_reviews": "weekly loss reviews of old trades",
+    "loss_review_summaries": "weekly loss review summaries",
     "journal_trades": "journal trades (P&L, calendar)",
     "execution_idempotency_bindings": "old execution idempotency bindings",
     "execution_commands": "old execute-plan commands",
