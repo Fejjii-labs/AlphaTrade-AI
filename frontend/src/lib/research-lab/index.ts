@@ -1,0 +1,68 @@
+import data from "./research-lab.json";
+
+/**
+ * Static export of research/lab/leaderboard.csv and config.json, written by
+ * research/lab/export_web.py. No API call: the page reads the committed file.
+ * backend/tests/test_research_lab_web_export.py fails when it is stale.
+ */
+export type ResearchSet = "dev" | "holdout";
+
+export type ResearchRun = {
+  key: string;
+  timestamp: string;
+  title: string;
+  hypothesis: string | null;
+  set: ResearchSet;
+  slippageBps: number;
+  trades: number;
+  tradesTaken: number;
+  rPerTradeBase: number;
+  rPerTradeCandidate: number;
+  diff: number;
+  ciLow: number;
+  ciHigh: number;
+  losersFixed: number;
+  winnersBroken: number;
+  periodsBetter: number;
+  periodsTotal: number;
+  passed: boolean;
+  fingerprint: string;
+};
+
+export type ResearchPassRuleSet = {
+  set: ResearchSet;
+  label: string;
+  span: string;
+  locked: boolean;
+  minDiffRPerTrade: number;
+  ciLowMustExceedZero: boolean;
+  minPeriodsBetter: number;
+  periodsScored: number;
+  text: string;
+};
+
+export type ResearchFinding = { title: string; text: string; source: string };
+
+export type ResearchLabData = {
+  source: string;
+  updated: string | null;
+  passRule: { primarySlippageBps: number; slippageBps: number[]; sets: ResearchPassRuleSet[] };
+  runs: ResearchRun[];
+  findings: ResearchFinding[];
+};
+
+export const RESEARCH_LAB: ResearchLabData = data as ResearchLabData;
+
+/** "+0.023R" / "-0.008R"; three decimals is the precision the lab reports. */
+export function formatR(value: number): string {
+  const sign = value > 0 ? "+" : value < 0 ? "-" : "±";
+  return `${sign}${Math.abs(value).toFixed(3)}R`;
+}
+
+export function formatInterval(low: number, high: number): string {
+  return `${formatR(low)} to ${formatR(high)}`;
+}
+
+export function setLabel(set: ResearchSet): string {
+  return set === "holdout" ? "Unseen 2020-2023" : "Two years";
+}

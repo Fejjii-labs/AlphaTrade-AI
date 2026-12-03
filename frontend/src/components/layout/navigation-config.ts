@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { BookOpen, Bot, Cpu, Layers, LayoutDashboard, Settings } from "lucide-react";
+import { BookOpen, Bot, Cpu, FlaskConical, Layers, LayoutDashboard, Settings } from "lucide-react";
 
 import {
   LABELED_ROUTES,
@@ -11,6 +11,7 @@ export type DestinationId =
   | "dashboard"
   | "journal"
   | "strategies"
+  | "research"
   | "autonomous"
   | "agent"
   | "settings";
@@ -35,11 +36,12 @@ export type SecondaryNavGroup = {
   items: readonly NavLink[];
 };
 
-/** The five trader pages, in sidebar order. Settings sits apart as a gear. */
+/** The trader pages, in sidebar order. Settings sits apart as a gear. */
 export const PRIMARY_DESTINATIONS: readonly PrimaryDestination[] = [
   { id: "dashboard", label: "Dashboard", href: "/", icon: LayoutDashboard, ariaLabel: "Dashboard" },
   { id: "journal", label: "Trades", href: "/journal", icon: BookOpen, ariaLabel: "Trades" },
   { id: "strategies", label: "Strategies", href: "/strategies", icon: Layers, ariaLabel: "Strategies" },
+  { id: "research", label: "Research", href: "/research", icon: FlaskConical, ariaLabel: "Research lab" },
   { id: "autonomous", label: "Bot", href: "/autonomous", icon: Cpu, ariaLabel: "Bot" },
   { id: "agent", label: "Agent", href: "/agent", icon: Bot, ariaLabel: "Agent" },
 ] as const;
@@ -53,7 +55,7 @@ export const SETTINGS_DESTINATION: PrimaryDestination = {
   ariaLabel: "Settings",
 };
 
-/** Every destination: the five pages, then Settings. */
+/** Every destination: the trader pages, then Settings. */
 export const ALL_DESTINATIONS: readonly PrimaryDestination[] = [
   ...PRIMARY_DESTINATIONS,
   SETTINGS_DESTINATION,
@@ -69,6 +71,7 @@ export const MOBILE_BOTTOM_DESTINATION_IDS: readonly DestinationId[] = [
 
 /** Destinations behind the phone More sheet. */
 export const MOBILE_MORE_DESTINATION_IDS: readonly DestinationId[] = [
+  "research",
   "agent",
   "settings",
 ] as const;
@@ -76,6 +79,7 @@ export const MOBILE_MORE_DESTINATION_IDS: readonly DestinationId[] = [
 const JOURNAL_PREFIXES = ["/journal"] as const;
 const AUTONOMOUS_PREFIXES = ["/autonomous"] as const;
 const STRATEGY_PREFIXES = ["/strategies"] as const;
+const RESEARCH_PREFIXES = ["/research"] as const;
 // Knowledge is part of the Agent page.
 const AGENT_PREFIXES = ["/agent", "/knowledge"] as const;
 const SETTINGS_PREFIXES = ["/settings", "/execution/manual-demo"] as const;
@@ -103,6 +107,10 @@ const DESTINATION_MATCHERS: readonly {
   {
     id: "strategies",
     match: (pathname) => matchesAnyPrefix(pathname, STRATEGY_PREFIXES),
+  },
+  {
+    id: "research",
+    match: (pathname) => matchesAnyPrefix(pathname, RESEARCH_PREFIXES),
   },
   {
     id: "agent",

@@ -39,9 +39,9 @@ describe("route registry", () => {
     expect(new Set(registered).size).toBe(registered.length);
   });
 
-  it("keeps the five pages, four Settings tabs, Knowledge and two deep links", () => {
+  it("keeps the six pages, four Settings tabs, Knowledge and two deep links", () => {
     expect(routesOfKind("primary").map((route) => route.path).sort()).toEqual(
-      ["/", "/agent", "/autonomous", "/journal", "/settings", "/strategies"],
+      ["/", "/agent", "/autonomous", "/journal", "/research", "/settings", "/strategies"],
     );
     expect(routesOfKind("section").map((route) => route.path).sort()).toEqual(
       ["/knowledge", "/settings/alerts", "/settings/exchange", "/settings/watcher"],
