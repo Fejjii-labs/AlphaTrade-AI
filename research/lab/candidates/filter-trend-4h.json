@@ -1,0 +1,1 @@
+{"id":"filter-trend-4h","hypothesis":"Trades against the 4h EMA-50 trend lose more often, so only taking trades with the 4h trend should cut losers more than it cuts winners.","filters":{"trend_4h":true}}
