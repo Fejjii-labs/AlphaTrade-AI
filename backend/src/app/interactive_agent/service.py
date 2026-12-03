@@ -633,6 +633,9 @@ class InteractiveAgentService:
                         organization_id=organization_id,
                         user_id=user_id,
                     ),
+                    _loss_review_block(
+                        self._session, request.message, organization_id=organization_id
+                    ),
                 ],
                 factual,
             )
@@ -1368,6 +1371,30 @@ def _with_trading_profile(
         session, message, organization_id=organization_id, user_id=user_id
     )
     return f"{factual}\n\n{block}" if block else factual
+
+
+_LOSS_REVIEW_TOPIC = re.compile(
+    r"\b(?:loss(?:es)?|losers?|losing|lost|stopped|stop[- ]?outs?|break-?even|"
+    r"swing|what[- ]?ifs?|take[- ]?profit|tp1|review)\b",
+    re.IGNORECASE,
+)
+
+
+def _loss_review_block(session: Session, message: str, *, organization_id: uuid.UUID) -> str:
+    """The stored weekly Loss review summary when the message is about losing trades, else "".
+
+    Read-only: one stored row of compact, templated text (no model wrote it).
+    """
+    if not _LOSS_REVIEW_TOPIC.search(message):
+        return ""
+    from app.services.loss_review import latest_agent_summary
+
+    try:
+        with session.begin_nested():
+            return latest_agent_summary(session, organization_id=organization_id)
+    except SQLAlchemyError:
+        logger.warning("interactive_agent_loss_review_unavailable")
+        return ""
 
 
 _BOT_SETTINGS_TOPIC = re.compile(

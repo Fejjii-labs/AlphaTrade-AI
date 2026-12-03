@@ -27417,6 +27417,282 @@
         "title": "LossAcceptanceUpdate",
         "type": "object"
       },
+      "LossReviewGroup": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tally": {
+            "$ref": "#/components/schemas/LossReviewTally"
+          }
+        },
+        "required": [
+          "name",
+          "tally"
+        ],
+        "title": "LossReviewGroup",
+        "type": "object"
+      },
+      "LossReviewResponse": {
+        "properties": {
+          "available": {
+            "description": "False for guest sandboxes, which are never reviewed.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "by_coin": {
+            "items": {
+              "$ref": "#/components/schemas/LossReviewGroup"
+            },
+            "title": "By Coin",
+            "type": "array"
+          },
+          "by_strategy": {
+            "items": {
+              "$ref": "#/components/schemas/LossReviewGroup"
+            },
+            "title": "By Strategy",
+            "type": "array"
+          },
+          "by_timeframe": {
+            "items": {
+              "$ref": "#/components/schemas/LossReviewGroup"
+            },
+            "title": "By Timeframe",
+            "type": "array"
+          },
+          "headline": {
+            "title": "Headline",
+            "type": "string"
+          },
+          "overall": {
+            "$ref": "#/components/schemas/LossReviewTally"
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/LossReviewTrade"
+            },
+            "title": "Trades",
+            "type": "array"
+          },
+          "week_end": {
+            "format": "date",
+            "title": "Week End",
+            "type": "string"
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "week_start",
+          "week_end",
+          "headline",
+          "overall",
+          "by_strategy",
+          "by_timeframe",
+          "by_coin",
+          "trades"
+        ],
+        "title": "LossReviewResponse",
+        "type": "object"
+      },
+      "LossReviewTally": {
+        "description": "Counts over the losing and break-even trades of a group. ``*_known`` is the\ndenominator: trades where the answer could be decided.",
+        "properties": {
+          "against_trend": {
+            "title": "Against Trend",
+            "type": "integer"
+          },
+          "half_r_known": {
+            "title": "Half R Known",
+            "type": "integer"
+          },
+          "half_r_positive": {
+            "title": "Half R Positive",
+            "type": "integer"
+          },
+          "half_r_reached": {
+            "title": "Half R Reached",
+            "type": "integer"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "net_r": {
+            "title": "Net R",
+            "type": "number"
+          },
+          "original_stop_known": {
+            "title": "Original Stop Known",
+            "type": "integer"
+          },
+          "original_stop_positive": {
+            "title": "Original Stop Positive",
+            "type": "integer"
+          },
+          "swing_known": {
+            "title": "Swing Known",
+            "type": "integer"
+          },
+          "swing_positive": {
+            "title": "Swing Positive",
+            "type": "integer"
+          },
+          "swing_reached": {
+            "title": "Swing Reached",
+            "type": "integer"
+          },
+          "trend_known": {
+            "title": "Trend Known",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "n",
+          "net_r",
+          "half_r_known",
+          "half_r_reached",
+          "half_r_positive",
+          "swing_known",
+          "swing_reached",
+          "swing_positive",
+          "original_stop_known",
+          "original_stop_positive",
+          "trend_known",
+          "against_trend"
+        ],
+        "title": "LossReviewTally",
+        "type": "object"
+      },
+      "LossReviewTrade": {
+        "properties": {
+          "best_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best R"
+          },
+          "coin": {
+            "title": "Coin",
+            "type": "string"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "exit_time": {
+            "format": "date-time",
+            "title": "Exit Time",
+            "type": "string"
+          },
+          "half_r_what_if_positive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Half R What If Positive"
+          },
+          "net_r": {
+            "description": "R after estimated taker fees",
+            "title": "Net R",
+            "type": "number"
+          },
+          "original_stop_what_if_positive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Stop What If Positive"
+          },
+          "outcome": {
+            "description": "loss or breakeven",
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reached_half_r": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reached Half R"
+          },
+          "sentence": {
+            "title": "Sentence",
+            "type": "string"
+          },
+          "strategy_family": {
+            "title": "Strategy Family",
+            "type": "string"
+          },
+          "swing_what_if_positive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Swing What If Positive"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "trend": {
+            "description": "with, against or unknown (4h trend at entry)",
+            "title": "Trend",
+            "type": "string"
+          },
+          "vol_percentile": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol Percentile"
+          }
+        },
+        "required": [
+          "exit_time",
+          "coin",
+          "direction",
+          "strategy_family",
+          "timeframe",
+          "outcome",
+          "net_r",
+          "trend",
+          "sentence"
+        ],
+        "title": "LossReviewTrade",
+        "type": "object"
+      },
       "ManualChartLevel": {
         "properties": {
           "created_at": {
@@ -53583,8 +53859,13 @@
       },
       "TelegramMessageSwitches": {
         "additionalProperties": false,
-        "description": "On/off for the server-chat Telegram messages. All default ON.\n\nSafety alerts are always sent and have no switch.",
+        "description": "On/off for the server-chat Telegram messages. All default ON except the daily loss\nreview.\n\nSafety alerts are always sent and have no switch.",
         "properties": {
+          "daily_loss_review": {
+            "default": false,
+            "title": "Daily Loss Review",
+            "type": "boolean"
+          },
           "daily_summary": {
             "default": true,
             "title": "Daily Summary",
@@ -53608,6 +53889,11 @@
           "trade_updates": {
             "default": true,
             "title": "Trade Updates",
+            "type": "boolean"
+          },
+          "weekly_loss_review": {
+            "default": true,
+            "title": "Weekly Loss Review",
             "type": "boolean"
           }
         },
@@ -72187,6 +72473,64 @@
           }
         ],
         "summary": "Latest read state of the read-only live (real-money) journal mirror",
+        "tags": [
+          "journal"
+        ]
+      }
+    },
+    "/journal/loss-review": {
+      "get": {
+        "description": "Stored reviews and totals, computed in code from candles at entry and the Journal.\n\nReads only. Guest sandboxes are never reviewed and get ``available = false``.",
+        "operationId": "get_loss_review_journal_loss_review_get",
+        "parameters": [
+          {
+            "description": "Any day of the week to show (Monday to Sunday, UTC).",
+            "in": "query",
+            "name": "week_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any day of the week to show (Monday to Sunday, UTC).",
+              "title": "Week Start"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LossReviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Loss review of losing and break-even bot demo trades for one week (read-only)",
         "tags": [
           "journal"
         ]

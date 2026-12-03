@@ -16,9 +16,10 @@ import type {
 } from "@/lib/api/types";
 
 /**
- * Demo trade pages (open, close, take-profit and stop updates), the daily summary and SFP setup messages go out on the
- * server's safety-alert path. Each has an on/off switch (default on); the
- * worker checks it before queueing. Safety alerts have no switch.
+ * Demo trade pages (open, close, take-profit and stop updates), the daily summary, SFP
+ * setup and loss review messages go out on the server's safety-alert path. Each has an
+ * on/off switch (default on, except the optional daily loss review); the worker checks
+ * it before queueing. Safety alerts have no switch.
  */
 const SWITCHED: [keyof TelegramMessageSwitches, string, string][] = [
   ["trade_opened", "Trade opened", "Coin, direction, entry, stop and risk."],
@@ -30,13 +31,25 @@ const SWITCHED: [keyof TelegramMessageSwitches, string, string][] = [
   ],
   ["daily_summary", "Daily summary", "Yesterday's trades, plus a weekly and monthly review."],
   ["sfp_setup", "SFP setup messages", "A confirmed SFP setup and what the bot did with it."],
+  [
+    "weekly_loss_review",
+    "Weekly loss review",
+    "Sunday evening: why the week's losing and break-even bot trades did not pay.",
+  ],
+  [
+    "daily_loss_review",
+    "Daily loss review (optional)",
+    "The same review for the day's losing trades, in the evening. Off until you turn it on.",
+  ],
 ];
-const ALL_ON: TelegramMessageSwitches = {
+const ALL_ON: Required<TelegramMessageSwitches> = {
   trade_opened: true,
   trade_closed: true,
   trade_updates: true,
   daily_summary: true,
   sfp_setup: true,
+  weekly_loss_review: true,
+  daily_loss_review: false,
 };
 
 export function NotificationSettingsPanel({
@@ -213,7 +226,7 @@ export function NotificationSettingsPanel({
                   <p className="text-xs text-text-muted">{detail}</p>
                 </div>
                 <Switch
-                  checked={switches?.[key] ?? true}
+                  checked={switches?.[key] ?? ALL_ON[key]}
                   label={label}
                   disabled={!switches}
                   onChange={(on) => void toggle(key, on)}

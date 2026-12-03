@@ -174,6 +174,8 @@ TELEGRAM_SAFETY_OPTIONAL_CODES: frozenset[str] = frozenset(
         "demo_trade_opened",
         "demo_trade_closed",
         "demo_daily_summary",
+        "loss_review_weekly",
+        "loss_review_daily",
     }
 )
 TELEGRAM_SAFETY_KNOWN_CODES: frozenset[str] = (

@@ -98,11 +98,13 @@ def _queue_both(session: Session, org: uuid.UUID) -> tuple[bool, bool]:
     return opened, closed
 
 
-def test_all_switches_default_on(db: SimpleNamespace) -> None:
+def test_switches_default_on_except_the_daily_loss_review(db: SimpleNamespace) -> None:
     with db.factory() as session:
         prefs = _service(session).get(organization_id=db.org, user_id=db.user)
         assert prefs.message_switches == TelegramMessageSwitches()
-        assert all(prefs.message_switches.model_dump().values())
+        assert {k for k, v in prefs.message_switches.model_dump().items() if not v} == {
+            "daily_loss_review"
+        }
         for code in ("demo_trade_opened", "demo_trade_closed"):
             assert telegram_message_switched_on(session, db.org, code)
         assert _queue_both(session, db.org) == (True, True)
@@ -213,3 +215,37 @@ def test_delivery_status_exposes_only_a_boolean_for_the_server_chat(db: SimpleNa
                 organization_id=db.org, user_id=db.user
             )
             assert status.telegram_server_chat_configured is False
+
+
+def test_loss_review_switches_weekly_on_daily_off_until_turned_on(db: SimpleNamespace) -> None:
+    def on(code: str) -> bool:
+        with db.factory() as session:
+            return telegram_message_switched_on(session, db.org, code)
+
+    # No preference row yet: the weekly message is on, the daily one is off.
+    assert on("loss_review_weekly") and not on("loss_review_daily")
+    _set(db, NotificationPreferencesUpdate(message_switches=TelegramMessageSwitches()))
+    assert on("loss_review_weekly") and not on("loss_review_daily")
+    _set(
+        db,
+        NotificationPreferencesUpdate(
+            message_switches=TelegramMessageSwitches(daily_loss_review=True)
+        ),
+    )
+    assert on("loss_review_weekly") and on("loss_review_daily")
+    with db.factory() as session:
+        stored = session.scalars(select(models.UserNotificationPreferences)).one().telegram_policy
+    assert stored["message_switches"]["daily_loss_review"] is True
+    off = TelegramMessageSwitches(weekly_loss_review=False, daily_loss_review=True)
+    result = _set(db, NotificationPreferencesUpdate(message_switches=off))
+    assert result.message_switches == off
+    assert not on("loss_review_weekly") and on("loss_review_daily")
+    # Other messages keep their own switches.
+    assert on("demo_daily_summary") and on("demo_trade_opened")
+    # Back to the defaults stores nothing and restores the defaults.
+    _set(db, NotificationPreferencesUpdate(message_switches=TelegramMessageSwitches()))
+    assert on("loss_review_weekly") and not on("loss_review_daily")
+    with db.factory() as session:
+        assert "message_switches" not in (
+            session.scalars(select(models.UserNotificationPreferences)).one().telegram_policy or {}
+        )

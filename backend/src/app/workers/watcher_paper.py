@@ -2396,6 +2396,23 @@ def _review_closed_demo_trades(
     except Exception:
         logger.warning("demo_trade_review_failed", exc_info=True)
     _review_sfp_spotter_outcomes(session_factory, loop, now)
+    _review_losses(settings, session_factory, loop, now)
+
+
+def _review_losses(
+    settings: Settings, session_factory: sessionmaker[Session], loop: object, now: datetime
+) -> None:
+    """Loss review of losing and break-even bot demo trades from public candles; read-only,
+    shares the trade review's 10-minute cadence and never raises."""
+
+    try:
+        from app.services.loss_review import run_loss_review_cycle
+
+        run_loss_review_cycle(
+            settings, session_factory, fetch_rows=_public_candle_fetcher(loop), now=now
+        )
+    except Exception:
+        logger.warning("loss_review_cycle_failed", exc_info=True)
 
 
 def _public_candle_fetcher(loop: object) -> Callable[[str, str, int], object]:
@@ -2480,6 +2497,9 @@ def reconcile_governed_demo_once(
     if not any(marker in reason for reason in recovered for marker in VENUE_MISS_MARKERS):
         # The cycle start time: only a reconcile that began after the window counts.
         send_demo_daily_summary_if_due(settings, session_factory, now=started)
+        from app.services.loss_review import send_loss_reviews_if_due
+
+        send_loss_reviews_if_due(settings, session_factory, now=started)
     return recovered
 
 
