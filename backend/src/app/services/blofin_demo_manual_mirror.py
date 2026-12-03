@@ -555,6 +555,9 @@ def _instruments(rows: list[dict[str, Any]]) -> tuple[dict[str, _Instrument], bo
 
 
 _OPEN_FILL_LEAD = timedelta(seconds=5)
+# How far before the full window a dependent read may reach for a position that
+# opened before the window and closed inside it (fills, funding and orders).
+_MAX_OPEN_LOOKBACK = timedelta(days=30)
 
 
 def _price_move_side(row: dict[str, Any]) -> str | None:
@@ -1793,8 +1796,14 @@ class BloFinDemoManualMirror:
         import_start = settings.blofin_import_start_at
         if not self._account.honors_import_floor:
             import_start = None
+        # Dependent reads may reach back to an open before the window, never past the
+        # import floor (nothing before it is read or imported).
+        deps_floor = begin - _MAX_OPEN_LOOKBACK
+        if import_start is not None:
+            deps_floor = max(deps_floor, import_start)
         if import_start is not None and import_start > begin:
             begin = min(import_start, end)
+        deps_floor = min(deps_floor, begin)
         overlap = timedelta(seconds=settings.blofin_demo_manual_mirror_overlap_seconds)
         instruments = self._client.request("GET", _INSTRUMENTS, params=None, signed=False)
         positions = self._client.request("GET", _POSITIONS, params=None, signed=True)
@@ -1815,11 +1824,19 @@ class BloFinDemoManualMirror:
             # older slice that overlaps them must be seen for shared funding.
             delta_ids = {str(row.get("historyId")) for row in history}
             opened = _earliest_open(history, fallback=begin)
-            deps_begin = max(begin, min(opened, history_begin) - overlap)
+            deps_begin = max(deps_floor, min(opened, history_begin) - overlap)
             if delta_ids and deps_begin < history_begin:
                 # Drop the first read before the wider one, not after it.
                 del history
                 history = self._read(_HISTORY, deps_begin, end_ms, capped_error=True)
+        else:
+            # Full window: a position that closed inside the window may have opened before
+            # it. Its opening fill, funding and orders must be read too, or the row is
+            # skipped (no_opening_fill), the history read counts as incomplete and no row
+            # in this read gets verified P&L. Bounded, so one old row cannot widen the
+            # dependent reads without limit.
+            opened = _earliest_open(history, fallback=begin)
+            deps_begin = max(deps_floor, min(begin, opened - overlap))
         fills_capped = funding_capped = orders_capped = False
         fills: list[dict[str, Any]] = []
         funding: list[dict[str, Any]] = []

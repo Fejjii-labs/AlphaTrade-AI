@@ -3035,3 +3035,62 @@ def test_unverified_bot_trades_stay_out_of_the_headline(
     assert performance.manual_mirror_status == "withheld"
     assert performance.win_rate is None and performance.realized_pnl is None
     assert performance.mirror_trade_breakdown is None
+
+
+def test_full_read_reaches_the_open_of_a_position_that_closed_inside_the_window(
+    session: Session,
+) -> None:
+    # A one-way (net) position opened before the seven-day window and closed inside it
+    # (staging, 3 Dec 2026). Its opening fill is older than the window. Without reading
+    # back to it, the row was skipped as no_opening_fill, the history read counted as
+    # incomplete and no row in the read got verified P&L.
+    opened = WINDOW_BEGIN - timedelta(hours=6)
+    straddle = {
+        **_OLD_ETH,
+        "historyId": "h-straddle",
+        "positionId": "p-straddle",
+        "positionSide": "net",
+        "createTime": _ms(opened),
+        "updateTime": _ms(WINDOW_BEGIN + timedelta(hours=6)),
+    }
+    straddle.pop("side")
+    bundle = _paths(_FIXTURE["long"])
+    bundle[_HISTORY_PATH] = [*bundle[_HISTORY_PATH], straddle]
+    bundle["/api/v1/trade/fills-history"] = [
+        *bundle["/api/v1/trade/fills-history"],
+        {
+            "tradeId": "t-straddle-open",
+            "orderId": "o-straddle-open",
+            "instId": "ETH-USDT",
+            "side": "buy",
+            "fillSize": "1",
+            "fillPrice": "100",
+            "fillPnl": "0",
+            "fee": "-0.004",
+            "ts": _ms(opened),
+        },
+    ]
+    client = _WindowClient(bundle)
+    _mirror(session, client, NOW)
+    overlap = timedelta(seconds=600)
+    for path in _DEPENDENT_PATHS:
+        assert (path, _ms(opened - overlap)) in client.reads
+    rows = {row.external_ref: row for row in _rows(session)}
+    assert _money(rows["blofin-demo-history:h-long"].net_pnl) == Decimal("0.18600000")
+    assert _money(rows["blofin-demo-history:h-straddle"].net_pnl) == Decimal("0.99000000")
+
+
+def test_full_read_lookback_for_an_old_open_is_bounded(session: Session) -> None:
+    straddle = {
+        **_OLD_ETH,
+        "historyId": "h-ancient",
+        "positionId": "p-ancient",
+        "createTime": _ms(WINDOW_BEGIN - timedelta(days=90)),
+        "updateTime": _ms(WINDOW_BEGIN + timedelta(hours=6)),
+    }
+    bundle = _paths(_FIXTURE["long"])
+    bundle[_HISTORY_PATH] = [*bundle[_HISTORY_PATH], straddle]
+    client = _WindowClient(bundle)
+    _mirror(session, client, NOW)
+    floor = _ms(WINDOW_BEGIN - timedelta(days=30))
+    assert {begin for path, begin in client.reads if path in _DEPENDENT_PATHS} == {floor}
