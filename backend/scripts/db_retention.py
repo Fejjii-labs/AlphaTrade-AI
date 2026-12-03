@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from sqlalchemy import text
 
 _SIZE_SQL = """
-SELECT relname, n_live_tup, pg_total_relation_size(relid)
+SELECT relname, n_live_tup, n_dead_tup, pg_total_relation_size(relid)
 FROM pg_stat_user_tables
 ORDER BY pg_total_relation_size(relid) DESC
 LIMIT :limit
@@ -38,8 +38,10 @@ def _print_sizes(factory, top: int) -> None:  # type: ignore[no-untyped-def]
             return
         total = session.execute(text("SELECT pg_database_size(current_database())"))
         print(f"database_size_bytes={int(total.scalar_one())}")
-        for name, rows, size in session.execute(text(_SIZE_SQL), {"limit": top}):
-            print(f"table={name} live_rows={rows} total_bytes={size}")
+        # Dead rows and free space inside the files are disk the move does not carry
+        # (it copies live rows only); VACUUM FULL (--reclaim) returns them in place.
+        for name, rows, dead, size in session.execute(text(_SIZE_SQL), {"limit": top}):
+            print(f"table={name} live_rows={rows} dead_rows={dead} total_bytes={size}")
 
 
 def main() -> int:
