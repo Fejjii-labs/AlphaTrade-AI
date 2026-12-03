@@ -1,0 +1,213 @@
+"""Replay a candidate on a trade set and score it against the baseline.
+
+  python -I research/lab/run.py --candidate research/lab/candidates/x.json --set dev --data <dir>
+
+<dir> holds klines/ klines1m/ funding/ (CSV candles, outside the repo) and trades/ (the sets and
+manifest.json written by build_trades.py). Outputs: results/<hash12>_<set>.json and .md, and one
+row appended to leaderboard.csv. Deterministic; no LLM, no API key, no network.
+Exit codes: 0 ran; 2 refused (holdout locked, set edited, bad candidate).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import UTC, datetime
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import schema  # noqa: E402
+import stats  # noqa: E402
+import store  # noqa: E402
+from replay import Market, replay_trade  # noqa: E402
+
+BASELINE = schema.normalize({"id": "baseline", "hypothesis": "baseline: the live rules unchanged"})
+
+
+def ms_of(day: str) -> int:
+    return int(datetime.fromisoformat(day).replace(tzinfo=UTC).timestamp() * 1000)
+
+
+def assign_periods(trades: list[dict], periods: list[dict]) -> tuple[list[dict], list[str], int]:
+    """Keep trades inside a period of their source; return (trades, labels, dropped)."""
+    kept, labels, dropped = [], [], 0
+    spans = [(p["name"], p["source"], ms_of(p["from"]), ms_of(p["to"])) for p in periods]
+    for t in trades:
+        for name, source, lo, hi in spans:
+            if t["source"] == source and lo <= t["signal_ms"] < hi:
+                kept.append(t)
+                labels.append(name)
+                break
+        else:
+            dropped += 1
+    return kept, labels, dropped
+
+
+def replay_all(trades, cand, data, slips, markets):
+    """results[slip] = list of replay dicts, one per trade (same order)."""
+    out = {s: [] for s in slips}
+    for t in trades:
+        sym = t["symbol"]
+        if sym not in markets:
+            markets[sym] = Market.load(data, sym)
+        for s in slips:
+            out[s].append(replay_trade(t, cand, markets[sym], s))
+    return out
+
+
+def run(candidate_path, set_name, data, config_path=None, leaderboard=None, out_dir=None, quiet=False):
+    config_path = config_path or os.path.join(HERE, "config.json")
+    leaderboard = leaderboard or os.path.join(HERE, "leaderboard.csv")
+    out_dir = out_dir or os.path.join(HERE, "results")
+    config, config_sha = store.load_config(config_path)
+    if set_name not in config["sets"]:
+        raise store.LabError(f"unknown set {set_name!r}")
+    try:
+        cand = schema.load_candidate(candidate_path)
+    except schema.CandidateError as exc:
+        raise store.LabError(f"bad candidate: {exc}") from exc
+    chash = schema.candidate_hash(cand)
+    rows = store.read_leaderboard(leaderboard)
+    if config["sets"][set_name].get("locked"):  # the lock is checked before the set is even read
+        store.check_holdout_allowed(rows, chash, config_sha)
+    trades, set_sha = store.load_trade_set(data, set_name, config)
+    periods = config["sets"][set_name]["periods"]
+    trades, labels, dropped = assign_periods(trades, periods)
+    if not trades:
+        raise store.LabError("no trades in the set inside the configured periods")
+    slips, primary = config["slippage_bps"], config["primary_slippage_bps"]
+    markets: dict = {}
+    base = replay_all(trades, BASELINE, data, slips, markets)
+    new = replay_all(trades, cand, data, slips, markets)
+    groups = {"period": labels, "coin": [t["symbol"] for t in trades],
+              "family": [t["family"] for t in trades], "timeframe": [t["tf"] for t in trades]}
+    levels = {}
+    for s in slips:
+        b, c = base[s], new[s]
+        levels[str(s)] = stats.compare(
+            [x["r"] for x in b], [x["r"] for x in c], [x["taken"] for x in b], [x["taken"] for x in c],
+            [x["exit_ms"] or 0 for x in b], [x["exit_ms"] or 0 for x in c], groups)
+    prim = levels[str(primary)]
+    report_only = {p["name"] for p in periods if p.get("report_only")}
+    rule = config["pass_rule"]["dev" if set_name == "dev" else "holdout"]
+    passed, fails = store.evaluate_pass(rule, prim, prim["by_period"], report_only)
+    reasons = {}
+    for x in new[primary]:
+        if not x["taken"]:
+            reasons[x["reason"]] = reasons.get(x["reason"], 0) + 1
+    scored = {k: v for k, v in prim["by_period"].items() if k not in report_only}
+    better = sum(1 for v in scored.values() if v["diff_per_trade"] > 0)
+    result = {
+        "candidate": cand, "candidate_hash": chash, "set": set_name, "set_sha256": set_sha,
+        "config_sha256": config_sha, "run_at": store.now_utc(), "slots": len(trades),
+        "dropped_outside_periods": dropped, "primary_slippage_bps": primary,
+        "pass_rule": rule, "passed": passed, "fail_reasons": fails, "not_taken_reasons": reasons,
+        "periods_better": better, "periods_scored": len(scored), "levels": levels,
+    }
+    after = [*rows, {"set": set_name, "candidate_hash": chash}]
+    result["dev_trials_so_far"] = len({r["candidate_hash"] for r in after if r["set"] == "dev"})
+    result["holdout_trials_so_far"] = store.holdout_trials(after)
+    row = {
+        "timestamp_utc": result["run_at"], "candidate_id": cand["id"], "candidate_hash": chash,
+        "set": set_name, "set_sha12": set_sha[:12], "config_sha12": config_sha[:12],
+        "slippage_bps": primary, "slots": len(trades), "trades_base": prim["baseline"]["trades"],
+        "trades_cand": prim["candidate"]["trades"],
+        "r_per_slot_base": round(prim["baseline"]["r_per_slot"], 5),
+        "r_per_slot_cand": round(prim["candidate"]["r_per_slot"], 5),
+        "diff_per_trade": round(prim["diff_per_trade"], 5), "ci_low": round(prim["diff_ci_low"], 5),
+        "ci_high": round(prim["diff_ci_high"], 5), "net_r_base": round(prim["baseline"]["net_r"], 3),
+        "net_r_cand": round(prim["candidate"]["net_r"], 3),
+        "max_dd_base": round(prim["baseline"]["max_drawdown_r"], 3),
+        "max_dd_cand": round(prim["candidate"]["max_drawdown_r"], 3),
+        "win_rate_base": round(prim["baseline"]["win_rate"], 4),
+        "win_rate_cand": round(prim["candidate"]["win_rate"], 4),
+        "losers_fixed": prim["losers_fixed"]["count"], "winners_broken": prim["winners_broken"]["count"],
+        "periods_better": better, "periods_total": len(scored), "passed": 1 if passed else 0,
+    }
+    store.append_leaderboard(leaderboard, row)  # logged before anything is shown: every use counts
+    os.makedirs(out_dir, exist_ok=True)
+    stem = os.path.join(out_dir, f"{chash[:12]}_{set_name}")
+    with open(stem + ".json", "w") as handle:
+        json.dump(result, handle, sort_keys=True, separators=(",", ":"))  # one line: keeps diffs small
+    md = markdown(result)
+    with open(stem + ".md", "w") as handle:
+        handle.write(md)
+    if not quiet:
+        print(md)
+    return result
+
+
+def f(x, digits=3):
+    return f"{x:+.{digits}f}"
+
+
+def markdown(r: dict) -> str:
+    p = r["levels"][str(r["primary_slippage_bps"])]
+    c = r["candidate"]
+    out = [f"# {c['id']} on {r['set']}: {'PASS' if r['passed'] else 'FAIL'} the {r['set']} bar",
+           "", f"Hypothesis: {c['hypothesis']}", "",
+           f"Candidate hash `{r['candidate_hash'][:12]}`; set `{r['set_sha256'][:12]}`; "
+           f"{r['slots']} trades in the set; judged at {r['primary_slippage_bps']} bps.", ""]
+    if r["fail_reasons"]:
+        out += ["Failed because: " + "; ".join(r["fail_reasons"]), ""]
+    out += ["| bps | base R/trade | cand R/trade | diff/trade | 95% interval | base net R | cand net R "
+            "| base maxDD | cand maxDD | base win | cand win | trades base->cand |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for s, v in r["levels"].items():
+        b, k = v["baseline"], v["candidate"]
+        out.append(
+            f"| {s} | {f(b['r_per_slot'])} | {f(k['r_per_slot'])} | {f(v['diff_per_trade'])} | "
+            f"{f(v['diff_ci_low'])} to {f(v['diff_ci_high'])} | {f(b['net_r'], 1)} | {f(k['net_r'], 1)} | "
+            f"{b['max_drawdown_r']:.1f} | {k['max_drawdown_r']:.1f} | {b['win_rate']:.1%} | "
+            f"{k['win_rate']:.1%} | {b['trades']}->{k['trades']} |")
+    out += ["", "R per trade averages over every baseline trade; a trade the candidate skips counts 0 R "
+            "(so a filter is credited only for the losers it removes minus the winners it removes).", ""]
+    out += [f"At {r['primary_slippage_bps']} bps:", "",
+            f"- losers fixed: {p['losers_fixed']['count']} of {p['losers']} baseline losers, "
+            f"{f(p['losers_fixed']['delta_r'], 1)}R; flipped to no loss: "
+            f"{p['losers_flipped_to_nonloss']['count']}; made worse: {p['losers_worse']['count']} "
+            f"({f(p['losers_worse']['delta_r'], 1)}R)",
+            f"- winners broken: {p['winners_broken']['count']} of {p['winners']} baseline winners, "
+            f"{f(p['winners_broken']['delta_r'], 1)}R; improved: {p['winners_improved']['count']} "
+            f"({f(p['winners_improved']['delta_r'], 1)}R)",
+            f"- skipped: {p['skipped_losers']['count']} losers ({f(p['skipped_losers']['delta_r'], 1)}R), "
+            f"{p['skipped_winners']['count']} winners ({f(p['skipped_winners']['delta_r'], 1)}R); "
+            f"reasons: {r['not_taken_reasons'] or 'none'}",
+            f"- trade count change: {p['trade_count_change']:+d}", ""]
+    for key, title in (("by_period", "Period"), ("by_coin", "Coin"), ("by_family", "Family"),
+                       ("by_timeframe", "Timeframe")):
+        out += [f"| {title} | trades | base R/trade | cand R/trade | diff/trade | diff net R | count change |",
+                "|---|---|---|---|---|---|---|"]
+        for lab, v in p[key].items():
+            out.append(f"| {lab} | {v['slots']} | {f(v['base_r_per_slot'])} | {f(v['cand_r_per_slot'])} | "
+                       f"{f(v['diff_per_trade'])} | {f(v['diff_net_r'], 1)} | {v['trade_count_change']:+d} |")
+        out.append("")
+    out += [f"Better in {r['periods_better']} of {r['periods_scored']} scored periods. Multiple testing: "
+            f"{r['dev_trials_so_far']} distinct candidates have been tried on dev and "
+            f"{r['holdout_trials_so_far']} on the holdout so far. A random candidate passes a "
+            "one-sided 95% interval about 2.5% of the time by luck, so expect about "
+            f"{0.025 * r['holdout_trials_so_far']:.2f} false holdout passes by now.", ""]
+    return "\n".join(out)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--candidate", required=True)
+    ap.add_argument("--set", required=True, choices=["dev", "holdout"], dest="set_name")
+    ap.add_argument("--data", required=True)
+    ap.add_argument("--leaderboard")
+    ap.add_argument("--out")
+    a = ap.parse_args()
+    try:
+        run(a.candidate, a.set_name, a.data, leaderboard=a.leaderboard, out_dir=a.out)
+    except store.LabError as exc:
+        print(f"REFUSED: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
