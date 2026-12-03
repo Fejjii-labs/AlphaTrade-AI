@@ -145,6 +145,18 @@ flowchart LR
 - **Nightly AI research loop**, inspired by the "autoresearch" idea. Each night an AI agent proposes small rule changes. A fixed harness scores them on two years of trades. Only ideas that pass are confirmed once on locked, unseen 2020–2023 data. Every run is logged on a leaderboard, and nothing reaches the bot without my approval.
 - **First finding**, from a research harness for failed trades: exits were not the weak point. Most losing trades never reach the first target, so the work moved to entries.
 
+**Methods behind it, the same ones used to keep machine-learning research honest:**
+
+| | |
+| --- | --- |
+| 🤖 **Autonomous research agents** | AI agents run the experiments overnight, autoresearch-style, in a sandbox: offline, no keys, and no way to edit the test bench, the data or the pass rule |
+| 📝 **Pre-registration** | Each hypothesis and its pass rule are written down before any result exists |
+| 🔒 **Locked out-of-sample data** | 2020–2023 is held back. Each idea gets one try on it, and the runner refuses a second |
+| ⚖️ **Paired comparison** | Every idea is compared with the live rules trade by trade, with a 95% confidence interval, and must win in most periods, not just on average |
+| 💸 **Cost stress test** | Every result is checked at three slippage levels, with fees, so an edge that only exists without costs is rejected |
+| 🧾 **Tamper-evident leaderboard** | Every run is logged, pass or fail, with a fingerprint of the exact rules and data used, so failed ideas cannot quietly disappear |
+| 🔍 **Failure analysis** | Each idea reports which losing trades it saves and which winning trades it breaks |
+
 ```mermaid
 flowchart LR
   A["🤖 AI agent<br/>proposes a small rule change"] --> H["🔬 Fixed harness<br/>2 years of trades"]
