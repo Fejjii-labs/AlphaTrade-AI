@@ -196,8 +196,13 @@ def resolve_verified_demo_exit(
     command: ExecutionCommand,
     envelope: CanonicalTradePlanRevision,
     evidence: VerifiedDemoExit,
+    exit_reason: str | None = None,
 ) -> tuple[GovernedDemoLifecycleResolution, bool]:
-    """Resolve once. ``created`` is True only for the call that wrote the resolution."""
+    """Resolve once. ``created`` is True only for the call that wrote the resolution.
+
+    ``exit_reason`` overrides the Journal exit reason derived from the closing order
+    categories (the owner's "Close now"); it is not part of the evidence hash.
+    """
     assert_write_allowed(PersistenceKind.EXECUTION)
     plan = envelope.plan
     authorization = session.get(ApprovalAuthorization, command.authorization_id)
@@ -403,8 +408,8 @@ def resolve_verified_demo_exit(
     close_payload: dict[str, object] = {
         "exit_time": close_time.isoformat(),
         "exit_price": str(exit_price),
-        "exit_reason": "verified_blofin_demo_"
-        + "_".join(sorted({f.category for f in evidence.fills})),
+        "exit_reason": exit_reason
+        or "verified_blofin_demo_" + "_".join(sorted({f.category for f in evidence.fills})),
         "fees": str(fees) if fees is not None else None,
         "venue_reported_fee_currency": currency if fees is not None else None,
         "fee_convention": None,

@@ -178,6 +178,8 @@ def _exit_words(exit_reason: str) -> str:
     if not exit_reason.startswith(_VERIFIED_EXIT_PREFIX):
         return _exit_text(exit_reason).lower()
     kinds = set(exit_reason[len(_VERIFIED_EXIT_PREFIX) :].split("_"))
+    if "owner" in kinds:  # verified_blofin_demo_owner_close: the owner's "Close now"
+        return "closed by the owner (Close now)"
     if "sl" in kinds and kinds & {"tp", "normal"}:
         return "stop hit after a partial take-profit"
     if "sl" in kinds:

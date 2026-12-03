@@ -317,3 +317,60 @@ stops hit). With the flag on, each pending target leg also rests on BloFin as on
   touch fills it and `fills-history` shows the fill under the `r` client id, (3) cancel-order removes
   it, and (4) a backup-stop close leaves no pending `r` order (or that the bot cancels it).
   Watch Telegram for `resting_target_place_failed` / `resting_cancel_failed`.
+
+## Owner "Close now" for open bot ladder trades (requested by Sofien, 3 Dec 2026)
+
+Closing a bot ladder position by hand on BloFin puts a closing order without the bot's client
+id on the coin: the step holds (`unexplained_order`), the kill switch arms and the journal exit
+stays held. "Close now" makes the bot close it with its own order instead.
+
+- Bot page, owner only (never a guest, never a trader member): "Open bot trades" lists the open
+  ladder trades of the configured governed demo account, each with "Close now", plus "Close all
+  bot trades". Each asks for confirmation. API: `GET /autonomous/demo-trades`,
+  `POST /autonomous/demo-trades/{command_id}/close`, `POST /autonomous/demo-trades/close-all`.
+- The request is durable intent, an audit event on the execution command
+  (`demo_close_requested`, resource `governed_demo_close`); a second request while one is open is a
+  no-op. No migration: the same pattern as the manual demo cancel request.
+- On its next cycle, only when the BloFin position equals the record and the request has sends
+  left, the ladder step cancels the trade's own resting targets (and does not rest them again while
+  the request is open; while it waits on a mismatch they stay live), then sends ONE reduce-only
+  market close for exactly the recorded remainder (client
+  id `pe<20 hex>cn<attempt>`, one past the highest `cn` attempt seen; past `cn999` the request is
+  refused, `owner_close_ids_exhausted`). The fills are recorded as `stop` fills with the reason
+  `owner_close` (position exit evidence). A close still live, or with an unknown send outcome, is
+  read back by client id and never doubled; a partial fill is completed by the next attempt for
+  the remainder only.
+- **Protection never stops.** When the owner close sends nothing in a step (position mismatch, a
+  target that will not cancel, attempts used up), the normal step runs in the same call: a crossed
+  stop closes (on a mismatch, never more than BloFin holds), reached targets close, and the backup
+  stop is placed if missing and only tightened. A leg whose resting order the owner close just
+  cancelled is never also closed at market that step (it may have filled during the cancel). After
+  a send, or a send that raised, no other close goes in that step, but the backup stop is still
+  placed if missing. Resting orders an owner close cancelled (`demo_close_targets_cancelled`) never
+  count toward the 3-attempt resting limit.
+- Attempts are per request: every send of that request BloFin accepted (`demo_close_sent`, one
+  per client id) or that raised (`demo_close_send_failed`). At 5 the request is refused (`owner_close_attempts_exhausted`); a mismatch or an uncancellable target lasting 5
+  minutes refuses it too. A refusal records `demo_close_refused` and pages once
+  (`owner_close_refused`); the owner can ask again after fixing the cause.
+- The kill switch, the worker pause and the daily loss lock do not stop it (it only reduces the
+  position). While the worker is paused no reconcile runs at all, so the close goes on the first
+  cycle after resume. The operator holds (`unexplained_order`, `unexplained_fill`,
+  `order_shape_unexpected`, a refused fill), a position lineage mismatch, an unreadable entry and
+  an unmanageable ladder refuse it the same way.
+- BloFin cancels the backup stop when the position closes (checked 26 Nov 2026). If one still rests
+  once the owner close's fills are recorded, the ladder closed and the position flat, the step
+  cancels it (`POST /api/v1/trade/cancel-tpsl`, our `bs` id only; not yet exercised on the demo; a
+  failure pages `backup_stop_cancel_failed`). The exit proof waits while any TP/SL is still
+  pending. This is the only backup-stop cancel path.
+- `cn<attempt>` is reserved for owner closes: the bot's own target (`t`), resting (`r`) and stop
+  (`x`) ids never use it, and each kind counts its own attempts. Any `cn` order of the trade is
+  read as an owner close (explained, never `unexplained_order`).
+- The journal closes from BloFin's own fills as usual. With a request open, the step first folds
+  the close's fills into the record; the exit reason is `verified_blofin_demo_owner_close` only when
+  a closing fill is a recorded fill of our own `cn` order (unless BloFin's stop also filled), so a
+  hand close without our id is never labelled the owner's. The closed Telegram page reads
+  "Exit: closed by the owner (Close now)".
+- The kill switch is never switched off by any of this: an operator turns it off (Risk page, or
+  `POST /risk/kill-switch/deactivate`) once the trades show closed.
+- Demo only: it needs demo partial exits on (which require the demo exchange mode and real trading
+  off); otherwise the request is refused (`demo_partial_exits_disabled`).

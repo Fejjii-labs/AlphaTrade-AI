@@ -132,6 +132,8 @@ import type {
   AutonomousActivityView,
   AutonomousSettingsBounds,
   AutonomousStrategyStatsView,
+  DemoCloseTrade,
+  DemoCloseTradesView,
   DemoBotRiskSettings,
   RiskPolicyView,
   AutonomousTradingSettingsView,
@@ -1442,6 +1444,15 @@ export const api = {
         body: JSON.stringify(body),
         auth: true,
       }),
+    /** Owner only: open bot demo ladder trades and their "Close now" state. */
+    demoTrades: () => apiFetch<DemoCloseTradesView>("/autonomous/demo-trades", { auth: true }),
+    closeDemoTrade: (commandId: string) =>
+      apiFetch<DemoCloseTrade>(`/autonomous/demo-trades/${encodeURIComponent(commandId)}/close`, {
+        method: "POST",
+        auth: true,
+      }),
+    closeAllDemoTrades: () =>
+      apiFetch<DemoCloseTrade[]>("/autonomous/demo-trades/close-all", { method: "POST", auth: true }),
   },
   riskPolicy: {
     demoBotSettings: () =>

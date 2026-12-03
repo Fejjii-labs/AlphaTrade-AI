@@ -163,6 +163,8 @@ _GUEST_BLOCKED_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("PATCH", re.compile(r"^/autonomous")),
     ("POST", re.compile(r"^/autonomous")),
     ("PUT", re.compile(r"^/autonomous")),
+    # The owner's "Close now" list and requests reach the real BloFin demo account.
+    ("*", re.compile(r"^/autonomous/demo-trades")),
     # Strategy brain is read-only for guests; templates, observations and lifecycle are writes.
     ("POST", re.compile(r"^/strategy-brain")),
     ("PATCH", re.compile(r"^/strategy-brain")),
