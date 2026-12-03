@@ -40,6 +40,9 @@ STRUCT_BUFFER_ATR = 0.1
 RANGE_MIN_BARS = 6
 RANGE_MAX_SPAN_ATR = 1.5
 X4 = {"15m": "1h", "30m": "2h", "1h": "4h"}  # the chart 4x the trigger timeframe
+# stop.mode = runner (PREREG_runner_rules.md); fixed numbers, not candidate parameters
+LOCK_AT_R = 2.0  # the give-back lock starts once the best open profit reaches +2R
+LOCK_KEEP = 0.5  # and keeps 50% of the best open profit
 
 
 def minutes_from_arrays(t0: int, o, h, low, c) -> Minutes:
@@ -274,18 +277,52 @@ def structure_level(mk: Market, trade_tf: str, cfg: dict, sign: int, entry: floa
     return swing_stop(mk, tf, sign, entry, entry_ms, ms, close_px)
 
 
+def trail_swing_stop(mk: Market, tf: str, sign: int, ms: int, close_px: float) -> float | None:
+    """Runner trail (stop.mode = runner, trail = swing): just beyond the newest confirmed swing.
+
+    Swing low (long) / high (short) with 2 closed candles each side, among the last 120 candles
+    of ``tf`` closed by ``ms``; stop = swing -/+ 0.1 ATR(14). Unlike ``swing_stop`` the swing need
+    not form during the trade nor lie beyond the entry (it is a trail). The newest swing whose
+    stop is strictly on the protective side of ``close_px`` is used; None when there is none.
+    """
+    b = mk.bars[tf]
+    end = bisect_right(b["t"], ms - TF_MIN[tf] * MIN)
+    lo = max(end - STRUCT_LOOKBACK, 0)
+    w = STRUCT_PIVOT
+    if end - lo < 2 * w + 1 or np.isnan(close_px):
+        return None
+    a = float(mk.atr(tf)[end - 1])
+    if np.isnan(a):
+        return None
+    y = -b["l"][lo:end] if sign > 0 else b["h"][lo:end]
+    n = len(y)
+    mid = y[w : n - w]
+    piv = np.ones(len(mid), bool)
+    for d in range(1, w + 1):
+        piv &= (mid > y[w - d : n - w - d]) & (mid > y[w + d : n - w + d])
+    for i in np.flatnonzero(piv)[::-1]:
+        stop = (-float(mid[i]) if sign > 0 else float(mid[i])) - sign * STRUCT_BUFFER_ATR * a
+        if (close_px - stop) * sign > 0:
+            return stop
+    return None
+
+
 # ----------------------------------------------------------------------------- engine
 
 
 def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: float,
              ladder, *, stop_mode: str, x: float = 1.0, trail: int = TRAIL, slip_bps: float = 0.0,
-             structure: dict | None = None):
+             structure: dict | None = None, runner: dict | None = None):
     """One trade on 1-minute bars. Returns dict(r, net_r, fund_r, exit_ms, hits, fills) or None.
 
     stop_mode: none | be_after_tp1 | minus_half_r_after_tp1 | be_at_r (break-even once price
     trades ``x`` R in favour; only acts before the last target fills) | structure (``structure``
     = the normalized stop block: break-even after TP1 when ``be_after_tp1``, then after each
-    minute with a filled target the stop tightens to ``structure_level``).
+    minute with a filled target the stop tightens to ``structure_level``) | runner (``runner`` =
+    the normalized stop block: break-even after TP1 when ``be_after_tp1``; the trail is the
+    5-candle trail or ``trail_swing_stop`` on the trigger / 4x chart, starting after the last
+    target or right after TP2; with ``lock`` the stop also keeps 50% of the best open profit once
+    it reached +2R).
     """
     M, bars = mk.M, mk.bars[tf]
     risk = (entry - stop) * sign
@@ -305,11 +342,46 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
         prices = [p for p, _ in targets]
         if structure["be_after_tp1"]:
             stop_mode = "be_after_tp1"
+    if stop_mode == "runner":
+        stop_mode = "be_after_tp1" if runner["be_after_tp1"] else "none"
+    swing_tf = None
+    if runner is not None and runner["trail"] == "swing":
+        swing_tf = tf if runner["trail_tf"] == "trade" else X4[tf]
+    early = swing_tf is not None and runner["trail_from"] == "tp2"
+    lock_on = runner is not None and runner["lock"]
+    ent_s, best, best_upto = sign * entry, -np.inf, cur  # signed best price since entry
+    fav_arr = hi_arr if sign > 0 else lo_arr
+    adv_arr = lo_arr if sign > 0 else hi_arr
 
     def tighten(level):
         nonlocal S
         if (level - S) * sign > 0:
             S = level
+
+    def lock_signed(b):
+        return ent_s + LOCK_KEEP * (b - ent_s) if b - ent_s >= LOCK_AT_R * risk else -np.inf
+
+    def advance(to):
+        """Fold minutes [best_upto, to) into the best price; tighten to the lock (from ``to``)."""
+        nonlocal best, best_upto
+        if to > best_upto:
+            x = float(np.fmax.reduce(sign * fav_arr[best_upto:to]))
+            if not np.isnan(x) and x > best:
+                best = x
+            best_upto = to
+            lk = lock_signed(best)
+            if lk > -np.inf:
+                tighten(sign * lk)
+
+    def trail_to(c):
+        """The swing trail evaluated at the start of minute ``c``."""
+        level = trail_swing_stop(mk, swing_tf, sign, M.t0 + c * MIN, float(M.c[c - 1]))
+        if level is not None:
+            tighten(level)
+
+    def candle_end(c):
+        k = bisect_right(bars["t"], M.t0 + c * MIN) - 1
+        return min(M.n, M.index(int(bars["t"][k]) + TF_MIN[tf] * MIN)) if k + 1 < len(bars["t"]) else M.n
 
     def close(fraction, price, j, is_stop):
         nonlocal remaining, pnl, fees
@@ -323,16 +395,29 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
 
     def touch(a, b, with_target):
         step = 240
+        if lock_on:
+            advance(a)
         while a < b:
             e = min(b, a + step)
-            m = (lo_arr[a:e] <= S) if sign > 0 else (hi_arr[a:e] >= S)
+            if lock_on:  # the lock at minute i follows the best price up to minute i - 1
+                run = np.fmax.accumulate(sign * fav_arr[a:e])
+                prev = np.fmax(best, np.concatenate(([best], run[:-1])))
+                lk = np.where(prev - ent_s >= LOCK_AT_R * risk, ent_s + LOCK_KEEP * (prev - ent_s),
+                              -np.inf)
+                m = sign * adv_arr[a:e] <= np.maximum(sign * S, lk)
+            else:
+                m = (lo_arr[a:e] <= S) if sign > 0 else (hi_arr[a:e] >= S)
             if with_target:
                 for level in (targets[0][0], trigger):
                     if level is not None:
                         m = m | ((hi_arr[a:e] >= level) if sign > 0 else (lo_arr[a:e] <= level))
             k = int(m.argmax())
             if m[k]:
+                if lock_on:
+                    advance(a + k)
                 return a + k
+            if lock_on:
+                advance(e)
             a, step = e, min(step * 2, 40_000)
         return None
 
@@ -342,8 +427,22 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
     def stop_price(j):
         return min(o_arr[j], S) if sign > 0 else max(o_arr[j], S)
 
+    trailing = False
     while remaining > 1e-9 and targets:
-        j = touch(cur, M.n, True)
+        if early and hits >= 2:  # stop.trail_from = tp2: trail every trigger candle from TP2 on
+            if not trailing:
+                trailing = True
+                trail_to(cur)
+            end = candle_end(cur)
+            j = touch(cur, end, True)
+            if j is None:
+                cur = end
+                if cur >= M.n:
+                    break
+                trail_to(cur)
+                continue
+        else:
+            j = touch(cur, M.n, True)
         if j is None:
             break
         if stopped(j):
@@ -373,7 +472,9 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
         k = bisect_right(bars["t"], M.t0 + cur * MIN) - 1  # candle containing minute ``cur``
         tf_ms = TF_MIN[tf] * MIN
         while remaining > 1e-9:
-            if k >= trail:  # the last ``trail`` CLOSED candles
+            if swing_tf is not None:
+                trail_to(cur)
+            elif k >= trail:  # the last ``trail`` CLOSED candles
                 cand = bars["l"][k - trail : k].min() if sign > 0 else bars["h"][k - trail : k].max()
                 tighten(float(cand))
             end = min(M.n, M.index(int(bars["t"][k]) + tf_ms)) if k < len(bars["t"]) else M.n
@@ -423,16 +524,19 @@ def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float) -> dict:
     if changed_ladder and cand["enforce_live_checks"] and live_checks(
             trade["sign"], trade["entry"], trade["stop"], ladder) is not None:
         return {"taken": False, "reason": "live_checks", "r": 0.0, "exit_ms": None, "hits": 0, "mfe_r": 0.0}
-    mode, structure = cand["stop"]["mode"], None
-    if mode == "structure":
-        if trade.get("family") in cand["stop"]["families"]:
+    mode, structure, runner = cand["stop"]["mode"], None, None
+    if mode in ("structure", "runner"):
+        if trade.get("family") not in cand["stop"]["families"]:
+            mode = "baseline"
+        elif mode == "structure":
             structure = cand["stop"]
         else:
-            mode = "baseline"
+            runner = cand["stop"]
     mode = baseline_stop_mode(trade) if mode == "baseline" else mode
     res = simulate(mk, trade["tf"], trade["sign"], trade["entry_ms"], trade["entry"], trade["stop"],
                    ladder, stop_mode=mode, x=cand["stop"].get("x", 1.0),
-                   trail=trade.get("trail", TRAIL), slip_bps=slip_bps, structure=structure)
+                   trail=trade.get("trail", TRAIL), slip_bps=slip_bps, structure=structure,
+                   runner=runner)
     if res is None:
         return {"taken": False, "reason": "bad_geometry", "r": 0.0, "exit_ms": None, "hits": 0, "mfe_r": 0.0}
     return {"taken": True, "reason": None, "r": res["r"], "exit_ms": res["exit_ms"],

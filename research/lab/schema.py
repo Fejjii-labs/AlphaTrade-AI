@@ -12,7 +12,8 @@ import json
 SCHEMA_VERSION = 1
 TOP = {"schema", "id", "hypothesis", "tp", "legs", "stop", "filters", "skip", "enforce_live_checks"}
 TP_MODES = {"baseline", "fixed_r", "swing"}
-STOP_MODES = {"baseline", "none", "be_after_tp1", "minus_half_r_after_tp1", "be_at_r", "structure"}
+STOP_MODES = {"baseline", "none", "be_after_tp1", "minus_half_r_after_tp1", "be_at_r", "structure",
+              "runner"}
 STRUCTURE_LEVELS = {"swing", "range", "step"}  # see replay.structure_stop
 STRUCTURE_TFS = {"trade", "x4"}  # the trigger timeframe, or the chart 4x up
 LEVEL_TFS = {"trade", "1h", "4h"}
@@ -73,6 +74,41 @@ def _structure(stop: dict) -> dict:
             "families": sorted(set(fams))}
 
 
+RUNNER_KEYS = {"be_after_tp1", "trail", "trail_tf", "trail_from", "lock", "families"}
+RUNNER_TRAILS = {"candles", "swing"}
+RUNNER_TRAIL_FROM = {"last", "tp2"}
+
+
+def _runner(stop: dict) -> dict:
+    """stop.mode = runner (PREREG_runner_rules.md): how the trade is managed once in profit.
+
+    be_after_tp1: bool (default false); trail: candles (the baseline 5-candle trail) | swing;
+    trail_tf: trade | x4 (swing only); trail_from: last (after the last target, as baseline) | tp2;
+    lock: bool (give-back lock); families: as for structure (default all).
+    The fixed numbers (pivot width 2, 0.1 ATR buffer, lock from +2R keeping 50%) live in replay.py.
+    """
+    be = stop.get("be_after_tp1", False)
+    lock = stop.get("lock", False)
+    if not isinstance(be, bool) or not isinstance(lock, bool):
+        raise CandidateError("stop.be_after_tp1 and stop.lock must be true or false")
+    trail = stop.get("trail", "candles")
+    if trail not in RUNNER_TRAILS:
+        raise CandidateError(f"stop.trail must be one of {sorted(RUNNER_TRAILS)}")
+    tf = stop.get("trail_tf", "trade")
+    if tf not in STRUCTURE_TFS:
+        raise CandidateError(f"stop.trail_tf must be one of {sorted(STRUCTURE_TFS)}")
+    start = stop.get("trail_from", "last")
+    if start not in RUNNER_TRAIL_FROM:
+        raise CandidateError(f"stop.trail_from must be one of {sorted(RUNNER_TRAIL_FROM)}")
+    if trail == "candles" and (tf != "trade" or start != "last"):
+        raise CandidateError("stop.trail_tf / trail_from need stop.trail = swing")
+    fams = stop.get("families", sorted(FAMILIES))
+    if not isinstance(fams, list) or not fams or not set(fams) <= FAMILIES:
+        raise CandidateError(f"stop.families must be a non-empty list within {sorted(FAMILIES)}")
+    return {"be_after_tp1": be, "trail": trail, "trail_tf": tf, "trail_from": start, "lock": lock,
+            "families": sorted(set(fams))}
+
+
 def normalize(raw: dict) -> dict:
     """Validate and fill defaults. Returns the normalized candidate (a new dict)."""
     _keys(raw, TOP, "candidate")
@@ -123,7 +159,7 @@ def normalize(raw: dict) -> dict:
             raise CandidateError("legs and tp.r must have the same length")
 
     stop = dict(raw.get("stop") or {"mode": "baseline"})
-    _keys(stop, {"mode", "x", *STRUCTURE_KEYS}, "stop")
+    _keys(stop, {"mode", "x", *STRUCTURE_KEYS, *RUNNER_KEYS}, "stop")
     smode = stop.get("mode", "baseline")
     if smode not in STOP_MODES:
         raise CandidateError(f"stop.mode must be one of {sorted(STOP_MODES)}")
@@ -133,10 +169,18 @@ def normalize(raw: dict) -> dict:
     elif "x" in stop:
         raise CandidateError("stop.x is only valid with stop.mode = be_at_r")
     if smode == "structure":
+        if set(stop) & (RUNNER_KEYS - STRUCTURE_KEYS):
+            raise CandidateError(f"stop.{sorted(set(stop) & (RUNNER_KEYS - STRUCTURE_KEYS))} "
+                                 "only valid with stop.mode = runner")
         out_stop.update(_structure(stop))
-    elif set(stop) & STRUCTURE_KEYS:
-        raise CandidateError(
-            f"stop.{sorted(set(stop) & STRUCTURE_KEYS)} only valid with stop.mode = structure")
+    elif smode == "runner":
+        if set(stop) & (STRUCTURE_KEYS - RUNNER_KEYS):
+            raise CandidateError(f"stop.{sorted(set(stop) & (STRUCTURE_KEYS - RUNNER_KEYS))} "
+                                 "only valid with stop.mode = structure")
+        out_stop.update(_runner(stop))
+    elif set(stop) & (STRUCTURE_KEYS | RUNNER_KEYS):
+        raise CandidateError(f"stop.{sorted(set(stop) & (STRUCTURE_KEYS | RUNNER_KEYS))} "
+                             "only valid with stop.mode = structure or runner")
 
     filters = dict(raw.get("filters") or {})
     _keys(filters, FILTER_KEYS, "filters")
