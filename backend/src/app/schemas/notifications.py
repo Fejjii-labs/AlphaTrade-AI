@@ -17,7 +17,8 @@ from app.schemas.telegram_policy import TelegramNotificationPolicyV2
 
 
 class TelegramMessageSwitches(StrictModel):
-    """On/off for the four server-chat Telegram messages. All default ON.
+    """On/off for the server-chat Telegram messages. All default ON except the daily loss
+    review.
 
     Safety alerts are always sent and have no switch.
     """
@@ -26,6 +27,8 @@ class TelegramMessageSwitches(StrictModel):
     trade_closed: bool = True
     daily_summary: bool = True
     sfp_setup: bool = True
+    weekly_loss_review: bool = True  # Sunday evening
+    daily_loss_review: bool = False  # optional, off until switched on
 
 
 class NotificationPreferencesResponse(StrictModel):

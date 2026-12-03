@@ -3786,12 +3786,16 @@ export interface TelegramPolicyOptions {
   strategy_families?: TelegramFilterOption[];
 }
 
-/** On/off for the four server-chat Telegram messages; all default on. */
+/** On/off for the server-chat Telegram messages; all default on except the daily loss review. */
 export interface TelegramMessageSwitches {
   trade_opened: boolean;
   trade_closed: boolean;
   daily_summary: boolean;
   sfp_setup: boolean;
+  /** Sunday evening; default on. Absent on older APIs. */
+  weekly_loss_review?: boolean;
+  /** Optional daily review; default off. Absent on older APIs. */
+  daily_loss_review?: boolean;
 }
 
 export interface NotificationPreferences {

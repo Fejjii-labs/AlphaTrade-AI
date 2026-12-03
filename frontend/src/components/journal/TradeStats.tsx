@@ -28,6 +28,7 @@ import type { AccountView } from "@/lib/journal-account";
 import { cn } from "@/lib/utils";
 
 import { LiveMirrorStatusLine, RealMoneyBadge } from "./AccountPicker";
+import { LossReviewSection } from "./LossReviewSection";
 
 function signedMoney(value: string | null | undefined): string | null {
   if (value == null) return null;
@@ -297,6 +298,7 @@ export function TradeStats({ account = "bot" }: { account?: AccountView }) {
         title="By symbol"
         buckets={data.bySymbol && sortBuckets(data.bySymbol.filter((b) => !filters.coin || coinOf(b.key) === filters.coin), filters.sort)}
       />
+      {account === "bot" ? <LossReviewSection /> : null}
     </div>
   );
 }
