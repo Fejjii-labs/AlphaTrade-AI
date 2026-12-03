@@ -8,9 +8,13 @@ other ladder exit. Events, each carrying the request's ``sequence``:
 
 - ``demo_close_requested``: the owner asked (API). A second request while one is
   open is a no-op; a new one after a refusal opens the next sequence.
-- ``demo_close_sent``: the bot sent (or tried to send) its closing order.
-- ``demo_close_refused``: the bot could not explain the position (an operator hold,
-  position lineage, an unreadable entry), so it did not close it.
+- ``demo_close_sent``: BloFin accepted the bot's closing order (recorded once).
+- ``demo_close_send_failed``: a send raised (BloFin refused it, or the outcome was
+  unknown); each counts as an attempt toward the step's attempt cap.
+- ``demo_close_refused``: the bot did not close it: it could not explain the position
+  (an operator hold, position lineage, an unreadable entry), the attempts ran out, or
+  the position differed from the record (or a target would not cancel) for too long.
+  The normal stop and target management continues either way.
 
 Only the configured governed demo account (organization, user, account) is in scope,
 and only while demo partial exits are on (which require the demo exchange mode and
@@ -44,8 +48,14 @@ OWNER_CLOSE_EXIT_REASON = "verified_blofin_demo_owner_close"
 _EVENTS = (
     AuditEventType.DEMO_CLOSE_REQUESTED,
     AuditEventType.DEMO_CLOSE_SENT,
+    AuditEventType.DEMO_CLOSE_SEND_FAILED,
     AuditEventType.DEMO_CLOSE_REFUSED,
 )
+_EVENT_OF = {
+    "sent": AuditEventType.DEMO_CLOSE_SENT,
+    "failed": AuditEventType.DEMO_CLOSE_SEND_FAILED,
+    "refused": AuditEventType.DEMO_CLOSE_REFUSED,
+}
 _GOVERNED_DEMO_POLICY = "governed-blofin-demo/v1"
 _LIST_LIMIT = 50
 
@@ -55,6 +65,8 @@ class DemoCloseState:
     status: DemoCloseStatus = "none"
     reason: str | None = None
     sequence: int = 0
+    # Sends of this request that raised (BloFin refused, or the outcome was unknown).
+    failed_sends: int = 0
 
     @property
     def open(self) -> bool:
@@ -95,19 +107,21 @@ def demo_close_state(
             reason = meta.get("reason") if isinstance(meta, dict) else None
             return DemoCloseState("refused", str(reason or "refused")[:80], sequence)
     sent = any(action == AuditEventType.DEMO_CLOSE_SENT for action, _ in current)
-    return DemoCloseState("sent" if sent else "requested", None, sequence)
+    failed = sum(1 for action, _ in current if action == AuditEventType.DEMO_CLOSE_SEND_FAILED)
+    return DemoCloseState("sent" if sent else "requested", None, sequence, failed)
 
 
 def record_demo_close_event(
     session: Session,
     *,
     command: ExecutionCommand,
-    event: Literal["sent", "refused"],
+    event: Literal["sent", "failed", "refused"],
     at: datetime,
     reason: str | None = None,
     client_order_ids: tuple[str, ...] = (),
 ) -> bool:
-    """Worker side: note that the open request was sent or refused, once per request."""
+    """Worker side: the open request's close was accepted (once), a send raised (each
+    time; counted as an attempt), or the request was refused (once)."""
 
     state = demo_close_state(
         session, organization_id=command.organization_id, command_id=command.id
@@ -116,9 +130,7 @@ def record_demo_close_event(
         return False
     _audit(
         session,
-        event=AuditEventType.DEMO_CLOSE_SENT
-        if event == "sent"
-        else AuditEventType.DEMO_CLOSE_REFUSED,
+        event=_EVENT_OF[event],
         command_id=command.id,
         organization_id=command.organization_id,
         user_id=command.user_id,
@@ -127,6 +139,7 @@ def record_demo_close_event(
         metadata={
             "operation": f"governed_demo_close_{event}",
             "sequence": state.sequence,
+            **({"attempt": state.failed_sends + 1} if event == "failed" else {}),
             **({"reason": reason} if reason else {}),
             **({"client_order_ids": list(client_order_ids)} if client_order_ids else {}),
         },
@@ -148,7 +161,7 @@ def _audit(
     sequence = metadata.get("sequence")
     AuditService(session, strict_mode=True).record(
         AuditRecordCreate(
-            request_id=f"{command_id}:{event.value}:{sequence}"[:64],
+            request_id=f"{command_id}:{event.value}:{sequence}:{metadata.get('attempt', 0)}"[:64],
             trace_id=str(command_id),
             event_type=event,
             resource_type=RESOURCE_TYPE,

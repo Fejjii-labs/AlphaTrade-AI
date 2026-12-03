@@ -287,6 +287,19 @@ def test_worker_events_sent_refused_and_a_new_request(env: Env) -> None:
     assert again["close_status"] == "requested" and again["close_reason"] is None
 
 
+def test_failed_sends_are_counted_and_do_not_mark_the_request_sent(env: Env) -> None:
+    command_id = _seed_trade(env)
+    env.client.post(f"{BASE}/{command_id}/close", headers=env.sofien_headers())
+    with env.factory() as session:
+        command = session.get(ExecutionCommand, command_id)
+        assert command is not None
+        for _ in range(2):
+            assert record_demo_close_event(session, command=command, event="failed", at=NOW)
+        session.commit()
+        state = demo_close_state(session, organization_id=SOFIEN_ORG, command_id=command_id)
+    assert (state.status, state.failed_sends, state.open) == ("requested", 2, True)
+
+
 def test_no_event_is_recorded_without_an_open_request(env: Env) -> None:
     command_id = _seed_trade(env)
     with env.factory() as session:

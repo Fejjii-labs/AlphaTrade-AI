@@ -23,7 +23,8 @@ import pytest
 from app.providers.exchange.governed_blofin_exit import DemoPositionLineageError
 from app.providers.exchange.governed_blofin_partial_exits import backup_stop_client_id
 from app.schemas.common import TradeDirection
-from app.services.demo_close_requests import OWNER_CLOSE_EXIT_REASON
+from app.services import governed_blofin_demo as loop_module
+from app.services.demo_close_requests import OWNER_CLOSE_EXIT_REASON, DemoCloseState
 from app.services.partial_exits.demo import (
     MAX_OWNER_CLOSE_ATTEMPTS,
     GovernedDemoPartialExitManager,
@@ -32,11 +33,19 @@ from app.services.partial_exits.demo import (
 from app.services.partial_exits.demo_wiring import PositionExitDemoStore
 from tests.test_audit_h3_ladder_stop import World
 from tests.test_ladder_backup_stop import BackupVenue, _backup_adapter
-from tests.test_partial_exit_demo import COMMAND, MemoryStore, _client, _position, _settings
+from tests.test_partial_exit_demo import (
+    COMMAND,
+    ORG,
+    MemoryStore,
+    _client,
+    _position,
+    _settings,
+)
 from tests.test_partial_exit_demo_wiring import _demo_settings, _ladder_inputs, _loop
 from tests.test_partial_exit_resting_targets import RestingVenue
 
 D = Decimal
+OPEN = DemoCloseState("requested", None, 1)
 
 
 @dataclass
@@ -161,7 +170,8 @@ def test_an_unknown_send_outcome_is_read_back_and_never_doubled() -> None:
     venue, store = CloseVenue(mark=D("105"), defer=True, lose_response=True), MemoryStore()
     manager = _mgr(venue, store, resting_targets=False)
     first = manager.step(_position(), close_requested=True)
-    assert first.reason == "owner_close_sent" and "close_place_failed" in first.alerts
+    assert first.reason == "owner_close_send_failed" and "close_place_failed" in first.alerts
+    assert first.owner_close == "failed"
     venue.lose_response = False
     assert manager.step(_position(), close_requested=True).reason == "close_in_flight"
     assert len(venue.placed) == 1
@@ -185,9 +195,9 @@ def test_repeated_unfilled_closes_stop_after_the_attempt_cap() -> None:
     for _ in range(MAX_OWNER_CLOSE_ATTEMPTS):
         manager.step(_position(), close_requested=True)
     report = manager.step(_position(), close_requested=True)
-    assert report.reason == "owner_close_attempts_exhausted"
-    assert "close_place_failed" in report.alerts
+    assert report.owner_close == "exhausted" and "close_place_failed" in report.alerts
     assert len(venue.placed) == MAX_OWNER_CLOSE_ATTEMPTS
+    assert [c for c, _s, _z in venue.placed] == [_client("c", n) for n in range(5)]
 
 
 def test_the_backup_stop_stays_until_the_close_fill_is_recorded_then_is_cancelled() -> None:
@@ -265,7 +275,8 @@ def test_a_short_is_closed_by_a_buy() -> None:
 def test_a_venue_position_that_differs_from_the_record_holds_with_no_close() -> None:
     venue, store = CloseVenue(mark=D("105"), position=D("0.400")), MemoryStore()
     report = _mgr(venue, store, resting_targets=False).step(_position(), close_requested=True)
-    assert report.reason == "venue_position_mismatch" and venue.placed == []
+    assert report.reason == "venue_position_mismatch" and report.owner_close == "mismatch"
+    assert venue.placed == []
 
 
 def test_a_failed_target_cancel_sends_no_close_this_cycle() -> None:
@@ -274,8 +285,88 @@ def test_a_failed_target_cancel_sends_no_close_this_cycle() -> None:
     manager.step(_position())
     venue.fail_cancel = True
     report = manager.step(_position(), close_requested=True)
-    assert report.reason == "owner_close_waiting" and "resting_cancel_failed" in report.alerts
+    assert report.owner_close == "waiting" and "resting_cancel_failed" in report.alerts
     assert venue.placed == []
+
+
+# A request that cannot send this step never stops the normal protection.
+
+
+def test_a_crossed_stop_still_closes_while_the_request_is_stuck_on_a_mismatch() -> None:
+    venue, store = CloseVenue(mark=D("94"), position=D("0.400")), MemoryStore()
+    report = _mgr(venue, store, resting_targets=False).step(_position(), close_requested=True)
+    assert report.owner_close == "mismatch"
+    assert venue.placed == [(_client("x"), "sell", D("0.400"))]  # never more than BloFin holds
+
+
+def test_a_crossed_stop_still_closes_after_the_attempts_ran_out() -> None:
+    venue, store = CloseVenue(mark=D("105"), fill_ratio=D("0")), MemoryStore()
+    manager = _mgr(venue, store, resting_targets=False)
+    for _ in range(MAX_OWNER_CLOSE_ATTEMPTS):
+        manager.step(_position(), close_requested=True)
+    venue.mark, venue.fill_ratio = D("94"), D("1")
+    report = manager.step(_position(), close_requested=True)
+    assert report.owner_close == "exhausted"
+    assert venue.placed[-1] == (_client("x"), "sell", D("1.000"))
+
+
+def test_rejected_sends_count_as_attempts_and_the_stop_still_closes() -> None:
+    venue, store = CloseVenue(mark=D("94")), MemoryStore()
+    report = _mgr(venue, store, resting_targets=False).step(
+        _position(), close_requested=True, owner_failed_sends=MAX_OWNER_CLOSE_ATTEMPTS
+    )
+    assert report.owner_close == "exhausted"
+    assert venue.placed == [(_client("x"), "sell", D("1.000"))]
+
+
+def test_a_failed_send_sends_no_second_close_in_the_same_step() -> None:
+    venue, store = CloseVenue(mark=D("94"), fail_place=True), MemoryStore()
+    report = _mgr(venue, store, resting_targets=False).step(_position(), close_requested=True)
+    assert report.owner_close == "failed"
+    assert [c for c in venue.calls if c[0] == "place"] == [("place", _client("c"))]
+
+
+def test_the_backup_stop_is_placed_when_the_request_predates_the_first_step() -> None:
+    venue, store = CloseVenue(mark=D("105"), defer=True), MemoryStore()
+    report = _mgr(venue, store, resting_targets=False).step(_position(), close_requested=True)
+    assert report.owner_close == "sent" and "backup_stop" in report.placed
+    assert venue.backup_calls == [("place", D("95"))]
+
+
+def test_the_backup_stop_is_placed_while_the_request_cannot_send() -> None:
+    venue, store = CloseVenue(mark=D("105")), MemoryStore()
+    report = _mgr(venue, store, resting_targets=False).step(
+        _position(), close_requested=True, owner_failed_sends=MAX_OWNER_CLOSE_ATTEMPTS
+    )
+    assert report.owner_close == "exhausted" and venue.placed == []
+    assert venue.backup_calls == [("place", D("95"))]
+
+
+def test_without_a_request_a_step_with_new_fills_still_rests_targets() -> None:
+    """Regression: the owner path must not change resting placement for ordinary steps."""
+
+    venue, store = CloseVenue(mark=D("105")), MemoryStore()
+    manager = _mgr(venue, store)
+    manager.step(_position())
+    r2 = next(i for i, o in venue.orders.items() if o.client_order_id == _client("r2"))
+    o = venue.orders[r2]
+    venue.orders[r2] = VenueCloseOrder(
+        o.order_id, o.client_order_id, o.side, o.size, o.filled, True, "canceled"
+    )
+    venue.touch(D("110"))  # TP1 fills: this step folds a fill
+    venue.mark = D("105")
+    manager.step(_position())
+    assert venue.limits[-1][0] == _client("r2", 1)
+
+
+def test_the_next_owner_id_is_past_every_one_seen() -> None:
+    venue, store = CloseVenue(mark=D("105"), fill_ratio=D("0")), MemoryStore()
+    prefix = GovernedDemoPartialExitManager.client_prefix(COMMAND)
+    venue.orders["hand"] = VenueCloseOrder(
+        "hand", prefix + "cn3", "sell", D("1"), D("0"), True, "canceled"
+    )
+    _mgr(venue, store, resting_targets=False).step(_position(), close_requested=True)
+    assert venue.placed == [(_client("c", 4), "sell", D("1.000"))]
 
 
 @pytest.mark.parametrize("hold", ["kill_switch_active", "worker_paused", "daily_loss_lock"])
@@ -376,7 +467,7 @@ def _close_loop(hold: str | None = None, venue: CloseVenue | None = None) -> Any
     venue = venue or CloseVenue(mark=D("105"))
     loop, store = _loop(_demo_settings(True), venue, hold=hold)
     notes: list[tuple[str, str | None, tuple[str, ...]]] = []
-    loop._demo_close_open = lambda session, command: True
+    loop._demo_close = lambda session, command: OPEN
     loop._note_demo_close = lambda session, command, event, reason=None, placed=(): (
         notes.append((event, reason, placed)) or True
     )
@@ -431,7 +522,7 @@ def test_loop_an_unreadable_hold_leaves_the_request_waiting() -> None:
 def _world(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, list[tuple[str, str | None]]]:
     world = World(monkeypatch)
     notes: list[tuple[str, str | None]] = []
-    world.loop._demo_close_open = lambda session, command: True
+    world.loop._demo_close = lambda session, command: OPEN
     world.loop._note_demo_close = lambda session, command, event, reason=None, placed=(): (
         notes.append((event, reason)) or True
     )
@@ -459,14 +550,23 @@ def test_loop_refuses_the_close_when_the_entry_is_unreadable(
 
 
 @pytest.mark.parametrize(
-    ("categories", "expected"),
-    [(("normal",), OWNER_CLOSE_EXIT_REASON), (("normal", "sl"), None)],
+    ("categories", "owner_fills", "expected"),
+    [
+        (("normal",), True, OWNER_CLOSE_EXIT_REASON),
+        (("normal", "sl"), True, None),  # BloFin's stop fired too
+        (("normal",), False, None),  # request open, but no fill of ours closed it
+    ],
 )
 def test_the_journal_close_reads_as_closed_by_the_owner(
-    monkeypatch: pytest.MonkeyPatch, categories: tuple[str, ...], expected: str | None
+    monkeypatch: pytest.MonkeyPatch,
+    categories: tuple[str, ...],
+    owner_fills: bool,
+    expected: str | None,
 ) -> None:
     world, _notes = _world(monkeypatch)
-    world.loop._demo_close_sent = lambda session, command: True
+    steps: list[str] = []
+    world.loop._manage_demo_ladder = lambda session, command, plan, evidence: steps.append("step")
+    world.loop._owner_close_recorded = lambda session, command, exit_evidence: owner_fills
     world.loop._finish_closed = lambda session, command, reason: reason
     world.session.begin_nested = nullcontext  # type: ignore[attr-defined]
     exit_evidence = SimpleNamespace(fills=[SimpleNamespace(category=c) for c in categories])
@@ -480,11 +580,64 @@ def test_the_journal_close_reads_as_closed_by_the_owner(
     monkeypatch.setattr("app.services.governed_blofin_demo.resolve_verified_demo_exit", resolve)
     assert world.reconcile() == "demo_closed_reconciled"
     assert resolved == [expected]
+    assert steps == ["step"]  # the owner close's fills are folded in before the close
+
+
+def test_the_owner_close_is_named_by_the_recorded_fills_not_the_request() -> None:
+    loop, _store, _venue, _notes = _close_loop()
+    rows = [("demo:ord-9:tr-1", {"reason": "owner_close"}), ("demo:ord-2:tr-2", {})]
+    session = SimpleNamespace(execute=lambda statement: SimpleNamespace(all=lambda: rows))
+    command = SimpleNamespace(id=COMMAND, organization_id=ORG)
+
+    def proof(*order_ids: str) -> Any:
+        return SimpleNamespace(fills=[SimpleNamespace(order_id=o) for o in order_ids])
+
+    assert loop._owner_close_recorded(session, command, proof("ord-2", "ord-9"))
+    assert not loop._owner_close_recorded(session, command, proof("ord-2"))
+    assert not loop._owner_close_recorded(session, command, proof("hand-1"))
+
+
+def test_loop_records_a_failed_send_as_an_attempt_not_as_sent() -> None:
+    loop, _store, _venue, notes = _close_loop(venue=CloseVenue(mark=D("105"), fail_place=True))
+    plan, command, evidence = _ladder_inputs()
+    loop._manage_demo_ladder(None, command, plan, evidence)
+    assert notes == [("failed", None, ())]
+
+
+def test_loop_refuses_once_the_attempts_ran_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    pages: list[str] = []
+    monkeypatch.setattr(
+        "app.services.governed_blofin_demo._alert_ladder_problem",
+        lambda settings, session, command, plan, problem: pages.append(problem),
+    )
+    loop, _store, venue, notes = _close_loop()
+    loop._demo_close = lambda session, command: DemoCloseState(
+        "requested", None, 1, MAX_OWNER_CLOSE_ATTEMPTS
+    )
+    plan, command, evidence = _ladder_inputs()
+    assert loop._manage_demo_ladder(None, command, plan, evidence) == "demo_ladder_managed"
+    assert venue.placed == [] and notes == [("refused", "owner_close_attempts_exhausted", ())]
+    assert pages == ["close_place_failed", "owner_close_refused"]
+
+
+def test_loop_refuses_a_mismatch_that_lasts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "app.services.governed_blofin_demo._alert_ladder_problem", lambda *args: None
+    )
+    loop, _store, _venue, notes = _close_loop(venue=CloseVenue(mark=D("105"), position=D("0.4")))
+    plan, command, evidence = _ladder_inputs()
+    loop._manage_demo_ladder(None, command, plan, evidence)
+    assert notes == []  # a short mismatch (a fill in flight) just waits
+    now = loop._clock.now()
+    loop_module._OWNER_STUCK_SINCE[COMMAND] = now - loop_module.OWNER_CLOSE_STUCK_AFTER
+    loop._manage_demo_ladder(None, command, plan, evidence)
+    assert notes == [("refused", "venue_position_mismatch", ())]
+    assert COMMAND not in loop_module._OWNER_STUCK_SINCE
 
 
 def test_loop_without_a_request_runs_the_ladder_as_before() -> None:
     loop, _store, venue, notes = _close_loop()
-    loop._demo_close_open = lambda session, command: False
+    loop._demo_close = lambda session, command: DemoCloseState()
     plan, command, evidence = _ladder_inputs()
     assert loop._manage_demo_ladder(None, command, plan, evidence) == "demo_ladder_managed"
     assert venue.placed == [] and notes == []
