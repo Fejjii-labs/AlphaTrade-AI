@@ -117,3 +117,13 @@ on the live ladders of Nested (1h, 30m, 15m with the 4h trend) and D-line 1h, on
 | `be_signals.py` | Raw detector signals (Nested, D-line) for a symbol, timeframe and date range; no simulation |
 | `be_variants.py` | Builds the live ladder and pre-trade checks per signal, fixes the trade set from V0 at 3 bps, replays V0..V3 at 0/3/5 bps; `--selftest` checks V0/V1 against `bt3y_common.simulate` |
 | `be_analyze.py` | Paired differences with a bootstrap interval, max drawdown, yearly blocks, the pass rule and diagnostics, as markdown |
+
+## Nested fresh check, 2020-2023 (`nfc_*.py`)
+
+Results: `docs/strategies/nested_fresh_check_2026-12-02.md` (plan committed before the run).
+Signals come from `sfp_nested_study.py` as above, on BTC, ETH and ZEC data from 2020-01 to 2023-11.
+
+| Script | What it does |
+|---|---|
+| `nfc_simulate.py` | Replays Nested N2+ signals with the live ladder (`B|0.75|0|5|first`, plus a break-even sensitivity) at 0, 3 and 5 bps slippage; stores the 4h trend per signal |
+| `nfc_analyze.py` | The pre-registered tables: per variant, per year, per coin, pass rule at 3 bps |
