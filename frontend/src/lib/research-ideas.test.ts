@@ -63,6 +63,9 @@ function idea(n: number, status: Idea["status"], confirmedAt: string | null = nu
     confirmed_sha256: null,
     withdrawn_at: null,
     comments: [],
+    revision: 1,
+    exported_at: null,
+    apply_requests: [],
   };
 }
 
@@ -106,6 +109,15 @@ describe("derived idea status", () => {
     expect([13, 12, 11, 10, 9, 8, 7].map((n) => queue.get(id(n)))).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(queueText(5, 5)).toMatch(/tonight's run \(5 of 5 tonight\)/);
     expect(queueText(6, 5)).toMatch(/later night.*night 2/);
+  });
+
+  it("orders the queue by time, not by the text of the timestamp", () => {
+    // As text, ".123Z" sorts before "Z" and "+02:00" hides an earlier instant.
+    const later = idea(30, "confirmed", "2026-12-04T10:00:00.123Z");
+    const earlier = idea(31, "confirmed", "2026-12-04T10:00:00Z");
+    const earliest = idea(32, "confirmed", "2026-12-04T11:00:00+02:00"); // 09:00 UTC
+    const queue = queuePositions([later, earlier, earliest], results);
+    expect([32, 31, 30].map((n) => queue.get(id(n)))).toEqual([1, 2, 3]);
   });
 });
 

@@ -138,8 +138,28 @@ class DaySetup:
         return hashlib.sha256("|".join(parts).encode()).hexdigest()[:24]
 
 
+def setup_rows_truncated(session: Session, *, organization_id: UUID, day: date) -> bool:
+    """True when ``day`` holds more than ``MAX_SETUP_ROWS`` setup rows, so the review shows
+    only the earliest ones (one cheap probe for the row just past the cap)."""
+
+    start, end = day_bounds(day)
+    beyond = session.scalar(
+        select(BrainSetupRow.id)
+        .where(
+            BrainSetupRow.organization_id == organization_id,
+            BrainSetupRow.observed_at >= start,
+            BrainSetupRow.observed_at < end,
+        )
+        .order_by(BrainSetupRow.observed_at, BrainSetupRow.id)
+        .offset(MAX_SETUP_ROWS)
+        .limit(1)
+    )
+    return beyond is not None
+
+
 def load_day_setups(session: Session, *, organization_id: UUID, day: date) -> list[DaySetup]:
-    """Deduped setups whose ``observed_at`` falls on ``day`` (UTC), oldest first."""
+    """Deduped setups whose ``observed_at`` falls on ``day`` (UTC), oldest first. At most the
+    first ``MAX_SETUP_ROWS`` rows are read (see ``setup_rows_truncated``)."""
 
     start, end = day_bounds(day)
     rows = list(

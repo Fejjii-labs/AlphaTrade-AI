@@ -38,6 +38,14 @@ class DayReviewSummary(BaseModel):
     )
     all_eligible_open: int
     coins: list[str]
+    truncated: bool = Field(
+        default=False,
+        description="The day held more setup records than the review reads; only the earliest "
+        "ones are shown (and counted here)",
+    )
+    setup_row_limit: int | None = Field(
+        default=None, description="How many setup records the review reads at most"
+    )
 
 
 class DayReviewPlan(BaseModel):

@@ -31,7 +31,14 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.config import Settings
 from app.core.guest_sandbox import organization_is_guest
 from app.db.research_day_review import ResearchDayReviewRow
-from app.services.day_review_setups import GATES, DaySetup, day_bounds, load_day_setups
+from app.services.day_review_setups import (
+    GATES,
+    MAX_SETUP_ROWS,
+    DaySetup,
+    day_bounds,
+    load_day_setups,
+    setup_rows_truncated,
+)
 from app.services.day_review_sim import (
     HTF_HISTORY_BARS,
     SIM_VERSION,
@@ -207,9 +214,14 @@ def compute_review(
     # simulated for a reason the next run may clear (candles unavailable, none yet).
     pending = any(_unsettled(v["sim"]) or (v["real"] or {}).get("status") == "open" for v in views)
     final = now >= day_end + HORIZON or (now >= day_end and not pending)
+    summary = summarize(views)
+    if setup_rows_truncated(session, organization_id=organization_id, day=day):
+        # The page says "showing the first N setups" instead of truncating silently.
+        summary["truncated"] = True
+        summary["setup_row_limit"] = MAX_SETUP_ROWS
     return {
         "setups": views,
-        "summary": summarize(views),
+        "summary": summary,
         "what_if": what_if(views),
         "final": final,
     }

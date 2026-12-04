@@ -13,10 +13,13 @@ withdrawn idea or one whose stored content no longer hashes to its ``confirmed_s
 carries ``confirmed_payload`` and ``confirmed_sha256``: the SHA-256 of
 ``json.dumps(confirmed_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)``
 in UTF-8, so the loop can check it. The organization
-defaults to ``GOVERNED_BLOFIN_DEMO_ORGANIZATION_ID``; a guest demo sandbox is refused. Writes
-nothing (on PostgreSQL the transaction is READ ONLY) and prints no connection details.
+defaults to ``GOVERNED_BLOFIN_DEMO_ORGANIZATION_ID``; a guest demo sandbox is refused. The export
+reads in a READ ONLY transaction (PostgreSQL). Its one write, in a separate short transaction, is
+``research_ideas.exported_at`` on the printed ideas (first export only): once handed to the loop,
+an idea can no longer be withdrawn. ``--dry-run`` skips that stamp. Prints no connection details.
 
-Exit codes: 0 printed; 2 refused (no organization, guest sandbox, unreadable lab export).
+Exit codes: 0 printed; 2 refused (no organization, guest sandbox, unreadable lab export). If the
+stamp cannot be written the JSON is still printed (exit 0) with a warning on stderr.
 """
 
 from __future__ import annotations
@@ -50,12 +53,15 @@ def _read_lab(path: Path) -> dict[str, Any] | None:
 def run(argv: list[str] | None = None, *, session_factory: Any = None) -> int:
     from app.core.config import get_settings
     from app.core.guest_sandbox import organization_is_guest
-    from app.services.research_ideas import NIGHTLY_LIMIT, export_for_tonight
+    from app.services.research_ideas import NIGHTLY_LIMIT, export_for_tonight, mark_exported
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--organization-id", help="default: GOVERNED_BLOFIN_DEMO_ORGANIZATION_ID")
     parser.add_argument("--lab-json", type=Path, default=DEFAULT_LAB_JSON)
     parser.add_argument("--limit", type=int, default=NIGHTLY_LIMIT)
+    parser.add_argument(
+        "--dry-run", action="store_true", help="print only; do not stamp the ideas as exported"
+    )
     args = parser.parse_args(argv)
 
     raw_org = args.organization_id or get_settings().governed_blofin_demo_organization_id
@@ -83,8 +89,23 @@ def run(argv: list[str] | None = None, *, session_factory: Any = None) -> int:
             session.rollback()
     except Exception as exc:  # no traceback: it could name the host or the database user
         return _fail(f"the database could not be read ({type(exc).__name__})")
+    if not args.dry_run:
+        _stamp(session_factory, organization_id, [i["id"] for i in data["ideas"]], mark_exported)
     print(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True))
     return 0
+
+
+def _stamp(session_factory: Any, organization_id: uuid.UUID, ids: list[str], mark: Any) -> None:
+    """Record that these ideas were handed to the loop. A failure never blocks the export."""
+    try:
+        with session_factory() as session:
+            mark(session, organization_id, ids)
+    except Exception as exc:  # no traceback: it could name the host or the database user
+        print(
+            "export_confirmed_ideas: warning: could not record the export "
+            f"({type(exc).__name__}); these ideas can still be withdrawn",
+            file=sys.stderr,
+        )
 
 
 if __name__ == "__main__":
