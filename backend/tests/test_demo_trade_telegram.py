@@ -22,6 +22,7 @@ from app.services.demo_trade_telegram import (
     queue_demo_trade_closed_telegram,
     queue_demo_trade_opened_telegram,
     strategy_family_name,
+    target_net_dollars,
     target_r_multiples,
 )
 from app.services.safety_alerts import deliver_queued_safety_alerts, reset_safety_alert_dedup
@@ -88,7 +89,9 @@ def test_open_text_is_plain_with_dollar_risk_targets_and_local_time() -> None:
         "Strategy: D-line, 15m",
         "Entry: 100",
         "Stop: 95 (risk $10.00)",
-        "Targets: TP1 102.5 (0.50R), TP2 110 (2.00R), TP3 115 (3.00R)",
+        # Each target: its R and what that leg makes if it fills there, after est. fees.
+        "Targets: TP1 102.5 (0.50R ≈ +$0.71 on 15%), TP2 110 (2.00R ≈ +$9.87 on 50%), "
+        "TP3 115 (3.00R ≈ +$5.95 on 20%)",
         "Opened: 03:04 CET",
     ]
 
@@ -110,6 +113,68 @@ def test_open_text_single_target_and_unknown_size() -> None:
         "Stop: 181.41",
         "Target: 174.47 (1.58R)",
     ]
+
+
+def test_open_text_target_dollars_use_the_tp_hit_estimate() -> None:
+    """Dollars = move x the leg's coins, less the taker fee on its entry and exit."""
+
+    assert target_net_dollars(
+        direction=TradeDirection.LONG,
+        entry_price=Decimal("100"),
+        price=Decimal("102.5"),
+        coins=Decimal("0.3"),
+    ) == Decimal("0.3") * Decimal("2.5") - Decimal("202.5") * Decimal("0.3") * Decimal("0.0006")
+    short = format_demo_trade_opened_text(
+        symbol="TAOUSDT",
+        strategy="Nested Continuation",
+        timeframe="15m",
+        direction=TradeDirection.SHORT,
+        entry_price=Decimal("178.72"),
+        stop_price=Decimal("181.41"),
+        targets=[{"label": "tp", "price": "174.47"}],
+        quantity=Decimal("10"),
+    )
+    # One target closes the whole position: 4.25 x 10 less (178.72 + 174.47) x 10 x 0.06%.
+    assert short.splitlines()[4] == "Target: 174.47 (1.58R ≈ +$40.38 on 100%)"
+
+
+def test_open_text_uses_the_ladder_leg_sizes_and_skips_what_is_unknown() -> None:
+    def line(**kwargs: Any) -> str:
+        text = format_demo_trade_opened_text(
+            symbol="BTC-USDT",
+            strategy="D-line",
+            timeframe="15m",
+            direction=TradeDirection.LONG,
+            entry_price=Decimal("100"),
+            stop_price=_STOP,
+            **kwargs,
+        )
+        return next(row for row in text.splitlines() if row.startswith("Target"))
+
+    # The ladder's own (lot-rounded) leg sizes win over the planned fractions; a target
+    # merged into another leg (None) and a target without a price show the R only.
+    assert line(
+        targets=_TARGETS,
+        quantity=Decimal("2"),
+        target_quantities=[Decimal("0.2"), None, Decimal("0.4")],
+    ) == (
+        "Targets: TP1 102.5 (0.50R ≈ +$0.48 on 10%), TP2 110 (2.00R), "
+        "TP3 115 (3.00R ≈ +$5.95 on 20%)"
+    )
+    # No position size: nothing to price, the line is as before.
+    assert line(targets=_TARGETS) == "Targets: TP1 102.5 (0.50R), TP2 110 (2.00R), TP3 115 (3.00R)"
+    # No fraction on a multi-target plan and a loss-making "target": R only, signed dollars.
+    assert (
+        line(
+            targets=[{"label": "TP1", "price": "110"}, {"label": "TP2", "price": "bad"}],
+            quantity=Decimal("2"),
+        )
+        == "Targets: TP1 110 (2.00R), TP2 bad (unknown)"
+    )
+    assert "$" in line(targets=[{"price": "100.01", "size_fraction": "1"}], quantity=Decimal("1"))
+    assert "≈ -$0.11 on 100%" in line(
+        targets=[{"price": "100.01", "size_fraction": "1"}], quantity=Decimal("1")
+    )
 
 
 def test_short_r_uses_the_actual_entry_and_bad_risk_is_unknown() -> None:
@@ -280,5 +345,6 @@ def test_pages_send_after_commit_on_a_background_thread_once_per_trade(
     # Two different trades opening together each get a page (per-trade dedup key).
     assert ["opened: BTC long" in sent[0][0], "opened: ETH long" in sent[1][0]] == [True, True]
     assert "Targets: TP1 102.5 (0.50R), TP2 110 (2.00R), TP3 115 (3.00R)" in sent[0][0]
+    assert "$" not in sent[0][0].split("Targets:")[1]  # no size passed: no dollar figure
     assert "Result: +2.00R before fees" in sent[2][0]
     assert all(_TOKEN not in message and _CHAT not in message for message, _ in sent)

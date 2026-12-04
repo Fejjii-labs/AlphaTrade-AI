@@ -1,7 +1,8 @@
 # Plan: backend follow-ups of 4 Dec 2026
 
-Status: in progress on `claude/followups-dec4`. Three small follow-ups requested by the
-coordinator on 4 Dec 2026, kept in one PR at the coordinator's request.
+Status: implemented on `claude/followups-dec4`. Follow-ups requested by the coordinator on
+4 Dec 2026 (three at first, a fourth added the same day), kept in one PR at the
+coordinator's request.
 
 Claim (no issue): claude. Files: `backend/src/app/operations/db_move.py`,
 `docs/runbooks/database_move_supabase.md`, the guest sandbox helpers and the services that
@@ -35,6 +36,20 @@ docs. Not touched: Research (`research_*`, `day_review*`, `frontend/src/componen
 - Safety properties kept: stop management keeps running, a close never exceeds the held size,
   at most one close per step, ids are never reused.
 - Tests simulate a restart with the existing fakes.
+
+## 4. Telegram: dollars next to every take-profit target shown in R
+
+Added by the coordinator on 4 Dec 2026 (owner request). Wherever a message lists a
+take-profit target with its R, it also shows what that leg makes if it fills there, after
+the same fee estimate the "TP hit" message uses, so the numbers match:
+`TP1 169.04 (1.55R ≈ +$186.00 on 15%)`.
+
+- "Demo trade opened": each target (ladder leg sizes when the plan is a ladder, else the
+  planned fraction). Without a known position size the line is unchanged.
+- "TP hit" and "Stop moved": the "next target" line.
+- Daily summary: lists no targets (only how many take-profits were hit), so no change.
+- "Demo trade closed" lists the planned reward:risk values only, not targets with prices;
+  left unchanged.
 
 ## Constraints
 

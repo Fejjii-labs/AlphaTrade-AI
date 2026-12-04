@@ -27,7 +27,10 @@ Figures: BloFin's fill price and size. Dollars are after fees estimated at the
 BloFin taker rate on entry and exit of this part (the per-fill fee is not on
 the fill), labelled as estimated; R is the part's dollar result over the dollar
 risk of the whole position at the plan stop, so the parts of a trade add up to
-its R. Plain text: no ids, hashes or exit codes.
+its R. The "next target" shows its price, its R from the entry, and the dollars the
+rest of that leg makes if it fills there (``target_net_dollars``, the same estimate),
+for example ``TP2 120 (4.00R ≈ +$3.97 on 20%)``; the open page shows the same per
+target. Plain text: no ids, hashes or exit codes.
 """
 
 from __future__ import annotations
@@ -41,13 +44,15 @@ from uuid import UUID
 
 from app.schemas.common import TradeDirection
 from app.services.demo_trade_telegram import (
-    _ESTIMATED_TAKER_FEE,
     _coin,
     _money,
     _price,
     _signed_r,
     _text,
     r_multiple,
+    share_text,
+    target_net_dollars,
+    target_r_and_dollars,
 )
 from app.services.partial_exits.position import (
     BREAKEVEN_MOVE_KEY,
@@ -63,7 +68,6 @@ if TYPE_CHECKING:
 
 DEMO_TRADE_UPDATE = "demo_trade_update"
 TRAIL_MESSAGE_MIN_R = Decimal("0.25")
-_PERCENT = Decimal("1")
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,14 +139,7 @@ def ladder_update(
     )
 
 
-def _percent(part: Decimal, whole: Decimal) -> str:
-    if whole <= 0:
-        return "?"
-    value = part / whole * 100
-    rounded = value.quantize(_PERCENT)
-    if rounded == 0 and value > 0:
-        rounded = value.quantize(Decimal("0.1"))
-    return f"{_price(rounded)}%"
+_percent = share_text
 
 
 def _leg_label(state: PositionExitState, leg_order: int | None) -> str:
@@ -158,10 +155,9 @@ def _part_line(
     quantity = sum((fill.quantity for fill in fills), Decimal("0"))
     price = sum((fill.quantity * fill.price for fill in fills), Decimal("0")) / quantity
     coins = quantity * contract_multiplier
-    long = state.direction is TradeDirection.LONG
-    move = price - state.entry_price if long else state.entry_price - price
-    fees = (state.entry_price + price) * coins * _ESTIMATED_TAKER_FEE
-    net = move * coins - fees
+    net = target_net_dollars(
+        direction=state.direction, entry_price=state.entry_price, price=price, coins=coins
+    )
     line = (
         f"Closed {_percent(quantity, state.ladder.position_quantity)} at "
         f"{_price(price.normalize())} · {_money(net)}"
@@ -172,14 +168,31 @@ def _part_line(
     return line + " on this part, after est. fees"
 
 
-def _remaining_line(state: PositionExitState) -> str:
+def _remaining_line(state: PositionExitState, *, contract_multiplier: Decimal) -> str:
     if state.is_closed:
         return "Remaining: none, trade closed"
     remaining = _percent(state.remaining_quantity, state.ladder.position_quantity)
     pending = state.pending_target_legs()
     if pending:
         leg = state.ladder.leg(pending[0])
-        target = f"TP{pending[0]}" + (f" {_price(leg.price)}" if leg and leg.price else "")
+        target = f"TP{pending[0]}"
+        if leg and leg.price:
+            # What is left of this leg, at its price: the figure its "TP hit" message
+            # will show if it fills there (same fee estimate).
+            reward = target_r_and_dollars(
+                r_multiple(
+                    direction=state.direction,
+                    entry_price=state.entry_price,
+                    stop_price=state.initial_stop,
+                    price=leg.price,
+                ),
+                direction=state.direction,
+                entry_price=state.entry_price,
+                price=leg.price,
+                coins=(leg.quantity - state.leg_filled(pending[0])) * contract_multiplier,
+                position_coins=state.ladder.position_quantity * contract_multiplier,
+            )
+            target += f" {_price(leg.price)} ({reward})"
         return f"Remaining: {remaining} · next target {target}"
     if state.ladder.runner_leg is not None:
         return f"Remaining: {remaining} · runner trails the stop"
@@ -241,7 +254,7 @@ def format_demo_ladder_update_text(
         what = "moved to break-even" if move.key == BREAKEVEN_MOVE_KEY else "trailed"
         lines.append(f"🛡️ Stop {what}: {trade}")
         lines.append(_stop_line(state, move).removeprefix("🛡️ "))
-    lines.append(_remaining_line(state))
+    lines.append(_remaining_line(state, contract_multiplier=contract_multiplier))
     return "\n".join(lines)
 
 

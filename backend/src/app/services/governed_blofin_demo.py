@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from types import SimpleNamespace
 from typing import Literal
 from uuid import UUID, uuid5
 
@@ -3361,6 +3362,27 @@ def _strategy_name(session: Session, plan: PlanRevision, organization_id: UUID) 
     return "" if setup_type is None else strategy_family_name(setup_type)
 
 
+def _ladder_target_coins(
+    plan: PlanRevision, entry_price: Decimal | None
+) -> list[Decimal | None] | None:
+    """Coins each planned target closes in the bot's ladder (lot-rounded leg sizes).
+
+    For the open page's dollar figures, so they equal the later "TP hit" figures. None
+    when the plan is not a ladder (the page then uses the planned fractions); a target
+    merged into another leg has no size of its own.
+    """
+
+    if entry_price is None:
+        return None
+    planned = SimpleNamespace(quantity=plan.quantity.value, price=entry_price)
+    terms = demo_entry_terms(plan, (planned,))
+    if not isinstance(terms, PartialExitTerms):
+        return None
+    multiplier = plan.instrument_rules.contract_multiplier
+    legs = [terms.ladder.leg(target.order) for target in plan.risk_and_exits.targets]
+    return [None if leg is None else leg.quantity * multiplier for leg in legs]
+
+
 def _queue_trade_telegram(
     session: Session,
     settings: Settings,
@@ -3400,6 +3422,7 @@ def _queue_trade_telegram(
                     targets=targets,
                     quantity=quantity,
                     risk_percent=plan_family_risk_percent(plan),
+                    target_quantities=_ladder_target_coins(plan, trade.entry_price),
                 )
             else:
                 queue_demo_trade_closed_telegram(
