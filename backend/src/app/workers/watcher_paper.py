@@ -2397,6 +2397,21 @@ def _review_closed_demo_trades(
         logger.warning("demo_trade_review_failed", exc_info=True)
     _review_sfp_spotter_outcomes(session_factory, loop, now)
     _review_losses(settings, session_factory, loop, now)
+    _review_research_days(settings, session_factory, now)
+
+
+def _review_research_days(
+    settings: Settings, session_factory: sessionmaker[Session], now: datetime
+) -> None:
+    """Research -> Day review: store the due days of the bot organization from its setup
+    records and Binance USD-M public candles; hourly per day, read-only, never raises."""
+
+    try:
+        from app.services.day_review import run_day_review_cycle
+
+        run_day_review_cycle(settings, session_factory, now=now)
+    except Exception:
+        logger.warning("day_review_cycle_failed", exc_info=True)
 
 
 def _review_losses(

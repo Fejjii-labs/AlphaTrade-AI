@@ -142,6 +142,7 @@ GUEST_ALLOWED_PREFIXES: tuple[str, ...] = (
     "/lessons",
     "/manual-levels",
     "/positions",
+    "/research/day-review",
 )
 
 # Refused even inside an allowed prefix. (method or "*", compiled path pattern).
@@ -171,6 +172,11 @@ _GUEST_BLOCKED_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("PUT", re.compile(r"^/strategy-brain")),
     # The kill switch is a real-trading control: guests may read its status only.
     ("POST", re.compile(r"^/risk/kill-switch")),
+    # Research day review: guests read a synthetic sample day; feedback is a write.
+    ("POST", re.compile(r"^/research")),
+    ("PUT", re.compile(r"^/research")),
+    ("PATCH", re.compile(r"^/research")),
+    ("DELETE", re.compile(r"^/research")),
     # Replay reads candles from an exchange.
     ("*", re.compile(r"^/journal/trades/(.*/)?replay-excursions")),
 )

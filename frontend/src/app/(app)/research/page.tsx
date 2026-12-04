@@ -1,7 +1,15 @@
-import { ResearchLab } from "@/components/research/ResearchLab";
-import { RESEARCH_LAB } from "@/lib/research-lab";
+import { Suspense } from "react";
 
-/** Read-only: a static export of the trade lab log. No API, model or exchange call. */
+import { ResearchSection } from "@/components/research/ResearchSection";
+
+/**
+ * Research: Day review (the bot's own setups and simulated results, read from the API),
+ * Ideas (phase 2) and Results (the static trade lab log). No model call; nothing here trades.
+ */
 export default function ResearchPage() {
-  return <ResearchLab data={RESEARCH_LAB} />;
+  return (
+    <Suspense fallback={null}>
+      <ResearchSection />
+    </Suspense>
+  );
 }

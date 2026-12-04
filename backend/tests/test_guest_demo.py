@@ -465,6 +465,7 @@ def test_every_registered_route_has_a_reviewed_guest_decision(env: Env) -> None:
         "/lessons",
         "/manual-levels",
         "/positions",
+        "/research",
     }
     assert "/exchange" not in allowed_segments
     assert "/execution" not in allowed_segments
