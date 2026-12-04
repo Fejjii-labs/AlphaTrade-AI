@@ -1,4 +1,4 @@
-import type { Idea, IdeaExample, IdeaFamily, IdeaTimeframe, SetupFamily } from "@/lib/api/research-ideas";
+import type { ApplyResult, Idea, IdeaExample, IdeaFamily, IdeaTimeframe, SetupFamily } from "@/lib/api/research-ideas";
 import type { ResearchLabData, ResearchRun } from "@/lib/research-lab";
 
 /**
@@ -78,8 +78,34 @@ export function isTested(status: IdeaStatus): boolean {
 export function queuePositions(ideas: readonly Idea[], results: Map<string, IdeaResult>): Map<string, number> {
   const waiting = ideas
     .filter((i) => ideaStatus(i, results) === "waiting")
-    .sort((a, b) => (a.confirmed_at ?? "").localeCompare(b.confirmed_at ?? "") || a.id.localeCompare(b.id));
+    .sort((a, b) => confirmedTime(a) - confirmedTime(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return new Map(waiting.map((idea, index) => [idea.id, index + 1]));
+}
+
+/** Confirmation time in milliseconds. Offsets and fractions differ between rows ("+00:00" vs
+ * "Z", with or without microseconds), so strings do not sort in time order. */
+function confirmedTime(idea: Pick<Idea, "confirmed_at">): number {
+  const ms = idea.confirmed_at ? Date.parse(idea.confirmed_at) : Number.NaN;
+  return Number.isNaN(ms) ? Number.MAX_SAFE_INTEGER : ms;
+}
+
+/** The passing lab row an apply request is based on, in the API's shape. */
+export function applyResultFrom(result: IdeaResult): ApplyResult | null {
+  const run = result.run;
+  if (!run || (result.status !== "passed_dev" && result.status !== "passed_holdout")) return null;
+  return {
+    run_key: run.key,
+    status: result.status,
+    timestamp: run.timestamp,
+    fingerprint: run.fingerprint ?? "",
+    diff: run.diff,
+    ci_low: run.ciLow,
+    ci_high: run.ciHigh,
+    losers_fixed: run.losersFixed,
+    winners_broken: run.winnersBroken,
+    periods_better: run.periodsBetter,
+    periods_total: run.periodsTotal,
+  };
 }
 
 export function queueText(position: number, limit: number): string {

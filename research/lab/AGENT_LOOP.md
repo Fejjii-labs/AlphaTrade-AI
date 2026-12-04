@@ -18,6 +18,7 @@ the schema and the scoring.
 ## Hard rules
 
 1. **Never edit** `run.py`, `replay.py`, `schema.py`, `stats.py`, `store.py`, `losers.py`,
+   `detail.py`, `backfill_detail.py`,
    `signals.py`, `build_trades.py`, `export_live.py`, `export_web.py`, `config.json`, the trade
    sets or manifest in `DATA`, `tests/`, or any row already in `leaderboard.csv`. The pass rule is
    fixed. If you think the harness is wrong, write that in the journal and stop; do not fix it
@@ -25,8 +26,13 @@ the schema and the scoring.
 2. **Never change production code, settings, env values or deploy anything.** You only create files
    in `candidates/`, and the files the runner writes (`leaderboard.csv`, `results/`), append to
    `JOURNAL.md`, `idea_links.json` and `idea_outcomes.json` (owner ideas only), and regenerate
-   the web page's copy of the leaderboard with `export_web.py`.
-3. **No network, no API keys, no LLM calls, no secrets.** The runner is offline.
+   the web page's copy of the leaderboard with `export_web.py`: `research-lab.json` and the
+   per-run files in `frontend/public/research-lab/runs/` (the Results charts; `export_web.py`
+   writes and removes them, you never edit one by hand).
+3. **No network, no API keys, no LLM calls, no secrets.** The runner is offline. The one allowed
+   network use is `git` against this repository's own remote: `git fetch` of its branches (the
+   "Owner ideas" step 1 below) and the final `git push` of your own branch. Nothing else reaches
+   the network.
 4. **At most `N` candidates per run.** A candidate is one idea: one change (or one filter), fixed
    numbers, written before it is run. Do not sweep numbers: no "same rule, threshold 1.0, 1.2, 1.5".
    A second variant of the same idea counts against `N`.
@@ -71,18 +77,28 @@ the scope (`family`, `coins`, `timeframe`), `confirmed_payload` and `confirmed_s
    `json.dumps(confirmed_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`
    encoded as UTF-8. If it does not match, do not run the idea: write it in `JOURNAL.md` and tell
    the parent session. (The export already skips such ideas; this is the second check.)
-1. **Skip ideas that already ran on an unmerged branch.** An idea leaves the export only once
-   the branch with its result is merged into `main`. Before anything else:
+1. **Skip ideas that already ran on a recent unmerged branch.** An idea leaves the export only
+   once the branch with its result is merged into `main`. Before anything else (this `git fetch`
+   is the one network use rule 3 allows):
    ```bash
-   git fetch origin '+refs/heads/claude/research-loop-*:refs/remotes/origin/claude/research-loop-*' \
+   git fetch origin main '+refs/heads/claude/research-loop-*:refs/remotes/origin/claude/research-loop-*' \
      '+refs/heads/claude/lab-*:refs/remotes/origin/claude/lab-*'
    for b in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin/claude/research-loop-* refs/remotes/origin/claude/lab-*); do
+     echo "== $b (last commit $(git log -1 --format=%cI "$b"))"
      git show "$b:research/lab/idea_links.json" 2>/dev/null
      git show "$b:research/lab/idea_outcomes.json" 2>/dev/null
    done
    ```
-   An idea id that appears in any of them (or in this branch's own files) has been handled:
-   skip it and say in the journal which branch holds it.
+   For each idea id that appears on one of those branches (or in this branch's own files):
+   - **Recent branch** (its last commit is at most 3 days old): the idea has been handled and its
+     result is waiting for review. Skip it and say in the journal which branch holds it.
+   - **Stale branch** (its last commit is more than 3 days old) whose result never reached
+     `main` (the id is not in `origin/main`'s `idea_links.json` or `idea_outcomes.json`; branches
+     land by squash-merge, so check the files, not the commit ancestry): that run was abandoned.
+     It must not block the idea forever. Treat the idea as **not run**: test it again tonight like
+     any other owner idea, and write in its `JOURNAL.md` entry the earlier branch name and that its
+     result was never merged. Do not copy numbers from the old branch.
+   - If the id is on both a recent and a stale branch, the recent one wins: skip it.
 2. **They come first, and set `N`.** Run the owner's ideas before your own, in the given order.
    Tonight `N` = min(5, max(3, number of owner ideas left after step 1)): 1 or 2 owner ideas leave
    room for 2 or 1 of your own, 3 leave none, 4 or 5 raise `N` to 4 or 5 (all of them owner
@@ -126,7 +142,7 @@ git checkout -b claude/lab-<topic>            # once; never reuse another agent'
 python -I research/lab/export_web.py           # refresh the Research lab page; a test fails if stale
 git add research/lab/candidates research/lab/leaderboard.csv research/lab/JOURNAL.md research/lab/results \
   research/lab/idea_links.json research/lab/idea_outcomes.json \
-  frontend/src/lib/research-lab/research-lab.json
+  frontend/src/lib/research-lab/research-lab.json frontend/public/research-lab/runs
 git commit -m "research(lab): <ids> dev/holdout results"     # add the trailers your session requires
 git push -u origin claude/lab-<topic>         # retry network errors up to 4 times; never force-push
 ```

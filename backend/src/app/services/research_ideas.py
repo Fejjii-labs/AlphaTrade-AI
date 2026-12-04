@@ -11,8 +11,13 @@ Concurrency: every state change loads the row ``FOR UPDATE`` and re-checks its s
 that transaction, and bumps ``revision`` when the words, scope, rule or status change. A model
 draft runs after the request has answered, with no transaction open during the call; its result
 is applied under a fresh lock only when the idea is still a draft at the revision the draft
-started from (and the draft is still the latest one requested). The export re-hashes every
-confirmed idea and skips any whose content no longer matches what was confirmed.
+started from (and the draft is still the latest one requested). Confirm carries the revision
+the owner saw and is refused when the idea changed since. The 30-a-day draft cap is counted
+under a per-organization PostgreSQL advisory lock, so parallel requests cannot overshoot it. The
+export re-hashes every confirmed idea and skips any whose content no longer matches what was
+confirmed; ``mark_exported`` stamps ``exported_at`` the first time an idea is handed to the loop,
+and an exported idea can no longer be withdrawn (the API cannot see lab results, which live in the
+repo; an idea only gets one after it was exported).
 
 Nothing here places, changes or cancels an order, changes a bot setting, calls an exchange or
 sends a message.
@@ -29,7 +34,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -38,6 +43,7 @@ from app.core.errors import ConflictError, NotFoundError, ValidationAppError
 from app.db.research_ideas import ResearchIdeaDraftRequestRow, ResearchIdeaRow
 from app.providers.llm import LLMProvider
 from app.schemas.research_ideas import (
+    ApplyRequest,
     Idea,
     IdeaComment,
     IdeaCreate,
@@ -85,6 +91,11 @@ def draft_in_progress(row: ResearchIdeaRow, now: datetime | None = None) -> bool
     return (now or _now()) - started < DRAFT_STALE_AFTER
 
 
+def _drafting(row: ResearchIdeaRow) -> bool:
+    """Only a draft can be drafting: a withdrawn or confirmed idea never shows it."""
+    return row.status == "draft" and draft_in_progress(row)
+
+
 def _draft_error(row: ResearchIdeaRow, drafting: bool) -> str | None:
     if row.status != "draft" or drafting:
         return None
@@ -93,8 +104,8 @@ def _draft_error(row: ResearchIdeaRow, drafting: bool) -> str | None:
     return row.draft_error
 
 
-def to_idea(row: ResearchIdeaRow) -> Idea:
-    drafting = draft_in_progress(row)
+def to_idea(row: ResearchIdeaRow, apply_requests: Iterable[ApplyRequest] = ()) -> Idea:
+    drafting = _drafting(row)
     return Idea(
         id=row.id,
         text=row.text,
@@ -118,6 +129,9 @@ def to_idea(row: ResearchIdeaRow) -> Idea:
         confirmed_sha256=row.confirmed_sha256,
         withdrawn_at=_aware(row.withdrawn_at),
         comments=[IdeaComment.model_validate(c) for c in row.comments or []],
+        revision=row.revision or 1,
+        exported_at=_aware(row.exported_at),
+        apply_requests=list(apply_requests),
     )
 
 
@@ -197,8 +211,25 @@ def drafts_used_today(session: Session, organization_id: uuid.UUID, now: datetim
     )
 
 
+def _cap_lock_key(organization_id: uuid.UUID) -> int:
+    """A stable signed 64-bit advisory-lock key for one organization's daily draft cap."""
+    digest = hashlib.sha256(b"research_idea_draft_cap:" + organization_id.bytes).digest()
+    return int.from_bytes(digest[:8], "big", signed=True)
+
+
+def _lock_draft_cap(session: Session, organization_id: uuid.UUID) -> None:
+    """Serialize count-then-insert of the daily cap per organization until this transaction
+    ends. PostgreSQL only; SQLite (tests, local) serializes writers on its own."""
+    if session.get_bind().dialect.name != "postgresql":
+        return
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(:key)"), {"key": _cap_lock_key(organization_id)}
+    )
+
+
 def _start_draft(session: Session, row: ResearchIdeaRow, user_id: uuid.UUID) -> DraftJob | None:
     """Mark the (locked) idea as drafting and count the request. None over the daily cap."""
+    _lock_draft_cap(session, row.organization_id)
     now = _now()
     if drafts_used_today(session, row.organization_id, now) >= DAILY_DRAFT_LIMIT:
         row.draft_state, row.draft_token, row.draft_error = "idle", None, "daily_limit"
@@ -363,6 +394,8 @@ def update_idea(
     if "rule" in fields and body.rule is not None:
         row.rule = body.rule.model_dump(mode="json")
         row.rule_source = "owner"
+        if not draft_in_progress(row):
+            row.draft_error = None  # the owner's rule replaces a failed draft's reason
     _bump(row)  # a draft still running for the old content is discarded when it finishes
     session.commit()
     return row
@@ -387,11 +420,20 @@ def payload_sha256(payload: Mapping[str, Any]) -> str:
 
 
 def confirm_idea(
-    session: Session, organization_id: uuid.UUID, idea_id: uuid.UUID
+    session: Session, organization_id: uuid.UUID, idea_id: uuid.UUID, *, revision: int
 ) -> ResearchIdeaRow:
-    """Queue the idea for the nightly run. Needs a complete precise rule; no edits afterwards."""
+    """Queue the idea for the nightly run. Needs a complete precise rule; no edits afterwards.
+
+    ``revision`` is the one the owner saw: if the idea changed since (a draft landed, an edit
+    from another tab), confirming is refused so nothing is queued that he did not read.
+    """
     row = _locked(session, organization_id, idea_id)
     _require_draft(row, "confirmed")
+    if row.revision != revision:
+        raise ConflictError(
+            "This idea changed since you opened it (for example a new draft arrived, or it was "
+            "edited in another tab). Check it again, then confirm."
+        )
     if draft_in_progress(row):
         raise ConflictError("A draft is still being written; confirm once it has arrived.")
     if row.rule is None:
@@ -411,8 +453,15 @@ def withdraw_idea(
     row = _locked(session, organization_id, idea_id)
     if row.status not in {"draft", "confirmed"}:
         raise ConflictError(f"This idea is already {row.status}.")
+    if row.exported_at is not None:
+        raise ConflictError(
+            "This idea was already handed to a nightly lab run, so it can no longer be "
+            "withdrawn. Its result will show here."
+        )
     row.status = "withdrawn"
     row.withdrawn_at = _now()
+    # A draft still running is dropped when it finishes (its token no longer matches).
+    row.draft_state, row.draft_token = "idle", None
     _bump(row)
     session.commit()
     return row
@@ -559,3 +608,32 @@ def export_for_tonight(
         "skipped_changed_after_confirm": skipped,
         "ideas": ideas,
     }
+
+
+def mark_exported(
+    session: Session,
+    organization_id: uuid.UUID,
+    idea_ids: Iterable[uuid.UUID | str],
+    now: datetime | None = None,
+) -> int:
+    """Stamp ``exported_at`` on ideas the nightly export handed to the loop (first time only).
+
+    The only write of the export, in its own short transaction after the read-only one. Once
+    stamped, the idea can no longer be withdrawn. Returns how many rows were stamped.
+    """
+    ids = [uuid.UUID(str(i)) for i in idea_ids]
+    if not ids:
+        return 0
+    result = session.execute(
+        update(ResearchIdeaRow)
+        .where(
+            ResearchIdeaRow.organization_id == organization_id,
+            ResearchIdeaRow.id.in_(ids),
+            ResearchIdeaRow.status == "confirmed",
+            ResearchIdeaRow.exported_at.is_(None),
+        )
+        .values(exported_at=now or _now())
+        .execution_options(synchronize_session=False)
+    )
+    session.commit()
+    return int(getattr(result, "rowcount", 0) or 0)

@@ -7,6 +7,34 @@ export type IdeaTimeframe = "15m" | "30m" | "1h" | "4h";
 export type IdeaStoredStatus = "draft" | "confirmed" | "withdrawn";
 export type LabFit = "expressible" | "needs_extension";
 export type DraftError = "unavailable" | "daily_limit" | "interrupted" | "discarded";
+export type ApplyStatus = "open" | "done" | "declined";
+
+/** The lab result an apply request is based on (a passing row of research-lab.json). */
+export type ApplyResult = {
+  run_key: string;
+  status: "passed_dev" | "passed_holdout";
+  timestamp: string;
+  fingerprint: string;
+  diff: number;
+  ci_low: number;
+  ci_high: number;
+  losers_fixed: number;
+  winners_broken: number;
+  periods_better: number;
+  periods_total: number;
+};
+
+/** "Ask to apply to the bot": a record only. Nothing goes live until the owner confirms the change. */
+export type ApplyRequest = {
+  id: string;
+  idea_id: string;
+  status: ApplyStatus;
+  confirmed_sha256: string;
+  result: ApplyResult;
+  note: string | null;
+  created_at: string;
+  resolved_at: string | null;
+};
 
 export type IdeaExample = {
   day: string;
@@ -52,6 +80,12 @@ export type Idea = {
   confirmed_sha256: string | null;
   withdrawn_at: string | null;
   comments: IdeaComment[];
+  /** Bumped by every change; confirm sends the one the owner saw (409 if it moved on). */
+  revision: number;
+  /** When the nightly export first handed it to the lab; it can no longer be withdrawn. */
+  exported_at: string | null;
+  /** Requests to apply it to the bot, newest first. */
+  apply_requests: ApplyRequest[];
 };
 
 export type IdeasResponse = { sample: boolean; nightly_limit: number; watchlist: string[]; ideas: Idea[] };
@@ -76,7 +110,11 @@ export const researchIdeasApi = {
   update: (id: string, body: IdeaUpdate) =>
     apiFetch<Idea>(path(id), { auth: true, method: "PATCH", body: JSON.stringify(body) }),
   redraft: (id: string) => post<Idea>(path(id, "/draft")),
-  confirm: (id: string) => post<Idea>(path(id, "/confirm")),
+  confirm: (id: string, revision: number) => post<Idea>(path(id, "/confirm"), { revision }),
   withdraw: (id: string) => post<Idea>(path(id, "/withdraw")),
   comment: (id: string, text: string) => post<Idea>(path(id, "/comments"), { text }),
+  askToApply: (id: string, body: { confirmed_sha256: string; result: ApplyResult; note: string | null }) =>
+    post<Idea>(path(id, "/apply-requests"), body),
+  resolveApply: (id: string, requestId: string, status: "done" | "declined") =>
+    post<Idea>(path(id, `/apply-requests/${encodeURIComponent(requestId)}/resolve`), { status }),
 };

@@ -1,6 +1,8 @@
 import { ClipboardCheck, FileLock, GitCompareArrows, Lock, Receipt } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import Link from "next/link";
 
+import { RunDetail } from "@/components/research/results/RunDetail";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
@@ -72,6 +74,26 @@ function Idea({ run }: { run: ResearchRun }) {
   );
 }
 
+export const RUN_DETAIL_ID = "research-run-detail";
+
+export function runHref(run: ResearchRun): string {
+  return `/research?tab=results&run=${encodeURIComponent(run.key)}#${RUN_DETAIL_ID}`;
+}
+
+/** Opens the run's comparison charts (same page, own URL). */
+function OpenRun({ run }: { run: ResearchRun }) {
+  return (
+    <Link
+      href={runHref(run)}
+      className="whitespace-nowrap text-accent underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+      aria-label={`Open ${run.title}: charts and trades`}
+      data-testid="research-open-run"
+    >
+      Open
+    </Link>
+  );
+}
+
 const COLUMNS: DataTableColumn<ResearchRun>[] = [
   { id: "idea", header: "Idea", cell: (run) => <Idea run={run} /> },
   { id: "set", header: "Tested on", cell: (run) => <SetBadge run={run} /> },
@@ -88,9 +110,10 @@ const COLUMNS: DataTableColumn<ResearchRun>[] = [
     header: "Fingerprint",
     cell: (run) => <span className="font-data text-caption text-text-muted">{run.fingerprint}</span>,
   },
+  { id: "open", header: "Charts", cell: (run) => <OpenRun run={run} /> },
 ];
 
-function RunCard({ run }: { run: ResearchRun }) {
+function RunCard({ run, link = true }: { run: ResearchRun; link?: boolean }) {
   return (
     <li>
       <Card className="space-y-3 p-4" data-testid="research-run-card">
@@ -116,7 +139,10 @@ function RunCard({ run }: { run: ResearchRun }) {
           </div>
           <div className="col-span-2 flex items-center justify-between gap-3">
             <SetBadge run={run} />
-            <span className="font-data text-text-muted">{run.fingerprint}</span>
+            <span className="flex items-center gap-3">
+              <span className="font-data text-text-muted">{run.fingerprint}</span>
+              {link ? <OpenRun run={run} /> : null}
+            </span>
           </div>
         </dl>
       </Card>
@@ -173,11 +199,25 @@ export function ResearchLab({ data, focusKey = null }: { data: ResearchLabData; 
       </section>
 
       {focused ? (
-        <section className="space-y-3" aria-labelledby="research-focused-run" data-testid="research-focused-run">
-          <SectionHeader title="The run you opened from Ideas" headingId="research-focused-run" />
+        <section
+          id={RUN_DETAIL_ID}
+          className="scroll-mt-4 space-y-3"
+          aria-labelledby="research-focused-run"
+          data-testid="research-focused-run"
+        >
+          <SectionHeader
+            title="The run you opened"
+            headingId="research-focused-run"
+            actions={
+              <Link href="/research?tab=results" className="text-caption text-accent underline-offset-2 hover:underline">
+                Close
+              </Link>
+            }
+          />
           <ul className="max-w-xl">
-            <RunCard run={focused} />
+            <RunCard run={focused} link={false} />
           </ul>
+          <RunDetail key={focused.key} run={focused} />
         </section>
       ) : null}
 

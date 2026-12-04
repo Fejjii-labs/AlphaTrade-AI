@@ -7,10 +7,11 @@ import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FieldError, Input, Label, Select, Textarea } from "@/components/ui/input";
-import { friendlyError } from "@/lib/api/client";
+import { ApiError, friendlyError } from "@/lib/api/client";
 import { type DraftError, type Idea, type IdeaRule, researchIdeasApi } from "@/lib/api/research-ideas";
 import { formatInterval, formatR, setLabel } from "@/lib/research-lab";
 import {
+  applyResultFrom,
   FAMILY_LABEL,
   type IdeaResult,
   type IdeaStatus,
@@ -37,6 +38,17 @@ export const DRAFT_ERROR_TEXT: Record<DraftError, string> = {
     "today's limit of 30 automatic drafts is reached. Write the precise rule yourself, or try drafting again tomorrow (UTC).",
   interrupted: "the automatic draft did not finish. Write the precise rule yourself, or try drafting again.",
   discarded: "The automatic draft that was running was dropped because you changed the idea meanwhile.",
+};
+
+/** Why "Try drafting again" did not land on an idea that already has a rule (kept as it was). */
+export const REDRAFT_ERROR_TEXT: Record<DraftError, string> = {
+  unavailable:
+    "Drafting again did not work: the model could not draft it. The precise rule below is unchanged; edit it yourself or try again.",
+  daily_limit:
+    "Drafting again did not work: today's limit of 30 automatic drafts is reached. The precise rule below is unchanged; edit it yourself or try again tomorrow (UTC).",
+  interrupted:
+    "Drafting again did not finish. The precise rule below is unchanged; edit it yourself or try again.",
+  discarded: DRAFT_ERROR_TEXT.discarded,
 };
 
 const EMPTY_RULE: IdeaRule = {
@@ -68,6 +80,7 @@ export function IdeaCard({
   nightlyLimit,
   readOnly,
   onChange,
+  onReload,
 }: {
   idea: Idea;
   status: IdeaStatus;
@@ -76,13 +89,19 @@ export function IdeaCard({
   nightlyLimit: number;
   readOnly: boolean;
   onChange: (idea: Idea) => void;
+  /** Reload the list (the idea changed on the server since the owner read it). */
+  onReload: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
   const title = idea.rule?.title ?? (idea.text.length > 80 ? `${idea.text.slice(0, 79)}…` : idea.text);
-  const canWithdraw = !readOnly && (status === "draft" || status === "waiting");
+  // Only a draft can be drafting: a withdrawn idea never shows it.
+  const drafting = idea.drafting && idea.status === "draft";
+  const handedToLab = Boolean(idea.exported_at);
+  const canWithdraw = !readOnly && (status === "draft" || status === "waiting") && !handedToLab;
+  const passed = status === "passed_dev" || status === "passed_holdout";
 
   const act = async (call: () => Promise<Idea>) => {
     setBusy(true);
@@ -93,6 +112,25 @@ export function IdeaCard({
     } catch (err) {
       setError(friendlyError(err, "That did not work."));
       return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Confirm carries the revision the owner read; if the idea changed since (a draft landed from
+  // another tab), the server refuses with 409 and the card reloads to show what changed.
+  const confirm = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onChange(await researchIdeasApi.confirm(idea.id, idea.revision));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setError(`${friendlyError(err, "This idea changed since you opened it.")} The card has been reloaded.`);
+        onReload();
+      } else {
+        setError(friendlyError(err, "That did not work."));
+      }
     } finally {
       setBusy(false);
     }
@@ -116,7 +154,7 @@ export function IdeaCard({
           <p className="whitespace-pre-wrap break-words text-body">{idea.text}</p>
         </section>
 
-        {idea.drafting ? (
+        {drafting ? (
           <p className="rounded-control border border-info-border bg-info-muted px-3 py-2 text-body" role="status" data-testid="idea-drafting">
             Drafting the precise rule… This can take a minute or two; the card updates by itself.
           </p>
@@ -126,8 +164,18 @@ export function IdeaCard({
             Draft needs writing: {DRAFT_ERROR_TEXT[idea.draft_error ?? "unavailable"]}
           </p>
         ) : null}
-        {!idea.needs_writing && idea.status === "draft" && idea.draft_error === "discarded" ? (
-          <p className="text-caption text-text-muted" data-testid="idea-draft-discarded">{DRAFT_ERROR_TEXT.discarded}</p>
+        {!idea.needs_writing && !drafting && idea.status === "draft" && idea.draft_error ? (
+          <p
+            className={
+              idea.draft_error === "discarded"
+                ? "text-caption text-text-muted"
+                : "rounded-control border border-warning-border bg-warning-muted px-3 py-2 text-body"
+            }
+            role="status"
+            data-testid="idea-draft-error"
+          >
+            {REDRAFT_ERROR_TEXT[idea.draft_error]}
+          </p>
         ) : null}
 
         {editing ? (
@@ -162,7 +210,10 @@ export function IdeaCard({
         {status === "waiting" && queuePosition ? (
           <p className="text-body text-text-secondary" data-testid="idea-queue">{queueText(queuePosition, nightlyLimit)}</p>
         ) : null}
-        {result && isTested(status) ? <ResultView result={result} status={status} /> : null}
+        {result && isTested(status) ? <ResultView result={result} /> : null}
+        {result && passed && idea.status === "confirmed" ? (
+          <ApplyToBot idea={idea} result={result} readOnly={readOnly} onChange={onChange} />
+        ) : null}
 
         <Dates idea={idea} testedOn={result?.date ?? null} />
 
@@ -170,18 +221,18 @@ export function IdeaCard({
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
-              disabled={busy || idea.drafting || idea.needs_writing || !idea.rule}
-              onClick={() => void act(() => researchIdeasApi.confirm(idea.id))}
+              disabled={busy || drafting || idea.needs_writing || !idea.rule}
+              onClick={() => void confirm()}
             >
               Confirm for tonight
             </Button>
-            <Button type="button" variant="secondary" disabled={busy || idea.drafting} onClick={() => setEditing(true)}>
+            <Button type="button" variant="secondary" disabled={busy || drafting} onClick={() => setEditing(true)}>
               {idea.rule ? "Edit the precise rule" : "Write the precise rule"}
             </Button>
             <Button
               type="button"
               variant="ghost"
-              disabled={busy || idea.drafting || idea.draft_error === "daily_limit"}
+              disabled={busy || drafting || idea.draft_error === "daily_limit"}
               onClick={() => void act(() => researchIdeasApi.redraft(idea.id))}
             >
               Try drafting again
@@ -195,6 +246,12 @@ export function IdeaCard({
           </p>
         ) : null}
 
+        {status === "waiting" && handedToLab && !readOnly ? (
+          <p className="text-caption text-text-muted" data-testid="idea-handed-to-lab">
+            Handed to the nightly lab run on {formatWhen(idea.exported_at)}, so it can no longer be withdrawn. Its result
+            shows here once the run is merged.
+          </p>
+        ) : null}
         {canWithdraw ? (
           withdrawing ? (
             <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Withdraw this idea?">
@@ -308,8 +365,7 @@ function RuleEditor({
   );
 }
 
-function ResultView({ result, status }: { result: IdeaResult; status: IdeaStatus }) {
-  const passed = status === "passed_dev" || status === "passed_holdout";
+function ResultView({ result }: { result: IdeaResult }) {
   if (!result.run) {
     return (
       <p className="rounded-control border border-warning-border bg-warning-muted px-3 py-2 text-body" data-testid="idea-result">
@@ -342,14 +398,127 @@ function ResultView({ result, status }: { result: IdeaResult; status: IdeaStatus
           See it in Results
         </Link>
       </p>
-      {passed ? (
+    </section>
+  );
+}
+
+export const APPLY_SENT_TEXT = "Request sent: Claude will prepare the change; nothing goes live until you confirm it.";
+
+/**
+ * "Ask to apply to the bot" on a passed idea. It only records a request (at most one open per
+ * idea); it changes no bot setting, env value, strategy or order. The owner marks it done or
+ * declined here.
+ */
+function ApplyToBot({
+  idea,
+  result,
+  readOnly,
+  onChange,
+}: {
+  idea: Idea;
+  result: IdeaResult;
+  readOnly: boolean;
+  onChange: (idea: Idea) => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const basis = applyResultFrom(result);
+  const open = idea.apply_requests.find((r) => r.status === "open") ?? null;
+  const last = open ? null : (idea.apply_requests[0] ?? null);
+
+  const run = async (call: () => Promise<Idea>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      onChange(await call());
+      return true;
+    } catch (err) {
+      setError(friendlyError(err, "That did not work."));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const send = async () => {
+    if (!basis || !idea.confirmed_sha256) return;
+    const sha = idea.confirmed_sha256;
+    const ok = await run(() => researchIdeasApi.askToApply(idea.id, { confirmed_sha256: sha, result: basis, note: note.trim() || null }));
+    if (ok) {
+      setAsking(false);
+      setNote("");
+    }
+  };
+
+  return (
+    <section aria-label="Apply to the bot" className="space-y-2 rounded-control border border-border-subtle p-3" data-testid="idea-apply">
+      {open ? (
+        <>
+          <p className="text-body" role="status" data-testid="apply-request-sent">
+            {APPLY_SENT_TEXT}
+          </p>
+          <p className="text-caption text-text-muted">
+            Sent {formatWhen(open.created_at)}
+            {open.note ? ` · Your note: ${open.note}` : ""}
+          </p>
+          {!readOnly ? (
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => researchIdeasApi.resolveApply(idea.id, open.id, "done"))}>
+                Mark done
+              </Button>
+              <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void run(() => researchIdeasApi.resolveApply(idea.id, open.id, "declined"))}>
+                Decline
+              </Button>
+            </div>
+          ) : null}
+        </>
+      ) : asking && !readOnly ? (
+        <form
+          className="space-y-2"
+          aria-label="Ask to apply to the bot"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send();
+          }}
+        >
+          <Label htmlFor={`apply-note-${idea.id}`}>Note for Claude (optional)</Label>
+          <Textarea id={`apply-note-${idea.id}`} className="min-h-[56px]" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+          <p className="text-caption text-text-muted">
+            This only sends a request. Claude prepares the change as a pull request; nothing changes on the bot until you
+            confirm it.
+          </p>
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" disabled={busy}>
+              Send request
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" variant="secondary" disabled>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={readOnly || busy || !basis || !idea.confirmed_sha256}
+            onClick={() => setAsking(true)}
+          >
             Ask to apply to the bot
           </Button>
-          <span className="text-caption text-text-muted">Coming later. A pass is a lead to try on the demo, not proof.</span>
+          <span className="text-caption text-text-muted">
+            {readOnly ? "Off in the demo. " : ""}A pass is a lead to try on the demo, not proof.
+          </span>
         </div>
+      )}
+      {last ? (
+        <p className="text-caption text-text-muted" data-testid="apply-request-last">
+          Last request {last.status === "done" ? "marked done" : "declined"} {formatWhen(last.resolved_at)}.
+        </p>
       ) : null}
+      <FieldError message={error} />
     </section>
   );
 }

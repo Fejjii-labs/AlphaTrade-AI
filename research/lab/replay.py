@@ -607,4 +607,5 @@ def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float) -> dict:
     if res is None:
         return {"taken": False, "reason": "bad_geometry", "r": 0.0, "exit_ms": None, "hits": 0, "mfe_r": 0.0}
     return {"taken": True, "reason": None, "r": res["r"], "exit_ms": res["exit_ms"],
-            "hits": res["hits"], "mfe_r": res["mfe_r"]}
+            "hits": res["hits"], "mfe_r": res["mfe_r"],
+            "ladder": ladder, "fills": res["fills"]}  # display only (detail.py); never scored

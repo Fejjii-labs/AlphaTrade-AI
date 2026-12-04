@@ -29,6 +29,11 @@ export type ResearchRun = {
   fingerprint: string;
   /** The owner ideas linked to this run's candidate (research/lab/idea_links.json); usually none. */
   ideaIds: string[];
+  /**
+   * The per-run file under /research-lab/runs/ (breakdowns; trade lists when `trades`), fetched
+   * when the run is opened. Null for locked-data runs and runs with no stored result.
+   */
+  detail?: { file: string; trades: boolean } | null;
 };
 
 export type ResearchPassRuleSet = {

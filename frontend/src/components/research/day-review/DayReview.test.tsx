@@ -287,6 +287,57 @@ describe("DayReview", () => {
     expect(get).toHaveBeenCalledTimes(2);
   });
 
+  it("clears a saved verdict through the DELETE route", async () => {
+    const saved = SETUPS.map((s, i) =>
+      i === 0 ? { ...s, feedback: { verdict: "good_call" as const, note: "clean setup", updated_at: "2026-12-01T02:00:00Z" } } : s,
+    );
+    get.mockResolvedValue(review({ setups: saved }));
+    const clear = vi.spyOn(researchDayReviewApi, "clearFeedback").mockResolvedValue(undefined);
+    render(<DayReview initialDay="2026-11-30" />);
+    fireEvent.click(within(await screen.findByTestId("coin-day-BTCUSDT")).getByRole("button", { name: /Nested N2/ }));
+    const panel = await screen.findByTestId("setup-panel");
+    expect(within(panel).getByRole("button", { name: "Good call" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(panel).getByLabelText(/Short note/)).toHaveValue("clean setup");
+    fireEvent.click(within(panel).getByRole("button", { name: "Clear verdict" }));
+    await waitFor(() => expect(clear).toHaveBeenCalledWith("a".repeat(32)));
+    expect(await within(panel).findByText("Verdict cleared.")).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Good call" })).toHaveAttribute("aria-pressed", "false");
+    expect(within(panel).getByLabelText(/Short note/)).toHaveValue("");
+    expect(within(panel).queryByRole("button", { name: "Clear verdict" })).not.toBeInTheDocument();
+  });
+
+  it("offers no Clear verdict without a verdict or on the demo", async () => {
+    get.mockResolvedValue(review({ sample: true, setups: SETUPS.map((s) => ({ ...s, feedback: { verdict: "bot_wrong" as const, note: null, updated_at: "2026-12-01T02:00:00Z" } })) }));
+    render(<DayReview initialDay="2026-11-30" />);
+    fireEvent.click(within(await screen.findByTestId("coin-day-BTCUSDT")).getByRole("button", { name: /Nested N2/ }));
+    const panel = await screen.findByTestId("setup-panel");
+    expect(within(panel).queryByRole("button", { name: "Clear verdict" })).not.toBeInTheDocument();
+  });
+
+  it("says when a day was truncated to its first setups", async () => {
+    const summary = {
+      setups: 3,
+      reached_final_check: 2,
+      traded: 1,
+      turned_down: 1,
+      never_confirmed: 1,
+      all_eligible_simulated: 2,
+      all_eligible_r: 2.15,
+      all_eligible_open: 0,
+      coins: ["BTCUSDT", "ETHUSDT"],
+    };
+    get.mockResolvedValueOnce(review({ summary: { ...summary, truncated: true, setup_row_limit: 4000 } }));
+    const { unmount } = render(<DayReview initialDay="2026-11-30" />);
+    expect(await screen.findByTestId("day-review-truncated")).toHaveTextContent(
+      "Showing the first 3 setups of this day. The bot recorded more than 4,000 setup records",
+    );
+    unmount();
+    get.mockResolvedValueOnce(review({ summary }));
+    render(<DayReview initialDay="2026-11-30" />);
+    await screen.findByTestId("day-review-summary");
+    expect(screen.queryByTestId("day-review-truncated")).not.toBeInTheDocument();
+  });
+
   it("loads another day from the picker", async () => {
     render(<DayReview initialDay="2026-11-30" />);
     await screen.findByTestId("day-review-summary");

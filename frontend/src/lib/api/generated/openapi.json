@@ -2705,6 +2705,202 @@
         "title": "AnalyticsDateRange",
         "type": "object"
       },
+      "ApplyRequest": {
+        "description": "The owner asked for this passed idea to be prepared as a change to the bot. A record\nonly: nothing goes live until the owner confirms the prepared change.",
+        "properties": {
+          "confirmed_sha256": {
+            "title": "Confirmed Sha256",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "idea_id": {
+            "format": "uuid",
+            "title": "Idea Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "result": {
+            "$ref": "#/components/schemas/ApplyResult"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "done",
+              "declined"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "idea_id",
+          "status",
+          "confirmed_sha256",
+          "result",
+          "note",
+          "created_at",
+          "resolved_at"
+        ],
+        "title": "ApplyRequest",
+        "type": "object"
+      },
+      "ApplyRequestCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Confirmed Sha256",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "result": {
+            "$ref": "#/components/schemas/ApplyResult"
+          }
+        },
+        "required": [
+          "confirmed_sha256",
+          "result"
+        ],
+        "title": "ApplyRequestCreate",
+        "type": "object"
+      },
+      "ApplyRequestResolve": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "done",
+              "declined"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ApplyRequestResolve",
+        "type": "object"
+      },
+      "ApplyResult": {
+        "additionalProperties": false,
+        "description": "The lab result an apply request is based on (a passing row of ``research-lab.json``).\n\nThe API cannot read the lab export, so the page sends it; the apply-request export checks\nit against the export when given one (``result_check``).",
+        "properties": {
+          "ci_high": {
+            "title": "Ci High",
+            "type": "number"
+          },
+          "ci_low": {
+            "title": "Ci Low",
+            "type": "number"
+          },
+          "diff": {
+            "title": "Diff",
+            "type": "number"
+          },
+          "fingerprint": {
+            "default": "",
+            "maxLength": 40,
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "losers_fixed": {
+            "minimum": 0.0,
+            "title": "Losers Fixed",
+            "type": "integer"
+          },
+          "periods_better": {
+            "minimum": 0.0,
+            "title": "Periods Better",
+            "type": "integer"
+          },
+          "periods_total": {
+            "minimum": 0.0,
+            "title": "Periods Total",
+            "type": "integer"
+          },
+          "run_key": {
+            "pattern": "^[0-9]{1,6}:[A-Za-z0-9_.-]{1,80}:(dev|holdout)$",
+            "title": "Run Key",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "passed_dev",
+              "passed_holdout"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "timestamp": {
+            "maxLength": 40,
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "winners_broken": {
+            "minimum": 0.0,
+            "title": "Winners Broken",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_key",
+          "status",
+          "timestamp",
+          "diff",
+          "ci_low",
+          "ci_high",
+          "losers_fixed",
+          "winners_broken",
+          "periods_better",
+          "periods_total"
+        ],
+        "title": "ApplyResult",
+        "type": "object"
+      },
       "ApprovalAction": {
         "enum": [
           "approve",
@@ -11590,6 +11786,18 @@
             "title": "Reached Final Check",
             "type": "integer"
           },
+          "setup_row_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many setup records the review reads at most",
+            "title": "Setup Row Limit"
+          },
           "setups": {
             "title": "Setups",
             "type": "integer"
@@ -11597,6 +11805,12 @@
           "traded": {
             "title": "Traded",
             "type": "integer"
+          },
+          "truncated": {
+            "default": false,
+            "description": "The day held more setup records than the review reads; only the earliest ones are shown (and counted here)",
+            "title": "Truncated",
+            "type": "boolean"
           },
           "turned_down": {
             "title": "Turned Down",
@@ -20276,6 +20490,14 @@
       },
       "Idea": {
         "properties": {
+          "apply_requests": {
+            "description": "Requests to apply it to the bot, newest first",
+            "items": {
+              "$ref": "#/components/schemas/ApplyRequest"
+            },
+            "title": "Apply Requests",
+            "type": "array"
+          },
           "coins": {
             "items": {
               "type": "string"
@@ -20393,6 +20615,19 @@
             "title": "Examples",
             "type": "array"
           },
+          "exported_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the nightly export first handed it to the lab; no withdraw after that",
+            "title": "Exported At"
+          },
           "family": {
             "enum": [
               "nested",
@@ -20412,6 +20647,12 @@
             "description": "A draft whose precise rule is not written yet",
             "title": "Needs Writing",
             "type": "boolean"
+          },
+          "revision": {
+            "default": 1,
+            "description": "Bumped by every change; confirm must send the one it saw",
+            "title": "Revision",
+            "type": "integer"
           },
           "rule": {
             "anyOf": [
@@ -20546,6 +20787,22 @@
           "text"
         ],
         "title": "IdeaCommentCreate",
+        "type": "object"
+      },
+      "IdeaConfirm": {
+        "additionalProperties": false,
+        "description": "The revision the owner saw. Confirm is refused (409) if the idea changed since then.",
+        "properties": {
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "IdeaConfirm",
         "type": "object"
       },
       "IdeaCreate": {
@@ -82676,6 +82933,132 @@
         ]
       }
     },
+    "/research/ideas/{idea_id}/apply-requests": {
+      "post": {
+        "operationId": "request_apply_research_idea_research_ideas__idea_id__apply_requests_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "idea_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Idea Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyRequestCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Idea"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask to apply a passed idea to the bot (records the request only; changes nothing)",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/ideas/{idea_id}/apply-requests/{request_id}/resolve": {
+      "post": {
+        "operationId": "resolve_apply_research_idea_research_ideas__idea_id__apply_requests__request_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "idea_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Idea Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyRequestResolve"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Idea"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mark an open apply request done or declined (records only; changes nothing)",
+        "tags": [
+          "research"
+        ]
+      }
+    },
     "/research/ideas/{idea_id}/comments": {
       "post": {
         "operationId": "comment_research_idea_research_ideas__idea_id__comments_post",
@@ -82749,6 +83132,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaConfirm"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -82872,7 +83265,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Withdraw an idea before it runs",
+        "summary": "Withdraw an idea before the nightly export has handed it to the lab",
         "tags": [
           "research"
         ]
