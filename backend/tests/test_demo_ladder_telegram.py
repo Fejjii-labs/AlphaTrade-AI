@@ -481,3 +481,113 @@ def test_the_next_target_dollars_scale_with_the_contract_size() -> None:
     lines = text.splitlines()
     assert lines[1].startswith("Closed 30% at 110 · +$29.62 ")
     assert lines[-1] == "Remaining: 70% · next target TP2 120 (4.00R ≈ +$39.74 on 20%)"
+
+
+def _open_page_plan() -> Any:
+    from tests.test_partial_exit_demo import four_target_payload
+
+    plan, _command, _evidence = _inputs()
+    planned = four_target_payload()["risk_and_exits"]["targets"]  # type: ignore[index]
+    plan.quantity = SimpleNamespace(value=Decimal("1.000"))
+    plan.risk_and_exits = SimpleNamespace(
+        stop=SimpleNamespace(value=Decimal("95")),
+        targets=[
+            SimpleNamespace(
+                order=target["order"],
+                price=SimpleNamespace(value=Decimal(target["price"]["value"])),
+                quantity_fraction=Decimal(target["quantity_fraction"]),
+            )
+            for target in planned
+        ],
+    )
+    return plan
+
+
+def _queued_open_page(monkeypatch: pytest.MonkeyPatch, **kwargs: Any) -> str:
+    """The open page ``_queue_trade_telegram`` builds, with the trade lookups faked."""
+
+    from app.services import demo_trade_telegram, governed_blofin_demo
+
+    trade = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        symbol="HYPEUSDT",
+        timeframe="1h",
+        direction=TradeDirection.LONG,
+        entry_price=Decimal("100"),
+        entry_time=None,
+    )
+    bodies: list[str] = []
+    monkeypatch.setattr(governed_blofin_demo, "demo_trade_pages_enabled", lambda s, c: True)
+    monkeypatch.setattr(demo_trade_telegram, "demo_trade_pages_enabled", lambda s, c: True)
+    monkeypatch.setattr(demo_trade_telegram, "telegram_message_switched_on", lambda *a: True)
+    monkeypatch.setattr(governed_blofin_demo, "_journal_trade", lambda s, c: trade)
+    monkeypatch.setattr(governed_blofin_demo, "_strategy_name", lambda s, p, o: "Nested")
+    monkeypatch.setattr(governed_blofin_demo, "plan_family_risk_percent", lambda plan: None)
+    monkeypatch.setattr(
+        demo_trade_telegram, "_queue", lambda s, st, code, tr, body: bodies.append(body)
+    )
+    from contextlib import nullcontext
+
+    session = SimpleNamespace(no_autoflush=nullcontext())
+    command = SimpleNamespace(id=COMMAND, organization_id=trade.organization_id)
+    governed_blofin_demo._queue_trade_telegram(
+        session, _settings(), command, _open_page_plan(), opened=True, **kwargs
+    )
+    assert len(bodies) == 1
+    return bodies[0]
+
+
+def test_the_open_page_sizes_the_legs_from_the_filled_entry_when_known(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.governed_blofin_demo import _filled_contracts
+
+    fills = SimpleNamespace(
+        fills=tuple(SimpleNamespace(quantity=Decimal(q)) for q in ("0.200", "0.300"))
+            SimpleNamespace(quantity=Decimal("0.200")),
+            SimpleNamespace(quantity=Decimal("0.300")),
+        )
+    )
+    assert _filled_contracts(fills) == Decimal("0.500")  # type: ignore[arg-type]
+    assert _filled_contracts(SimpleNamespace(fills=())) is None  # type: ignore[arg-type]
+    assert _filled_contracts(None) is None
+    assert planned[4].startswith("Targets: TP1 110 (2.00R ≈ +$2.96 on 30%), TP2 120 (4.00R ≈ ")
+    planned = _queued_open_page(monkeypatch).splitlines()
+    assert planned[3] == "Stop: 95 (risk $5.00)"
+    assert planned[4].startswith(
+        "Targets: TP1 110 (2.00R ≈ +$2.96 on 30%), TP2 120 (4.00R ≈ +$3.97"
+    )
+
+    # Half the planned size filled: the risk and every leg are half, like the TP messages.
+    filled = _queued_open_page(monkeypatch, filled_contracts=Decimal("0.500")).splitlines()
+    assert filled[3] == "Stop: 95 (risk $2.50)"
+    assert filled[4] == (
+        "Targets: TP1 110 (2.00R ≈ +$1.48 on 30%), TP2 120 (4.00R ≈ +$1.99 on 20%), "
+        "TP3 130 (6.00R ≈ +$2.99 on 20%), TP4 140 (8.00R ≈ +$1.99 on 10%)"
+    )
+
+
+def test_the_open_page_falls_back_to_r_only_when_the_dollars_cannot_be_worked_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import demo_trade_telegram, governed_blofin_demo
+
+    r_only = "Targets: TP1 110 (2.00R), TP2 120 (4.00R), TP3 130 (6.00R), TP4 140 (8.00R)"
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise ValueError("no ladder")
+
+    # The ladder sizes fail: the page still goes out, priced from the planned fractions.
+    with monkeypatch.context() as patched:
+        patched.setattr(governed_blofin_demo, "demo_entry_terms", broken)
+        assert governed_blofin_demo._ladder_target_coins(_open_page_plan(), Decimal("100")) is None
+        page = _queued_open_page(patched).splitlines()
+        assert page[0].startswith("🟢 Demo trade opened: HYPE long")
+        assert page[4].startswith("Targets: TP1 110 (2.00R ≈ +$2.96 on 30%)")
+
+    # The dollar estimate itself fails: the targets keep their R, the page is not dropped.
+    with monkeypatch.context() as patched:
+        patched.setattr(demo_trade_telegram, "target_net_dollars", broken)
+        page = _queued_open_page(patched).splitlines()
+        assert page[3] == "Stop: 95 (risk $5.00)" and page[4] == r_only

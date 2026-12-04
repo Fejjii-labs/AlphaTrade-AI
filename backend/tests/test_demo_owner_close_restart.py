@@ -234,3 +234,67 @@ def test_the_stop_still_closes_while_the_request_is_stuck_across_a_restart(
     assert venue.placed == [(worker.client("x"), "sell", D("0.400"))]
     assert worker.owner_closes() == []
     assert worker.state().stuck_since == NOW  # the spell is still the same one
+
+
+def test_a_flapping_position_is_refused_after_three_spells(
+    env: Env,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Differ, match (a close goes out and BloFin drops it), differ again ... never five
+    minutes in one spell. The fourth spell refuses the request: bounded rows, one page."""
+
+    venue = CloseVenue(mark=D("105"), position=D("0.400"), defer=True)
+    worker = Worker(env, monkeypatch, venue)
+    at = NOW
+    for spell in range(loop_module.MAX_OWNER_CLOSE_STUCK_SPELLS):
+        venue.position = D("0.400")
+        worker.restart()
+        worker.step(at)
+        assert worker.state().stuck_since == at and worker.state().stuck_spells == spell + 1
+        venue.position = D("1.000")
+        worker.step(at + timedelta(minutes=1))  # sent: the spell ends
+        assert worker.state().stuck_since is None
+        for order_id, order in list(venue.orders.items()):
+            venue.orders[order_id] = replace(order, state="canceled")
+        at += timedelta(minutes=2)
+    assert worker.count("demo_close_stuck") == 6 and worker.count("demo_close_refused") == 0
+
+    venue.position = D("0.400")
+    worker.restart()
+    worker.step(at)
+    state = worker.state()
+    assert (state.status, state.reason) == ("refused", "owner_close_stuck_repeatedly")
+    worker.step(at + timedelta(minutes=1))
+    assert worker.count("demo_close_stuck") == 6 and worker.count("demo_close_refused") == 1
+    assert worker.pages.count("owner_close_refused") == 1
+    # Three closes in all, one per step, each a new id, each for what was held.
+    assert worker.owner_closes() == [(worker.client("c", n), "sell", D("1.000")) for n in range(3)]
+
+
+def test_a_step_that_sends_nothing_keeps_the_spell_and_writes_no_row(
+    env: Env,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    venue = CloseVenue(mark=D("94"), position=D("0.400"), defer=True)
+    worker = Worker(env, monkeypatch, venue)
+    worker.step(NOW)  # mismatch, and the crossed stop sends its own close (still live)
+    assert venue.placed == [(worker.client("x"), "sell", D("0.400"))]
+    before = worker.events()
+
+    for minutes in (1, 2, 3):  # the stop close is in flight: the owner close does nothing
+        worker.restart()
+        assert worker.step(NOW + timedelta(minutes=minutes)) == "demo_ladder_held_close_in_flight"
+    assert worker.events() == before  # no "cleared", no new "started"
+    assert worker.state().stuck_since == NOW and len(venue.placed) == 1
+
+    # The stop close is dropped unfilled and the position still differs: same spell,
+    # so the limit is reached five minutes after it began.
+    order_id = next(iter(venue.orders))
+    venue.orders[order_id] = replace(venue.orders[order_id], state="canceled")
+    venue.mark = D("105")
+    worker.restart()
+    worker.step(NOW + LIMIT)
+    assert (worker.state().status, worker.state().reason) == (
+        "refused",
+        "venue_position_mismatch",
+    )

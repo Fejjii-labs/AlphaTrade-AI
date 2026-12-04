@@ -15,8 +15,10 @@ other ladder exit. Events, each carrying the request's ``sequence``:
   count as failed resting attempts afterwards.
 - ``demo_close_stuck``: the close could not be sent this step because the position
   differed from the record or a target would not cancel (``state: started``, once per
-  spell), and later that it could again (``state: cleared``). "Stuck since" is the time of
-  the open ``started`` event, so the 5-minute limit survives a worker restart.
+  spell), and later that a close was sent again (``state: cleared``; a step that sends
+  nothing does not end the spell). "Stuck since" is the time of the open ``started`` event,
+  so the 5-minute limit survives a worker restart. A request may start 3 spells; the next
+  one refuses it, so a position that keeps flapping cannot leave it open for ever.
 - ``demo_close_refused``: the bot did not close it: it could not explain the position
   (an operator hold, position lineage, an unreadable entry), the attempts ran out, or
   the position differed from the record (or a target would not cancel) for too long.
@@ -88,6 +90,8 @@ class DemoCloseState:
     # that would not cancel) and has stayed so since; None while it can send. Read from
     # the stored ``demo_close_stuck`` events, so a worker restart does not reset it.
     stuck_since: datetime | None = None
+    # Stuck spells this request has started (open one included); capped by the worker.
+    stuck_spells: int = 0
 
     @property
     def open(self) -> bool:
@@ -138,6 +142,11 @@ def demo_close_state(
             )
     sent = [meta for action, meta in current if action == AuditEventType.DEMO_CLOSE_SENT]
     failed = sum(1 for action, _ in current if action == AuditEventType.DEMO_CLOSE_SEND_FAILED)
+    stuck = [
+        (meta, at)
+        for action, meta, at in stored
+        if action == AuditEventType.DEMO_CLOSE_STUCK and _sequence(meta) == sequence
+    ]
     return DemoCloseState(
         "sent" if sent else "requested",
         None,
@@ -145,13 +154,8 @@ def demo_close_state(
         attempts=len(sent) + failed,
         sent_ids=frozenset(i for meta in sent for i in _strings(meta, "client_order_ids")),
         cancelled_resting=cancelled,
-        stuck_since=_stuck_since(
-            [
-                (meta, at)
-                for action, meta, at in stored
-                if action == AuditEventType.DEMO_CLOSE_STUCK and _sequence(meta) == sequence
-            ]
-        ),
+        stuck_since=_stuck_since(stuck),
+        stuck_spells=sum(1 for meta, _ in stuck if _stuck_state(meta) == "started"),
     )
 
 

@@ -273,18 +273,22 @@ def _targets_line(
     target_quantities: Sequence[Decimal | None] | None = None,
 ) -> str:
     prices = [_text(str(t.get("price", "")), 24) for t in targets]
-    coins = _target_coins(targets, quantity, target_quantities)
-    values = [
-        target_r_and_dollars(
-            value,
-            direction=direction,
-            entry_price=entry_price,
-            price=target.get("price"),
-            coins=leg,
-            position_coins=quantity,
-        )
-        for (_label, value), target, leg in zip(rr, targets, coins, strict=False)
-    ]
+    try:
+        coins = _target_coins(targets, quantity, target_quantities)
+        values = [
+            target_r_and_dollars(
+                value,
+                direction=direction,
+                entry_price=entry_price,
+                price=target.get("price"),
+                coins=leg,
+                position_coins=quantity,
+            )
+            for (_label, value), target, leg in zip(rr, targets, coins, strict=False)
+        ]
+    except Exception:
+        # The dollar figures are an extra: the page still goes out with the R only.
+        values = [value for _label, value in rr]
     if len(rr) == 1:
         return f"Target: {prices[0]} ({values[0]})"
     if not rr:

@@ -75,7 +75,9 @@ the app after the copy starts (step B5) are not carried over.
      N counts grants on tables, single columns and functions in `public`, plus default
      privileges for new objects: those set on `public` and the global ones that apply to
      every schema (`pg_default_acl.defaclnamespace = 0`). Default privileges are counted
-     and removed for the connecting role and for every role it can act as.
+     and removed for the connecting role and for every role it can act as. Removing a
+     global default also applies to objects that role creates later in other schemas;
+     on Supabase that is normally a no-op (its defaults are set per schema).
    - `default_grants_of_other_owners=N`: default privileges that belong to a role the
      connecting role cannot act as (on Supabase, `supabase_admin`). They apply only to
      objects that role creates, never to the tables the move or the app creates, and the

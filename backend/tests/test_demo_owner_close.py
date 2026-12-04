@@ -821,3 +821,36 @@ def test_loop_without_a_request_runs_the_ladder_as_before() -> None:
     plan, command, evidence = _ladder_inputs()
     assert loop._manage_demo_ladder(None, command, plan, evidence) == "demo_ladder_managed"
     assert venue.placed == [] and notes == []
+
+
+def test_loop_a_step_that_sends_nothing_does_not_end_a_stuck_spell() -> None:
+    loop, _store, venue, notes = _close_loop(venue=CloseVenue(mark=D("105"), defer=True))
+    plan, command, evidence = _ladder_inputs()
+    loop._manage_demo_ladder(None, command, plan, evidence)  # the close goes out, unfilled
+    assert notes == [("sent", None, (_client("c"),))]
+    since = loop._clock.now() - loop_module.OWNER_CLOSE_STUCK_AFTER * 2
+    loop._demo_close = lambda session, command: replace(OPEN, stuck_since=since, stuck_spells=1)
+    assert loop._manage_demo_ladder(None, command, plan, evidence) == (
+        "demo_ladder_held_close_in_flight"
+    )
+    # Nothing was sent this step (owner outcome ""): no "cleared" row, and no refusal.
+    assert notes == [("sent", None, (_client("c"),))] and len(venue.placed) == 1
+
+
+def test_loop_refuses_a_request_that_gets_stuck_too_often(monkeypatch: pytest.MonkeyPatch) -> None:
+    pages: list[str] = []
+    monkeypatch.setattr(
+        "app.services.governed_blofin_demo._alert_ladder_problem",
+        lambda settings, session, command, plan, problem: pages.append(problem),
+    )
+    limit = loop_module.MAX_OWNER_CLOSE_STUCK_SPELLS
+    assert limit == 3
+    loop, _store, venue, notes = _close_loop(venue=CloseVenue(mark=D("105"), position=D("0.4")))
+    plan, command, evidence = _ladder_inputs()
+    loop._demo_close = lambda session, command: replace(OPEN, stuck_spells=limit - 1)
+    loop._manage_demo_ladder(None, command, plan, evidence)
+    assert notes == [("stuck", "mismatch", ())]  # the third spell may still start
+    loop._demo_close = lambda session, command: replace(OPEN, stuck_spells=limit)
+    loop._manage_demo_ladder(None, command, plan, evidence)
+    assert notes[1:] == [("refused", "owner_close_stuck_repeatedly", ())]
+    assert pages.count("owner_close_refused") == 1 and venue.placed == []
