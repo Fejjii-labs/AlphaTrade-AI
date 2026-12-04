@@ -130,8 +130,9 @@ Telegram message. Wrong state -> 409; another organization's idea -> 404.
 `/research/ideas` is added to the guest allowlist; every write under `/research` is already
 refused by the guest gate (`POST/PUT/PATCH/DELETE ^/research`), and every write route also
 refuses by the DB-backed tenant flag (`ensure_not_guest`) before any model call. A guest's `GET`
-returns 3 seeded sample ideas built in code (fixed ids and dates, one waiting, one tested, one
-draft; no real data); the sample tested idea matches no real lab row. Guests never trigger an LLM
+returns 3 seeded sample ideas built in code (fixed ids and dates: a draft, a confirmed idea
+waiting for its run, a withdrawn idea; no real data). No sample matches a real lab row, so no
+sample shows a tested result. Guests never trigger an LLM
 call (tested with a provider that fails the test if called).
 
 ## Lab hand-off (research/lab)
