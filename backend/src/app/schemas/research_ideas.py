@@ -22,6 +22,7 @@ IdeaTimeframe = Literal["15m", "30m", "1h", "4h"]
 IdeaStatus = Literal["draft", "confirmed", "withdrawn"]
 LabFit = Literal["expressible", "needs_extension"]
 RuleSource = Literal["model", "owner"]
+DraftError = Literal["unavailable", "daily_limit", "interrupted", "discarded"]
 
 SYMBOL_PATTERN = r"^[A-Z0-9]{2,30}$"
 MAX_COINS = 10
@@ -118,6 +119,12 @@ class Idea(TimestampModel):
     rule: IdeaRule | None
     rule_source: RuleSource | None
     needs_writing: bool = Field(description="A draft whose precise rule is not written yet")
+    drafting: bool = Field(description="A model draft is being written (refresh to see it)")
+    draft_error: DraftError | None = Field(
+        description="Why the last model draft did not land: unavailable (the model could not "
+        "draft it), daily_limit (the daily cap of drafts was reached), interrupted (it never "
+        "finished), discarded (the idea changed while it was being written)"
+    )
     draft_prompt_id: str | None
     draft_prompt_version: int | None
     draft_model: str | None

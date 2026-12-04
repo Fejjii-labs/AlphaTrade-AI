@@ -162,6 +162,7 @@ KEEP_TABLES: dict[str, str] = {
     "sfp_spotter_decisions": "owner Take/Skip labels on SFP setups (research data)",
     "research_setup_feedback": "owner Good call / Bot was wrong labels (research data)",
     "research_ideas": "owner rule-change ideas for the nightly lab (research data)",
+    "research_idea_draft_requests": "daily cap log of model drafts for owner ideas",
     "agent_memory_notes": "the user's confirmed agent memory notes",
     "telegram_security_bindings": "Telegram account binding",
     "telegram_security_enrollment_challenges": "Telegram enrollment",

@@ -51,3 +51,29 @@ class ResearchIdeaRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     confirmed_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     comments: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    # Bumped by every change to the words, scope, rule or status; a model draft is applied only
+    # when the revision is still the one it started from (services/research_ideas).
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    draft_state: Mapped[str] = mapped_column(String(10), nullable=False, default="idle")
+    draft_token: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    draft_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    draft_error: Mapped[str | None] = mapped_column(String(24), nullable=True)
+
+
+class ResearchIdeaDraftRequestRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """One model draft requested for an idea (create or "try drafting again"), for the daily cap."""
+
+    __tablename__ = "research_idea_draft_requests"
+    __table_args__ = (
+        Index("ix_research_idea_draft_requests_org_requested", "organization_id", "requested_at"),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    idea_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("research_ideas.id", ondelete="CASCADE"), nullable=False
+    )
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

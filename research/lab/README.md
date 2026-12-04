@@ -26,7 +26,7 @@ python -I research/lab/run.py --candidate research/lab/candidates/<file>.json --
 | `export_live.py` | Exports live demo trades from the journal. Run by the owner against a DB URL. |
 | `export_web.py` | Writes the web app's Research lab data (`frontend/src/lib/research-lab/research-lab.json`) from `leaderboard.csv`, `config.json` and `candidates/`. Run after every run; `backend/tests/test_research_lab_web_export.py` fails when it is stale. |
 | `candidates/` | One JSON file per candidate. |
-| `idea_links.json` | Owner ideas from the app: candidate id -> idea id (the schema rejects extra candidate keys, so the link lives here). |
+| `idea_links.json` | Owner ideas from the app: candidate id -> idea id, or a list of idea ids when several ideas share one candidate (the schema rejects extra candidate keys, so the link lives here). |
 | `idea_outcomes.json` | Append-only: owner ideas the lab could not express (`not_expressible`). |
 | `leaderboard.csv` | Every run, dev and holdout. The number of rows per set is the number of trials. |
 | `JOURNAL.md` | One short note per attempt, appended by the agent. |

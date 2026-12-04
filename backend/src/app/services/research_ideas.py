@@ -3,9 +3,17 @@
 The owner writes an idea in plain words; a model drafts the precise rule
 (``services/research_idea_draft``); the owner edits it and confirms it for the nightly lab run.
 Only draft / confirmed / withdrawn are stored. Tested results come back through the lab's web
-export (``frontend/src/lib/research-lab/research-lab.json``: runs carry ``ideaId``, and
+export (``frontend/src/lib/research-lab/research-lab.json``: runs carry ``ideaIds``, and
 ``ideaOutcomes`` lists ideas the lab could not express); ``idea_status`` derives the status from
 it. At most ``NIGHTLY_LIMIT`` confirmed ideas are exported a night, in confirmation order.
+
+Concurrency: every state change loads the row ``FOR UPDATE`` and re-checks its status inside
+that transaction, and bumps ``revision`` when the words, scope, rule or status change. A model
+draft runs after the request has answered, with no transaction open during the call; its result
+is applied under a fresh lock only when the idea is still a draft at the revision the draft
+started from (and the draft is still the latest one requested). The export re-hashes every
+confirmed idea and skips any whose content no longer matches what was confirmed.
+
 Nothing here places, changes or cancels an order, changes a bot setting, calls an exchange or
 sends a message.
 """
@@ -17,15 +25,17 @@ import json
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+import structlog
+from sqlalchemy import func, select
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
 from app.core.errors import ConflictError, NotFoundError, ValidationAppError
-from app.db.research_ideas import ResearchIdeaRow
+from app.db.research_ideas import ResearchIdeaDraftRequestRow, ResearchIdeaRow
 from app.providers.llm import LLMProvider
 from app.schemas.research_ideas import (
     Idea,
@@ -35,11 +45,16 @@ from app.schemas.research_ideas import (
     IdeaRule,
     IdeaUpdate,
 )
-from app.services.research_idea_draft import IdeaScope, draft_rule
+from app.services.research_idea_draft import DraftResult, IdeaScope, draft_rule
+
+logger = structlog.get_logger(__name__)
 
 NIGHTLY_LIMIT = 5
 MAX_COMMENTS = 50
-EXPORT_VERSION = 1
+DAILY_DRAFT_LIMIT = 30  # model drafts (create + "try drafting again") per organization, UTC day
+# Longer than the worst case of one routed call (Tier A 60 s, one retry, a Tier B fallback).
+DRAFT_STALE_AFTER = timedelta(minutes=5)
+EXPORT_VERSION = 2
 
 
 def _now() -> datetime:
@@ -62,7 +77,24 @@ def _aware(value: datetime | None) -> datetime | None:
 # --------------------------------------------------------------------------- #
 
 
+def draft_in_progress(row: ResearchIdeaRow, now: datetime | None = None) -> bool:
+    """A model draft was requested and has not finished (nor gone stale)."""
+    started = _aware(row.draft_started_at)
+    if row.draft_state != "drafting" or started is None:
+        return False
+    return (now or _now()) - started < DRAFT_STALE_AFTER
+
+
+def _draft_error(row: ResearchIdeaRow, drafting: bool) -> str | None:
+    if row.status != "draft" or drafting:
+        return None
+    if row.draft_state == "drafting":
+        return "interrupted"  # the worker running the draft never reported back
+    return row.draft_error
+
+
 def to_idea(row: ResearchIdeaRow) -> Idea:
+    drafting = draft_in_progress(row)
     return Idea(
         id=row.id,
         text=row.text,
@@ -73,7 +105,9 @@ def to_idea(row: ResearchIdeaRow) -> Idea:
         status=row.status,  # type: ignore[arg-type]
         rule=None if row.rule is None else IdeaRule.model_validate(row.rule),
         rule_source=row.rule_source,  # type: ignore[arg-type]
-        needs_writing=row.status == "draft" and row.rule is None,
+        needs_writing=row.status == "draft" and row.rule is None and not drafting,
+        drafting=drafting,
+        draft_error=_draft_error(row, drafting),  # type: ignore[arg-type]
         draft_prompt_id=row.draft_prompt_id,
         draft_prompt_version=row.draft_prompt_version,
         draft_model=row.draft_model,
@@ -109,6 +143,156 @@ def get_idea(session: Session, organization_id: uuid.UUID, idea_id: uuid.UUID) -
     return row
 
 
+def _locked(session: Session, organization_id: uuid.UUID, idea_id: uuid.UUID) -> ResearchIdeaRow:
+    """The idea, locked ``FOR UPDATE`` until this transaction ends, freshly read."""
+    row = session.scalar(
+        select(ResearchIdeaRow)
+        .where(ResearchIdeaRow.id == idea_id, ResearchIdeaRow.organization_id == organization_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise NotFoundError("That idea does not exist.")
+    return row
+
+
+def _bump(row: ResearchIdeaRow) -> None:
+    row.revision = (row.revision or 0) + 1
+
+
+def _require_draft(row: ResearchIdeaRow, action: str) -> None:
+    if row.status != "draft":
+        raise ConflictError(f"Only a draft can be {action}; this idea is {row.status}.")
+
+
+# --------------------------------------------------------------------------- #
+# Model drafts (requested in a request, run after it, applied under a fresh lock)
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class DraftJob:
+    """One requested model draft. Applied only if the idea is unchanged when it finishes."""
+
+    organization_id: uuid.UUID
+    user_id: uuid.UUID
+    idea_id: uuid.UUID
+    token: str
+    revision: int
+    scope: IdeaScope
+
+
+def drafts_used_today(session: Session, organization_id: uuid.UUID, now: datetime) -> int:
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(ResearchIdeaDraftRequestRow)
+            .where(
+                ResearchIdeaDraftRequestRow.organization_id == organization_id,
+                ResearchIdeaDraftRequestRow.requested_at >= start,
+            )
+        )
+        or 0
+    )
+
+
+def _start_draft(session: Session, row: ResearchIdeaRow, user_id: uuid.UUID) -> DraftJob | None:
+    """Mark the (locked) idea as drafting and count the request. None over the daily cap."""
+    now = _now()
+    if drafts_used_today(session, row.organization_id, now) >= DAILY_DRAFT_LIMIT:
+        row.draft_state, row.draft_token, row.draft_error = "idle", None, "daily_limit"
+        return None
+    session.add(
+        ResearchIdeaDraftRequestRow(
+            organization_id=row.organization_id, idea_id=row.id, requested_at=now
+        )
+    )
+    token = uuid.uuid4().hex
+    row.draft_state, row.draft_token, row.draft_started_at = "drafting", token, now
+    row.draft_error = None
+    return DraftJob(
+        organization_id=row.organization_id,
+        user_id=user_id,
+        idea_id=row.id,
+        token=token,
+        revision=row.revision,
+        scope=IdeaScope(
+            text=row.text,
+            family=row.family,
+            coins=list(row.coins or []),
+            timeframe=row.timeframe,
+            examples=list(row.examples or []),
+        ),
+    )
+
+
+def apply_draft_result(
+    session: Session, job: DraftJob, drafted: DraftResult | None
+) -> ResearchIdeaRow | None:
+    """Apply a finished draft under a fresh lock, only if nothing changed since it started."""
+    try:
+        row = _locked(session, job.organization_id, job.idea_id)
+    except NotFoundError:
+        return None
+    if row.draft_token != job.token:
+        session.rollback()  # a newer draft was requested; that one decides
+        return row
+    row.draft_state, row.draft_token = "idle", None
+    if row.status != "draft" or row.revision != job.revision:
+        if row.status == "draft":
+            row.draft_error = "discarded"
+        logger.info(
+            "research_idea_draft_discarded",
+            idea_id=str(row.id),
+            status=row.status,
+            revision=row.revision,
+            started_revision=job.revision,
+        )
+    elif drafted is None:
+        row.draft_error = "unavailable"
+    else:
+        row.rule = drafted.rule.model_dump(mode="json")
+        row.rule_source = "model"
+        row.draft_prompt_id = drafted.prompt_id
+        row.draft_prompt_version = drafted.prompt_version
+        row.draft_model = drafted.model[:80] or None
+        row.drafted_at = _now()
+        row.draft_error = None
+        _bump(row)
+    session.commit()
+    return row
+
+
+def run_draft(
+    engine: Engine,
+    job: DraftJob,
+    settings: Settings,
+    llm_provider: LLMProvider | None = None,
+) -> None:
+    """Make the model call with no transaction open, then apply the result. Never raises."""
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    drafted: DraftResult | None = None
+    try:
+        with factory() as telemetry_session:  # only supplies the engine to the call record
+            drafted = draft_rule(
+                job.scope,
+                settings=settings,
+                session=telemetry_session,
+                organization_id=job.organization_id,
+                user_id=job.user_id,
+                idea_id=job.idea_id,
+                llm_provider=llm_provider,
+            )
+    except Exception as exc:  # draft_rule already swallows model errors; belt and braces
+        logger.warning("research_idea_draft_crashed", error_type=type(exc).__name__)
+    try:
+        with factory() as session:
+            apply_draft_result(session, job, drafted)
+    except Exception as exc:
+        logger.warning("research_idea_draft_apply_failed", error_type=type(exc).__name__)
+
+
 # --------------------------------------------------------------------------- #
 # Writes (the routes refuse guest sandboxes before calling these)
 # --------------------------------------------------------------------------- #
@@ -118,48 +302,14 @@ def _examples_json(examples: Iterable[IdeaExample]) -> list[dict[str, Any]]:
     return [e.model_dump(mode="json") for e in examples]
 
 
-def _apply_draft(
-    row: ResearchIdeaRow,
-    session: Session,
-    settings: Settings,
-    llm_provider: LLMProvider | None,
-) -> None:
-    scope = IdeaScope(
-        text=row.text,
-        family=row.family,
-        coins=list(row.coins or []),
-        timeframe=row.timeframe,
-        examples=list(row.examples or []),
-    )
-    drafted = draft_rule(
-        scope,
-        settings=settings,
-        session=session,
-        organization_id=row.organization_id,
-        user_id=row.user_id,
-        idea_id=row.id,
-        llm_provider=llm_provider,
-    )
-    if drafted is None:
-        return  # keeps any earlier rule; a new idea stays "needs writing"
-    row.rule = drafted.rule.model_dump(mode="json")
-    row.rule_source = "model"
-    row.draft_prompt_id = drafted.prompt_id
-    row.draft_prompt_version = drafted.prompt_version
-    row.draft_model = drafted.model[:80] or None
-    row.drafted_at = _now()
-
-
 def create_idea(
     session: Session,
     *,
     organization_id: uuid.UUID,
     user_id: uuid.UUID,
     body: IdeaCreate,
-    settings: Settings,
-    llm_provider: LLMProvider | None = None,
-) -> ResearchIdeaRow:
-    """Store the owner's idea as a draft, then ask the model for the precise rule (one call)."""
+) -> tuple[ResearchIdeaRow, DraftJob | None]:
+    """Store the owner's idea as a draft and request its model draft (run after the request)."""
     row = ResearchIdeaRow(
         id=uuid.uuid4(),
         organization_id=organization_id,
@@ -172,33 +322,32 @@ def create_idea(
         status="draft",
         rule=None,
         comments=[],
+        revision=1,
+        draft_state="idle",
     )
     session.add(row)
-    session.commit()  # the idea is kept even when the draft call fails
-    _apply_draft(row, session, settings, llm_provider)
+    session.flush()
+    job = _start_draft(session, row, user_id)
     session.commit()
-    return row
+    return row, job
 
 
-def _require_draft(row: ResearchIdeaRow, action: str) -> None:
-    if row.status != "draft":
-        raise ConflictError(f"Only a draft can be {action}; this idea is {row.status}.")
-
-
-def redraft_idea(
-    session: Session,
-    row: ResearchIdeaRow,
-    *,
-    settings: Settings,
-    llm_provider: LLMProvider | None = None,
-) -> ResearchIdeaRow:
+def request_redraft(
+    session: Session, organization_id: uuid.UUID, user_id: uuid.UUID, idea_id: uuid.UUID
+) -> tuple[ResearchIdeaRow, DraftJob | None]:
+    row = _locked(session, organization_id, idea_id)
     _require_draft(row, "drafted again")
-    _apply_draft(row, session, settings, llm_provider)
+    if draft_in_progress(row):
+        raise ConflictError("A draft is already being written for this idea.")
+    job = _start_draft(session, row, user_id)
     session.commit()
-    return row
+    return row, job
 
 
-def update_idea(session: Session, row: ResearchIdeaRow, body: IdeaUpdate) -> ResearchIdeaRow:
+def update_idea(
+    session: Session, organization_id: uuid.UUID, idea_id: uuid.UUID, body: IdeaUpdate
+) -> ResearchIdeaRow:
+    row = _locked(session, organization_id, idea_id)
     _require_draft(row, "edited")
     fields = body.model_fields_set
     if "text" in fields and body.text is not None:
@@ -214,6 +363,7 @@ def update_idea(session: Session, row: ResearchIdeaRow, body: IdeaUpdate) -> Res
     if "rule" in fields and body.rule is not None:
         row.rule = body.rule.model_dump(mode="json")
         row.rule_source = "owner"
+    _bump(row)  # a draft still running for the old content is discarded when it finishes
     session.commit()
     return row
 
@@ -236,29 +386,42 @@ def payload_sha256(payload: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def confirm_idea(session: Session, row: ResearchIdeaRow) -> ResearchIdeaRow:
+def confirm_idea(
+    session: Session, organization_id: uuid.UUID, idea_id: uuid.UUID
+) -> ResearchIdeaRow:
     """Queue the idea for the nightly run. Needs a complete precise rule; no edits afterwards."""
+    row = _locked(session, organization_id, idea_id)
     _require_draft(row, "confirmed")
+    if draft_in_progress(row):
+        raise ConflictError("A draft is still being written; confirm once it has arrived.")
     if row.rule is None:
         raise ValidationAppError("Write the precise rule before confirming the idea.")
     IdeaRule.model_validate(row.rule)  # a stored rule is always complete; check again anyway
     row.status = "confirmed"
     row.confirmed_at = _now()
     row.confirmed_sha256 = payload_sha256(confirmed_payload(row))
+    _bump(row)
     session.commit()
     return row
 
 
-def withdraw_idea(session: Session, row: ResearchIdeaRow) -> ResearchIdeaRow:
+def withdraw_idea(
+    session: Session, organization_id: uuid.UUID, idea_id: uuid.UUID
+) -> ResearchIdeaRow:
+    row = _locked(session, organization_id, idea_id)
     if row.status not in {"draft", "confirmed"}:
         raise ConflictError(f"This idea is already {row.status}.")
     row.status = "withdrawn"
     row.withdrawn_at = _now()
+    _bump(row)
     session.commit()
     return row
 
 
-def add_comment(session: Session, row: ResearchIdeaRow, text: str) -> ResearchIdeaRow:
+def add_comment(
+    session: Session, organization_id: uuid.UUID, idea_id: uuid.UUID, text: str
+) -> ResearchIdeaRow:
+    row = _locked(session, organization_id, idea_id)
     comments = list(row.comments or [])
     if len(comments) >= MAX_COMMENTS:
         raise ValidationAppError(f"An idea holds at most {MAX_COMMENTS} comments.")
@@ -281,9 +444,18 @@ class LabResult:
     run_key: str | None
 
 
+def _run_ideas(run: Mapping[str, Any]) -> list[str]:
+    ids = run.get("ideaIds")
+    return [str(i) for i in ids] if isinstance(ids, list) else []
+
+
 def lab_results(lab: Mapping[str, Any]) -> dict[str, LabResult]:
-    """Index the lab export by idea id. A holdout run outranks a dev run; the newest wins."""
-    runs = [r for r in lab.get("runs") or [] if isinstance(r, Mapping) and r.get("ideaId")]
+    """Index the lab export by idea id. A holdout run outranks a dev run; the newest wins.
+
+    A run carries every idea linked to its candidate (``ideaIds``), so an idea that duplicates a
+    candidate already tested shares that candidate's result.
+    """
+    runs = [r for r in lab.get("runs") or [] if isinstance(r, Mapping) and _run_ideas(r)]
     out: dict[str, LabResult] = {}
     for outcome in lab.get("ideaOutcomes") or []:
         if isinstance(outcome, Mapping) and outcome.get("ideaId"):
@@ -295,7 +467,8 @@ def lab_results(lab: Mapping[str, Any]) -> dict[str, LabResult]:
     for run in ranked:  # later (more decisive) entries overwrite earlier ones
         verdict = "passed" if run.get("passed") else "failed"
         stage = "holdout" if run.get("set") == "holdout" else "dev"
-        out[str(run["ideaId"])] = LabResult(f"{verdict}_{stage}", str(run["key"]))
+        for idea_id in _run_ideas(run):
+            out[idea_id] = LabResult(f"{verdict}_{stage}", str(run["key"]))
     return out
 
 
@@ -311,16 +484,25 @@ def idea_status(status: str, idea_id: uuid.UUID | str, results: Mapping[str, Lab
 def waiting_ideas(
     session: Session, organization_id: uuid.UUID, results: Mapping[str, LabResult]
 ) -> list[ResearchIdeaRow]:
-    """Confirmed ideas without a lab result, in confirmation order (the nightly queue)."""
+    """Confirmed, never-withdrawn ideas without a lab result, in confirmation order."""
     rows = session.scalars(
         select(ResearchIdeaRow)
         .where(
             ResearchIdeaRow.organization_id == organization_id,
             ResearchIdeaRow.status == "confirmed",
+            ResearchIdeaRow.withdrawn_at.is_(None),
         )
         .order_by(ResearchIdeaRow.confirmed_at, ResearchIdeaRow.id)
     )
     return [row for row in rows if str(row.id) not in results]
+
+
+def _intact(row: ResearchIdeaRow, payload: Mapping[str, Any]) -> bool:
+    """The stored content still hashes to what the owner confirmed."""
+    if row.confirmed_sha256 and payload_sha256(payload) == row.confirmed_sha256:
+        return True
+    logger.warning("research_idea_export_hash_mismatch", idea_id=str(row.id))
+    return False
 
 
 def export_for_tonight(
@@ -332,11 +514,20 @@ def export_for_tonight(
 ) -> dict[str, Any]:
     """The ideas the nightly loop tests tonight (at most ``limit``), as plain JSON data.
 
-    Read-only. Deterministic for the same database and lab export (no clock).
+    Read-only. Deterministic for the same database and lab export (no clock). Each idea carries
+    its canonical confirmed payload and SHA-256 so the loop can check it; an idea whose stored
+    content no longer matches its confirmed hash is skipped (and logged).
     """
-    waiting = waiting_ideas(session, organization_id, lab_results(lab))
+    checked = []
+    skipped = 0
+    for row in waiting_ideas(session, organization_id, lab_results(lab)):
+        payload = confirmed_payload(row)
+        if _intact(row, payload):
+            checked.append((row, payload))
+        else:
+            skipped += 1
     ideas = []
-    for position, row in enumerate(waiting[:limit], start=1):
+    for position, (row, payload) in enumerate(checked[:limit], start=1):
         rule = row.rule or {}
         ideas.append(
             {
@@ -356,13 +547,15 @@ def export_for_tonight(
                 "timeframe": row.timeframe,
                 "example_setups": list(row.examples or []),
                 "confirmed_at": _iso(row.confirmed_at),
+                "confirmed_payload": payload,
                 "confirmed_sha256": row.confirmed_sha256,
             }
         )
     return {
         "export_version": EXPORT_VERSION,
         "nightly_limit": limit,
-        "waiting_total": len(waiting),
-        "waiting_after_tonight": max(0, len(waiting) - limit),
+        "waiting_total": len(checked),
+        "waiting_after_tonight": max(0, len(checked) - limit),
+        "skipped_changed_after_confirm": skipped,
         "ideas": ideas,
     }

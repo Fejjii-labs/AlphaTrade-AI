@@ -29,7 +29,7 @@ def _write(path, data):
 
 def test_without_side_files_every_run_has_no_idea_and_there_are_no_outcomes(lab):
     data = export_web.build(str(lab))
-    assert data["runs"] and all(run["ideaId"] is None for run in data["runs"])
+    assert data["runs"] and all(run["ideaIds"] == [] for run in data["runs"])
     assert data["ideaOutcomes"] == []
 
 
@@ -42,8 +42,8 @@ def test_linked_candidates_carry_their_idea_id_and_outcomes_keep_file_order(lab)
     ]
     _write(lab / "idea_outcomes.json", outcomes)
     data = export_web.build(str(lab))
-    linked = [run for run in data["runs"] if run["ideaId"]]
-    assert linked and {run["ideaId"] for run in linked} == {IDEA}
+    linked = [run for run in data["runs"] if run["ideaIds"]]
+    assert linked and all(run["ideaIds"] == [IDEA] for run in linked)
     assert all(run["key"].split(":")[1] == cid for run in linked)
     assert [o["ideaId"] for o in data["ideaOutcomes"]] == [OTHER, IDEA]
     assert data["ideaOutcomes"][1]["note"] == ""
@@ -51,9 +51,19 @@ def test_linked_candidates_carry_their_idea_id_and_outcomes_keep_file_order(lab)
     assert export_web.render(data) == export_web.render(export_web.build(str(lab)))
 
 
+def test_a_duplicate_idea_shares_the_existing_candidate_result(lab):
+    """An owner idea whose candidate hash is already on the leaderboard is linked, not re-run."""
+    cid = export_web.runs(str(lab))[0]["key"].split(":")[1]
+    _write(lab / "idea_links.json", {cid: [OTHER, IDEA]})
+    linked = [run for run in export_web.build(str(lab))["runs"] if run["ideaIds"]]
+    assert linked and all(run["ideaIds"] == sorted([OTHER, IDEA]) for run in linked)
+
+
 @pytest.mark.parametrize(
     ("name", "content"),
     [
+        ("idea_links.json", {"runner-time-stop": []}),
+        ("idea_links.json", {"runner-time-stop": [IDEA, IDEA]}),
         ("idea_links.json", ["not", "an", "object"]),
         ("idea_links.json", {"runner-time-stop": "not-a-uuid"}),
         ("idea_links.json", {"runner-time-stop": IDEA.upper()}),

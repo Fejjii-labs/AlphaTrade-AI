@@ -54,7 +54,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "a4518790",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "19:runner-ext-half:dev",
@@ -76,7 +76,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "502d9318",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "18:runner-atr-trail:dev",
@@ -98,7 +98,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "adf6f95a",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "17:runner-legs-bigger:dev",
@@ -120,7 +120,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "10f88234",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "16:runner-giveback-lock-be:dev",
@@ -142,7 +142,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "355e6435",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "15:runner-giveback-lock:dev",
@@ -164,7 +164,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "6944c2ba",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "14:runner-swing-from-tp2-be:dev",
@@ -186,7 +186,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "320a2892",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "13:runner-swing-from-tp2:dev",
@@ -208,7 +208,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "2ddf8860",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "12:runner-swing-x4-be:dev",
@@ -230,7 +230,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "17d131f9",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "11:runner-swing-x4:dev",
@@ -252,7 +252,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "84acc7d4",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "10:stop-struct-no-be-swing-from-tp2:dev",
@@ -274,7 +274,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "fc7429c4",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "9:stop-struct-range:dev",
@@ -296,7 +296,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "34e5b9fe",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "8:stop-struct-step-lock:dev",
@@ -318,7 +318,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "f1b81ea4",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "7:stop-struct-swing-htf:dev",
@@ -340,7 +340,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "5e80be12",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "6:stop-struct-swing-trade:dev",
@@ -362,7 +362,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "434877d9",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "5:tp-swing-1h-bounded:dev",
@@ -384,7 +384,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "51d3284f",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "4:stop-be-at-1r:dev",
@@ -406,7 +406,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "68b9e220",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "3:stop-be-after-tp1:dev",
@@ -428,7 +428,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "0a89840f",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "2:legs-front-loaded:dev",
@@ -450,7 +450,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "bddc6984",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "1:filter-trend-4h:dev",
@@ -472,7 +472,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "05caadab",
-      "ideaId": null
+      "ideaIds": []
     },
     {
       "key": "0:filter-opposing-level-1r:dev",
@@ -494,7 +494,7 @@
       "periodsTotal": 2,
       "passed": false,
       "fingerprint": "e94b33ed",
-      "ideaId": null
+      "ideaIds": []
     }
   ],
   "findings": [

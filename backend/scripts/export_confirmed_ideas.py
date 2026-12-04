@@ -8,7 +8,11 @@ The nightly lab loop has no database access. The trigger session runs this on st
 
 At most 5 ideas a night, in confirmation order; the rest wait for the next night. An idea that
 already has a result in the lab's web export (``frontend/src/lib/research-lab/research-lab.json``:
-a run with its ``ideaId``, or an ``ideaOutcomes`` entry) is not exported again. The organization
+a run listing it in ``ideaIds``, or an ``ideaOutcomes`` entry) is not exported again, nor is a
+withdrawn idea or one whose stored content no longer hashes to its ``confirmed_sha256``. Each idea
+carries ``confirmed_payload`` and ``confirmed_sha256``: the SHA-256 of
+``json.dumps(confirmed_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)``
+in UTF-8, so the loop can check it. The organization
 defaults to ``GOVERNED_BLOFIN_DEMO_ORGANIZATION_ID``; a guest demo sandbox is refused. Writes
 nothing (on PostgreSQL the transaction is READ ONLY) and prints no connection details.
 
@@ -65,18 +69,20 @@ def run(argv: list[str] | None = None, *, session_factory: Any = None) -> int:
     if lab is None:
         return _fail(f"cannot read the lab export {args.lab_json}")
 
-    if session_factory is None:
-        from app.db.session import get_session_factory
+    try:
+        if session_factory is None:
+            from app.db.session import get_session_factory
 
-        session_factory = get_session_factory()
-
-    with session_factory() as session:
-        if session.get_bind().dialect.name == "postgresql":
-            session.execute(text("SET TRANSACTION READ ONLY"))
-        if organization_is_guest(session, organization_id):
-            return _fail("a guest demo sandbox has no ideas to export")
-        data = export_for_tonight(session, organization_id, lab, limit=args.limit)
-        session.rollback()
+            session_factory = get_session_factory()
+        with session_factory() as session:
+            if session.get_bind().dialect.name == "postgresql":
+                session.execute(text("SET TRANSACTION READ ONLY"))
+            if organization_is_guest(session, organization_id):
+                return _fail("a guest demo sandbox has no ideas to export")
+            data = export_for_tonight(session, organization_id, lab, limit=args.limit)
+            session.rollback()
+    except Exception as exc:  # no traceback: it could name the host or the database user
+        return _fail(f"the database could not be read ({type(exc).__name__})")
     print(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True))
     return 0
 

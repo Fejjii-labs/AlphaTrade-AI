@@ -4,10 +4,11 @@
   python -I research/lab/export_web.py --check   # exit 1 when the committed JSON is stale
 
 Reads leaderboard.csv, config.json, candidates/<id>.json and the owner-idea side files
-idea_links.json (candidate id -> idea id) and idea_outcomes.json (ideas the lab could not
+idea_links.json (candidate id -> idea id or ids) and idea_outcomes.json (ideas the lab could not
 express; append-only). Writes frontend/src/lib/research-lab/research-lab.json; each run carries
-``ideaId`` (null unless the candidate came from an owner idea) and the top level carries
-``ideaOutcomes``, so the web app's Ideas tab can match results by idea id. Deterministic (no clock, no network, no
+``ideaIds`` (the owner ideas linked to its candidate, usually none) and the top level carries
+``ideaOutcomes``, so the web app's Ideas tab can match results by idea id. Deterministic (no
+clock, no network, no
 LLM, no exchange): the same inputs always give the same bytes, so a test can compare the
 committed file with a fresh export. Run it after every run.py that appends a row.
 """
@@ -77,15 +78,24 @@ def _read_json(path: str, default: Any) -> Any:
         return json.load(handle)
 
 
-def idea_links(lab_dir: str) -> dict[str, str]:
-    """idea_links.json: {"<candidate id>": "<idea uuid>"}. Missing file = no links."""
+def idea_links(lab_dir: str) -> dict[str, list[str]]:
+    """idea_links.json: {"<candidate id>": "<idea uuid>" | ["<idea uuid>", ...]}.
+
+    A list links several owner ideas to one candidate (an idea that duplicates a candidate
+    already tested shares its result). Missing file = no links. Returned sorted.
+    """
     links = _read_json(os.path.join(lab_dir, "idea_links.json"), {})
     if not isinstance(links, dict):
-        raise ValueError("idea_links.json must be an object of candidate id -> idea id")
-    for cid, idea in links.items():
-        if not isinstance(cid, str) or not isinstance(idea, str) or not UUID_RE.match(idea):
-            raise ValueError(f"idea_links.json: bad entry {cid!r}: idea id must be a lowercase UUID")
-    return {cid: links[cid] for cid in sorted(links)}
+        raise ValueError("idea_links.json must be an object of candidate id -> idea id(s)")
+    out: dict[str, list[str]] = {}
+    for cid in sorted(links):
+        ideas = links[cid] if isinstance(links[cid], list) else [links[cid]]
+        if not ideas or not all(isinstance(i, str) and UUID_RE.match(i) for i in ideas):
+            raise ValueError(f"idea_links.json: bad entry {cid!r}: idea ids must be lowercase UUIDs")
+        if len(set(ideas)) != len(ideas):
+            raise ValueError(f"idea_links.json: entry {cid!r} repeats an idea id")
+        out[cid] = sorted(ideas)
+    return out
 
 
 def idea_outcomes(lab_dir: str) -> list[dict[str, str]]:
@@ -200,7 +210,7 @@ def runs(lab_dir: str) -> list[dict[str, Any]]:
                 "periodsTotal": int(row["periods_total"]),
                 "passed": row["passed"].strip() == "1",
                 "fingerprint": row["candidate_hash"][:8],
-                "ideaId": links.get(cid),
+                "ideaIds": links.get(cid, []),
             }
         )
     # Newest first; rows logged in the same second keep their reverse log order.

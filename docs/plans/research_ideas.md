@@ -165,3 +165,34 @@ comment, needs writing, edit + confirm), guest read-only, empty / loading / erro
 Research: `export_web` adds `ideaId` and `ideaOutcomes`, validates the side files, stays
 deterministic.
 Gate: `scripts/ci-local.sh` against `alphatrade_test_audit`, plus `pytest research/lab/tests`.
+
+## Changes after the independent review of PR #630 (4 Dec)
+- **Atomic state changes (B1).** Edit, confirm, withdraw, comment, "draft again" and applying a
+  model draft each load the row `FOR UPDATE` (fresh read) and re-check its status in that
+  transaction. A `revision` counter is bumped by every change to the words, scope, rule or
+  status. Two-session PostgreSQL tests (`tests/test_research_ideas_postgres.py`) cover edit vs
+  confirm, withdraw vs confirm and a late draft vs confirm.
+- **Asynchronous drafting (M1).** Create and "draft again" answer at once with the idea marked
+  *drafting* (`draft_state`, `draft_token`, `draft_started_at`); the model call runs after the
+  response (FastAPI background task) with no transaction open, then the result is applied under a
+  fresh lock only if the idea is still a draft at the same revision and the draft is still the
+  latest one requested (else it is discarded and logged). The page refreshes every 4 s while a
+  draft is in progress. Confirm and "draft again" wait while one is in progress; a draft older
+  than 5 minutes reads as *interrupted* (the worker never reported back) and no longer blocks.
+- **Export integrity (B1, L1).** The export skips any row with `withdrawn_at` set and any row
+  whose content no longer hashes to `confirmed_sha256` (logged, counted as
+  `skipped_changed_after_confirm`); each idea carries `confirmed_payload` and the hash recipe.
+  Database errors print a generic message with the error class only (L3).
+- **Daily cap (L4).** At most 30 model drafts per organization a UTC day (create + draft again),
+  counted in `research_idea_draft_requests`; over the cap the idea stays *draft needs writing*
+  with a message saying why. No model call is made.
+- **Lab hand-off (M2, M3).** `AGENT_LOOP.md` "Owner ideas": check each idea's hash; fetch the
+  `claude/research-loop-*` and `claude/lab-*` branches and skip ideas already linked there; an
+  idea whose rule matches a candidate hash already on the leaderboard is linked to that candidate
+  (`idea_links.json` values may be a list), not re-run; `N` = min(5, max(3, owner ideas)), owner
+  ideas first. Runs in `research-lab.json` carry `ideaIds` (a list) instead of `ideaId`.
+- **Prefill (L8).** After the idea is saved, the Day review prefill is dropped from the URL.
+- The migration `c0ideas001` (unmerged, never applied to a shared database) was amended in a new
+  commit rather than adding a second revision: five columns on `research_ideas` and the table
+  `research_idea_draft_requests`; still additive only.
+- L6 / L7: unchanged, as documented above.

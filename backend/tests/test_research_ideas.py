@@ -3,6 +3,7 @@ the export script, the derived status, owner-only access and the guest sandbox."
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import uuid
@@ -13,29 +14,32 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi import BackgroundTasks
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.api.routes import research_ideas as routes
 from app.core.config import Settings
+from app.core.errors import ConflictError
 from app.core.guest_sandbox import GuestSandboxBlockedError, guest_path_blocked
 from app.db.base import Base
 from app.db.models import Membership, Organization, User
 from app.db.models import ModelCallAttempt as ModelCallAttemptRow
-from app.db.research_ideas import ResearchIdeaRow
+from app.db.research_ideas import ResearchIdeaDraftRequestRow, ResearchIdeaRow
 from app.db.session import get_session
 from app.main import create_app
 from app.providers.llm import LLMCompletionRequest, LLMCompletionResult, MockLLMProvider
 from app.schemas.common import MembershipRole
-from app.schemas.research_ideas import IdeaCreate
+from app.schemas.research_ideas import IdeaCreate, IdeaRule, IdeaUpdate
 from app.security.passwords import hash_password
 from app.security.rate_limit import reset_rate_limiter
 from app.security.tenant import TenantContext
 from app.services import research_idea_draft as draft_module
 from app.services import research_ideas as service
-from app.services.research_idea_draft import DRAFT_PROMPT
+from app.services.research_idea_draft import DRAFT_PROMPT, DraftResult
 from app.services.research_ideas_sample import sample_ideas
 
 PASSWORD = "SecurePass123!"
@@ -184,18 +188,29 @@ def env(monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
         reset_rate_limiter()
 
 
+def _get(env: SimpleNamespace, owner: dict[str, str], idea_id: str) -> dict[str, Any]:
+    ideas = env.client.get("/research/ideas", headers=owner).json()["ideas"]
+    return next(i for i in ideas if i["id"] == idea_id)
+
+
 def _create(env: SimpleNamespace, owner: dict[str, str], **extra: Any) -> dict[str, Any]:
+    """POST answers at once (drafting); the draft lands after the response. Returns the idea
+    as the page sees it on its next refresh."""
     response = env.client.post("/research/ideas", json={**IDEA, **extra}, headers=owner)
     assert response.status_code == 201, response.text
-    return response.json()
+    created = response.json()
+    assert created["drafting"] is True and created["rule"] is None
+    assert created["needs_writing"] is False
+    return _get(env, owner, created["id"])
 
 
-def test_create_drafts_the_rule_with_the_model_and_records_the_prompt(
+def test_create_answers_at_once_then_the_model_draft_lands_with_its_prompt(
     env: SimpleNamespace,
 ) -> None:
     owner = env.login("owner@test.example")
     idea = _create(env, owner)
     assert idea["status"] == "draft" and idea["needs_writing"] is False
+    assert idea["drafting"] is False and idea["draft_error"] is None
     assert idea["rule"] == RULE and idea["rule_source"] == "model"
     assert (idea["draft_prompt_id"], idea["draft_prompt_version"]) == (
         "research_idea_draft",
@@ -234,6 +249,7 @@ def test_a_failed_draft_needs_writing_and_the_owner_writes_the_rule(
     owner = env.login("owner@test.example")
     idea = _create(env, owner)
     assert idea["status"] == "draft" and idea["needs_writing"] is True and idea["rule"] is None
+    assert idea["draft_error"] == "unavailable"
     refused = env.client.post(f"/research/ideas/{idea['id']}/confirm", headers=owner)
     assert refused.status_code == 422
     edited = env.client.patch(f"/research/ideas/{idea['id']}", json={"rule": RULE}, headers=owner)
@@ -250,7 +266,9 @@ def test_draft_again_edit_and_confirm_only_while_a_draft(env: SimpleNamespace) -
     assert idea["needs_writing"] is True
     env.model.fail = False
     calls = len(env.model.requests)  # the Tier A model, then its Tier B fallback
-    again = env.client.post(f"/research/ideas/{idea['id']}/draft", headers=owner).json()
+    requested = env.client.post(f"/research/ideas/{idea['id']}/draft", headers=owner).json()
+    assert requested["drafting"] is True
+    again = _get(env, owner, idea["id"])
     assert again["rule"] == RULE and len(env.model.requests) == calls + 1
     edit = {"text": "Break-even at +1R on BTC 30m only.", "timeframe": None, "coins": []}
     edited = env.client.patch(f"/research/ideas/{idea['id']}", json=edit, headers=owner).json()
@@ -392,7 +410,9 @@ def test_guest_gate_rules_and_the_route_refuse_by_the_tenant_flag(env: SimpleNam
         is_guest_sandbox=True,
     )
     with env.factory() as session, pytest.raises(GuestSandboxBlockedError):
-        routes.create_research_idea(IdeaCreate(text="A guest idea."), tenant, session, env.settings)
+        routes.create_research_idea(
+            IdeaCreate(text="A guest idea."), tenant, session, env.settings, BackgroundTasks()
+        )
     with env.factory() as session, pytest.raises(GuestSandboxBlockedError):
         routes.confirm_research_idea(uuid.uuid4(), tenant, session)
     assert env.model.requests == []
@@ -406,6 +426,106 @@ def test_sample_ideas_are_deterministic_and_made_up() -> None:
 
 
 # --------------------------------------------------------------------------- #
+# Drafts: in progress, stale, late results, the daily cap
+# --------------------------------------------------------------------------- #
+
+
+def _drafted(job: service.DraftJob) -> DraftResult:
+    return DraftResult(
+        rule=IdeaRule.model_validate({**RULE, "title": "Late model draft"}),
+        model="tier-a",
+        prompt_id=DRAFT_PROMPT.id,
+        prompt_version=DRAFT_PROMPT.version,
+    )
+
+
+def _new(env: SimpleNamespace, session: Session) -> tuple[ResearchIdeaRow, service.DraftJob]:
+    row, job = service.create_idea(
+        session,
+        organization_id=env.org,
+        user_id=env.owner_id,
+        body=IdeaCreate.model_validate(IDEA),
+    )
+    assert job is not None
+    return row, job
+
+
+def test_confirm_and_redraft_wait_for_a_draft_in_progress(env: SimpleNamespace) -> None:
+    with env.factory() as session:
+        row, job = _new(env, session)
+        service.update_idea(session, env.org, row.id, IdeaUpdate(rule=IdeaRule(**RULE)))
+        with pytest.raises(ConflictError):
+            service.confirm_idea(session, env.org, row.id)
+        with pytest.raises(ConflictError):
+            service.request_redraft(session, env.org, env.owner_id, row.id)
+        # The owner's edit came after the draft started: the late draft is discarded.
+        service.apply_draft_result(session, job, _drafted(job))
+        idea = service.to_idea(service.get_idea(session, env.org, row.id))
+        assert idea.rule is not None and idea.rule.title == RULE["title"]
+        assert idea.drafting is False and idea.draft_error == "discarded"
+        assert service.confirm_idea(session, env.org, row.id).status == "confirmed"
+
+
+def test_a_late_draft_after_a_stale_confirm_never_changes_the_confirmed_rule(
+    env: SimpleNamespace,
+) -> None:
+    """A draft that outlives DRAFT_STALE_AFTER reads as interrupted; the owner may write the rule
+    and confirm; the late result must not touch the confirmed idea."""
+    with env.factory() as session:
+        row, job = _new(env, session)
+        row.draft_started_at = datetime.now(UTC) - service.DRAFT_STALE_AFTER - timedelta(seconds=1)
+        session.commit()
+        assert service.to_idea(row).draft_error == "interrupted"
+        service.update_idea(session, env.org, row.id, IdeaUpdate(rule=IdeaRule(**RULE)))
+        confirmed = service.confirm_idea(session, env.org, row.id)
+        sha = confirmed.confirmed_sha256
+        service.apply_draft_result(session, job, _drafted(job))
+        after = service.get_idea(session, env.org, row.id)
+        assert after.status == "confirmed" and after.rule == RULE
+        assert after.confirmed_sha256 == sha
+        assert service.payload_sha256(service.confirmed_payload(after)) == sha
+
+
+def test_a_superseded_draft_does_not_clear_the_newer_one(env: SimpleNamespace) -> None:
+    with env.factory() as session:
+        row, old = _new(env, session)
+        row.draft_started_at = datetime.now(UTC) - service.DRAFT_STALE_AFTER - timedelta(seconds=1)
+        session.commit()
+        _, new = service.request_redraft(session, env.org, env.owner_id, row.id)
+        assert new is not None and new.token != old.token
+        service.apply_draft_result(session, old, _drafted(old))
+        assert service.to_idea(service.get_idea(session, env.org, row.id)).drafting is True
+        service.apply_draft_result(session, new, _drafted(new))
+        landed = service.to_idea(service.get_idea(session, env.org, row.id))
+        assert landed.drafting is False and landed.rule is not None
+        assert landed.rule.title == "Late model draft"
+
+
+def test_daily_cap_of_drafts_leaves_the_idea_to_write_by_hand(env: SimpleNamespace) -> None:
+    owner = env.login("owner@test.example")
+    first = _create(env, owner)
+    calls = len(env.model.requests)
+    with env.factory() as session:
+        now = datetime.now(UTC)
+        for _ in range(service.DAILY_DRAFT_LIMIT - 1):
+            session.add(
+                ResearchIdeaDraftRequestRow(
+                    organization_id=env.org, idea_id=uuid.UUID(first["id"]), requested_at=now
+                )
+            )
+        session.commit()
+        assert service.drafts_used_today(session, env.org, now) == service.DAILY_DRAFT_LIMIT
+    response = env.client.post("/research/ideas", json=IDEA, headers=owner)
+    assert response.status_code == 201
+    capped = response.json()
+    assert capped["drafting"] is False and capped["needs_writing"] is True
+    assert capped["draft_error"] == "daily_limit"
+    again = env.client.post(f"/research/ideas/{capped['id']}/draft", headers=owner).json()
+    assert again["draft_error"] == "daily_limit" and again["drafting"] is False
+    assert len(env.model.requests) == calls  # no model call over the cap
+
+
+# --------------------------------------------------------------------------- #
 # Nightly queue, derived status and the export script
 # --------------------------------------------------------------------------- #
 
@@ -413,7 +533,7 @@ T0 = datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
 
 
 def _row(org: uuid.UUID, user: uuid.UUID, n: int, status: str = "confirmed") -> ResearchIdeaRow:
-    return ResearchIdeaRow(
+    row = ResearchIdeaRow(
         id=uuid.UUID(int=n + 1),
         organization_id=org,
         user_id=user,
@@ -426,35 +546,40 @@ def _row(org: uuid.UUID, user: uuid.UUID, n: int, status: str = "confirmed") -> 
         rule={**RULE, "title": f"Idea {n}"},
         rule_source="model",
         confirmed_at=T0 + timedelta(minutes=n) if status == "confirmed" else None,
-        confirmed_sha256="f" * 64 if status == "confirmed" else None,
         comments=[],
+        revision=2,
+        draft_state="idle",
     )
+    if status == "confirmed":
+        row.confirmed_sha256 = service.payload_sha256(service.confirmed_payload(row))
+    return row
 
 
 def _lab(*runs: dict[str, Any], outcomes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     return {"runs": list(runs), "ideaOutcomes": outcomes or []}
 
 
-def _run(key: str, idea: uuid.UUID | None, set_name: str, passed: bool, ts: str) -> dict[str, Any]:
+def _run(key: str, ideas: list[uuid.UUID], set_name: str, passed: bool, ts: str) -> dict[str, Any]:
     return {
         "key": key,
         "timestamp": ts,
         "set": set_name,
         "passed": passed,
-        "ideaId": None if idea is None else str(idea),
+        "ideaIds": [str(i) for i in ideas],
     }
 
 
 def test_derived_status_from_a_lab_export_fixture() -> None:
-    ids = [uuid.UUID(int=i) for i in range(1, 8)]
+    ids = [uuid.UUID(int=i) for i in range(1, 9)]
     lab = _lab(
-        _run("0:a:dev", ids[0], "dev", True, "2026-12-02T01:00:00Z"),
-        _run("1:a:holdout", ids[0], "holdout", True, "2026-12-02T01:05:00Z"),
-        _run("2:b:dev", ids[1], "dev", True, "2026-12-02T01:00:00Z"),
-        _run("3:b:holdout", ids[1], "holdout", False, "2026-12-02T01:06:00Z"),
-        _run("4:c:dev", ids[2], "dev", False, "2026-12-02T01:00:00Z"),
-        _run("5:d:dev", ids[3], "dev", True, "2026-12-02T01:00:00Z"),
-        _run("6:other:dev", None, "dev", True, "2026-12-02T01:00:00Z"),
+        _run("0:a:dev", [ids[0]], "dev", True, "2026-12-02T01:00:00Z"),
+        _run("1:a:holdout", [ids[0]], "holdout", True, "2026-12-02T01:05:00Z"),
+        _run("2:b:dev", [ids[1]], "dev", True, "2026-12-02T01:00:00Z"),
+        _run("3:b:holdout", [ids[1]], "holdout", False, "2026-12-02T01:06:00Z"),
+        # Two ideas share one candidate (the second duplicated a candidate already tested).
+        _run("4:c:dev", [ids[2], ids[7]], "dev", False, "2026-12-02T01:00:00Z"),
+        _run("5:d:dev", [ids[3]], "dev", True, "2026-12-02T01:00:00Z"),
+        _run("6:other:dev", [], "dev", True, "2026-12-02T01:00:00Z"),
         outcomes=[{"ideaId": str(ids[4]), "outcome": "not_expressible", "date": "2026-12-02"}],
     )
     results = service.lab_results(lab)
@@ -469,6 +594,7 @@ def test_derived_status_from_a_lab_export_fixture() -> None:
     ]
     for idea_id, status in zip(ids, expected, strict=False):
         assert service.idea_status("confirmed", idea_id, results) == status
+    assert service.idea_status("confirmed", ids[7], results) == "failed_dev"
     assert service.idea_status("draft", ids[0], results) == "draft"
     assert service.idea_status("withdrawn", ids[6], results) == "withdrawn"
 
@@ -482,7 +608,7 @@ def test_at_most_five_a_night_in_confirmation_order(env: SimpleNamespace) -> Non
         session.add(_row(env.org, env.owner_id, 9, status="draft"))
         session.add(_row(env.other, env.owner_id, 10))  # another organization
         session.commit()
-        tested = _lab(_run("0:x:dev", uuid.UUID(int=1), "dev", False, "2026-12-02T01:00:00Z"))
+        tested = _lab(_run("0:x:dev", [uuid.UUID(int=1)], "dev", False, "2026-12-02T01:00:00Z"))
         out = service.export_for_tonight(session, env.org, tested)
         again = service.export_for_tonight(session, env.org, tested)
     assert out == again  # deterministic
@@ -490,6 +616,7 @@ def test_at_most_five_a_night_in_confirmation_order(env: SimpleNamespace) -> Non
     assert [i["title"] for i in out["ideas"]] == [f"Idea {n}" for n in (1, 2, 3, 4, 5)]
     assert [i["queue_position"] for i in out["ideas"]] == [1, 2, 3, 4, 5]
     assert (out["waiting_total"], out["waiting_after_tonight"]) == (7, 2)
+    assert out["skipped_changed_after_confirm"] == 0
     first = out["ideas"][0]
     assert set(first) == {
         "id",
@@ -502,9 +629,32 @@ def test_at_most_five_a_night_in_confirmation_order(env: SimpleNamespace) -> Non
         "timeframe",
         "example_setups",
         "confirmed_at",
+        "confirmed_payload",
         "confirmed_sha256",
     }
     assert first["precise_rule"]["change"] == RULE["change"]
+    # The loop can check each idea: the SHA-256 of the canonical confirmed payload.
+    canonical = json.dumps(
+        first["confirmed_payload"], sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    assert hashlib.sha256(canonical.encode("utf-8")).hexdigest() == first["confirmed_sha256"]
+
+
+def test_export_skips_changed_and_withdrawn_ideas(env: SimpleNamespace) -> None:
+    with env.factory() as session:
+        for n in range(4):
+            session.add(_row(env.org, env.owner_id, n))
+        session.commit()
+        changed = session.get(ResearchIdeaRow, uuid.UUID(int=1))
+        assert changed is not None
+        changed.rule = {**RULE, "change": "Something the owner never confirmed, at 2R."}
+        stale = session.get(ResearchIdeaRow, uuid.UUID(int=2))
+        assert stale is not None
+        stale.withdrawn_at = T0  # a stale confirm landed on a withdrawn idea
+        session.commit()
+        out = service.export_for_tonight(session, env.org, _lab())
+    assert [i["title"] for i in out["ideas"]] == ["Idea 2", "Idea 3"]
+    assert out["skipped_changed_after_confirm"] == 1
 
 
 def test_export_script_prints_tonight_and_refuses_unsafe_input(
@@ -539,3 +689,25 @@ def test_export_script_prints_tonight_and_refuses_unsafe_input(
     assert "guest" in capsys.readouterr().err
     with env.factory() as session:  # read-only: nothing changed
         assert session.scalar(select(func.count()).select_from(ResearchIdeaRow)) == 7
+
+
+def test_export_script_hides_database_error_details(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lab_file = tmp_path / "research-lab.json"
+    lab_file.write_text(json.dumps(_lab()), encoding="utf-8")
+
+    def broken() -> Session:
+        raise OperationalError(
+            "connect",
+            {},
+            Exception("password authentication failed for user secret_user @ db.host"),
+        )
+
+    argv = ["--organization-id", str(uuid.uuid4()), "--lab-json", str(lab_file)]
+    assert export_script.run(argv, session_factory=broken) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "OperationalError" in captured.err
+    assert "secret_user" not in captured.err and "db.host" not in captured.err
+    assert "Traceback" not in captured.err
