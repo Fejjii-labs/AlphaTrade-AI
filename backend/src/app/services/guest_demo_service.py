@@ -138,7 +138,11 @@ class GuestDemoService:
         return self._auth._build_auth_response(user, org, tokens, MembershipRole.OWNER)
 
     def _sweep_expired_best_effort(self) -> None:
-        """Free a few expired sandboxes first so the cap reflects live ones (never blocks)."""
+        """Free one expired sandbox first so the cap reflects live ones (never blocks).
+
+        At most one, in its own savepoint, so a bad sandbox costs one retry and not five;
+        the worker does the main sweep.
+        """
         from app.workers.guest_demo_cleanup import default_vector_store, sweep_expired
 
         try:
@@ -147,7 +151,7 @@ class GuestDemoService:
                     self._session,
                     self._settings,
                     store=default_vector_store(self._settings),
-                    limit=5,
+                    limit=1,
                 )
         except Exception as exc:
             logger.warning("guest_sandbox_sweep_failed", error=type(exc).__name__)
@@ -188,6 +192,9 @@ def delete_sandboxes(
     """Delete guest sandbox organizations and all rows scoped to them.
 
     Refuses any id that is not a guest sandbox, so a bug here can never delete a real tenant.
+    The PostgreSQL immutability triggers let a guest sandbox's history rows be deleted and
+    refuse everyone else's (``app.db.guest_sandbox_delete_guard``), so this needs no special
+    database privilege.
     """
     safe_ids = list(
         session.scalars(
@@ -199,7 +206,6 @@ def delete_sandboxes(
     if not safe_ids:
         return CleanupReport(0, 0, 0)
     purged = vector_purger(session, safe_ids) if vector_purger is not None else 0
-    _allow_history_deletes(session)
     rows = _delete_org_rows(session, safe_ids)
     session.flush()
     logger.info("guest_sandboxes_deleted", count=len(safe_ids), rows=rows)
@@ -209,19 +215,6 @@ def delete_sandboxes(
 from collections.abc import Callable  # noqa: E402
 
 VectorPurger = Callable[[Session, list[uuid.UUID]], int]
-
-
-def _allow_history_deletes(session: Session) -> None:
-    """Let this transaction delete rows the PostgreSQL immutability triggers protect.
-
-    Strategy versions and lifecycle events (and journal history) refuse DELETE, and a sandbox
-    always owns some. ``session_replication_role = replica`` skips triggers for this
-    transaction only; it needs a role that may set it. Without that right the error is raised
-    and the sandbox stays for the next pass (see docs/guest_demo.md, open risk).
-    """
-    if session.get_bind().dialect.name != "postgresql":
-        return
-    session.execute(text("SET LOCAL session_replication_role = replica"))
 
 
 def _rows(result: Any) -> int:

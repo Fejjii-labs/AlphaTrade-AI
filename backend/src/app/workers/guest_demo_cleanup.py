@@ -65,6 +65,41 @@ def sweep_expired(
     )
 
 
+def _sweep_each_in_own_transaction(
+    session: Session, *, store: VectorStore, limit: int = _BATCH
+) -> tuple[CleanupReport, int]:
+    """Delete expired sandboxes, one transaction each, and count the ones that failed.
+
+    A sandbox that cannot be deleted is rolled back and left for the next pass; it does not
+    hold back the others.
+    """
+    from app.services.guest_demo_service import delete_sandboxes, expired_sandbox_ids
+
+    organizations = rows = purged = failed = 0
+    for organization_id in expired_sandbox_ids(session, limit=limit):
+        try:
+            report = delete_sandboxes(
+                session,
+                [organization_id],
+                vector_purger=lambda s, org_ids: purge_guest_vectors(s, org_ids, store=store),
+            )
+            session.commit()
+        except Exception as exc:
+            session.rollback()
+            failed += 1
+            # Never include exception text: DB errors can carry credentials/SQL.
+            logger.error(
+                "guest_demo_cleanup_failed",
+                error=type(exc).__name__,
+                organization_id=str(organization_id),
+            )
+            continue
+        organizations += report.organizations_deleted
+        rows += report.rows_deleted
+        purged += report.vector_documents_purged
+    return CleanupReport(organizations, rows, purged), failed
+
+
 class GuestDemoCleanupCycle:
     """Worker auxiliary: one sweep per call. Never raises; reports an outcome."""
 
@@ -98,14 +133,16 @@ class GuestDemoCleanupCycle:
                 factory = get_session_factory()
             store = self._store or default_vector_store(self.settings)
             with factory() as session:
-                report = sweep_expired(session, self.settings, store=store)
-                session.commit()
+                report, failed = _sweep_each_in_own_transaction(session, store=store)
             logger.info(
                 "guest_demo_cleanup",
                 organizations=report.organizations_deleted,
                 rows=report.rows_deleted,
                 vector_documents=report.vector_documents_purged,
+                failed=failed,
             )
+            if failed:
+                return CycleOutcome("failed")
             return CycleOutcome("ok" if report.organizations_deleted else "idle")
         except Exception as exc:
             # Never include exception text: DB errors can carry credentials/SQL.

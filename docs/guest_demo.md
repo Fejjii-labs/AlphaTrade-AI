@@ -78,13 +78,22 @@ button disappears and creation returns 404. Existing sandboxes still expire; run
 `python -m app.workers.guest_demo_cleanup` (with the flag on) to purge them, or delete rows with
 `is_guest_sandbox = true`.
 
-## Open risk: deleting protected history
+## Deleting protected history (resolved)
 
 PostgreSQL triggers forbid DELETE on strategy versions, lifecycle events and journal history. Cleanup
-runs `SET LOCAL session_replication_role = replica` for its transaction, which needs a database role
-allowed to set it (superuser on a local database). If the production role lacks that right, cleanup
-raises, the sandbox stays, and expired sandboxes accumulate (they still cannot sign in). Decide before
-enabling on staging: grant the right to the worker role, or add a guest-org exemption to the triggers.
+used to bypass them with `SET LOCAL session_replication_role = replica`, which a hosted database role may
+not run; it failed with `guest_demo_cleanup_failed {"error": "ProgrammingError"}` on every pass and
+expired sandboxes piled up.
+
+Migration `c2guestcleanup001` fixes this without any role grant. The trigger functions now let a DELETE
+through only when the row belongs to an organization with `organizations.is_guest_sandbox IS TRUE`
+(`app.db.guest_sandbox_delete_guard`). Every other organization stays fully protected, UPDATE is still
+refused everywhere, and a row whose organization cannot be resolved is refused. The flag cannot change
+after the organization is inserted, and `user_strategies` and `execution_receipts` (the parents the guard resolves an organization through) refuse an `organization_id` change to or from a sandbox, so a real organization can never become deletable. The guard functions pin `search_path`, schema-qualify their lookups, and the trigger functions call the helper by its schema-qualified name, so a temporary table cannot shadow `organizations`. Cleanup no longer
+sets `session_replication_role`, the signup path frees at most one expired sandbox in its own savepoint, and the worker deletes each sandbox in its own transaction, so one failure
+leaves only that sandbox for the next pass (the cycle reports `failed`). A new DELETE-refusing trigger on
+a table cleanup deletes from must be added to `GUARDED_TRIGGER_FUNCTIONS` in a new migration; a test
+fails otherwise. Downgrade restores the original strict functions.
 
 ## Not covered
 
