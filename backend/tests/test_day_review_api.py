@@ -340,6 +340,32 @@ def test_candles_read_through_the_reader_and_validate_the_window(
         "close": 1.5,
     }
     assert calls == [("ETHUSDT", "1h")]
+    # A window that runs past "now" ends at the last closed candle, so repeated chart reads
+    # ask for the same window (one cached upstream read).
+    ends: list[datetime] = []
+
+    def end_reader(_settings: Settings) -> Any:
+        def read(symbol: str, interval: str, start: datetime, end: datetime) -> list[Candle]:
+            ends.append(end)
+            return []
+
+        return read
+
+    monkeypatch.setattr(routes, "binance_candle_reader", end_reader)
+    now = datetime.now(UTC)
+    live = {
+        **params,
+        "symbol": "SOLUSDT",
+        "timeframe": "4h",
+        "start": (now - timedelta(days=5)).isoformat(),
+        "end": (now + timedelta(days=1)).isoformat(),
+    }
+    assert (
+        env.client.get("/research/day-review/candles", params=live, headers=owner).status_code
+        == 200
+    )
+    assert len(ends) == 1 and ends[0] <= now
+    assert ends[0].timestamp() % (4 * 3600) == 0 and now - ends[0] < timedelta(hours=4, seconds=5)
     too_long = {**params, "timeframe": "15m", "end": "2026-11-30T00:00:00Z"}
     assert (
         env.client.get("/research/day-review/candles", params=too_long, headers=owner).status_code

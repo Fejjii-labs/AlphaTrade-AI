@@ -135,6 +135,7 @@ const NOT_SIMULATED: Record<string, string> = {
   price_past_first_target_at_entry: "Price was already past the first target at the entry.",
   no_candles_after_confirmation: "No candles after the confirmation yet.",
   candles_unavailable: "Candles could not be read; retried on the next run.",
+  simulation_error: "This setup could not be simulated; retried on the next run.",
   no_plan: "No entry, stop and target were recorded.",
   no_target: "No target was recorded.",
   invalidated_by_price: "The plan was invalid at the entry price.",

@@ -152,8 +152,11 @@ def get_day_review_candles(
     start: datetime = Query(description="Window start (UTC)"),
     end: datetime = Query(description="Window end (UTC); clipped to now"),
 ) -> DayReviewCandles:
-    start, end = _aware(start), min(_aware(end), datetime.now(UTC))
     step = timedelta(minutes=_MINUTES[timeframe])
+    start, end = _aware(start), min(_aware(end), datetime.now(UTC))
+    # Only closed candles are returned, so a window clipped to "now" ends at the last candle
+    # boundary; repeated chart reads then share one cache entry instead of one upstream read each.
+    end -= (end - datetime(1970, 1, 1, tzinfo=UTC)) % step
     if end <= start or (end - start) / step > MAX_CANDLES:
         raise ValidationAppError(f"The window must hold between 1 and {MAX_CANDLES} candles.")
     if tenant.is_guest_sandbox:

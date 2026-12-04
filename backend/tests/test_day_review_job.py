@@ -486,6 +486,93 @@ def test_past_day_is_computed_after_close_then_final(world: SimpleNamespace) -> 
     assert LOOKBACK_DAYS == 7
 
 
+def test_a_closed_day_is_not_final_while_candles_could_not_be_read(
+    world: SimpleNamespace,
+) -> None:
+    """A passing upstream failure must not freeze a day as "not simulated" for good."""
+
+    with world.factory() as session:
+        add_setup(session, world.org, decision={"risk_state": "open_journal"})
+        session.commit()
+    ladder = ladder_settings(settings_for(world.org))
+
+    def down(symbol: str, interval: str, start: datetime, end: datetime) -> list[Candle]:
+        raise RuntimeError("upstream unavailable")
+
+    with world.factory() as session:
+        row = store_review(
+            session,
+            organization_id=world.org,
+            day=DAY,
+            now=_now(1),
+            read_candles=down,
+            ladder=ladder,
+        )
+        session.commit()
+        assert row.setups[0]["sim"]["reason"] == "candles_unavailable"
+        assert row.final is False
+        assert DAY in due_days(session, organization_id=world.org, now=_now(2.5))
+        # The next run reads candles again and settles the day.
+        row = store_review(
+            session,
+            organization_id=world.org,
+            day=DAY,
+            now=_now(2.5),
+            read_candles=Reader(drop_at=CONFIRMED_AT + timedelta(minutes=5)),
+            ladder=ladder,
+        )
+        session.commit()
+        assert row.setups[0]["sim"]["status"] == "closed" and row.final is True
+        # Past the horizon the day is final whatever happened.
+        row.final = False
+        row = store_review(
+            session,
+            organization_id=world.org,
+            day=DAY,
+            now=_now(73),
+            read_candles=down,
+            ladder=ladder,
+        )
+        assert row.final is True
+
+
+def test_one_setup_that_cannot_be_simulated_does_not_cost_the_day(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import day_review
+
+    with world.factory() as session:
+        add_setup(session, world.org, decision={"risk_state": "open_journal"})
+        add_setup(session, world.org, symbol="ETHUSDT", decision={"risk_state": "open_journal"})
+        session.commit()
+    real = day_review.simulate
+    seen: list[Any] = []
+
+    def flaky(plan: Any, **kwargs: Any) -> Any:
+        seen.append(plan)
+        if len(seen) == 2:  # coins are simulated in name order: BTCUSDT, then ETHUSDT
+            raise ValueError("unreadable plan")
+        return real(plan, **kwargs)
+
+    read = Reader(drop_at=CONFIRMED_AT + timedelta(minutes=5))
+    monkeypatch.setattr(day_review, "simulate", flaky)
+    with world.factory() as session:
+        row = store_review(
+            session,
+            organization_id=world.org,
+            day=DAY,
+            now=_now(1),
+            read_candles=read,
+            ladder=ladder_settings(settings_for(world.org)),
+        )
+        session.commit()
+    by_symbol = {s["symbol"]: s["sim"] for s in row.setups}
+    assert by_symbol["BTCUSDT"]["status"] == "closed"
+    assert by_symbol["ETHUSDT"] == {**by_symbol["ETHUSDT"], "reason": "simulation_error"}
+    assert by_symbol["ETHUSDT"]["status"] == "not_simulated"
+    assert row.final is False  # retried on the next run, until the horizon
+
+
 def test_same_inputs_give_the_same_review(world: SimpleNamespace) -> None:
     with world.factory() as session:
         add_setup(session, world.org, decision={"risk_state": "nested_against_4h_trend"})

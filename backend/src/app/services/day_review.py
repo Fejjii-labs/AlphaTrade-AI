@@ -203,17 +203,24 @@ def compute_review(
             to_simulate.append(setup)
     results = _simulate_all(to_simulate, read_candles, ladder, horizon_end)
     views = [setup_view(s, reused.get(s.key), results.get(s.key)) for s in setups]
-    any_open = any(
-        (v["sim"] or {}).get("status") == "open" or (v["real"] or {}).get("status") == "open"
-        for v in views
-    )
-    final = now >= day_end + HORIZON or (now >= day_end and not any_open)
+    # A result that can still change keeps the day open: an open trade, or a setup not
+    # simulated for a reason the next run may clear (candles unavailable, none yet).
+    pending = any(_unsettled(v["sim"]) or (v["real"] or {}).get("status") == "open" for v in views)
+    final = now >= day_end + HORIZON or (now >= day_end and not pending)
     return {
         "setups": views,
         "summary": summarize(views),
         "what_if": what_if(views),
         "final": final,
     }
+
+
+def _unsettled(sim: Mapping[str, Any] | None) -> bool:
+    if not sim:
+        return False
+    if sim.get("status") == "open":
+        return True
+    return sim.get("status") == "not_simulated" and sim.get("reason") not in _SETTLED_NOT_SIMULATED
 
 
 def _reusable(prior: Mapping[str, Any], setup: DaySetup) -> bool:
@@ -259,12 +266,17 @@ def _simulate_all(
             continue
         for setup in group:
             assert setup.plan is not None
-            results[setup.key] = simulate(
-                setup.plan,
-                settings=ladder,
-                path=path,
-                trigger_bars=trigger.get(setup.timeframe, []),
-            )
+            try:
+                results[setup.key] = simulate(
+                    setup.plan,
+                    settings=ladder,
+                    path=path,
+                    trigger_bars=trigger.get(setup.timeframe, []),
+                )
+            except Exception:
+                # One unreadable plan must not cost the whole day its review.
+                logger.warning("day_review_simulation_failed", setup_key=setup.key, exc_info=True)
+                results[setup.key] = not_simulated("simulation_error")
     return results
 
 
