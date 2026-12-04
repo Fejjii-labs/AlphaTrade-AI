@@ -79,8 +79,10 @@ def write_detail(stem: str, trades, labels, base, new, result: dict) -> None:
     meta = {k: result[k] for k in ("candidate_hash", "set", "set_sha256", "config_sha256", "run_at")}
     meta["slippage_bps"] = primary
     payload = detail.build(trades, labels, base[primary], new[primary], meta=meta)
-    with open(stem + "_detail.json", "w") as handle:
+    tmp = stem + "_detail.json.tmp"  # written whole, then renamed: never a half-written file
+    with open(tmp, "w") as handle:
         json.dump(payload, handle, sort_keys=True, separators=(",", ":"))
+    os.replace(tmp, stem + "_detail.json")
 
 
 def run(candidate_path, set_name, data, config_path=None, leaderboard=None, out_dir=None, quiet=False):
@@ -154,7 +156,10 @@ def run(candidate_path, set_name, data, config_path=None, leaderboard=None, out_
     with open(stem + ".md", "w") as handle:
         handle.write(md)
     if not config["sets"][set_name].get("locked"):  # the holdout never gets per-trade detail
-        write_detail(stem, trades, labels, base, new, result)
+        try:
+            write_detail(stem, trades, labels, base, new, result)
+        except Exception as exc:  # display data only: the run is already scored and logged
+            print(f"WARNING: per-trade detail not written ({type(exc).__name__}: {exc})", file=sys.stderr)
     if not quiet:
         print(md)
     return result

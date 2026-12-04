@@ -171,7 +171,9 @@ describe("Results: lazy loading", () => {
     expect(screen.getByTestId("loading-state")).toHaveTextContent("Loading the detail of this run");
     await screen.findByTestId("run-breakdowns");
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0]![0]).toBe(`/research-lab/runs/${FILE}`);
+    // The run's timestamp is the cache key: a re-run never shows the older run's file.
+    expect(fetchMock.mock.calls[0]![0]).toBe(`/research-lab/runs/${FILE}?v=2026-12-03T01%3A02%3A40Z`);
+    expect(fetchMock.mock.calls[0]![1]).toBeUndefined(); // default HTTP caching, no force-cache
     expect(candles).not.toHaveBeenCalled();
     expect(screen.queryByTestId("trade-compare")).not.toBeInTheDocument();
   });

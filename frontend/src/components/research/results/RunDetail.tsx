@@ -253,7 +253,10 @@ function TradeList({
 export function RunDetail({ run }: { run: ResearchRun }) {
   const { isGuest } = useGuestSandbox();
   const file = run.detail?.file ?? null;
-  const loader = useCallback(() => (file ? loadRunDetail(file) : Promise.resolve(null)), [file]);
+  const loader = useCallback(
+    () => (file ? loadRunDetail(file, run.timestamp) : Promise.resolve(null)),
+    [file, run.timestamp],
+  );
   const { data, loading, error, reload } = useAsyncData(loader, [loader]);
   const [open, setOpen] = useState<RunTrade | null>(null);
 

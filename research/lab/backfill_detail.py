@@ -11,8 +11,9 @@ reproduces the stored run exactly:
 - ``stats.compare`` at every slippage level equals the stored ``levels`` (exact equality).
 
 Anything else is reported as ``skipped`` and nothing is written for that run. It never appends a
-leaderboard row, never rewrites a result file and refuses a locked set (the holdout is not even
-read). Deterministic; no LLM, no API key, no network. Exit code 0; the summary lists each run.
+leaderboard row, never rewrites a result file and refuses a locked set: a result file of a locked
+set is skipped by its name, before it is opened, and the holdout trade set is never read. A file
+that cannot be read or lacks a field is reported and skipped; the others still run. Deterministic; no LLM, no API key, no network. Exit code 0; the summary lists each run.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -29,6 +31,8 @@ sys.path.insert(0, HERE)
 import run as runner  # noqa: E402
 import schema  # noqa: E402
 import store  # noqa: E402
+
+RESULT_RE = re.compile(r"^[0-9a-f]{12}_([a-z]+)\.json$")
 
 
 def backfill_one(result_path: str, data: str, config: dict, config_sha: str, markets: dict) -> str:
@@ -62,6 +66,32 @@ def backfill_one(result_path: str, data: str, config: dict, config_sha: str, mar
     return "written"
 
 
+def result_set(name: str) -> str | None:
+    """The set in a result file's name (``<hash12>_<set>.json``), or None for any other file."""
+    match = RESULT_RE.match(name)
+    return match.group(1) if match else None
+
+
+def backfill_all(results: str, data: str, config: dict, config_sha: str, markets: dict):
+    """Yield (file name, outcome) for every result file. One bad file never stops the rest."""
+    for path in sorted(glob.glob(os.path.join(results, "*.json"))):
+        name = os.path.basename(path)
+        set_name = result_set(name)
+        if set_name is None:
+            continue  # another report in the folder (or a detail file)
+        if set_name not in config["sets"] or config["sets"][set_name].get("locked"):
+            yield name, "skipped: locked set (not opened)"
+            continue
+        try:
+            outcome = backfill_one(path, data, config, config_sha, markets)
+        except store.LabError as exc:
+            outcome = f"skipped: {exc}"
+        except (KeyError, TypeError, ValueError, OSError) as exc:  # malformed or unreadable
+            outcome = f"skipped: could not use this file ({type(exc).__name__}: {exc})"
+            print(f"WARNING: {name}: {outcome}", file=sys.stderr)
+        yield name, outcome
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--data", required=True)
@@ -70,14 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     config, config_sha = store.load_config(a.config)
     markets: dict = {}
-    for path in sorted(glob.glob(os.path.join(a.results, "*.json"))):
-        name = os.path.basename(path)
-        if name.endswith("_detail.json") or name.count("_") != 1:
-            continue
-        try:
-            outcome = backfill_one(path, a.data, config, config_sha, markets)
-        except store.LabError as exc:
-            outcome = f"skipped: {exc}"
+    for name, outcome in backfill_all(a.results, a.data, config, config_sha, markets):
         print(f"{name}: {outcome}", flush=True)
     return 0
 

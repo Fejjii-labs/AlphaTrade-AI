@@ -116,7 +116,9 @@ describe("loadRunDetail", () => {
     await expect(loadRunDetail("../secret.json")).rejects.toThrow("no detail file");
     expect(fetchMock).not.toHaveBeenCalled();
     await expect(loadRunDetail("05caadabdea9_dev.json")).resolves.toMatchObject({ version: 1, lists: null });
-    expect(fetchMock).toHaveBeenCalledWith("/research-lab/runs/05caadabdea9_dev.json", expect.anything());
+    expect(fetchMock).toHaveBeenLastCalledWith("/research-lab/runs/05caadabdea9_dev.json");
+    await loadRunDetail("05caadabdea9_dev.json", "2026-12-03T01:02:40Z");
+    expect(fetchMock).toHaveBeenLastCalledWith("/research-lab/runs/05caadabdea9_dev.json?v=2026-12-03T01%3A02%3A40Z");
   });
 
   it("turns a missing file, a network failure and an unknown format into plain errors", async () => {

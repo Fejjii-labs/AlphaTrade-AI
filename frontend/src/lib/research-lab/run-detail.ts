@@ -50,12 +50,16 @@ export type RunDetailFile = {
 
 const FILE_RE = /^[0-9a-f]{12}_[a-z]+\.json$/;
 
-/** Fetch one per-run file (static, same origin). Throws a plain-words error. */
-export async function loadRunDetail(file: string): Promise<RunDetailFile> {
+/**
+ * Fetch one per-run file (static, same origin). Throws a plain-words error. `version` (the
+ * run's timestamp) goes in the query, so a re-run that overwrote the file is never served from
+ * a cached copy of the older run.
+ */
+export async function loadRunDetail(file: string, version?: string): Promise<RunDetailFile> {
   if (!FILE_RE.test(file)) throw new Error("This run has no detail file.");
   let response: Response;
   try {
-    response = await fetch(`/research-lab/runs/${file}`, { cache: "force-cache" });
+    response = await fetch(`/research-lab/runs/${file}${version ? `?v=${encodeURIComponent(version)}` : ""}`);
   } catch {
     throw new Error("The detail of this run could not be loaded. Check your connection and retry.");
   }

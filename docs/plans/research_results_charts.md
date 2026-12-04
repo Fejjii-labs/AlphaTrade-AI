@@ -59,8 +59,10 @@ browser: open a run ──> fetch /research-lab/runs/<file> (on demand, same ori
 
 ## Size budget
 
-- Per-run file: at most 100 trades. Budget **≤ 120 kB** raw each (a test fails above it), fetched
-  only when a run is opened. Nothing is added to the JS bundle except the `detail` pointer per run.
+- Per-run file: at most 100 trades. Budget **≤ 120 kB** raw each: `export_web.py` halves
+  both lists until a file fits (the totals stay), and a test checks the committed files. Fetched
+  only when a run is opened, with the run's timestamp in the query so a re-run is never served
+  from a cached copy. Nothing is added to the JS bundle except the `detail` pointer per run.
 - No candles, no full trade set, no per-trade rows beyond the two top-50 lists.
 
 ## Holdout

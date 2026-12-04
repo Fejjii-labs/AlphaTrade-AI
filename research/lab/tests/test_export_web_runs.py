@@ -149,3 +149,42 @@ def test_stale_missing_and_orphan_files_are_reported_and_cleaned(lab, tmp_path):
     export_web.write_run_files(str(out), files)
     assert export_web.stale_run_files(str(out), files) == []
     assert not (out / "aaaaaaaaaaaa_dev.json").exists() and (out / "README.txt").exists()
+
+
+def test_an_unreadable_or_malformed_detail_file_is_skipped_with_a_warning(lab, capsys):
+    rows = _rows(lab)
+    bad = _write_detail(lab, rows[0])
+    (lab / "results" / bad.replace(".json", "_detail.json")).write_text("{ not JSON")
+    partial = _write_detail(lab, rows[1])
+    path = lab / "results" / partial.replace(".json", "_detail.json")
+    broken = json.loads(path.read_text())
+    del broken["improved"][0]["base"]
+    path.write_text(json.dumps(broken))
+    good = _write_detail(lab, rows[2])
+    files = export_web.run_files(str(lab))
+    assert json.loads(files[bad])["lists"] is None and json.loads(files[partial])["lists"] is None
+    assert json.loads(files[bad])["breakdowns"]["coin"]  # the run keeps its breakdowns
+    assert json.loads(files[good])["lists"]["improvedTotal"] == 3
+    err = capsys.readouterr().err
+    assert f"{bad[:-5]}_detail.json skipped" in err and f"{partial[:-5]}_detail.json skipped" in err
+    by_file = {r["detail"]["file"]: r["detail"]["trades"] for r in export_web.runs(str(lab))}
+    assert (by_file[bad], by_file[partial], by_file[good]) == (False, False, True)
+
+
+def test_an_oversized_file_is_trimmed_to_the_budget_not_refused(lab, monkeypatch):
+    row = _rows(lab)[0]
+    name = _write_detail(lab, row, n=60)
+    full = export_web.run_files(str(lab))[name]
+    assert len(json.loads(full)["lists"]["improved"]) == 50
+    monkeypatch.setattr(export_web, "MAX_RUN_FILE_BYTES", len(full.encode()) - 1)
+    text = export_web.run_files(str(lab))[name]
+    lists = json.loads(text)["lists"]
+    assert len(text.encode()) <= export_web.MAX_RUN_FILE_BYTES
+    assert len(lists["improved"]) == 25 and len(lists["worsened"]) == 25
+    assert lists["improvedTotal"] == 60 and lists["worsenedTotal"] == 60  # totals stay honest
+    assert [t["delta"] for t in lists["improved"]] == sorted((t["delta"] for t in lists["improved"]), reverse=True)
+    assert lists["improved"][0] == json.loads(full)["lists"]["improved"][0]  # the biggest are kept
+    monkeypatch.setattr(export_web, "MAX_RUN_FILE_BYTES", 1200)  # smaller than any list: lists end empty
+    tiny = json.loads(export_web.run_files(str(lab))[name])
+    assert tiny["lists"]["improved"] == [] and tiny["lists"]["improvedTotal"] == 60
+    assert export_web.run_files(str(lab)) == export_web.run_files(str(lab))  # still deterministic

@@ -13,6 +13,13 @@ import store
 from test_run_e2e import env, go, write_cand  # noqa: F401  (env is a fixture)
 
 
+def runner_run(env, cand):  # noqa: F811
+    import run as runner
+
+    return runner.run(cand, "dev", env["data"], config_path=env["cfg"], leaderboard=env["lb"],
+                      out_dir=env["out"], quiet=False)
+
+
 def side(r, taken=True, ladder=((110.0, 0.5),), fills=((1000, 1.0, 95.0, True),)):
     if not taken:
         return {"taken": False, "reason": "skip_direction", "r": 0.0, "exit_ms": None, "hits": 0}
@@ -131,9 +138,7 @@ def test_the_holdout_never_gets_a_detail_file(env):  # noqa: F811
 
 def _backfill(env):  # noqa: F811
     config, sha = store.load_config(env["cfg"])
-    return {os.path.basename(p): backfill_detail.backfill_one(p, env["data"], config, sha, {})
-            for p in sorted(os.path.join(env["out"], n) for n in os.listdir(env["out"]))
-            if p.endswith(".json") and not p.endswith("_detail.json")}
+    return dict(backfill_detail.backfill_all(env["out"], env["data"], config, sha, {}))
 
 
 def test_backfill_writes_only_when_the_replay_reproduces_the_stored_run(env):  # noqa: F811
@@ -144,7 +149,7 @@ def test_backfill_writes_only_when_the_replay_reproduces_the_stored_run(env):  #
     original = open(stem + "_detail.json").read()
     result_bytes = open(stem + ".json").read()
     assert _backfill(env) == {os.path.basename(stem) + ".json": "exists",
-                              os.path.basename(stem).replace("_dev", "_holdout") + ".json": "skipped: locked set"}
+                              os.path.basename(stem).replace("_dev", "_holdout") + ".json": "skipped: locked set (not opened)"}
     os.remove(stem + "_detail.json")
     rows_before = open(env["lb"]).read()
     assert _backfill(env)[os.path.basename(stem) + ".json"] == "written"
@@ -174,3 +179,60 @@ def test_backfill_refuses_any_mismatch(env):  # noqa: F811
     assert "does not reproduce" in attempt(slots=stored["slots"] + 1)
     json.dump({"rows": []}, open(stem + ".json", "w"))  # another report in the folder
     assert _backfill(env)[os.path.basename(stem) + ".json"] == "skipped: not a run result"
+
+
+def test_backfill_skips_a_holdout_file_by_name_without_opening_it(env, monkeypatch):  # noqa: F811
+    res = go(env, write_cand(env, "noshort", skip={"directions": ["short"]}), "dev")
+    holdout = os.path.join(env["out"], f"{res['candidate_hash'][:12]}_holdout.json")
+    open(holdout, "w").write("{ this is not JSON")  # would raise if it were parsed
+    opened = []
+    real_open = open
+
+    def spy(path, *a, **k):
+        opened.append(str(path))
+        return real_open(path, *a, **k)
+
+    monkeypatch.setattr("builtins.open", spy)
+    out = _backfill(env)
+    monkeypatch.undo()
+    assert out[os.path.basename(holdout)] == "skipped: locked set (not opened)"
+    assert not any("holdout" in os.path.basename(path) for path in opened)
+    assert backfill_detail.result_set("05caadabdea9_dev.json") == "dev"
+    assert backfill_detail.result_set("05caadabdea9_dev_detail.json") is None
+    assert backfill_detail.result_set("losers_dev.json") is None
+
+
+def test_backfill_reports_a_bad_file_and_still_handles_the_others(env, capsys):  # noqa: F811
+    good = go(env, write_cand(env, "noshort", skip={"directions": ["short"]}), "dev")
+    os.remove(_stem(env, good) + "_detail.json")
+    stored = json.load(open(_stem(env, good) + ".json"))
+    broken = os.path.join(env["out"], "000000000000_dev.json")  # sorts first: not valid JSON
+    open(broken, "w").write("{ nope")
+    partial = os.path.join(env["out"], "111111111111_dev.json")  # a result missing a field
+    json.dump({k: v for k, v in stored.items() if k != "config_sha256"}, open(partial, "w"))
+    out = _backfill(env)
+    assert out["000000000000_dev.json"].startswith("skipped: could not use this file (JSONDecodeError")
+    assert out["111111111111_dev.json"].startswith("skipped: could not use this file (KeyError")
+    assert out[os.path.basename(_stem(env, good)) + ".json"] == "written"
+    assert capsys.readouterr().err.count("WARNING:") == 2
+    assert backfill_detail.main(["--data", env["data"], "--results", env["out"], "--config", env["cfg"]]) == 0
+
+
+def test_a_failing_detail_write_never_costs_the_run_or_its_report(env, monkeypatch, capsys):  # noqa: F811
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("detail.build", boom)
+    res = runner_run(env, write_cand(env, "noshort", skip={"directions": ["short"]}))
+    captured = capsys.readouterr()
+    assert res["passed"] and "# noshort on dev: PASS" in captured.out  # the report still prints
+    assert "WARNING: per-trade detail not written (OSError: disk full)" in captured.err
+    stem = _stem(env, res)
+    assert os.path.exists(stem + ".json") and len(store.read_leaderboard(env["lb"])) == 1
+    assert not os.path.exists(stem + "_detail.json")
+
+
+def test_the_detail_file_is_written_whole(env):  # noqa: F811
+    res = go(env, write_cand(env, "noshort", skip={"directions": ["short"]}), "dev")
+    assert sorted(n for n in os.listdir(env["out"]) if "detail" in n) == [
+        f"{res['candidate_hash'][:12]}_dev_detail.json"]  # no .tmp left behind

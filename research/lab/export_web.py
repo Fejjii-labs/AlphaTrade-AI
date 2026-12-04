@@ -219,7 +219,11 @@ def _stored_result(lab_dir: str, row: dict[str, str], config: dict[str, Any]) ->
 def _stored_detail(lab_dir: str, result: dict[str, Any]) -> dict[str, Any] | None:
     """results/<hash12>_<set>_detail.json when it belongs to exactly this stored result."""
     stem = f"{result['candidate_hash'][:12]}_{result['set']}"
-    detail = _read_json(os.path.join(lab_dir, "results", f"{stem}_detail.json"), None)
+    try:
+        detail = _read_json(os.path.join(lab_dir, "results", f"{stem}_detail.json"), None)
+    except (OSError, ValueError) as exc:  # unreadable or not JSON: the run keeps its breakdowns
+        print(f"warning: {stem}_detail.json skipped ({type(exc).__name__}: {exc})", file=sys.stderr)
+        return None
     if not isinstance(detail, dict) or detail.get("version") != 1:
         return None
     keys = ("candidate_hash", "set", "set_sha256", "config_sha256", "run_at")
@@ -286,12 +290,17 @@ def run_file(lab_dir: str, row: dict[str, str], config: dict[str, Any]) -> tuple
     detail = _stored_detail(lab_dir, result)
     lists = None
     if detail is not None:
-        lists = {
-            "improvedTotal": detail["improved_total"],
-            "worsenedTotal": detail["worsened_total"],
-            "improved": [_web_trade(t) for t in detail["improved"]],
-            "worsened": [_web_trade(t) for t in detail["worsened"]],
-        }
+        try:
+            lists = {
+                "improvedTotal": int(detail["improved_total"]),
+                "worsenedTotal": int(detail["worsened_total"]),
+                "improved": [_web_trade(t) for t in detail["improved"]],
+                "worsened": [_web_trade(t) for t in detail["worsened"]],
+            }
+        except (KeyError, TypeError, ValueError) as exc:  # malformed: the run keeps its breakdowns
+            name = f"{row['candidate_hash'][:12]}_{row['set']}_detail.json"
+            print(f"warning: {name} skipped ({type(exc).__name__}: {exc})", file=sys.stderr)
+            lists = None
     payload = {
         "version": RUN_FILE_VERSION,
         "fingerprint": row["candidate_hash"][:8],
@@ -305,7 +314,23 @@ def run_file(lab_dir: str, row: dict[str, str], config: dict[str, Any]) -> tuple
         },
         "lists": lists,
     }
-    return f"{row['candidate_hash'][:12]}_{row['set']}.json", payload
+    return f"{row['candidate_hash'][:12]}_{row['set']}.json", _fit(payload)
+
+
+def _fit(payload: dict[str, Any]) -> dict[str, Any]:
+    """Keep the file within MAX_RUN_FILE_BYTES: halve both trade lists until it fits.
+
+    The lists are sorted biggest change first, so the trades dropped are the smallest changes;
+    the totals are kept, and the page says "the N biggest of M".
+    """
+    lists = payload["lists"]
+    while lists is not None and len(render_run_file(payload).encode("utf-8")) > MAX_RUN_FILE_BYTES:
+        longest = max(len(lists["improved"]), len(lists["worsened"]))
+        if longest == 0:
+            break  # only the breakdowns are left; they are a few hundred bytes
+        keep = longest // 2
+        lists["improved"], lists["worsened"] = lists["improved"][:keep], lists["worsened"][:keep]
+    return payload
 
 
 def render_run_file(payload: dict[str, Any]) -> str:
