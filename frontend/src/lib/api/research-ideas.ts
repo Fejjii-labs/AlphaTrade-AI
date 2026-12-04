@@ -1,0 +1,78 @@
+import { apiFetch } from "./client";
+
+/** Research -> Ideas (backend `app/schemas/research_ideas.py`). */
+export type IdeaFamily = "nested" | "dline" | "sfp" | "all";
+export type SetupFamily = "nested" | "dline" | "sfp";
+export type IdeaTimeframe = "15m" | "30m" | "1h" | "4h";
+export type IdeaStoredStatus = "draft" | "confirmed" | "withdrawn";
+export type LabFit = "expressible" | "needs_extension";
+
+export type IdeaExample = {
+  day: string;
+  setup_key: string;
+  symbol: string;
+  timeframe: string;
+  family: SetupFamily;
+  description: string;
+};
+
+export type IdeaRule = {
+  title: string;
+  change: string;
+  applies_to: string;
+  compared_with: string;
+  lab_fit: LabFit;
+  lab_note: string;
+};
+
+export type IdeaComment = { text: string; created_at: string };
+
+export type Idea = {
+  id: string;
+  text: string;
+  family: IdeaFamily;
+  coins: string[];
+  timeframe: IdeaTimeframe | null;
+  examples: IdeaExample[];
+  status: IdeaStoredStatus;
+  rule: IdeaRule | null;
+  rule_source: "model" | "owner" | null;
+  needs_writing: boolean;
+  draft_prompt_id: string | null;
+  draft_prompt_version: number | null;
+  draft_model: string | null;
+  drafted_at: string | null;
+  created_at: string;
+  updated_at: string;
+  confirmed_at: string | null;
+  confirmed_sha256: string | null;
+  withdrawn_at: string | null;
+  comments: IdeaComment[];
+};
+
+export type IdeasResponse = { sample: boolean; nightly_limit: number; watchlist: string[]; ideas: Idea[] };
+
+export type IdeaCreate = {
+  text: string;
+  family: IdeaFamily;
+  coins: string[];
+  timeframe: IdeaTimeframe | null;
+  examples: IdeaExample[];
+};
+
+export type IdeaUpdate = Partial<IdeaCreate> & { rule?: IdeaRule };
+
+const path = (id: string, tail = "") => `/research/ideas/${encodeURIComponent(id)}${tail}`;
+const post = <T>(url: string, body?: unknown) =>
+  apiFetch<T>(url, { auth: true, method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+
+export const researchIdeasApi = {
+  list: () => apiFetch<IdeasResponse>("/research/ideas", { auth: true }),
+  create: (body: IdeaCreate) => post<Idea>("/research/ideas", body),
+  update: (id: string, body: IdeaUpdate) =>
+    apiFetch<Idea>(path(id), { auth: true, method: "PATCH", body: JSON.stringify(body) }),
+  redraft: (id: string) => post<Idea>(path(id, "/draft")),
+  confirm: (id: string) => post<Idea>(path(id, "/confirm")),
+  withdraw: (id: string) => post<Idea>(path(id, "/withdraw")),
+  comment: (id: string, text: string) => post<Idea>(path(id, "/comments"), { text }),
+};

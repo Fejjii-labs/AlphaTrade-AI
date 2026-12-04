@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ResearchPage from "@/app/(app)/research/page";
 import { researchDayReviewApi } from "@/lib/api/research-day-review";
+import { researchIdeasApi } from "@/lib/api/research-ideas";
+import { RESEARCH_LAB } from "@/lib/research-lab";
 
-import { IDEAS_COMING_SOON, researchTab } from "./ResearchSection";
+import { IDEAS_INTRO, researchTab } from "./ResearchSection";
 
 const search = vi.hoisted(() => ({ value: "" }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(search.value) }));
@@ -55,19 +57,28 @@ describe("Research section", () => {
     expect(await screen.findByText("This day has not been reviewed yet")).toBeInTheDocument();
   });
 
-  it("shows the coming-soon note on Ideas", () => {
-    search.value = "tab=ideas";
+  it("shows the Ideas tab with its form, prefilled from a Day review setup", async () => {
+    vi.spyOn(researchIdeasApi, "list").mockResolvedValue({ sample: false, nightly_limit: 5, watchlist: ["BTCUSDT"], ideas: [] });
+    search.value = `tab=ideas&new=1&symbol=ETHUSDT&timeframe=30m&family=d_line&day=2026-11-30&setup=${"b".repeat(32)}&note=Turned+down`;
     render(<ResearchPage />);
-    expect(screen.getByTestId("ideas-coming-soon")).toHaveTextContent(IDEAS_COMING_SOON);
-    expect(IDEAS_COMING_SOON).toMatch(/pre-registered and tested overnight/);
+    expect(screen.getByRole("heading", { level: 1, name: "Ideas" })).toBeInTheDocument();
+    expect(screen.getByText(IDEAS_INTRO)).toBeInTheDocument();
+    expect(await screen.findByTestId("idea-form")).toBeInTheDocument();
+    expect(screen.getByLabelText("Strategy")).toHaveValue("dline");
+    expect(screen.getByLabelText("Timeframe (optional)")).toHaveValue("30m");
+    expect(screen.getByLabelText("ETHUSDT")).toBeChecked();
+    expect(screen.getByLabelText("BTCUSDT")).not.toBeChecked();
+    expect(screen.getByTestId("idea-examples")).toHaveTextContent("2026-11-30 ETHUSDT 30m · Turned down");
     expect(screen.queryByTestId("day-review")).not.toBeInTheDocument();
   });
 
-  it("keeps the Research lab page under Results", () => {
-    search.value = "tab=results";
+  it("keeps the Research lab page under Results and highlights a run opened from Ideas", () => {
+    const run = RESEARCH_LAB.runs[0]!;
+    search.value = `tab=results&run=${encodeURIComponent(run.key)}`;
     render(<ResearchPage />);
     expect(screen.getByRole("heading", { level: 1, name: "Research lab" })).toBeInTheDocument();
     expect(screen.getByTestId("data-table")).toBeInTheDocument();
+    expect(screen.getByTestId("research-focused-run")).toHaveTextContent(run.title);
     expect(screen.queryByTestId("day-review")).not.toBeInTheDocument();
   });
 

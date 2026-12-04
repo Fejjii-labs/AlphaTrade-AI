@@ -1,5 +1,5 @@
 {
-  "openapi_sha256": "c2fdfdf60dd089043c126f401427af2541a6fbb4b2bce0512d13d9abd4dd327c",
+  "openapi_sha256": "3ddbe754e3d7acf493abb868bb6ff6b175dea80668b62f66036eb78ab913c431",
   "pilot_sha256": "fc8e4ad39052887ee97d9a2e5a180488a1552f32a7438b4334aae9e870e7ad1a",
   "schemas": {
     "AccountMode": "0d7a38d0433240925513df0814ac36c497880945d49b5e563ad77ee16c3be2f1",

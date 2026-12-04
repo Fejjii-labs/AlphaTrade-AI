@@ -220,7 +220,18 @@ describe("DayReview", () => {
     expect(candles).toHaveBeenCalledWith("BTCUSDT", "30m", expect.any(String), expect.any(String));
     expect(within(panel).getByTestId("setup-result")).toHaveTextContent("+1.25 R (simulated)");
     expect(within(panel).getByTestId("skip-reason")).toHaveTextContent("Against the 4h trend");
-    expect(within(panel).getByRole("button", { name: "Turn into an idea" })).toBeDisabled();
+    // "Turn into an idea" opens the Ideas form prefilled with this setup.
+    const idea = new URL(within(panel).getByRole("link", { name: "Turn into an idea" }).getAttribute("href")!, "http://x");
+    expect(Object.fromEntries(idea.searchParams)).toMatchObject({
+      tab: "ideas",
+      new: "1",
+      symbol: "BTCUSDT",
+      timeframe: "30m",
+      family: "nested",
+      day: "2026-11-30",
+      setup: "a".repeat(32),
+    });
+    expect(idea.searchParams.get("note")).toMatch(/Nested N2 long 30m, turned down: Against the 4h trend/);
 
     fireEvent.change(within(panel).getByLabelText(/Short note/), { target: { value: "flat trend" } });
     fireEvent.click(within(panel).getByRole("button", { name: "Bot was wrong" }));
@@ -257,6 +268,7 @@ describe("DayReview", () => {
     const panel = await screen.findByTestId("setup-panel");
     expect(within(panel).getByRole("button", { name: "Good call" })).toBeDisabled();
     expect(within(panel).getByText("Verdicts are off in the demo.")).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Turn into an idea" })).toBeDisabled();
   });
 
   it("shows the empty state when the day has not been reviewed", async () => {
