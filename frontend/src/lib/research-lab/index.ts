@@ -27,6 +27,8 @@ export type ResearchRun = {
   periodsTotal: number;
   passed: boolean;
   fingerprint: string;
+  /** The owner ideas linked to this run's candidate (research/lab/idea_links.json); usually none. */
+  ideaIds: string[];
 };
 
 export type ResearchPassRuleSet = {
@@ -43,12 +45,16 @@ export type ResearchPassRuleSet = {
 
 export type ResearchFinding = { title: string; text: string; source: string };
 
+/** An owner idea the lab could not express (research/lab/idea_outcomes.json, append-only). */
+export type ResearchIdeaOutcome = { ideaId: string; date: string; outcome: "not_expressible"; note: string };
+
 export type ResearchLabData = {
   source: string;
   updated: string | null;
   passRule: { primarySlippageBps: number; slippageBps: number[]; sets: ResearchPassRuleSet[] };
   runs: ResearchRun[];
   findings: ResearchFinding[];
+  ideaOutcomes: ResearchIdeaOutcome[];
 };
 
 export const RESEARCH_LAB: ResearchLabData = data as ResearchLabData;

@@ -4,7 +4,7 @@
 hashes: the body of the prompt file, and the exact text the model receives after
 fragments are composed into it (voice prompts embed ``voice_grounded_facts`` and
 ``voice_trade_refusal``). Editing a prompt or a fragment without bumping the version
-of the prompt that is sent fails here, for all eleven prompts and not just one.
+of the prompt that is sent fails here, for every prompt and not just one.
 
 To change a prompt on purpose: bump ``# version`` in the file, then replace that
 prompt's entry in the manifest with the values this test prints.
@@ -30,12 +30,14 @@ def _sent_texts() -> dict[str, str]:
     from app.interactive_agent.document_suggestion import SUGGESTION_PROMPT
     from app.interactive_agent.memory import PROPOSAL_PROMPT
     from app.services.narrative_service import load_prompt
+    from app.services.research_idea_draft import DRAFT_PROMPT
 
     return {
         "interactive_agent_system": _SYSTEM,
         "agent_capture_system": SYSTEM,
         "agent_memory_proposal": PROPOSAL_PROMPT.text,
         "agent_document_suggestion": SUGGESTION_PROMPT.text,
+        "research_idea_draft": DRAFT_PROMPT.text,
         "voice_trade_refusal": protocol.TRADE_REFUSAL,
         "voice_grounded_facts": protocol.GROUNDED_FACTS,
         "voice_realtime_instructions": protocol.INSTRUCTIONS,

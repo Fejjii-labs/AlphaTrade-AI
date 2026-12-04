@@ -24,6 +24,11 @@
     "sent_sha256": "7b300e7371d5697cd6c47e3c25b7ea332f571c6a7ac7e9b8b87b2911232e4e04",
     "version": 1
   },
+  "research_idea_draft": {
+    "body_sha256": "5684ee4ab60a28e4c0391a0c269cd7328375a518c5afb496a96f38b6568661fb",
+    "sent_sha256": "5684ee4ab60a28e4c0391a0c269cd7328375a518c5afb496a96f38b6568661fb",
+    "version": 1
+  },
   "risk_explanation": {
     "body_sha256": "575f1895711d3e964ab4f51481e9f8c034d93137403d44cb960d54258e144b75",
     "sent_sha256": "575f1895711d3e964ab4f51481e9f8c034d93137403d44cb960d54258e144b75",

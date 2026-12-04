@@ -53,7 +53,8 @@
       "periodsBetter": 2,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "a4518790"
+      "fingerprint": "a4518790",
+      "ideaIds": []
     },
     {
       "key": "19:runner-ext-half:dev",
@@ -74,7 +75,8 @@
       "periodsBetter": 2,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "502d9318"
+      "fingerprint": "502d9318",
+      "ideaIds": []
     },
     {
       "key": "18:runner-atr-trail:dev",
@@ -95,7 +97,8 @@
       "periodsBetter": 2,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "adf6f95a"
+      "fingerprint": "adf6f95a",
+      "ideaIds": []
     },
     {
       "key": "17:runner-legs-bigger:dev",
@@ -116,7 +119,8 @@
       "periodsBetter": 2,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "10f88234"
+      "fingerprint": "10f88234",
+      "ideaIds": []
     },
     {
       "key": "16:runner-giveback-lock-be:dev",
@@ -137,7 +141,8 @@
       "periodsBetter": 0,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "355e6435"
+      "fingerprint": "355e6435",
+      "ideaIds": []
     },
     {
       "key": "15:runner-giveback-lock:dev",
@@ -158,7 +163,8 @@
       "periodsBetter": 0,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "6944c2ba"
+      "fingerprint": "6944c2ba",
+      "ideaIds": []
     },
     {
       "key": "14:runner-swing-from-tp2-be:dev",
@@ -179,7 +185,8 @@
       "periodsBetter": 0,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "320a2892"
+      "fingerprint": "320a2892",
+      "ideaIds": []
     },
     {
       "key": "13:runner-swing-from-tp2:dev",
@@ -200,7 +207,8 @@
       "periodsBetter": 1,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "2ddf8860"
+      "fingerprint": "2ddf8860",
+      "ideaIds": []
     },
     {
       "key": "12:runner-swing-x4-be:dev",
@@ -221,7 +229,8 @@
       "periodsBetter": 0,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "17d131f9"
+      "fingerprint": "17d131f9",
+      "ideaIds": []
     },
     {
       "key": "11:runner-swing-x4:dev",
@@ -242,7 +251,8 @@
       "periodsBetter": 0,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "84acc7d4"
+      "fingerprint": "84acc7d4",
+      "ideaIds": []
     },
     {
       "key": "10:stop-struct-no-be-swing-from-tp2:dev",
@@ -263,7 +273,8 @@
       "periodsBetter": 1,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "fc7429c4"
+      "fingerprint": "fc7429c4",
+      "ideaIds": []
     },
     {
       "key": "9:stop-struct-range:dev",
@@ -284,7 +295,8 @@
       "periodsBetter": 0,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "34e5b9fe"
+      "fingerprint": "34e5b9fe",
+      "ideaIds": []
     },
     {
       "key": "8:stop-struct-step-lock:dev",
@@ -305,7 +317,8 @@
       "periodsBetter": 0,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "f1b81ea4"
+      "fingerprint": "f1b81ea4",
+      "ideaIds": []
     },
     {
       "key": "7:stop-struct-swing-htf:dev",
@@ -326,7 +339,8 @@
       "periodsBetter": 0,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "5e80be12"
+      "fingerprint": "5e80be12",
+      "ideaIds": []
     },
     {
       "key": "6:stop-struct-swing-trade:dev",
@@ -347,7 +361,8 @@
       "periodsBetter": 0,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "434877d9"
+      "fingerprint": "434877d9",
+      "ideaIds": []
     },
     {
       "key": "5:tp-swing-1h-bounded:dev",
@@ -368,7 +383,8 @@
       "periodsBetter": 1,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "51d3284f"
+      "fingerprint": "51d3284f",
+      "ideaIds": []
     },
     {
       "key": "4:stop-be-at-1r:dev",
@@ -389,7 +405,8 @@
       "periodsBetter": 0,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "68b9e220"
+      "fingerprint": "68b9e220",
+      "ideaIds": []
     },
     {
       "key": "3:stop-be-after-tp1:dev",
@@ -410,7 +427,8 @@
       "periodsBetter": 0,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "0a89840f"
+      "fingerprint": "0a89840f",
+      "ideaIds": []
     },
     {
       "key": "2:legs-front-loaded:dev",
@@ -431,7 +449,8 @@
       "periodsBetter": 0,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "bddc6984"
+      "fingerprint": "bddc6984",
+      "ideaIds": []
     },
     {
       "key": "1:filter-trend-4h:dev",
@@ -452,7 +471,8 @@
       "periodsBetter": 2,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "05caadab"
+      "fingerprint": "05caadab",
+      "ideaIds": []
     },
     {
       "key": "0:filter-opposing-level-1r:dev",
@@ -473,7 +493,8 @@
       "periodsBetter": 2,
       "periodsTotal": 2,
       "passed": false,
-      "fingerprint": "e94b33ed"
+      "fingerprint": "e94b33ed",
+      "ideaIds": []
     }
   ],
   "findings": [
@@ -492,5 +513,6 @@
       "text": "On unseen 2020-2023 data no break-even variant beat the current stop in any Nested timeframe. It raises the win rate but cuts winners short by about as much.",
       "source": "docs/strategies/breakeven_check_2026-12-02.md"
     }
-  ]
+  ],
+  "ideaOutcomes": []
 }

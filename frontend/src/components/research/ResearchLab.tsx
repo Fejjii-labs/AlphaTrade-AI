@@ -125,8 +125,9 @@ function RunCard({ run }: { run: ResearchRun }) {
 }
 
 /** Read-only view of the trade lab: method, pass rule, every run, key findings. */
-export function ResearchLab({ data }: { data: ResearchLabData }) {
+export function ResearchLab({ data, focusKey = null }: { data: ResearchLabData; focusKey?: string | null }) {
   const passed = data.runs.filter((run) => run.passed).length;
+  const focused = focusKey ? data.runs.find((run) => run.key === focusKey) ?? null : null;
   const updated = formatDay(data.updated);
   const empty = "No runs logged yet.";
   return (
@@ -170,6 +171,15 @@ export function ResearchLab({ data }: { data: ResearchLabData }) {
           ))}
         </div>
       </section>
+
+      {focused ? (
+        <section className="space-y-3" aria-labelledby="research-focused-run" data-testid="research-focused-run">
+          <SectionHeader title="The run you opened from Ideas" headingId="research-focused-run" />
+          <ul className="max-w-xl">
+            <RunCard run={focused} />
+          </ul>
+        </section>
+      ) : null}
 
       <section className="space-y-3" aria-labelledby="research-runs">
         <SectionHeader

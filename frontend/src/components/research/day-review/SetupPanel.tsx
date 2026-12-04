@@ -1,10 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
 import { ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Sheet } from "@/components/ui/sheet";
 import { friendlyError } from "@/lib/api/client";
@@ -26,12 +27,20 @@ import {
   skipReasonText,
   snapTime,
 } from "@/lib/research-day-review";
+import { ideaFromSetupHref } from "@/lib/research-ideas";
 import { cn } from "@/lib/utils";
 
 import { CandleChart, ChartsAttribution, type ChartMarker, type ChartPriceLine } from "./CandleChart";
 import { OutcomeDot, TIMEFRAME_OPTIONS, useCandles } from "./CoinDayChart";
 
 const PATTERN_KINDS = new Set(["pattern_start", "impulse", "pullback", "confirmation"]);
+
+/** One line for an idea's example: when, what, what the bot did and why. */
+export function setupDescription(setup: DayReviewSetup): string {
+  const reason = skipReasonText(setup.skip_reason);
+  const text = `${setupTitle(setup)}, ${OUTCOME_LABEL[setup.outcome].toLowerCase()}${reason ? `: ${reason}` : ""}`;
+  return text.length > 200 ? `${text.slice(0, 199)}…` : text;
+}
 const NOTE_MAX = 280;
 
 function useWide(): boolean {
@@ -153,9 +162,19 @@ function FeedbackForm({
             {label}
           </Button>
         ))}
-        <Button type="button" size="sm" variant="ghost" disabled title="Phase 2: describe a rule change, it is pre-registered and tested overnight.">
-          Turn into an idea
-        </Button>
+        {readOnly ? (
+          <Button type="button" size="sm" variant="ghost" disabled title="Ideas are off in the demo.">
+            Turn into an idea
+          </Button>
+        ) : (
+          <Link
+            href={ideaFromSetupHref({ ...setup, day, description: setupDescription(setup) })}
+            className={buttonVariants({ size: "sm", variant: "ghost" })}
+            data-testid="turn-into-idea"
+          >
+            Turn into an idea
+          </Link>
+        )}
       </div>
       <label className="block text-[length:var(--text-caption)] text-text-muted" htmlFor={`note-${setup.key}`}>
         Short note (optional, saved with your verdict)
