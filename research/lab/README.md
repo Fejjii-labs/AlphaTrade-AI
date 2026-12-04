@@ -19,6 +19,8 @@ python -I research/lab/run.py --candidate research/lab/candidates/<file>.json --
 | `replay.py` | The replay engine (1-minute bars, fees, slippage, funding, stop rules, ladders) and the closed-candle features. |
 | `schema.py` | The candidate schema, validation and the behaviour hash. |
 | `stats.py` | Paired difference with a 95% interval, drawdown, losers fixed, winners broken, breakdowns. |
+| `detail.py` | Per-trade detail of a run for the web app's comparison charts: the 50 baseline losers the candidate improved most and the 50 baseline winners it hurt most, with levels and fills. Written by `run.py` as `results/<hash12>_<set>_detail.json` for unlocked sets only (never the holdout). Display only: it does not feed the score, the result file, the leaderboard or the hash. |
+| `backfill_detail.py` | Adds that detail file to an older dev run, only when an offline replay reproduces the stored result exactly (same hash, set SHA, config SHA and `levels`). Never logs a row, never rewrites a result, refuses a locked set. |
 | `store.py` | Leaderboard, holdout lock, trade-set integrity (manifest), pass rule. |
 | `losers.py` | Baseline losing-trade diagnostics on dev (`results/losers_dev.md`). Read before proposing. |
 | `signals.py` | Trade sets, step 1: raw signals from the bot's own detectors (Nested 15m/30m/1h, D-line 1h). Needs the backend on the path. |
