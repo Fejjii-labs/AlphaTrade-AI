@@ -43,7 +43,19 @@ function tone(value: number, epsilon = 0.0005): string | undefined {
  * centre line. Every bar carries its value and trade count as text, so colour is never the only
  * signal. All three charts of a run share one scale (`max`).
  */
-function BreakdownBars({ title, rows, max, labelOf }: { title: string; rows: RunBreakdownRow[]; max: number; labelOf: (label: string) => string }) {
+function BreakdownBars({
+  title,
+  rows,
+  max,
+  labelOf,
+  wideLabels = false,
+}: {
+  title: string;
+  rows: RunBreakdownRow[];
+  max: number;
+  labelOf: (label: string) => string;
+  wideLabels?: boolean;
+}) {
   return (
     <Card data-testid={`run-breakdown-${title.toLowerCase().replace(/\s+/g, "-")}`}>
       <CardHeader>
@@ -61,7 +73,10 @@ function BreakdownBars({ title, rows, max, labelOf }: { title: string; rows: Run
               return (
                 <li
                   key={row.label}
-                  className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 text-caption"
+                  className={cn(
+                    "grid items-center gap-x-2 gap-y-0.5 text-caption",
+                    wideLabels ? "grid-cols-[7.5rem_minmax(0,1fr)]" : "grid-cols-[3.5rem_minmax(0,1fr)]",
+                  )}
                   title={`${labelOf(row.label)}: ${formatR(row.diff)} per trade over ${row.trades} trades (${formatTradeR(row.diffNetR)} in total${skipped})`}
                   data-testid="run-breakdown-row"
                 >
@@ -94,7 +109,7 @@ function BreakdownBars({ title, rows, max, labelOf }: { title: string; rows: Run
 }
 
 function periodLabel(label: string): string {
-  return label.replace("..", " to ");
+  return label.replace("..", " – ");
 }
 
 function Breakdowns({ file }: { file: RunDetailFile }) {
@@ -104,7 +119,7 @@ function Breakdowns({ file }: { file: RunDetailFile }) {
     <div className="space-y-2" data-testid="run-breakdowns">
       <div className="grid gap-3 md:grid-cols-3">
         <BreakdownBars title="By coin" rows={coin} max={max} labelOf={coinLabel} />
-        <BreakdownBars title="By period" rows={period} max={max} labelOf={periodLabel} />
+        <BreakdownBars title="By period" rows={period} max={max} labelOf={periodLabel} wideLabels />
         <BreakdownBars title="By timeframe" rows={timeframe} max={max} labelOf={(label) => label} />
       </div>
       <p className="text-caption text-text-muted">

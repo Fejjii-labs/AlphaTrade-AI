@@ -88,6 +88,7 @@ function VersionPanel({
               markers={markers}
               priceLines={lines}
               height={300}
+              fitPriceLines
               ariaLabel={`${trade.symbol} ${timeframe} candles, ${title.toLowerCase()}: ${formatTradeR(side.r)}`}
             />
           ) : null}

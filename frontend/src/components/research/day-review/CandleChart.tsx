@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  type AutoscaleInfo,
   CandlestickSeries,
   createChart,
   createSeriesMarkers,
@@ -86,6 +87,7 @@ export function CandleChart({
   markers = NO_MARKERS,
   priceLines = NO_LINES,
   height = 280,
+  fitPriceLines = false,
   onMarkerClick,
   ariaLabel,
   className,
@@ -94,6 +96,8 @@ export function CandleChart({
   markers?: readonly ChartMarker[];
   priceLines?: readonly ChartPriceLine[];
   height?: number;
+  /** Keep every price line inside the price scale (default: the scale fits the candles only). */
+  fitPriceLines?: boolean;
   onMarkerClick?: (id: string) => void;
   ariaLabel: string;
   className?: string;
@@ -103,6 +107,8 @@ export function CandleChart({
   const clickRef = useRef(onMarkerClick);
   const markersRef = useRef(markers);
   const linesRef = useRef(priceLines);
+  const fitRef = useRef(fitPriceLines);
+  fitRef.current = fitPriceLines;
   const [ready, setReady] = useState(false);
   clickRef.current = onMarkerClick;
   markersRef.current = markers;
@@ -113,6 +119,20 @@ export function CandleChart({
     if (!node) return;
     const chart = createChart(node, { autoSize: true, ...themeOptions() });
     const series = chart.addSeries(CandlestickSeries, seriesColors());
+    series.applyOptions({
+      autoscaleInfoProvider: (original: () => AutoscaleInfo | null) => {
+        const info = original();
+        if (!fitRef.current || !info?.priceRange || linesRef.current.length === 0) return info;
+        const prices = linesRef.current.map((line) => line.price);
+        return {
+          ...info,
+          priceRange: {
+            minValue: Math.min(info.priceRange.minValue, ...prices),
+            maxValue: Math.max(info.priceRange.maxValue, ...prices),
+          },
+        };
+      },
+    });
     const plugin = createSeriesMarkers(series, []);
     chart.subscribeClick((param) => {
       const handler = clickRef.current;

@@ -192,7 +192,7 @@ describe("Results: breakdown bars", () => {
     expect(rows[0]).toHaveAttribute("title", expect.stringContaining("64 skipped"));
     // One scale for the three charts: the biggest change fills half the track.
     expect(within(rows[1]!).getByTestId("run-breakdown-bar")).toHaveStyle({ width: "50%" });
-    expect(screen.getByTestId("run-breakdown-by-period")).toHaveTextContent("2023-11 to 2024-10");
+    expect(screen.getByTestId("run-breakdown-by-period")).toHaveTextContent("2023-11 – 2024-10");
     const timeframe = within(screen.getByTestId("run-breakdown-by-timeframe")).getAllByTestId("run-breakdown-row");
     expect(timeframe[1]).toHaveTextContent("1 trade");
     expect(within(timeframe[1]!).queryByTestId("run-breakdown-bar")).not.toBeInTheDocument(); // zero change: no bar
