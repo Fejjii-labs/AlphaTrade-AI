@@ -3,7 +3,12 @@
   python -I research/lab/export_web.py           # rewrite the JSON
   python -I research/lab/export_web.py --check   # exit 1 when the committed JSON is stale
 
-Reads leaderboard.csv, config.json, candidates/<id>.json and the owner-idea side files
+Also writes one small file per dev run, frontend/public/research-lab/runs/<hash12>_<set>.json,
+which the Results tab fetches when a run is opened: the change in R per trade by coin, period and
+timeframe (from the stored result) and, when results/<hash12>_<set>_detail.json exists, the trades
+the candidate changed most (detail.py). No candles. Locked sets (the holdout) get no file.
+
+Reads leaderboard.csv, config.json, candidates/<id>.json, results/ and the owner-idea side files
 idea_links.json (candidate id -> idea id or ids) and idea_outcomes.json (ideas the lab could not
 express; append-only). Writes frontend/src/lib/research-lab/research-lab.json; each run carries
 ``ideaIds`` (the owner ideas linked to its candidate, usually none) and the top level carries
@@ -26,6 +31,12 @@ from typing import Any
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 DEFAULT_OUT = os.path.join(REPO, "frontend", "src", "lib", "research-lab", "research-lab.json")
+
+DEFAULT_RUNS_OUT = os.path.join(REPO, "frontend", "public", "research-lab", "runs")
+RUN_FILE_RE = re.compile(r"^[0-9a-f]{12}_[a-z]+\.json$")
+RUN_FILE_VERSION = 1
+MAX_RUN_FILE_BYTES = 120_000  # size budget of one per-run file (docs/plans/research_results_charts.md)
+TF_ORDER = ["15m", "30m", "1h", "2h", "4h"]
 
 SET_LABELS = {"dev": "Two years of trades", "holdout": "Locked unseen data"}
 
@@ -182,13 +193,173 @@ def _num(value: str) -> float:
     return round(float(value), 5)
 
 
+def _stored_result(lab_dir: str, row: dict[str, str], config: dict[str, Any]) -> dict[str, Any] | None:
+    """The stored result of this leaderboard row, or None.
+
+    None for a locked set (the holdout shows only what the leaderboard shows), when no result file
+    exists, or when the file belongs to another run of the same candidate (a re-run overwrites it).
+    """
+    if config["sets"].get(row["set"], {"locked": True}).get("locked"):
+        return None
+    name = f"{row['candidate_hash'][:12]}_{row['set']}.json"
+    result = _read_json(os.path.join(lab_dir, "results", name), None)
+    if not isinstance(result, dict):
+        return None
+    same = (
+        result.get("candidate_hash") == row["candidate_hash"]
+        and result.get("set") == row["set"]
+        and result.get("run_at") == row["timestamp_utc"]
+        and str(result.get("set_sha256", "")).startswith(row["set_sha12"])
+        and str(result.get("config_sha256", "")).startswith(row["config_sha12"])
+        and str(result.get("primary_slippage_bps")) == row["slippage_bps"]
+    )
+    return result if same else None
+
+
+def _stored_detail(lab_dir: str, result: dict[str, Any]) -> dict[str, Any] | None:
+    """results/<hash12>_<set>_detail.json when it belongs to exactly this stored result."""
+    stem = f"{result['candidate_hash'][:12]}_{result['set']}"
+    detail = _read_json(os.path.join(lab_dir, "results", f"{stem}_detail.json"), None)
+    if not isinstance(detail, dict) or detail.get("version") != 1:
+        return None
+    keys = ("candidate_hash", "set", "set_sha256", "config_sha256", "run_at")
+    if any(detail.get(k) != result[k] for k in keys):
+        return None
+    if detail.get("slippage_bps") != result["primary_slippage_bps"]:
+        return None
+    return detail
+
+
+def _breakdown(rows: dict[str, Any], order: list[str]) -> list[dict[str, Any]]:
+    rank = {label: i for i, label in enumerate(order)}
+    out = []
+    for label in sorted(rows, key=lambda lab: (rank.get(lab, len(rank)), lab)):
+        row = rows[label]
+        out.append(
+            {
+                "label": label,
+                "trades": int(row["slots"]),
+                "diff": round(float(row["diff_per_trade"]), 4),
+                "diffNetR": round(float(row["diff_net_r"]), 2),
+                "countChange": int(row["trade_count_change"]),
+            }
+        )
+    return out
+
+
+def _web_side(side: dict[str, Any]) -> dict[str, Any]:
+    if not side["taken"]:
+        return {"taken": False, "r": 0, "reason": side["reason"]}
+    return {
+        "taken": True,
+        "r": side["r"],
+        "targets": side["targets"],
+        "fills": [[ms // 1000, fraction, price, kind] for ms, fraction, price, kind in side["fills"]],
+        "exitTime": side["exit_ms"] // 1000,
+    }
+
+
+def _web_trade(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "symbol": row["symbol"],
+        "tf": row["tf"],
+        "family": row["family"],
+        "direction": row["direction"],
+        "period": row["period"],
+        "entryTime": row["entry_ms"] // 1000,
+        "entry": row["entry"],
+        "stop": row["stop"],
+        "delta": row["delta"],
+        "base": _web_side(row["base"]),
+        "cand": _web_side(row["cand"]),
+    }
+
+
+def run_file(lab_dir: str, row: dict[str, str], config: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    """(file name, payload) of the per-run file of one leaderboard row, or None."""
+    result = _stored_result(lab_dir, row, config)
+    if result is None:
+        return None
+    primary = result["levels"][str(result["primary_slippage_bps"])]
+    periods = [p["name"] for p in config["sets"][row["set"]]["periods"]]
+    detail = _stored_detail(lab_dir, result)
+    lists = None
+    if detail is not None:
+        lists = {
+            "improvedTotal": detail["improved_total"],
+            "worsenedTotal": detail["worsened_total"],
+            "improved": [_web_trade(t) for t in detail["improved"]],
+            "worsened": [_web_trade(t) for t in detail["worsened"]],
+        }
+    payload = {
+        "version": RUN_FILE_VERSION,
+        "fingerprint": row["candidate_hash"][:8],
+        "set": row["set"],
+        "slippageBps": result["primary_slippage_bps"],
+        "trades": result["slots"],
+        "breakdowns": {
+            "coin": _breakdown(primary["by_coin"], []),
+            "period": _breakdown(primary["by_period"], periods),
+            "timeframe": _breakdown(primary["by_timeframe"], TF_ORDER),
+        },
+        "lists": lists,
+    }
+    return f"{row['candidate_hash'][:12]}_{row['set']}.json", payload
+
+
+def render_run_file(payload: dict[str, Any]) -> str:
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+
+def run_files(lab_dir: str = HERE) -> dict[str, str]:
+    """Every per-run file: {file name: text}. A pure function of the committed lab files."""
+    with open(os.path.join(lab_dir, "config.json"), encoding="utf-8") as handle:
+        config = json.load(handle)
+    with open(os.path.join(lab_dir, "leaderboard.csv"), encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    out: dict[str, str] = {}
+    for row in rows:
+        made = run_file(lab_dir, row, config)
+        if made is not None:
+            out[made[0]] = render_run_file(made[1])
+    return dict(sorted(out.items()))
+
+
+def stale_run_files(folder: str, files: dict[str, str]) -> list[str]:
+    """Names that are missing, different or left over in ``folder``."""
+    bad = []
+    for name, text in files.items():
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                if handle.read() != text:
+                    bad.append(name)
+        except FileNotFoundError:
+            bad.append(name)
+    present = os.listdir(folder) if os.path.isdir(folder) else []
+    return bad + sorted(n for n in present if RUN_FILE_RE.match(n) and n not in files)
+
+
+def write_run_files(folder: str, files: dict[str, str]) -> None:
+    os.makedirs(folder, exist_ok=True)
+    for name in os.listdir(folder):
+        if RUN_FILE_RE.match(name) and name not in files:
+            os.remove(os.path.join(folder, name))
+    for name, text in files.items():
+        with open(os.path.join(folder, name), "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+
 def runs(lab_dir: str) -> list[dict[str, Any]]:
     with open(os.path.join(lab_dir, "leaderboard.csv"), encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
+    with open(os.path.join(lab_dir, "config.json"), encoding="utf-8") as handle:
+        config = json.load(handle)
     links = idea_links(lab_dir)
     out = []
     for index, row in enumerate(rows):
         cid = row["candidate_id"]
+        made = run_file(lab_dir, row, config)
         out.append(
             {
                 "key": f"{index}:{cid}:{row['set']}",
@@ -211,6 +382,8 @@ def runs(lab_dir: str) -> list[dict[str, Any]]:
                 "passed": row["passed"].strip() == "1",
                 "fingerprint": row["candidate_hash"][:8],
                 "ideaIds": links.get(cid, []),
+                # The per-run file the page fetches on demand; "trades" = it has the trade lists.
+                "detail": None if made is None else {"file": made[0], "trades": made[1]["lists"] is not None},
             }
         )
     # Newest first; rows logged in the same second keep their reverse log order.
@@ -239,10 +412,12 @@ def render(data: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", default=DEFAULT_OUT)
-    parser.add_argument("--check", action="store_true", help="fail when --out is stale")
+    parser.add_argument("--runs-out", default=DEFAULT_RUNS_OUT, help="folder of the per-run files")
+    parser.add_argument("--check", action="store_true", help="fail when --out or --runs-out is stale")
     args = parser.parse_args(argv)
     data = build()
     text = render(data)
+    files = run_files()
     if args.check:
         try:
             with open(args.out, encoding="utf-8") as handle:
@@ -252,11 +427,19 @@ def main(argv: list[str] | None = None) -> int:
         if current != text:
             print(f"stale: {args.out}; run python -I research/lab/export_web.py", file=sys.stderr)
             return 1
+        stale = stale_run_files(args.runs_out, files)
+        if stale:
+            print(
+                f"stale: {args.runs_out} ({', '.join(stale)}); run python -I research/lab/export_web.py",
+                file=sys.stderr,
+            )
+            return 1
         return 0
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as handle:
         handle.write(text)
-    print(f"wrote {args.out} ({len(data['runs'])} runs)")
+    write_run_files(args.runs_out, files)
+    print(f"wrote {args.out} ({len(data['runs'])} runs) and {len(files)} per-run files in {args.runs_out}")
     return 0
 
 
