@@ -3,8 +3,9 @@
   python -I research/lab/run.py --candidate research/lab/candidates/x.json --set dev --data <dir>
 
 <dir> holds klines/ klines1m/ funding/ (CSV candles, outside the repo) and trades/ (the sets and
-manifest.json written by build_trades.py). Outputs: results/<hash12>_<set>.json and .md, and one
-row appended to leaderboard.csv. Deterministic; no LLM, no API key, no network.
+manifest.json written by build_trades.py). Outputs: results/<hash12>_<set>.json and .md, one
+row appended to leaderboard.csv and, for an unlocked set, results/<hash12>_<set>_detail.json
+(the most-changed trades for the web app's charts; display only). Deterministic; no LLM, no API key, no network.
 Exit codes: 0 ran; 2 refused (holdout locked, set edited, bad candidate).
 """
 
@@ -19,6 +20,7 @@ from datetime import UTC, datetime
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import detail  # noqa: E402
 import schema  # noqa: E402
 import stats  # noqa: E402
 import store  # noqa: E402
@@ -58,6 +60,31 @@ def replay_all(trades, cand, data, slips, markets):
     return out
 
 
+def score(trades, labels, base, new, slips) -> dict:
+    """levels[str(slip)] = stats.compare of the candidate against the baseline."""
+    groups = {"period": labels, "coin": [t["symbol"] for t in trades],
+              "family": [t["family"] for t in trades], "timeframe": [t["tf"] for t in trades]}
+    levels = {}
+    for s in slips:
+        b, c = base[s], new[s]
+        levels[str(s)] = stats.compare(
+            [x["r"] for x in b], [x["r"] for x in c], [x["taken"] for x in b], [x["taken"] for x in c],
+            [x["exit_ms"] or 0 for x in b], [x["exit_ms"] or 0 for x in c], groups)
+    return levels
+
+
+def write_detail(stem: str, trades, labels, base, new, result: dict) -> None:
+    """``<stem>_detail.json``: the most-changed trades at the primary slippage (detail.py)."""
+    primary = result["primary_slippage_bps"]
+    meta = {k: result[k] for k in ("candidate_hash", "set", "set_sha256", "config_sha256", "run_at")}
+    meta["slippage_bps"] = primary
+    payload = detail.build(trades, labels, base[primary], new[primary], meta=meta)
+    tmp = stem + "_detail.json.tmp"  # written whole, then renamed: never a half-written file
+    with open(tmp, "w") as handle:
+        json.dump(payload, handle, sort_keys=True, separators=(",", ":"))
+    os.replace(tmp, stem + "_detail.json")
+
+
 def run(candidate_path, set_name, data, config_path=None, leaderboard=None, out_dir=None, quiet=False):
     config_path = config_path or os.path.join(HERE, "config.json")
     leaderboard = leaderboard or os.path.join(HERE, "leaderboard.csv")
@@ -82,14 +109,7 @@ def run(candidate_path, set_name, data, config_path=None, leaderboard=None, out_
     markets: dict = {}
     base = replay_all(trades, BASELINE, data, slips, markets)
     new = replay_all(trades, cand, data, slips, markets)
-    groups = {"period": labels, "coin": [t["symbol"] for t in trades],
-              "family": [t["family"] for t in trades], "timeframe": [t["tf"] for t in trades]}
-    levels = {}
-    for s in slips:
-        b, c = base[s], new[s]
-        levels[str(s)] = stats.compare(
-            [x["r"] for x in b], [x["r"] for x in c], [x["taken"] for x in b], [x["taken"] for x in c],
-            [x["exit_ms"] or 0 for x in b], [x["exit_ms"] or 0 for x in c], groups)
+    levels = score(trades, labels, base, new, slips)
     prim = levels[str(primary)]
     report_only = {p["name"] for p in periods if p.get("report_only")}
     rule = config["pass_rule"]["dev" if set_name == "dev" else "holdout"]
@@ -135,6 +155,11 @@ def run(candidate_path, set_name, data, config_path=None, leaderboard=None, out_
     md = markdown(result)
     with open(stem + ".md", "w") as handle:
         handle.write(md)
+    if not config["sets"][set_name].get("locked"):  # the holdout never gets per-trade detail
+        try:
+            write_detail(stem, trades, labels, base, new, result)
+        except Exception as exc:  # display data only: the run is already scored and logged
+            print(f"WARNING: per-trade detail not written ({type(exc).__name__}: {exc})", file=sys.stderr)
     if not quiet:
         print(md)
     return result

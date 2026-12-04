@@ -19,12 +19,14 @@ python -I research/lab/run.py --candidate research/lab/candidates/<file>.json --
 | `replay.py` | The replay engine (1-minute bars, fees, slippage, funding, stop rules, ladders) and the closed-candle features. |
 | `schema.py` | The candidate schema, validation and the behaviour hash. |
 | `stats.py` | Paired difference with a 95% interval, drawdown, losers fixed, winners broken, breakdowns. |
+| `detail.py` | Per-trade detail of a run for the web app's comparison charts: the 50 baseline losers the candidate improved most and the 50 baseline winners it hurt most, with levels and fills. Written by `run.py` as `results/<hash12>_<set>_detail.json` for unlocked sets only (never the holdout). Display only: it does not feed the score, the result file, the leaderboard or the hash. |
+| `backfill_detail.py` | Adds that detail file to an older dev run, only when an offline replay reproduces the stored result exactly (same hash, set SHA, config SHA and `levels`). Never logs a row, never rewrites a result, refuses a locked set. |
 | `store.py` | Leaderboard, holdout lock, trade-set integrity (manifest), pass rule. |
 | `losers.py` | Baseline losing-trade diagnostics on dev (`results/losers_dev.md`). Read before proposing. |
 | `signals.py` | Trade sets, step 1: raw signals from the bot's own detectors (Nested 15m/30m/1h, D-line 1h). Needs the backend on the path. |
 | `build_trades.py` | Trade sets, step 2: builds `<data>/trades/dev.json` / `holdout.json` and `manifest.json`. Maintainer only. |
 | `export_live.py` | Exports live demo trades from the journal. Run by the owner against a DB URL. |
-| `export_web.py` | Writes the web app's Research lab data (`frontend/src/lib/research-lab/research-lab.json`) from `leaderboard.csv`, `config.json` and `candidates/`. Run after every run; `backend/tests/test_research_lab_web_export.py` fails when it is stale. |
+| `export_web.py` | Writes the web app's Research lab data (`frontend/src/lib/research-lab/research-lab.json`) from `leaderboard.csv`, `config.json` and `candidates/`, and one small per-run file for the Results comparison charts (`frontend/public/research-lab/runs/<hash12>_<set>.json`: breakdowns from the stored result, trade lists from the detail file; nothing for the holdout). Run after every run; `backend/tests/test_research_lab_web_export.py` fails when it is stale. |
 | `candidates/` | One JSON file per candidate. |
 | `idea_links.json` | Owner ideas from the app: candidate id -> idea id, or a list of idea ids when several ideas share one candidate (the schema rejects extra candidate keys, so the link lives here). |
 | `idea_outcomes.json` | Append-only: owner ideas the lab could not express (`not_expressible`). |

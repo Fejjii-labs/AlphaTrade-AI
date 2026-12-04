@@ -62,3 +62,44 @@ def test_humanised_titles_and_findings_sources() -> None:
     for finding in export_web.FINDINGS:
         assert (REPO / finding["source"]).is_file(), finding["source"]
         assert "crypto" not in finding["text"].lower()
+
+
+RUNS_DIR = Path(export_web.DEFAULT_RUNS_OUT)
+
+
+def test_committed_per_run_files_match_a_fresh_export() -> None:
+    fresh = export_web.run_files()
+    assert export_web.stale_run_files(str(RUNS_DIR), fresh) == [], (
+        "frontend/public/research-lab/runs is stale: run python -I research/lab/export_web.py"
+    )
+    assert fresh == export_web.run_files()  # deterministic
+    for name, text in fresh.items():
+        assert len(text.encode("utf-8")) <= export_web.MAX_RUN_FILE_BYTES, name
+        assert "candles" not in text
+
+
+def test_check_fails_on_stale_per_run_files(tmp_path: Path) -> None:
+    assert export_web.main(["--check", "--runs-out", str(tmp_path / "none")]) == 1
+    runs_out = tmp_path / "runs"
+    export_web.write_run_files(str(runs_out), export_web.run_files())
+    assert export_web.main(["--check", "--runs-out", str(runs_out)]) == 0
+    (runs_out / "0123456789ab_dev.json").write_text("{}\n", encoding="utf-8")
+    assert export_web.main(["--check", "--runs-out", str(runs_out)]) == 1
+
+
+def test_run_detail_pointers_follow_the_files_and_the_holdout_has_none() -> None:
+    files = export_web.run_files()
+    runs = export_web.build()["runs"]
+    pointed = {run["detail"]["file"] for run in runs if run["detail"] is not None}
+    assert pointed == set(files)
+    for run in runs:
+        if run["set"] != "dev":
+            assert run["detail"] is None
+        elif run["detail"] is not None:
+            payload = json.loads(files[run["detail"]["file"]])
+            assert (payload["lists"] is not None) == run["detail"]["trades"]
+            assert payload["set"] == "dev" and payload["fingerprint"] == run["fingerprint"]
+            if payload["lists"] is not None:
+                assert payload["lists"]["improvedTotal"] == run["losersFixed"]
+                assert payload["lists"]["worsenedTotal"] == run["winnersBroken"]
+                assert len(payload["lists"]["improved"]) <= 50 >= len(payload["lists"]["worsened"])

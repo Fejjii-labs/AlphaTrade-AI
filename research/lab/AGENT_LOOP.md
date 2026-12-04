@@ -18,6 +18,7 @@ the schema and the scoring.
 ## Hard rules
 
 1. **Never edit** `run.py`, `replay.py`, `schema.py`, `stats.py`, `store.py`, `losers.py`,
+   `detail.py`, `backfill_detail.py`,
    `signals.py`, `build_trades.py`, `export_live.py`, `export_web.py`, `config.json`, the trade
    sets or manifest in `DATA`, `tests/`, or any row already in `leaderboard.csv`. The pass rule is
    fixed. If you think the harness is wrong, write that in the journal and stop; do not fix it
@@ -25,7 +26,9 @@ the schema and the scoring.
 2. **Never change production code, settings, env values or deploy anything.** You only create files
    in `candidates/`, and the files the runner writes (`leaderboard.csv`, `results/`), append to
    `JOURNAL.md`, `idea_links.json` and `idea_outcomes.json` (owner ideas only), and regenerate
-   the web page's copy of the leaderboard with `export_web.py`.
+   the web page's copy of the leaderboard with `export_web.py`: `research-lab.json` and the
+   per-run files in `frontend/public/research-lab/runs/` (the Results charts; `export_web.py`
+   writes and removes them, you never edit one by hand).
 3. **No network, no API keys, no LLM calls, no secrets.** The runner is offline. The one allowed
    network use is `git` against this repository's own remote: `git fetch` of its branches (the
    "Owner ideas" step 1 below) and the final `git push` of your own branch. Nothing else reaches
@@ -139,7 +142,7 @@ git checkout -b claude/lab-<topic>            # once; never reuse another agent'
 python -I research/lab/export_web.py           # refresh the Research lab page; a test fails if stale
 git add research/lab/candidates research/lab/leaderboard.csv research/lab/JOURNAL.md research/lab/results \
   research/lab/idea_links.json research/lab/idea_outcomes.json \
-  frontend/src/lib/research-lab/research-lab.json
+  frontend/src/lib/research-lab/research-lab.json frontend/public/research-lab/runs
 git commit -m "research(lab): <ids> dev/holdout results"     # add the trailers your session requires
 git push -u origin claude/lab-<topic>         # retry network errors up to 4 times; never force-push
 ```
