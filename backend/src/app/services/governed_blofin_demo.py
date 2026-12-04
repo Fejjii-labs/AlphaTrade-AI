@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from types import SimpleNamespace
 from typing import Literal
 from uuid import UUID, uuid5
 
@@ -2389,7 +2390,12 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                     self._dispatcher(session).record_demo_terminal(command_id=command_id)
                 if not opened_before:
                     _queue_trade_telegram(
-                        session, self._settings, command, envelope.plan, opened=True
+                        session,
+                        self._settings,
+                        command,
+                        envelope.plan,
+                        opened=True,
+                        filled_contracts=_filled_contracts(evidence),
                     )
                 # Persist actual entry facts before separate bounded venue reads.
                 # No DB transaction/epoch lock spans the exit provider IO.
@@ -2736,7 +2742,9 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         if before is not None:
             self._queue_ladder_update(session, command, plan, terms, before, store)
         if close_requested:
-            self._follow_owner_close(session, command, plan, report, now)
+            self._follow_owner_close(
+                session, command, plan, report, now, close.stuck_since, close.stuck_spells
+            )
         if report.status == "held":
             reason = report.reason.split(":", 1)[0]
             if reason in OPERATOR_HOLD_REASONS or reason == "fill_refused":
@@ -2799,6 +2807,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         plan: PlanRevision,
         report: DemoStepReport,
         now: datetime,
+        stuck_since: datetime | None = None,
+        stuck_spells: int = 0,
     ) -> None:
         """Record what the owner close did; refuse a request that cannot finish.
 
@@ -2806,21 +2816,34 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         counts as an attempt. Attempts used up, or a position mismatch or uncancellable
         target lasting ``OWNER_CLOSE_STUCK_AFTER``, refuse the request (one page) so it
         does not stay open; the normal stop and target management never stopped.
+
+        ``stuck_since`` is when the request last became unable to send, read from its
+        stored audit events before this step (``DemoCloseState.stuck_since``). Nothing is
+        kept in memory, so a worker restart neither resets nor shortens the limit. The
+        start of a stuck spell is recorded once. Its end is recorded once, and only when
+        a close is sent again (accepted or raised): a step that sends nothing (a close in
+        flight, an early hold) leaves the spell open, so a position that flaps between
+        differing and idle still reaches the limit and writes no rows while it flaps.
+        ``stuck_spells`` spells per request at most (``MAX_OWNER_CLOSE_STUCK_SPELLS``):
+        the next one refuses the request instead of starting.
         """
 
         outcome = report.owner_close
         if report.owner_cancelled:  # never counted as failed resting attempts later
             self._note_demo_close(session, command, "cancelled", order_ids=report.owner_cancelled)
         if outcome in ("waiting", "mismatch"):
-            since = _OWNER_STUCK_SINCE.setdefault(command.id, now)
-            if now - since >= OWNER_CLOSE_STUCK_AFTER:
-                _OWNER_STUCK_SINCE.pop(command.id, None)
+            if stuck_since is None and stuck_spells >= MAX_OWNER_CLOSE_STUCK_SPELLS:
+                self._refuse_demo_close(session, command, plan, "owner_close_stuck_repeatedly")
+            elif stuck_since is None:
+                self._note_demo_close(session, command, "stuck", reason=outcome)
+            elif now - stuck_since >= OWNER_CLOSE_STUCK_AFTER:
                 reason = (
                     "venue_position_mismatch" if outcome == "mismatch" else "targets_not_cancelled"
                 )
                 self._refuse_demo_close(session, command, plan, reason)
             return
-        _OWNER_STUCK_SINCE.pop(command.id, None)
+        if stuck_since is not None and outcome in ("sent", "failed"):
+            self._note_demo_close(session, command, "unstuck")
         if outcome == "sent":
             self._note_demo_close(session, command, "sent", placed=report.owner_sent)
         elif outcome == "failed":
@@ -2844,7 +2867,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         self,
         session: Session,
         command: ExecutionCommand,
-        event: Literal["sent", "failed", "cancelled", "refused"],
+        event: Literal["sent", "failed", "cancelled", "refused", "stuck", "unstuck"],
         *,
         reason: str | None = None,
         placed: tuple[str, ...] = (),
@@ -3354,6 +3377,46 @@ def _strategy_name(session: Session, plan: PlanRevision, organization_id: UUID) 
     return "" if setup_type is None else strategy_family_name(setup_type)
 
 
+def _ladder_target_coins(
+    plan: PlanRevision, entry_price: Decimal | None, contracts: Decimal | None = None
+) -> list[Decimal | None] | None:
+    """Coins each planned target closes in the bot's ladder (lot-rounded leg sizes).
+
+    For the open page's dollar figures, so they equal the later "TP hit" figures.
+    ``contracts`` is the position size the ladder is built on (the filled entry when
+    known, else the planned quantity). None when the plan is not a ladder (the page then
+    uses the planned fractions) or the sizes cannot be worked out: the page then shows
+    the targets with their R only, it is never dropped for this. A target merged into
+    another leg has no size of its own.
+    """
+
+    try:
+        if entry_price is None:
+            return None
+        size = plan.quantity.value if contracts is None else contracts
+        terms = demo_entry_terms(plan, (SimpleNamespace(quantity=size, price=entry_price),))
+        if not isinstance(terms, PartialExitTerms):
+            return None
+        multiplier = plan.instrument_rules.contract_multiplier
+        legs = [terms.ladder.leg(target.order) for target in plan.risk_and_exits.targets]
+        return [None if leg is None else leg.quantity * multiplier for leg in legs]
+    except SQLAlchemyError:
+        raise
+    except Exception:
+        logger.warning("demo_trade_opened_target_sizes_unavailable")
+        return None
+
+
+def _filled_contracts(evidence: DemoOrderEvidence | None) -> Decimal | None:
+    """Contracts the entry has filled so far, or None when that is not known."""
+
+    try:
+        filled = sum((fill.quantity for fill in evidence.fills), Decimal("0"))  # type: ignore[union-attr]
+    except Exception:
+        return None
+    return filled if filled.is_finite() and filled > 0 else None
+
+
 def _queue_trade_telegram(
     session: Session,
     settings: Settings,
@@ -3361,8 +3424,13 @@ def _queue_trade_telegram(
     plan: PlanRevision,
     *,
     opened: bool,
+    filled_contracts: Decimal | None = None,
 ) -> None:
     """Queue the opt-in open or final-close page; it sends only after commit.
+
+    ``filled_contracts``: the entry's filled size, when known. The open page then sizes
+    the position and its target legs from it (as the later take-profit messages do);
+    otherwise from the planned quantity.
 
     Fail-soft for page errors: a formatting or queue error is logged and never
     changes the reconcile outcome. A database error is re-raised: it has aborted
@@ -3381,8 +3449,12 @@ def _queue_trade_telegram(
             strategy = _strategy_name(session, plan, command.organization_id)
             stop = plan.risk_and_exits.stop.value
             targets = canonical_planned_targets(plan)
-            # Coins held: contracts times the contract size, from the immutable plan.
-            quantity = plan.quantity.value * plan.instrument_rules.contract_multiplier
+            # Coins held: contracts times the contract size, from the immutable plan
+            # (the open page: from the filled entry when that is known).
+            contracts = plan.quantity.value
+            if opened and filled_contracts is not None:
+                contracts = filled_contracts
+            quantity = contracts * plan.instrument_rules.contract_multiplier
             if opened:
                 queue_demo_trade_opened_telegram(
                     session,
@@ -3393,6 +3465,7 @@ def _queue_trade_telegram(
                     targets=targets,
                     quantity=quantity,
                     risk_percent=plan_family_risk_percent(plan),
+                    target_quantities=_ladder_target_coins(plan, trade.entry_price, contracts),
                 )
             else:
                 queue_demo_trade_closed_telegram(
@@ -3467,8 +3540,10 @@ MISMATCH_ALERT_AFTER = timedelta(minutes=5)
 _MISMATCH_SINCE: dict[UUID, datetime] = {}
 # An owner close that cannot be sent (position mismatch, a target that will not cancel)
 # for this long is refused, so the request does not stay open (normal management runs).
+# The start is a stored audit event (demo_close_requests), not process memory.
 OWNER_CLOSE_STUCK_AFTER = timedelta(minutes=5)
-_OWNER_STUCK_SINCE: dict[UUID, datetime] = {}
+# Stuck spells one request may start; the next one refuses it (a flapping position).
+MAX_OWNER_CLOSE_STUCK_SPELLS = 3
 
 _LADDER_PROBLEMS = {
     "position_mismatch": (

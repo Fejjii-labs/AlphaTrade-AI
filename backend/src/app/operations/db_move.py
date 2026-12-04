@@ -218,14 +218,29 @@ def settings_refusals(settings: Settings) -> list[str]:
     return reasons
 
 
-def open_position_counts(conn: psycopg.Connection[Any]) -> dict[str, int]:
+_GUEST_ROW = (
+    "EXISTS (SELECT 1 FROM organizations o WHERE o.id = t.organization_id AND o.is_guest_sandbox)"
+)
+
+
+def open_position_counts(conn: psycopg.Connection[Any], *, guest: bool = False) -> dict[str, int]:
+    """Open rows per table. Guest demo sandboxes hold sample rows that never change on an
+    exchange, so they are counted apart (``guest=True``) and do not block a move."""
     counts: dict[str, int] = {}
     present = set(list_tables(conn))
+    flagged = conn.execute(
+        "SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' "
+        "AND table_name = 'organizations' AND column_name = 'is_guest_sandbox'"
+    ).fetchone()
     for table in OPEN_POSITION_TABLES:
         if table not in present:
             continue
-        query = sql.SQL("SELECT count(*) FROM {} WHERE upper(status::text) = 'OPEN'").format(
-            sql.Identifier(table)
+        if not flagged:  # a source older than the guest sandbox migration has no sandboxes
+            scope = sql.SQL("AND false") if guest else sql.SQL("")
+        else:
+            scope = sql.SQL("AND " + ("" if guest else "NOT ") + _GUEST_ROW)
+        query = sql.SQL("SELECT count(*) FROM {} t WHERE upper(t.status::text) = 'OPEN' {}").format(
+            sql.Identifier(table), scope
         )
         row = conn.execute(query).fetchone()
         counts[table] = int(row[0]) if row else 0
@@ -494,51 +509,114 @@ def existing_roles(conn: psycopg.Connection[Any], names: Sequence[str]) -> list[
     return [str(row[0]) for row in rows]
 
 
+_DEFAULT_ACL_KINDS = {"r": "TABLES", "S": "SEQUENCES", "f": "FUNCTIONS", "T": "TYPES"}
+# Default privileges that decide what a role gets on a new object in the schema: the
+# schema's own rows and the global rows (defaclnamespace = 0), which apply to every schema.
+_DEFAULT_ACL_FOR_ROLE = (
+    "FROM pg_default_acl d JOIN pg_roles o ON o.oid = d.defaclrole "
+    "LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace, aclexplode(d.defaclacl) a "
+    "WHERE (d.defaclnamespace = 0 OR n.nspname = %(s)s) "
+    "AND d.defaclobjtype = ANY(%(kinds)s) AND a.grantee = %(r)s::regrole "
+)
+# Rows this session may change: its own and those of roles it can act as.
+_MANAGEABLE = "pg_has_role(current_user, d.defaclrole, 'SET')"
+
+
+def _acl_params(schema: str, role: str) -> dict[str, Any]:
+    return {"s": schema, "r": role, "kinds": list(_DEFAULT_ACL_KINDS)}
+
+
 def revoke_public_api(
-    conn: psycopg.Connection[Any], roles: Sequence[str] = PUBLIC_API_ROLES
+    conn: psycopg.Connection[Any],
+    roles: Sequence[str] = PUBLIC_API_ROLES,
+    *,
+    schema: str = "public",
 ) -> list[str]:
-    """Remove every privilege the Data API roles have on public, now and by default
-    for objects this role creates later. Roles that do not exist are skipped."""
+    """Remove every privilege the Data API roles have on the schema, now and by default.
+
+    Now: tables (a table-level REVOKE also removes column-level grants), sequences and
+    functions. By default: the schema's default privileges and the global ones
+    (``pg_default_acl.defaclnamespace = 0``), for this session's role and for every role
+    it can act as. Roles that do not exist are skipped."""
     present = existing_roles(conn, roles)
+    target = sql.Identifier(schema)
     with conn.transaction():
         for role in present:
             name = sql.Identifier(role)
             for kind in ("TABLES", "SEQUENCES", "FUNCTIONS"):
                 conn.execute(
-                    sql.SQL("REVOKE ALL ON ALL {} IN SCHEMA public FROM {}").format(
-                        sql.SQL(kind), name
+                    sql.SQL("REVOKE ALL ON ALL {} IN SCHEMA {} FROM {}").format(
+                        sql.SQL(kind), target, name
                     )
                 )
+            defaults = conn.execute(
+                "SELECT DISTINCT o.rolname, d.defaclnamespace = 0, d.defaclobjtype::text "
+                + _DEFAULT_ACL_FOR_ROLE
+                + "AND "
+                + _MANAGEABLE,
+                _acl_params(schema, role),
+            ).fetchall()
+            for owner, is_global, objtype in defaults:
+                scope = sql.SQL("") if is_global else sql.SQL("IN SCHEMA {} ").format(target)
                 conn.execute(
                     sql.SQL(
-                        "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON {} FROM {}"
-                    ).format(sql.SQL(kind), name)
+                        "ALTER DEFAULT PRIVILEGES FOR ROLE {} {}REVOKE ALL ON {} FROM {}"
+                    ).format(
+                        sql.Identifier(str(owner)),
+                        scope,
+                        sql.SQL(_DEFAULT_ACL_KINDS[str(objtype)]),
+                        name,
+                    )
                 )
     return present
 
 
 def public_api_privileges(
-    conn: psycopg.Connection[Any], roles: Sequence[str] = PUBLIC_API_ROLES
+    conn: psycopg.Connection[Any],
+    roles: Sequence[str] = PUBLIC_API_ROLES,
+    *,
+    schema: str = "public",
 ) -> dict[str, int]:
-    """Per existing role: grants on public objects plus default grants this role
-    would hand it on new public objects. 0 means the role can read nothing."""
+    """Per existing role: grants on the schema's objects (tables, columns, functions) plus
+    the default grants, in the schema or global, that this session's role or a role it can
+    act as would hand it on new objects. 0 means the role can read nothing."""
     result: dict[str, int] = {}
     for role in existing_roles(conn, roles):
         row = conn.execute(
             "SELECT (SELECT count(*) FROM pg_class c "
             "JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a "
-            "WHERE n.nspname = 'public' AND a.grantee = %(r)s::regrole) "
+            "WHERE n.nspname = %(s)s AND a.grantee = %(r)s::regrole) "
+            "+ (SELECT count(*) FROM pg_attribute t JOIN pg_class c ON c.oid = t.attrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(t.attacl) a "
+            "WHERE n.nspname = %(s)s AND NOT t.attisdropped AND a.grantee = %(r)s::regrole) "
             "+ (SELECT count(*) FROM pg_proc p "
             "JOIN pg_namespace n ON n.oid = p.pronamespace, aclexplode(p.proacl) a "
-            "WHERE n.nspname = 'public' AND a.grantee = %(r)s::regrole) "
-            "+ (SELECT count(*) FROM pg_default_acl d "
-            "JOIN pg_namespace n ON n.oid = d.defaclnamespace, aclexplode(d.defaclacl) a "
-            "WHERE n.nspname = 'public' AND d.defaclrole = current_user::regrole "
-            "AND a.grantee = %(r)s::regrole)",
-            {"r": role},
+            "WHERE n.nspname = %(s)s AND a.grantee = %(r)s::regrole) "
+            "+ (SELECT count(*) " + _DEFAULT_ACL_FOR_ROLE + "AND " + _MANAGEABLE + ")",
+            _acl_params(schema, role),
         ).fetchone()
         result[role] = int(row[0]) if row else 0
     return result
+
+
+def unmanaged_default_grants(
+    conn: psycopg.Connection[Any],
+    roles: Sequence[str] = PUBLIC_API_ROLES,
+    *,
+    schema: str = "public",
+) -> int:
+    """Default grants to the Data API roles that belong to roles this session cannot act as.
+
+    They apply only to objects those roles create, never to the tables this tool or the app
+    creates, and this session cannot change them. They are reported, not failed."""
+    total = 0
+    for role in existing_roles(conn, roles):
+        row = conn.execute(
+            "SELECT count(*) " + _DEFAULT_ACL_FOR_ROLE + "AND NOT " + _MANAGEABLE,
+            _acl_params(schema, role),
+        ).fetchone()
+        total += int(row[0]) if row else 0
+    return total
 
 
 # --- Data -----------------------------------------------------------------------------
@@ -767,6 +845,7 @@ def probe_target(target_url: str, log: Log, roles: Sequence[str] = PUBLIC_API_RO
             log(
                 f"target_data_api_roles={','.join(present) or 'none'} "
                 + " ".join(f"{role}_public_privileges={n}" for role, n in grants.items())
+                + f" default_grants_of_other_owners={unmanaged_default_grants(conn, roles)}"
             )
             marker = read_marker(conn)
             log(f"target_marker={'none' if marker is None else marker[0] + ':' + marker[1]}")
@@ -893,6 +972,7 @@ def load(
     log(" ".join(f"{role}_public_privileges={n}" for role, n in grants.items()) or "no_api_roles")
     if any(grants.values()):
         report.problems.append(f"Data API roles still have privileges on public: {grants}")
+    log(f"default_grants_of_other_owners={unmanaged_default_grants(target, roles)}")
     for check in report.checks:
         if not check.ok:
             log(
@@ -933,6 +1013,8 @@ def run_move(
         log(f"source_revision={','.join(data.revision) or 'none'}")
         open_rows = open_position_counts(source)
         log("open_rows " + " ".join(f"{t}={n}" for t, n in open_rows.items()))
+        sample = open_position_counts(source, guest=True)
+        log("open_rows_guest_sandbox " + " ".join(f"{t}={n}" for t, n in sample.items()))
         describe_source(source, data, log)
         log(f"target_tables_in_public={len(list_tables(target))}")
         if dry_run:

@@ -320,10 +320,23 @@ def lock_keep_sql(tables: Sequence[str]) -> str:
     return "LOCK TABLE " + ", ".join(f'"{t}"' for t in tables) + " IN SHARE MODE"
 
 
-def open_positions_sql(table: str) -> str:
+_GUEST_ROW = (
+    "EXISTS (SELECT 1 FROM organizations o WHERE o.id = t.organization_id AND o.is_guest_sandbox)"
+)
+GUEST_FLAG_SQL = (
+    "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' "
+    "AND table_name = 'organizations' AND column_name = 'is_guest_sandbox'"
+)
+GUEST_SANDBOX_COUNT_SQL = "SELECT count(*) FROM organizations WHERE is_guest_sandbox"
+
+
+def open_positions_sql(table: str, *, guest: bool | None = None) -> str:
+    """Count open rows. ``guest=False``: real organizations only; ``guest=True``: guest demo
+    sandboxes only (sample rows); ``None``: every row (database without the guest flag)."""
     if table not in OPEN_POSITION_TABLES:
         raise PurgeRefusedError(f"not an open-position table: {table!r}")
-    return f"SELECT count(*) FROM \"{table}\" WHERE upper(status::text) = 'OPEN'"
+    scope = "" if guest is None else f" AND {'' if guest else 'NOT '}{_GUEST_ROW}"
+    return f"SELECT count(*) FROM \"{table}\" t WHERE upper(t.status::text) = 'OPEN'{scope}"
 
 
 def open_position_errors(open_counts: Mapping[str, int], *, allow: bool) -> list[str]:
@@ -388,16 +401,30 @@ def run(*, execute: bool, allow_open_positions: bool = False) -> int:
             if execute and not errors:
                 conn.execute(text(lock_keep_sql(keep)))
             before = _counts(conn, purge + keep + unknown)
-            open_counts = {
-                t: int(conn.execute(text(open_positions_sql(t))).scalar_one())
-                for t in OPEN_POSITION_TABLES
-                if t in live
-            }
+            flagged = bool(conn.execute(text(GUEST_FLAG_SQL)).scalar_one())
+
+            def open_rows(guest: bool | None) -> dict[str, int]:
+                return {
+                    t: int(conn.execute(text(open_positions_sql(t, guest=guest))).scalar_one())
+                    for t in OPEN_POSITION_TABLES
+                    if t in live
+                }
+
+            # Guest demo sandboxes hold sample rows only: they never block the purge.
+            open_counts = open_rows(False if flagged else None)
             print(
                 "open positions: "
                 + (" ".join(f"{t}={n}" for t, n in open_counts.items()) or "none tracked")
                 + (" (override: --allow-open-positions)" if allow_open_positions else "")
             )
+            if flagged:
+                sandboxes = int(conn.execute(text(GUEST_SANDBOX_COUNT_SQL)).scalar_one())
+                sample = " ".join(f"{t}={n}" for t, n in open_rows(True).items())
+                print(
+                    f"guest demo sandboxes: {sandboxes} (sample data). Their rows are included "
+                    f"in the table counts below; open sample rows, not counted above: "
+                    f"{sample or 'none tracked'}"
+                )
             if not execute:
                 _print_counts("PURGE", purge, before)
                 _print_counts("KEEP", keep, before)

@@ -96,6 +96,38 @@ def ensure_not_guest_organization(
         raise GuestSandboxBlockedError(what)
 
 
+# Recorded on an indexing job that was not run because its organization is a guest sandbox.
+GUEST_INDEXING_OFF_CODE = "guest_demo_agent_off"
+
+
+def guest_model_calls_off(
+    session: Session, organization_id: uuid.UUID | None, settings: Any = None
+) -> bool:
+    """True when nothing done for this organization may call a model (LLM or embeddings).
+
+    That is: the organization is a guest sandbox and ``guest_demo_agent_enabled`` is off.
+    Services and workers use it for work that starts from a guest write but runs outside the
+    API gate (queued Knowledge indexing after a journal, lesson or strategy edit).
+    """
+    if organization_id is None:
+        return False
+    if settings is None:
+        from app.core.config import get_settings
+
+        settings = get_settings()
+    if settings.guest_demo_agent_enabled:
+        return False
+    return organization_is_guest(session, organization_id)
+
+
+def ensure_guest_model_calls_allowed(
+    session: Session, organization_id: uuid.UUID | None, settings: Any = None
+) -> None:
+    """Refuse, before any model call, work for a guest sandbox while the demo agent is off."""
+    if guest_model_calls_off(session, organization_id, settings):
+        raise GuestDemoAgentDisabledError()
+
+
 def not_guest_organization(organization_id_column: Any) -> ColumnElement[bool]:
     """SQL predicate: the row's organization is not a guest sandbox. Use in worker scans."""
     from app.db.models import Organization

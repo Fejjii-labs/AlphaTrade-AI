@@ -40,15 +40,21 @@ an "AI agent: off in the demo" notice to guests instead of the message box.
 | Global gate: a guest token reaches only `GUEST_ALLOWED_PREFIXES`; everything else is 403 `guest_sandbox_blocked`. New routers are closed by default. | `core/guest_sandbox.py` (`guest_path_blocked`), `security/guest.py` (`guest_sandbox_gate`), wired in `main.py` |
 | Agent off: no guest request reaches a model (LLM or embeddings) unless `GUEST_DEMO_AGENT_ENABLED=true`; 403 `guest_demo_agent_disabled`. New agent/chat/Knowledge writes are refused until reviewed. | `core/guest_sandbox.py` (`guest_agent_path_blocked`), `security/guest.py`, `tests/test_guest_demo_agent_off.py` |
 | Token marker must match the org row; expired sandboxes sign nobody in; guests cannot log in by password | `services/auth_service.py` (`resolve_tenant`, `login`, `refresh`) |
+| Agent off, behind the gate: a guest's journal, note, lesson and strategy edits still store Knowledge documents, but their indexing is recorded as not run (`failed` / `guest_demo_agent_off`) and the indexing worker skips any guest job and never re-queues a guest document, so nothing is embedded. Knowledge search and retry-indexing refuse a guest organization in the service too. | `core/guest_sandbox.py` (`guest_model_calls_off`, `ensure_guest_model_calls_allowed`), `rag/indexing.py`, `services/rag_service.py`, `tests/test_guest_demo_model_calls.py` |
 | No exchange: exchange, execution (incl. manual demo preview/confirm), BloFin activity, worker, organizations, Telegram routers refuse guests a second time | router `dependencies=[Depends(forbid_guest_sandbox)]` |
 | No exchange in services: demo-account org check (audit M-1), sync, manual mirror (also the live read-only journal), manual demo scope, venue dispatch | `core/exchange_demo_access.py`, `services/blofin_sync_service.py`, `services/blofin_demo_manual_mirror.py`, `services/manual_demo_service.py`, `services/venue_submit_dispatcher.py` |
-| Worker never scans a guest org | `workers/watcher_paper.py`, `workers/watcher_paper_targets.py` |
+| Worker never scans a guest org | `workers/watcher_paper.py`, `workers/watcher_paper_targets.py`, `services/paper_exit_monitor.py` (open-trade scan), `services/risk_policy/equity_stop.py` (equity stop sweep and its orphan-row page) |
+| Sample data stays out of shared numbers: the indexing queue counts behind the worker's `degraded` status, and the open-row checks of the database move and the fresh-start purge (sandbox rows are printed on their own line) | `rag/indexing.py` (`queue_counts`), `operations/db_move.py`, `scripts/fresh_start_purge.py` |
 | No Telegram: enrollment route and runtime refuse guests | `api/routes/telegram_enrollment.py`, `telegram_activation/runtime.py` |
 | AI cost cap: per-sandbox quota (messages, tokens, cost) with a "Demo limit reached" message | `services/guest_demo_service.py` (`_quota`), `services/quota_service.py` |
 | Rate limits per guest: chat/turns, knowledge search, uploads; size and count caps | `security/guest.py`, `services/turn_policy.py`, `api/routes/knowledge.py`, `interactive_agent.py`, `journal.py` |
 | Isolation: every route is tenant-scoped; tests prove a guest sees neither Sofien's org nor another guest | `tests/test_guest_demo.py` |
 | Abuse limits: per-IP creations per hour, cap on live sandboxes | `security/rate_limit.py`, `services/guest_demo_service.py` |
 | Cleanup: rows, Qdrant vectors, then org and users; never touches a non-guest org | `workers/guest_demo_cleanup.py`, `services/guest_demo_service.py` |
+
+Known limit: the fresh-start purge prints whole-table row counts, which include sandbox
+rows; it prints the number of sandboxes next to them. Database size (storage alert) also
+includes sandbox rows until cleanup deletes them.
 
 ## Settings
 

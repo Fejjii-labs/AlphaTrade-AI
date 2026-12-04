@@ -189,14 +189,113 @@ def _exit_words(exit_reason: str) -> str:
     return "closed by the bot"
 
 
-def _targets_line(rr: Sequence[tuple[str, str]], targets: Sequence[Mapping[str, object]]) -> str:
+def target_net_dollars(
+    *, direction: TradeDirection, entry_price: Decimal, price: Decimal, coins: Decimal
+) -> Decimal:
+    """Dollars a part of ``coins`` makes when it closes at ``price``, after estimated fees.
+
+    Fees are estimated at the BloFin taker rate on the entry and the exit of this part.
+    The "TP hit" message uses this same function for the part that filled, so a target's
+    dollar figure equals the later "TP hit" figure when the leg fills at its price.
+    """
+
+    long = direction is TradeDirection.LONG
+    move = price - entry_price if long else entry_price - price
+    return move * coins - (entry_price + price) * coins * _ESTIMATED_TAKER_FEE
+
+
+def share_text(part: Decimal, whole: Decimal) -> str:
+    """``part`` of ``whole`` as a short percentage: ``15%``, or ``0.5%`` below one percent."""
+
+    if whole <= 0:
+        return "?"
+    value = part / whole * 100
+    rounded = value.quantize(Decimal("1"))
+    if rounded == 0 and value > 0:
+        rounded = value.quantize(Decimal("0.1"))
+    return f"{_price(rounded)}%"
+
+
+def target_r_and_dollars(
+    r_text: str,
+    *,
+    direction: TradeDirection,
+    entry_price: Decimal,
+    price: object,
+    coins: Decimal | None,
+    position_coins: Decimal | None,
+) -> str:
+    """``1.55R ≈ +$186.00 on 15%``: a target's R with what that leg makes if it fills there.
+
+    Only the R when the leg's size, the position size or the price is not known.
+    """
+
+    try:
+        level = Decimal(str(price))
+    except (InvalidOperation, ValueError):
+        return r_text
+    sized = coins is not None and coins > 0 and position_coins is not None and position_coins > 0
+    if not sized or r_text == "unknown" or not level.is_finite():
+        return r_text
+    assert coins is not None and position_coins is not None
+    net = target_net_dollars(direction=direction, entry_price=entry_price, price=level, coins=coins)
+    return f"{r_text} \u2248 {_money(net)} on {share_text(coins, position_coins)}"
+
+
+def _target_coins(
+    targets: Sequence[Mapping[str, object]],
+    quantity: Decimal | None,
+    target_quantities: Sequence[Decimal | None] | None,
+) -> list[Decimal | None]:
+    """Coins each target closes: the ladder's own leg sizes when given, else its fraction."""
+
+    coins: list[Decimal | None] = []
+    for index, target in enumerate(targets):
+        if target_quantities is not None and index < len(target_quantities):
+            coins.append(target_quantities[index])
+            continue
+        try:
+            fraction = Decimal(str(target.get("size_fraction")))
+        except (InvalidOperation, ValueError):
+            fraction = Decimal("1") if len(targets) == 1 else None  # type: ignore[assignment]
+        sized = quantity is not None and fraction is not None and fraction.is_finite()
+        coins.append(quantity * fraction if sized and quantity is not None else None)
+    return coins
+
+
+def _targets_line(
+    rr: Sequence[tuple[str, str]],
+    targets: Sequence[Mapping[str, object]],
+    *,
+    direction: TradeDirection,
+    entry_price: Decimal,
+    quantity: Decimal | None = None,
+    target_quantities: Sequence[Decimal | None] | None = None,
+) -> str:
     prices = [_text(str(t.get("price", "")), 24) for t in targets]
+    try:
+        coins = _target_coins(targets, quantity, target_quantities)
+        values = [
+            target_r_and_dollars(
+                value,
+                direction=direction,
+                entry_price=entry_price,
+                price=target.get("price"),
+                coins=leg,
+                position_coins=quantity,
+            )
+            for (_label, value), target, leg in zip(rr, targets, coins, strict=False)
+        ]
+    except Exception:
+        # The dollar figures are an extra: the page still goes out with the R only.
+        values = [value for _label, value in rr]
     if len(rr) == 1:
-        return f"Target: {prices[0]} ({rr[0][1]})"
+        return f"Target: {prices[0]} ({values[0]})"
     if not rr:
         return "Target: none"
     return "Targets: " + ", ".join(
-        f"{label} {price} ({value})" for (label, value), price in zip(rr, prices, strict=False)
+        f"{label} {price} ({value})"
+        for (label, _r), price, value in zip(rr, prices, values, strict=False)
     )
 
 
@@ -212,7 +311,12 @@ def format_demo_trade_opened_text(
     quantity: Decimal | None = None,
     opened_at: datetime | None = None,
     risk_percent: Decimal | None = None,
+    target_quantities: Sequence[Decimal | None] | None = None,
 ) -> str:
+    """Plain open page. With ``quantity`` (coins) each target also shows the dollars that
+    leg makes if it fills there, after estimated fees; ``target_quantities`` are the
+    ladder's own leg sizes in coins (lot-rounded), else the planned fractions are used."""
+
     rr = target_r_multiples(
         direction=direction, entry_price=entry_price, stop_price=stop_price, targets=targets
     )
@@ -231,7 +335,14 @@ def format_demo_trade_opened_text(
         f"Strategy: {_text(strategy, 60) or 'unlabeled'}, {timeframe}",
         f"Entry: {_price(entry_price)}",
         stop_line,
-        _targets_line(rr, targets),
+        _targets_line(
+            rr,
+            targets,
+            direction=direction,
+            entry_price=entry_price,
+            quantity=quantity,
+            target_quantities=target_quantities,
+        ),
         *([f"Opened: {opened}"] if opened else []),
     ]
     return "\n".join(lines)
@@ -329,6 +440,7 @@ def queue_demo_trade_opened_telegram(
     targets: Sequence[Mapping[str, object]],
     quantity: Decimal | None = None,
     risk_percent: Decimal | None = None,
+    target_quantities: Sequence[Decimal | None] | None = None,
 ) -> bool:
     """Queue the open page. False when off (server or Settings switch) or no entry yet.
 
@@ -352,6 +464,7 @@ def queue_demo_trade_opened_telegram(
         quantity=quantity,
         opened_at=getattr(trade, "entry_time", None),
         risk_percent=risk_percent,
+        target_quantities=target_quantities,
     )
     _queue(session, settings, DEMO_TRADE_OPENED, trade, body)
     return True

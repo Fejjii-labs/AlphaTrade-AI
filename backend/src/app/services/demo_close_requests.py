@@ -13,6 +13,12 @@ other ladder exit. Events, each carrying the request's ``sequence``:
   unknown). Accepted and raised sends count toward this request's attempt cap.
 - ``demo_close_targets_cancelled``: resting targets the owner close cancelled; they never
   count as failed resting attempts afterwards.
+- ``demo_close_stuck``: the close could not be sent this step because the position
+  differed from the record or a target would not cancel (``state: started``, once per
+  spell), and later that a close was sent again (``state: cleared``; a step that sends
+  nothing does not end the spell). "Stuck since" is the time of the open ``started`` event,
+  so the 5-minute limit survives a worker restart. A request may start 3 spells; the next
+  one refuses it, so a position that keeps flapping cannot leave it open for ever.
 - ``demo_close_refused``: the bot did not close it: it could not explain the position
   (an operator hold, position lineage, an unreadable entry), the attempts ran out, or
   the position differed from the record (or a target would not cancel) for too long.
@@ -26,7 +32,7 @@ real trading off). Nothing here can reach a live account.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -53,14 +59,18 @@ _EVENTS = (
     AuditEventType.DEMO_CLOSE_SEND_FAILED,
     AuditEventType.DEMO_CLOSE_TARGETS_CANCELLED,
     AuditEventType.DEMO_CLOSE_REFUSED,
+    AuditEventType.DEMO_CLOSE_STUCK,
 )
 _EVENT_OF = {
     "sent": AuditEventType.DEMO_CLOSE_SENT,
     "failed": AuditEventType.DEMO_CLOSE_SEND_FAILED,
     "cancelled": AuditEventType.DEMO_CLOSE_TARGETS_CANCELLED,
     "refused": AuditEventType.DEMO_CLOSE_REFUSED,
+    "stuck": AuditEventType.DEMO_CLOSE_STUCK,
+    "unstuck": AuditEventType.DEMO_CLOSE_STUCK,
 }
-CloseEvent = Literal["sent", "failed", "cancelled", "refused"]
+CloseEvent = Literal["sent", "failed", "cancelled", "refused", "stuck", "unstuck"]
+_STUCK_STATE = {"stuck": "started", "unstuck": "cleared"}
 _GOVERNED_DEMO_POLICY = "governed-blofin-demo/v1"
 _LIST_LIMIT = 50
 
@@ -76,6 +86,12 @@ class DemoCloseState:
     sent_ids: frozenset[str] = frozenset()
     # Resting target orders any owner close of this trade cancelled (all requests).
     cancelled_resting: frozenset[str] = frozenset()
+    # When the open request last became unable to send (position mismatch, or a target
+    # that would not cancel) and has stayed so since; None while it can send. Read from
+    # the stored ``demo_close_stuck`` events, so a worker restart does not reset it.
+    stuck_since: datetime | None = None
+    # Stuck spells this request has started (open one included); capped by the worker.
+    stuck_spells: int = 0
 
     @property
     def open(self) -> bool:
@@ -96,14 +112,15 @@ def demo_close_state(
 ) -> DemoCloseState:
     """The latest request for this command and what became of it."""
 
-    rows = session.execute(
-        select(AuditLog.action, AuditLog.redacted_metadata).where(
+    stored = session.execute(
+        select(AuditLog.action, AuditLog.redacted_metadata, AuditLog.event_at).where(
             AuditLog.organization_id == organization_id,
             AuditLog.resource_type == RESOURCE_TYPE,
             AuditLog.resource_id == str(command_id),
             AuditLog.action.in_(_EVENTS),
         )
     ).all()
+    rows = [(action, meta) for action, meta, _ in stored]
     cancelled = frozenset(
         str(order_id)
         for action, meta in rows
@@ -125,6 +142,11 @@ def demo_close_state(
             )
     sent = [meta for action, meta in current if action == AuditEventType.DEMO_CLOSE_SENT]
     failed = sum(1 for action, _ in current if action == AuditEventType.DEMO_CLOSE_SEND_FAILED)
+    stuck = [
+        (meta, at)
+        for action, meta, at in stored
+        if action == AuditEventType.DEMO_CLOSE_STUCK and _sequence(meta) == sequence
+    ]
     return DemoCloseState(
         "sent" if sent else "requested",
         None,
@@ -132,7 +154,30 @@ def demo_close_state(
         attempts=len(sent) + failed,
         sent_ids=frozenset(i for meta in sent for i in _strings(meta, "client_order_ids")),
         cancelled_resting=cancelled,
+        stuck_since=_stuck_since(stuck),
+        stuck_spells=sum(1 for meta, _ in stuck if _stuck_state(meta) == "started"),
     )
+
+
+def _stuck_since(events: list[tuple[object, datetime | None]]) -> datetime | None:
+    """Start of the open stuck spell of one request, from its ``demo_close_stuck`` events.
+
+    ``started`` and ``cleared`` alternate (each is recorded only in the other state), so a
+    spell is open while there is one more ``started`` than ``cleared``; it began at the
+    latest ``started``. An event without a readable time counts as no open spell.
+    """
+
+    started = [at for meta, at in events if _stuck_state(meta) == "started"]
+    cleared = sum(1 for meta, _ in events if _stuck_state(meta) == "cleared")
+    if len(started) <= cleared or any(at is None for at in started):
+        return None
+    latest = max(at for at in started if at is not None)
+    return latest if latest.tzinfo is not None else latest.replace(tzinfo=UTC)
+
+
+def _stuck_state(metadata: object) -> str | None:
+    value = metadata.get("state") if isinstance(metadata, dict) else None
+    return str(value) if value is not None else None
 
 
 def _strings(metadata: object, key: str) -> tuple[str, ...]:
@@ -151,8 +196,10 @@ def record_demo_close_event(
     order_ids: tuple[str, ...] = (),
 ) -> bool:
     """Worker side, for the open request: a close BloFin accepted (once per client id),
-    a send that raised (each time), resting targets cancelled for it, or the refusal
-    (once). Sends of both kinds count toward this request's attempt cap."""
+    a send that raised (each time), resting targets cancelled for it, the refusal (once),
+    or the start (``stuck``) and end (``unstuck``) of a spell in which it could not be
+    sent, each once per spell. Sends of both kinds count toward this request's attempt cap.
+    """
 
     state = demo_close_state(
         session, organization_id=command.organization_id, command_id=command.id
@@ -163,6 +210,8 @@ def record_demo_close_event(
         return False
     if event == "cancelled" and not order_ids:
         return False
+    if event in _STUCK_STATE and (event == "stuck") == (state.stuck_since is not None):
+        return False  # already stuck, or nothing to clear
     _audit(
         session,
         event=_EVENT_OF[event],
@@ -176,6 +225,7 @@ def record_demo_close_event(
             "sequence": state.sequence,
             **({"attempt": state.attempts + 1} if event in ("sent", "failed") else {}),
             **({"reason": reason} if reason else {}),
+            **({"state": _STUCK_STATE[event]} if event in _STUCK_STATE else {}),
             **({"client_order_ids": list(client_order_ids)} if client_order_ids else {}),
             **({"order_ids": list(order_ids)} if order_ids else {}),
         },

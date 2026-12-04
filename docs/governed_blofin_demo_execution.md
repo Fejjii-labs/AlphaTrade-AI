@@ -350,7 +350,11 @@ stays held. "Close now" makes the bot close it with its own order instead.
   count toward the 3-attempt resting limit.
 - Attempts are per request: every send of that request BloFin accepted (`demo_close_sent`, one
   per client id) or that raised (`demo_close_send_failed`). At 5 the request is refused (`owner_close_attempts_exhausted`); a mismatch or an uncancellable target lasting 5
-  minutes refuses it too. A refusal records `demo_close_refused` and pages once
+  minutes refuses it too. The 5 minutes run from the stored `demo_close_stuck` event (`state: started`,
+  recorded once per spell; `state: cleared`, recorded when a close is sent again, ends it), so a
+  worker restart does not reset them. A step that sends nothing does not end a spell. A request
+  may start 3 spells; the next one refuses it (`owner_close_stuck_repeatedly`).
+  A refusal records `demo_close_refused` and pages once
   (`owner_close_refused`); the owner can ask again after fixing the cause.
 - The kill switch, the worker pause and the daily loss lock do not stop it (it only reduces the
   position). While the worker is paused no reconcile runs at all, so the close goes on the first
