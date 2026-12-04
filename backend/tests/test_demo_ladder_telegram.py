@@ -545,14 +545,11 @@ def test_the_open_page_sizes_the_legs_from_the_filled_entry_when_known(
 
     fills = SimpleNamespace(
         fills=tuple(SimpleNamespace(quantity=Decimal(q)) for q in ("0.200", "0.300"))
-            SimpleNamespace(quantity=Decimal("0.200")),
-            SimpleNamespace(quantity=Decimal("0.300")),
-        )
     )
     assert _filled_contracts(fills) == Decimal("0.500")  # type: ignore[arg-type]
     assert _filled_contracts(SimpleNamespace(fills=())) is None  # type: ignore[arg-type]
     assert _filled_contracts(None) is None
-    assert planned[4].startswith("Targets: TP1 110 (2.00R ≈ +$2.96 on 30%), TP2 120 (4.00R ≈ ")
+
     planned = _queued_open_page(monkeypatch).splitlines()
     assert planned[3] == "Stop: 95 (risk $5.00)"
     assert planned[4].startswith(
