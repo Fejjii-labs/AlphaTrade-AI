@@ -202,6 +202,8 @@ def test_owner_reads_the_stored_review_with_feedback(env: SimpleNamespace) -> No
     body = response.json()
     assert body["available"] is True and body["sample"] is False
     assert body["summary"]["turned_down"] == 1
+    # A review stored before the row-cap notice existed reads as complete.
+    assert body["summary"]["truncated"] is False and body["summary"]["setup_row_limit"] is None
     assert body["setups"][0]["skip_reason"] == "nested_against_4h_trend"
     assert body["setups"][0]["feedback"] is None
     assert "fingerprint" not in body["setups"][0]
@@ -228,6 +230,17 @@ def test_owner_reads_the_stored_review_with_feedback(env: SimpleNamespace) -> No
     )
     cleared = env.client.get("/research/day-review", params={"day": "2026-11-30"}, headers=owner)
     assert cleared.json()["setups"][0]["feedback"] is None
+
+
+def test_a_truncated_day_says_so(env: SimpleNamespace) -> None:
+    with env.factory() as session:
+        row = session.scalars(select(ResearchDayReviewRow)).one()
+        row.summary = {**row.summary, "truncated": True, "setup_row_limit": 4000}
+        session.commit()
+    owner = env.login("owner@test.example")
+    body = env.client.get("/research/day-review", params={"day": "2026-11-30"}, headers=owner)
+    summary = body.json()["summary"]
+    assert summary["truncated"] is True and summary["setup_row_limit"] == 4000
 
 
 def test_feedback_needs_a_setup_of_that_day_and_a_short_note(env: SimpleNamespace) -> None:

@@ -24,6 +24,9 @@ export type DayReviewSummary = {
   all_eligible_r: number;
   all_eligible_open: number;
   coins: string[];
+  /** The day held more setup records than the review reads; only the earliest are shown. */
+  truncated?: boolean;
+  setup_row_limit?: number | null;
 };
 
 export type DayReviewMarker = { kind: string; time: string; price: string | null };
