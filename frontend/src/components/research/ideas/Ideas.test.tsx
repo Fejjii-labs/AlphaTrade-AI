@@ -405,7 +405,7 @@ describe("Ideas tab", () => {
     render(<Ideas lab={lab(null)} />);
     expect(await screen.findByText("Sample ideas with made-up data")).toBeInTheDocument();
     expect(screen.queryByTestId("idea-form")).not.toBeInTheDocument();
-    const card = screen.getByTestId("idea-card");
+    const card = await screen.findByTestId("idea-card");
     for (const name of ["Confirm for tonight", "Withdraw", "Add comment", "Try drafting again"]) {
       expect(within(card).queryByRole("button", { name })).not.toBeInTheDocument();
     }

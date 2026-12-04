@@ -35,7 +35,9 @@ export function Ideas({
   // The last list that loaded. A failed refresh keeps it (and any open editor on a card) on
   // screen with a small note instead of blanking the tab.
   const [latest, setLatest] = useState<IdeasResponse | null>(null);
-  const [ideas, setIdeas] = useState<Idea[] | null>(null);
+  const [storedIdeas, setIdeas] = useState<Idea[] | null>(null);
+  // On the render that first shows the loaded data, the effect below has not copied it yet.
+  const ideas = storedIdeas ?? data?.ideas ?? null;
   const [refreshFailures, setRefreshFailures] = useState(0);
   const mounted = useRef(true);
   useEffect(() => {
@@ -74,7 +76,7 @@ export function Ideas({
 
   const upsert = (idea: Idea) =>
     setIdeas((prev) => {
-      const list = prev ?? [];
+      const list = prev ?? data?.ideas ?? [];
       return list.some((i) => i.id === idea.id) ? list.map((i) => (i.id === idea.id ? idea : i)) : [idea, ...list];
     });
   const created = (idea: Idea) => {
