@@ -118,3 +118,29 @@ Holdout: not run (did not pass dev)
 Note: The worst of the six; vs live trial -0.007 R per Nested trade. Third independent dev reading that break-even after TP1 costs about -0.035 R per Nested trade (unproven: intervals span zero).
 
 (Holdout trials so far: 0. Dev trials: 17 distinct candidates.)
+
+## 2026-12-03 runner-legs-bigger (10f88234172c) - A (PREREG_exit_ideas_2026-12-03.md)
+Hypothesis: Nested legs 15/35/20 with a 30% runner keep more of the rare big moves than the 15% less banked at TP2 costs
+Dev: +0.026 R per trade [-0.012, +0.064], periods better 2/2, passed no; trades 1128->790, losers fixed 202, winners broken 227
+Holdout: not run (did not pass dev)
+Note: Not a runner effect. The live pre-trade checks count the unpriced runner as zero reward, so they refuse 338 of 749 Nested trades with a 30% runner; those averaged -0.091 R in the baseline (+30.8 R avoided). On the 411 trades still taken the bigger runner changes R by -0.003 per trade [-0.021, +0.015]. Positive only in 2023-11..2024-10 (+0.094 per Nested trade), zero in 2024-11..2025-10. Avoid reading this as "bigger runner helps".
+
+## 2026-12-03 runner-atr-trail (adf6f95a23cd) - B
+Hypothesis: a 3 x ATR(14) trail from the best price since entry keeps runners in trends better than the 5-candle trail
+Dev: +0.002 R per trade [-0.002, +0.006], periods better 2/2, passed no; trades 1128->1128, losers fixed 0, winners broken 150
+Holdout: not run (did not pass dev)
+Note: Acts on all 251 runners, but the runner is 15%: +2.4 R over 749 Nested trades. Runners see higher peaks (TP2 trades best 3.57 vs 3.33 R) and give it back (kept 1.50 vs 1.50).
+
+## 2026-12-03 runner-ext-half (502d93187eba) - C
+Hypothesis: banking half the runner at the 1.618 extension of the Nested impulse keeps profit the trail gives back
+Dev: +0.001 R per trade [-0.001, +0.002], periods better 2/2, passed no; trades 1128->1128, losers fixed 0, winners broken 19
+Holdout: not run (did not pass dev)
+Note: Extension reproduced for all 749 Nested trades (file sha 48b0b23bb365); beyond the last target on 172 runners, filled on 64. 7.5% of the position: +0.9 R in total.
+
+## 2026-12-03 runner-time-stop (a45187900081) - D
+Hypothesis: a runner with no new best for 12 closed trigger candles is stalling, so closing it gives back less than the 5-candle trail
+Dev: +0.000 R per trade [+0.000, +0.001], periods better 2/2, passed no; trades 1128->1128, losers fixed 0, winners broken 2
+Holdout: not run (did not pass dev)
+Note: Almost never acts (13 runners): the 5-candle trail nearly always closes a stalled runner before 12 candles pass. Fourth and fifth dev readings that the runner rule barely moves R per trade at a 15% runner; stop testing runner trails.
+
+(Holdout trials so far: 0. Dev trials: 21 distinct candidates.)

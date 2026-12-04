@@ -52,7 +52,7 @@ def test_schema_defaults_and_validation():
     assert runner()["stop"] == {"mode": "runner", "be_after_tp1": False, "trail": "candles",
                                 "trail_tf": "trade", "trail_from": "last", "lock": False,
                                 "families": ["dline", "live", "nested"]}
-    for bad in ({"trail": "atr"}, {"trail": "swing", "trail_tf": "1h"},
+    for bad in ({"trail": "chandelier"}, {"trail": "swing", "trail_tf": "1h"},
                 {"trail": "swing", "trail_from": "tp1"}, {"lock": 1}, {"be_after_tp1": "yes"},
                 {"trail_tf": "x4"}, {"trail_from": "tp2"}, {"families": []}, {"level": "swing"},
                 {"from_tp": 2}, {"keep": 0.6}):

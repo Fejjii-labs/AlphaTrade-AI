@@ -1,0 +1,12 @@
+{
+  "id": "runner-time-stop",
+  "hypothesis": "D (PREREG_exit_ideas_2026-12-03): the Nested runner closes after 12 closed trigger candles without a new best price, since a stalled runner usually reverses or ranges.",
+  "stop": {
+    "mode": "runner",
+    "be_after_tp1": false,
+    "families": [
+      "nested"
+    ],
+    "time_stop": true
+  }
+}

@@ -18,6 +18,7 @@ time (``closed_idx``). The candle that contains the signal time is never read.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from bisect import bisect_left, bisect_right
@@ -43,6 +44,11 @@ X4 = {"15m": "1h", "30m": "2h", "1h": "4h"}  # the chart 4x the trigger timefram
 # stop.mode = runner (PREREG_runner_rules.md); fixed numbers, not candidate parameters
 LOCK_AT_R = 2.0  # the give-back lock starts once the best open profit reaches +2R
 LOCK_KEEP = 0.5  # and keeps 50% of the best open profit
+# PREREG_exit_ideas_2026-12-03.md; fixed numbers, not candidate parameters
+ATR_TRAIL_MULT = 3.0  # trail = atr: best price since entry -/+ 3 x ATR(14) of the trigger chart
+EXT_SHARE = 0.5  # ext_half: this share of the runner exits at the 1.618 extension
+TIME_STOP_BARS = 12  # time_stop: closed trigger candles without a new best price
+EXT_FILE = "nested_ext.json"  # <data>/trades/: trade id -> 1.618 extension price (nested_ext.py)
 
 
 def minutes_from_arrays(t0: int, o, h, low, c) -> Minutes:
@@ -57,8 +63,9 @@ def minutes_from_arrays(t0: int, o, h, low, c) -> Minutes:
 class Market:
     """Candles of one coin: 1-minute grid, trigger/higher-timeframe bars, funding, indicators."""
 
-    def __init__(self, M: Minutes, bars: dict, funding=None):
+    def __init__(self, M: Minutes, bars: dict, funding=None, ext: dict | None = None):
         self.M, self.bars, self.funding = M, bars, funding
+        self.ext = ext or {}  # trade id -> Nested 1.618 extension price (stop.ext_half only)
         self.ema4 = ema(bars["4h"]["c"], 50)
         self.atr1h = atr_series(bars["1h"])
         self._atr: dict = {}
@@ -77,7 +84,12 @@ class Market:
                 for tf in ("15m", "30m", "1h", "2h", "4h")}
         fdir = os.path.join(data, "funding")
         funding = load_funding(fdir, symbol) if os.path.isdir(fdir) else None
-        return cls(M, bars, funding if funding and funding[0] else None)
+        ext_path = os.path.join(data, "trades", EXT_FILE)
+        ext = None
+        if os.path.exists(ext_path):
+            with open(ext_path) as handle:
+                ext = {k: float(v) for k, v in json.load(handle).items() if v is not None}
+        return cls(M, bars, funding if funding and funding[0] else None, ext)
 
 
 def closed_idx(bars: dict, tf: str, ms: int) -> int:
@@ -312,7 +324,8 @@ def trail_swing_stop(mk: Market, tf: str, sign: int, ms: int, close_px: float) -
 
 def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: float,
              ladder, *, stop_mode: str, x: float = 1.0, trail: int = TRAIL, slip_bps: float = 0.0,
-             structure: dict | None = None, runner: dict | None = None):
+             structure: dict | None = None, runner: dict | None = None,
+             ext_price: float | None = None):
     """One trade on 1-minute bars. Returns dict(r, net_r, fund_r, exit_ms, hits, fills) or None.
 
     stop_mode: none | be_after_tp1 | minus_half_r_after_tp1 | be_at_r (break-even once price
@@ -322,7 +335,9 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
     the normalized stop block: break-even after TP1 when ``be_after_tp1``; the trail is the
     5-candle trail or ``trail_swing_stop`` on the trigger / 4x chart, starting after the last
     target or right after TP2; with ``lock`` the stop also keeps 50% of the best open profit once
-    it reached +2R).
+    it reached +2R; PREREG_exit_ideas: ``trail = atr`` trails 3 x ATR(14) of the trigger chart from
+    the best price since entry, ``time_stop`` closes the runner after 12 closed trigger candles
+    without a new best price, ``ext_half`` puts half of the runner on a limit at ``ext_price``).
     """
     M, bars = mk.M, mk.bars[tf]
     risk = (entry - stop) * sign
@@ -393,7 +408,7 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
         remaining -= fraction
         fills.append((M.t0 + (j + 1) * MIN, fraction, raw, is_stop))
 
-    def touch(a, b, with_target):
+    def touch(a, b, with_target, extra=None):
         step = 240
         if lock_on:
             advance(a)
@@ -407,6 +422,8 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
                 m = sign * adv_arr[a:e] <= np.maximum(sign * S, lk)
             else:
                 m = (lo_arr[a:e] <= S) if sign > 0 else (hi_arr[a:e] >= S)
+            if extra is not None:
+                m = m | ((hi_arr[a:e] >= extra) if sign > 0 else (lo_arr[a:e] <= extra))
             if with_target:
                 for level in (targets[0][0], trigger):
                     if level is not None:
@@ -427,6 +444,7 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
     def stop_price(j):
         return min(o_arr[j], S) if sign > 0 else max(o_arr[j], S)
 
+    last_price = float(ladder[-1][0]) if len(ladder) else None
     trailing = False
     while remaining > 1e-9 and targets:
         if early and hits >= 2:  # stop.trail_from = tp2: trail every trigger candle from TP2 on
@@ -468,20 +486,62 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
             if level is not None:
                 tighten(level)
         cur = j + 1
-    if remaining > 1e-9 and not targets:
+    if remaining > 1e-9 and not targets and cur < M.n:
         k = bisect_right(bars["t"], M.t0 + cur * MIN) - 1  # candle containing minute ``cur``
         tf_ms = TF_MIN[tf] * MIN
+        atr_on = runner is not None and runner["trail"] == "atr"
+        tstop = runner is not None and runner.get("time_stop", False)
+        ext = None  # (price, fraction) of the half-runner limit at the 1.618 extension
+        if (runner is not None and runner.get("ext_half") and ext_price is not None
+                and last_price is not None and (ext_price - last_price) * sign > 0):
+            ext = (float(ext_price), remaining * EXT_SHARE)
+        trk = {"best": -np.inf, "at": -1, "upto": M.index(entry_ms)}  # best signed price since entry
+
+        def track(to):
+            if to > trk["upto"]:
+                seg = sign * fav_arr[trk["upto"]:to]
+                if not np.isnan(seg).all():
+                    i = int(np.nanargmax(seg))
+                    if seg[i] > trk["best"]:
+                        trk["best"], trk["at"] = float(seg[i]), trk["upto"] + i
+                trk["upto"] = to
+
+        evaluate = True
         while remaining > 1e-9:
-            if swing_tf is not None:
-                trail_to(cur)
-            elif k >= trail:  # the last ``trail`` CLOSED candles
-                cand = bars["l"][k - trail : k].min() if sign > 0 else bars["h"][k - trail : k].max()
-                tighten(float(cand))
+            if evaluate:
+                if atr_on or tstop:
+                    track(cur)
+                if tstop and trk["at"] >= 0 and k < len(bars["t"]) and \
+                        int(bars["t"][k]) == M.t0 + cur * MIN:  # ``cur`` opens candle k: k-1 closed
+                    kb = bisect_right(bars["t"], M.t0 + trk["at"] * MIN) - 1
+                    if (k - 1) - kb >= TIME_STOP_BARS:
+                        q = cur
+                        while q < M.n - 1 and np.isnan(o_arr[q]):
+                            q += 1
+                        close(remaining, float(o_arr[q]), q - 1, True)  # market exit at the open
+                        break
+                if swing_tf is not None:
+                    trail_to(cur)
+                elif atr_on:
+                    if k >= 1 and trk["best"] > -np.inf:
+                        a = float(mk.atr(tf)[k - 1])
+                        if not np.isnan(a):
+                            tighten(sign * (trk["best"] - ATR_TRAIL_MULT * a))
+                elif k >= trail:  # the last ``trail`` CLOSED candles
+                    cand = bars["l"][k - trail : k].min() if sign > 0 else bars["h"][k - trail : k].max()
+                    tighten(float(cand))
+            evaluate = True
             end = min(M.n, M.index(int(bars["t"][k]) + tf_ms)) if k < len(bars["t"]) else M.n
-            j = touch(cur, end, False)
+            j = touch(cur, end, False, ext[0] if ext else None)
             if j is not None:
-                close(remaining, stop_price(j), j, True)
-                break
+                if ext is None or stopped(j):  # stop first inside the minute
+                    close(remaining, stop_price(j), j, True)
+                    break
+                close(min(ext[1], remaining), ext[0], j, False)
+                ext, cur, evaluate = None, j + 1, False  # same candle: nothing new to evaluate
+                if cur >= M.n:
+                    break
+                continue
             cur, k = end, k + 1
             if cur >= M.n:
                 break
@@ -521,6 +581,12 @@ def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float) -> dict:
     changed_ladder = cand["tp"]["mode"] != "baseline" or cand["legs"] is not None
     ladder = candidate_ladder(trade, cand, mk) if changed_ladder else [
         (float(p), float(f)) for p, f in trade["ladder"]]
+    st = cand["stop"]
+    if (st["mode"] == "runner" and st.get("fractions") is not None
+            and trade.get("family") in st["families"]):  # runner fractions for the families in scope
+        fr = adapt_fractions(st["fractions"], len(ladder))
+        ladder = [(p, f) for (p, _), f in zip(ladder, fr, strict=True)]
+        changed_ladder = True
     if changed_ladder and cand["enforce_live_checks"] and live_checks(
             trade["sign"], trade["entry"], trade["stop"], ladder) is not None:
         return {"taken": False, "reason": "live_checks", "r": 0.0, "exit_ms": None, "hits": 0, "mfe_r": 0.0}
@@ -536,7 +602,8 @@ def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float) -> dict:
     res = simulate(mk, trade["tf"], trade["sign"], trade["entry_ms"], trade["entry"], trade["stop"],
                    ladder, stop_mode=mode, x=cand["stop"].get("x", 1.0),
                    trail=trade.get("trail", TRAIL), slip_bps=slip_bps, structure=structure,
-                   runner=runner)
+                   runner=runner,
+                   ext_price=mk.ext.get(trade.get("id")) if runner and runner.get("ext_half") else None)
     if res is None:
         return {"taken": False, "reason": "bad_geometry", "r": 0.0, "exit_ms": None, "hits": 0, "mfe_r": 0.0}
     return {"taken": True, "reason": None, "r": res["r"], "exit_ms": res["exit_ms"],
