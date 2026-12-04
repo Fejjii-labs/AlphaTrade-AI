@@ -28,7 +28,7 @@ from app.services.day_review import (
     run_day_review_cycle,
     store_review,
 )
-from app.services.day_review_setups import gate_for, load_day_setups
+from app.services.day_review_setups import gate_for, load_day_setups, setup_rows_truncated
 from app.services.day_review_sim import Candle
 
 DAY = date(2026, 11, 30)
@@ -598,3 +598,39 @@ def test_same_inputs_give_the_same_review(world: SimpleNamespace) -> None:
         )
     assert one == two
     assert [s["sim"]["status"] for s in one["setups"]] == ["open", "open"]  # runner still rising
+
+
+def test_a_day_over_the_row_cap_says_it_shows_only_the_first_setups(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.services.day_review as day_review_module
+    import app.services.day_review_setups as setups_module
+
+    with world.factory() as session:
+        for minutes in (0, 15, 30):
+            add_setup(session, world.org, observed_at=CONFIRMED_AT + timedelta(minutes=minutes))
+        session.commit()
+
+    def review() -> ResearchDayReviewRow:
+        with world.factory() as session:
+            row = store_review(
+                session,
+                organization_id=world.org,
+                day=DAY,
+                now=_now(1),
+                read_candles=Reader(),
+                ladder=ladder_settings(settings_for(world.org)),
+            )
+            session.commit()
+            return row
+
+    untouched = review()
+    assert "truncated" not in untouched.summary and untouched.summary["setups"] == 3
+    for module in (setups_module, day_review_module):
+        monkeypatch.setattr(module, "MAX_SETUP_ROWS", 2)
+    capped = review()
+    assert capped.summary["truncated"] is True and capped.summary["setup_row_limit"] == 2
+    assert capped.summary["setups"] == len(capped.setups) == 2  # the earliest two
+    monkeypatch.setattr(setups_module, "MAX_SETUP_ROWS", 3)
+    with world.factory() as session:
+        assert not setup_rows_truncated(session, organization_id=world.org, day=DAY)

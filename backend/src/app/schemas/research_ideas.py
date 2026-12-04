@@ -12,7 +12,7 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.common import TimestampModel
 
@@ -23,6 +23,8 @@ IdeaStatus = Literal["draft", "confirmed", "withdrawn"]
 LabFit = Literal["expressible", "needs_extension"]
 RuleSource = Literal["model", "owner"]
 DraftError = Literal["unavailable", "daily_limit", "interrupted", "discarded"]
+ApplyStatus = Literal["open", "done", "declined"]
+PassedStatus = Literal["passed_dev", "passed_holdout"]
 
 SYMBOL_PATTERN = r"^[A-Z0-9]{2,30}$"
 MAX_COINS = 10
@@ -103,6 +105,62 @@ class IdeaCommentCreate(_Input):
     text: str = Field(min_length=1, max_length=500)
 
 
+class IdeaConfirm(_Input):
+    """The revision the owner saw. Confirm is refused (409) if the idea changed since then."""
+
+    revision: int = Field(ge=1)
+
+
+class ApplyResult(_Input):
+    """The lab result an apply request is based on (a passing row of ``research-lab.json``).
+
+    The API cannot read the lab export, so the page sends it; the apply-request export checks
+    it against the export when given one (``result_check``).
+    """
+
+    run_key: str = Field(pattern=r"^[0-9]{1,6}:[A-Za-z0-9_.-]{1,80}:(dev|holdout)$")
+    status: PassedStatus
+    timestamp: str = Field(max_length=40)
+    fingerprint: str = Field(default="", max_length=40)
+    diff: float
+    ci_low: float
+    ci_high: float
+    losers_fixed: int = Field(ge=0)
+    winners_broken: int = Field(ge=0)
+    periods_better: int = Field(ge=0)
+    periods_total: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _status_matches_run(self) -> ApplyResult:
+        if not self.run_key.endswith(":" + self.status.removeprefix("passed_")):
+            raise ValueError("status must match the run's set (dev or holdout)")
+        return self
+
+
+class ApplyRequestCreate(_Input):
+    confirmed_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    result: ApplyResult
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ApplyRequestResolve(_Input):
+    status: Literal["done", "declined"]
+
+
+class ApplyRequest(TimestampModel):
+    """The owner asked for this passed idea to be prepared as a change to the bot. A record
+    only: nothing goes live until the owner confirms the prepared change."""
+
+    id: UUID
+    idea_id: UUID
+    status: ApplyStatus
+    confirmed_sha256: str
+    result: ApplyResult
+    note: str | None
+    created_at: datetime
+    resolved_at: datetime | None
+
+
 class IdeaComment(TimestampModel):
     text: str
     created_at: datetime
@@ -135,6 +193,16 @@ class Idea(TimestampModel):
     confirmed_sha256: str | None
     withdrawn_at: datetime | None
     comments: list[IdeaComment]
+    revision: int = Field(
+        default=1, description="Bumped by every change; confirm must send the one it saw"
+    )
+    exported_at: datetime | None = Field(
+        default=None,
+        description="When the nightly export first handed it to the lab; no withdraw after that",
+    )
+    apply_requests: list[ApplyRequest] = Field(
+        default_factory=list, description="Requests to apply it to the bot, newest first"
+    )
 
 
 class IdeasResponse(BaseModel):

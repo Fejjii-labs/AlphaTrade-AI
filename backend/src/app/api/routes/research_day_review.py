@@ -11,10 +11,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Path, Query, Response, status
 from sqlalchemy import select
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -215,27 +216,42 @@ def put_day_review_feedback(
     ensure_not_guest(tenant, what="day_review_feedback")
     _stored_setup(session, tenant.organization_id, body.day, setup_key)
     note = (body.note or "").strip() or None
-    row = session.scalar(
-        select(ResearchSetupFeedbackRow).where(
-            ResearchSetupFeedbackRow.organization_id == tenant.organization_id,
-            ResearchSetupFeedbackRow.setup_key == setup_key,
+    now = datetime.now(UTC)
+    _upsert_feedback(
+        session,
+        {
+            "organization_id": tenant.organization_id,
+            "user_id": tenant.user_id,
+            "day": body.day,
+            "setup_key": setup_key,
+            "verdict": body.verdict,
+            "note": note,
+            "created_at": now,
+            "updated_at": now,
+        },
+    )
+    session.commit()
+    return DayReviewFeedback(verdict=body.verdict, note=note, updated_at=now)
+
+
+def _upsert_feedback(session: Session, values: dict[str, Any]) -> None:
+    """One ``INSERT ... ON CONFLICT (organization_id, setup_key) DO UPDATE``: two concurrent
+    first saves for the same setup both succeed (the later one wins) instead of one failing on
+    the unique constraint."""
+    dialect = session.get_bind().dialect.name
+    insert = postgresql.insert if dialect == "postgresql" else sqlite.insert
+    statement = insert(ResearchSetupFeedbackRow).values(id=uuid4(), **values)
+    session.execute(
+        statement.on_conflict_do_update(
+            index_elements=["organization_id", "setup_key"],
+            set_={
+                "verdict": statement.excluded.verdict,
+                "note": statement.excluded.note,
+                "user_id": statement.excluded.user_id,
+                "updated_at": statement.excluded.updated_at,
+            },
         )
     )
-    now = datetime.now(UTC)
-    if row is None:
-        row = ResearchSetupFeedbackRow(
-            organization_id=tenant.organization_id,
-            user_id=tenant.user_id,
-            day=body.day,
-            setup_key=setup_key,
-            verdict=body.verdict,
-            note=note,
-            created_at=now,
-        )
-        session.add(row)
-    row.verdict, row.note, row.user_id, row.updated_at = body.verdict, note, tenant.user_id, now
-    session.commit()
-    return DayReviewFeedback(verdict=body.verdict, note=row.note, updated_at=row.updated_at)
 
 
 @router.delete(

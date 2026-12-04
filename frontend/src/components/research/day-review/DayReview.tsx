@@ -194,6 +194,17 @@ export function DayReview({ initialDay }: { initialDay?: string }) {
               {summaryLine(visible)}
             </p>
           ) : null}
+          {data?.available && data.summary?.truncated ? (
+            <p
+              className="rounded-control border border-warning-border bg-warning-muted px-3 py-2 text-[length:var(--text-body)]"
+              role="status"
+              data-testid="day-review-truncated"
+            >
+              Showing the first {data.setups.length.toLocaleString("en-US")} setups of this day. The bot recorded more than{" "}
+              {(data.summary.setup_row_limit ?? 4000).toLocaleString("en-US")} setup records, so the review covers only the
+              earliest ones; the counts and the what-if table cover those setups only.
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-center gap-3 text-[length:var(--text-caption)] text-text-muted">
             {(["traded", "turned_down", "never_confirmed"] as const).map((o) => (
               <span key={o} className="inline-flex items-center gap-1.5"><OutcomeDot outcome={o} />{OUTCOME_LABEL[o]}</span>

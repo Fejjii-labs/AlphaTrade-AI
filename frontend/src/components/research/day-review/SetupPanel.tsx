@@ -125,6 +125,22 @@ function FeedbackForm({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
+  const clear = async () => {
+    setSaving(true);
+    setMessage(null);
+    try {
+      await researchDayReviewApi.clearFeedback(setup.key);
+      setVerdict(null);
+      setNote("");
+      onSaved(setup.key, null);
+      setMessage("Verdict cleared.");
+    } catch (err) {
+      setMessage(friendlyError(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const save = async (next: DayReviewVerdict) => {
     setVerdict(next);
     setSaving(true);
@@ -162,6 +178,11 @@ function FeedbackForm({
             {label}
           </Button>
         ))}
+        {verdict && !readOnly ? (
+          <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => void clear()} data-testid="clear-verdict">
+            Clear verdict
+          </Button>
+        ) : null}
         {readOnly ? (
           <Button type="button" size="sm" variant="ghost" disabled title="Ideas are off in the demo.">
             Turn into an idea

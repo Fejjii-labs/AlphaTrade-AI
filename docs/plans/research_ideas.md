@@ -196,3 +196,75 @@ Gate: `scripts/ci-local.sh` against `alphatrade_test_audit`, plus `pytest resear
   commit rather than adding a second revision: five columns on `research_ideas` and the table
   `research_idea_draft_requests`; still additive only.
 - L6 / L7: unchanged, as documented above.
+
+## Polish and apply requests, 4 Dec
+
+Branch `claude/research-polish`. Sofien asked on 4 Dec to fix everything outstanding from the
+independent review of PR #630 and from Day review (PR #628), and to build the "Ask to apply to
+the bot" request (phase 3, the request only). `ResearchLab.tsx` and `research/lab/export_web.py`
+are not touched (another agent is working on the Results tab).
+
+**Ideas tab.**
+1. *Stale confirm.* Every idea carries its `revision`; `POST /research/ideas/{id}/confirm` takes
+   `{"revision": n}` (required) and refuses with 409 when the locked row's revision differs (for
+   example a draft landed from another tab). The card reloads the list and says why.
+2. *Redraft failure on an idea with a rule.* The reason (unavailable / interrupted / daily limit /
+   discarded) shows on the card, above the unchanged rule, not only in the "needs writing" box.
+   Saving a rule by hand clears the old reason.
+3. *Polling.* A failed refresh keeps the last list and any open editor, shows "couldn't refresh,
+   retrying", and polls again with backoff (4 s doubling, at most 60 s).
+4. *Withdraw during a draft.* Withdrawing ends the draft state (the late result is dropped by its
+   token), and only a draft can read as "drafting".
+5. *Withdrawing tested ideas.* The API cannot see the lab export (it lives in the repo, not in the
+   backend image or the database), so a server-side check on lab results would be blind. The
+   robust option is a database fact: `research_ideas.exported_at`, stamped the first time the
+   nightly export hands the idea to the loop (`mark_exported`, a short write transaction after
+   the read-only export; `--dry-run` skips it). Withdraw is refused once it is set: an idea can
+   only get a lab result after it was exported, so this covers every tested idea and also one
+   whose result is still on an unmerged branch. Trade-off: an idea exported to a run that never
+   reported cannot be withdrawn any more; it is exported and tested again. Ideas exported before
+   this change have no stamp; the page still hides Withdraw once a result is shown.
+6. *Queue order.* Confirmation times are compared as dates (milliseconds), not as strings.
+7. *AGENT_LOOP.md.* `git fetch` of this repository's branches is the one allowed network use. An
+   idea linked only on a branch whose last commit is more than 3 days old and that never reached
+   `main` does not block it: the loop treats it as not run, tests it again and names the earlier
+   branch in `JOURNAL.md`.
+8. *Draft cap.* The count-then-insert of the 30-a-day cap runs under a transaction-scoped
+   PostgreSQL advisory lock per organization (`pg_advisory_xact_lock`), so parallel requests
+   queue instead of overshooting. SQLite (tests) serializes writes anyway.
+
+**Day review.**
+9. *Concurrent feedback.* The verdict is saved with one `INSERT ... ON CONFLICT (organization_id,
+   setup_key) DO UPDATE`, so two concurrent first saves never hit the unique constraint.
+10. *Clear verdict.* SetupPanel gets a "Clear verdict" control on the existing DELETE route.
+11. *Truncated days.* The setup query reads one row past the 4,000-row cap; the stored summary
+    records `truncated` and `setup_row_limit`, and the page shows "showing the first N setups".
+
+**Ask to apply to the bot (phase 3, the request only).**
+- New additive table `research_idea_apply_requests` (migration `c1applyreq001` after
+  `c0ideas001`; also adds the nullable `research_ideas.exported_at`): idea id, the idea's
+  `confirmed_sha256`, the result it is based on (run key, passed dev / holdout, the numbers), the
+  owner's optional note (<= 500 chars), status `open` / `done` / `declined`, who resolved it,
+  timestamps. A partial unique index allows at most one open request per idea; the service also
+  checks it under the idea's row lock.
+- `POST /research/ideas/{id}/apply-requests` (owner only, guest refused by the gate and by the
+  route): the idea must be confirmed, not withdrawn, and the hash sent must equal its confirmed
+  hash. `POST /research/ideas/{id}/apply-requests/{request_id}/resolve` with `done` or
+  `declined`, owner only, open requests only. Ideas in `GET /research/ideas` carry their requests.
+- The card on a passed idea: "Ask to apply to the bot" with an optional note; once sent, "Request
+  sent: Claude will prepare the change; nothing goes live until you confirm it.", with "Mark done"
+  and "Decline". The API cannot see the lab export, so the result is sent by the page; the export
+  checks it against `research-lab.json` when given one (`result_check`).
+- Read-only export: `app.services.research_apply_requests.export_apply_requests(session,
+  organization_id)` (import-safe: no settings, network or side effects at import; the worker
+  image has no `scripts/`), plus `backend/scripts/export_apply_requests.py` next to the
+  confirmed-ideas export. The scheduled morning check picks the open requests up from there.
+- Nothing in this feature changes a bot setting, an env value, a strategy or an order. It only
+  records the request; preparing the change is a separate, owner-confirmed pull request.
+- Guests: the 3 sample ideas stay read-only (none passed, so no apply button), and the guest gate
+  refuses every write under `/research`.
+
+**Tests.** Backend: Postgres two-session races for the stale confirm, the cap lock and the
+feedback upsert; apply requests (owner only, guest refused, one open per idea, resolve), the
+export function and script; withdraw refused after export. Frontend: polling keeps data, the
+redraft reason, apply button states, Clear verdict, the truncation notice.
