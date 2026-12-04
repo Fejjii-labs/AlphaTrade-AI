@@ -677,6 +677,55 @@ def test_a_real_receipt_cannot_be_moved_to_a_sandbox(world: World) -> None:
 
 
 @requires_database
+def test_create_all_schema_guards_the_functions_that_exist_without_failing() -> None:
+    """The create_all path (install_historical_immutability) does not create every guarded
+    function; it must guard the ones it has and not raise, unlike the strict migration."""
+    base = make_url(URL)
+    assert base.host in {"localhost", "127.0.0.1", "::1"}
+    schema = "guest_createall_" + uuid.uuid4().hex[:16]
+    admin = create_engine(base, poolclass=NullPool, future=True)
+    engine = create_engine(
+        base.update_query_dict({"options": f"-csearch_path={schema}"}),
+        poolclass=NullPool,
+        future=True,
+    )
+    with admin.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    try:
+        Base.metadata.create_all(engine)
+        functions = _trigger_functions(engine)
+        present = [name for name in guard.GUARDED_TRIGGER_FUNCTIONS if name in functions]
+        assert "alphatrade_forbid_historical_mutation" in present
+        assert len(present) < len(guard.GUARDED_TRIGGER_FUNCTIONS)  # the path is partial
+        statement = guard.GUARD_STATEMENT.replace("@SCHEMA@", schema)
+        for name in present:
+            assert functions[name].count(statement) == 1, name
+        with engine.connect() as connection:
+            helper = connection.scalar(
+                text(
+                    "SELECT count(*) FROM pg_proc WHERE proname = :n "
+                    "AND pronamespace = current_schema()::regnamespace"
+                ),
+                {"n": guard.HELPER_FUNCTION},
+            )
+        assert helper == 1
+        # The strict install still refuses a schema that lacks a listed function.
+        with engine.connect() as connection:
+            with pytest.raises(DBAPIError, match="missing trigger function"):
+                connection.exec_driver_sql(guard.install_statements()[-1])
+            connection.rollback()
+        # Installing again is a no-op.
+        with engine.begin() as connection:
+            guard.install_guest_sandbox_delete_guard(connection)
+        assert _trigger_functions(engine) == functions
+    finally:
+        engine.dispose()
+        with admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        admin.dispose()
+
+
+@requires_database
 def test_a_sandbox_that_fails_does_not_hold_back_the_others(world: World) -> None:
     stuck = _seeded_organization(world, guest=True, expires_in_hours=-3)
     fine = _seeded_organization(world, guest=True, expires_in_hours=-1)

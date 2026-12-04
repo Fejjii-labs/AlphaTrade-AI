@@ -157,7 +157,7 @@ $guest$;
 # Adds GUARD_STATEMENT after the first BEGIN of each listed function; a missing function is an
 # error, so a wrong schema cannot leave the guard uninstalled. Runs again safely: a function
 # that already carries the marker is left alone.
-_ADD_GUARDS_SQL = f"""
+_ADD_GUARDS_TEMPLATE = f"""
 DO $guest$
 DECLARE
   fn_name text;
@@ -172,8 +172,7 @@ BEGIN
       AND p.pronamespace = current_schema()::regnamespace
       AND p.prorettype = 'trigger'::regtype;
     IF fn_oid IS NULL THEN
-      RAISE EXCEPTION USING MESSAGE = 'guest sandbox delete guard: missing trigger function '
-        || fn_name || ' in schema ' || current_schema();
+      @ON_MISSING@
     END IF;
     definition := pg_get_functiondef(fn_oid);
     IF position('{GUARD_MARKER}' in definition) > 0 THEN
@@ -188,6 +187,15 @@ BEGIN
 END;
 $guest$;
 """
+
+_MISSING_FAILS = (
+    "RAISE EXCEPTION USING MESSAGE = 'guest sandbox delete guard: missing trigger function '\n"
+    "        || fn_name || ' in schema ' || current_schema();"
+)
+# Strict (Alembic migration): every listed function must exist. Lenient (``create_all`` schemas,
+# which do not create all of them): guard the ones that exist and leave the rest alone.
+_ADD_GUARDS_SQL = _ADD_GUARDS_TEMPLATE.replace("@ON_MISSING@", _MISSING_FAILS)
+_ADD_GUARDS_LENIENT_SQL = _ADD_GUARDS_TEMPLATE.replace("@ON_MISSING@", "CONTINUE;")
 
 # Takes GUARD_STATEMENT out again, restoring each function body as it was.
 _REMOVE_GUARDS_SQL = f"""
@@ -229,8 +237,11 @@ def _reassign_trigger_statements() -> tuple[str, ...]:
     return tuple(statements)
 
 
-def install_statements() -> tuple[str, ...]:
-    """Helper function, the flag trigger on organizations, then the guards."""
+def install_statements(*, strict: bool = True) -> tuple[str, ...]:
+    """Helper function, the flag trigger on organizations, then the guards.
+
+    ``strict`` (the migration) fails when a guarded trigger function is missing.
+    """
     return (
         _HELPER_SQL.strip(),
         _FLAG_FUNCTION_SQL.strip(),
@@ -241,7 +252,7 @@ def install_statements() -> tuple[str, ...]:
         ),
         _REASSIGN_FUNCTION_SQL.strip(),
         *_reassign_trigger_statements(),
-        _ADD_GUARDS_SQL.strip(),
+        (_ADD_GUARDS_SQL if strict else _ADD_GUARDS_LENIENT_SQL).strip(),
     )
 
 
@@ -266,5 +277,5 @@ def install_guest_sandbox_delete_guard(connection: Connection) -> None:
         return
     if "is_guest_sandbox" not in {c["name"] for c in inspector.get_columns("organizations")}:
         return
-    for statement in install_statements():
+    for statement in install_statements(strict=False):
         connection.exec_driver_sql(statement)
