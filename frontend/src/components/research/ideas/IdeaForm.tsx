@@ -136,9 +136,9 @@ export function IdeaForm({
           <FieldError message={error} />
           <div className="flex flex-wrap items-center gap-3">
             <Button type="submit" disabled={busy}>
-              {busy ? "Drafting the precise rule…" : "Draft the precise rule"}
+              {busy ? "Saving…" : "Draft the precise rule"}
             </Button>
-            <span className="text-caption text-text-muted">Drafting can take up to a minute.</span>
+            <span className="text-caption text-text-muted">The idea is saved at once; its precise draft appears on the card within a minute or two.</span>
           </div>
         </form>
       </CardContent>

@@ -26,7 +26,7 @@ function run(overrides: Partial<ResearchRun>): ResearchRun {
     periodsTotal: 2,
     passed: false,
     fingerprint: "abcd1234",
-    ideaId: null,
+    ideaIds: [],
     ...overrides,
   };
 }

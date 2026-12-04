@@ -17,6 +17,8 @@ function idea(n: number, status: Idea["status"], confirmedAt: string | null = nu
     rule: null,
     rule_source: null,
     needs_writing: false,
+    drafting: false,
+    draft_error: null,
     draft_prompt_id: null,
     draft_prompt_version: null,
     draft_model: null,
@@ -51,11 +53,11 @@ const testedRun: ResearchRun = {
   winnersBroken: 12,
   periodsBetter: 2,
   periodsTotal: 2,
-  ideaId: null,
+  ideaIds: [],
 };
 
 function lab(ideaId: string | null, outcomes: ResearchLabData["ideaOutcomes"] = []): ResearchLabData {
-  return { ...RESEARCH_LAB, runs: ideaId ? [{ ...testedRun, ideaId }] : [], ideaOutcomes: outcomes };
+  return { ...RESEARCH_LAB, runs: ideaId ? [{ ...testedRun, ideaIds: [ideaId] }] : [], ideaOutcomes: outcomes };
 }
 
 function response(ideas: Idea[], extra: Partial<IdeasResponse> = {}): IdeasResponse {
@@ -85,10 +87,17 @@ describe("Ideas tab", () => {
     expect(list).toHaveBeenCalledTimes(2);
   });
 
-  it("submits the form and shows the drafted idea", async () => {
-    const created = { ...idea(1, "draft"), text: "Break-even at +1R please.", coins: ["ETHUSDT"], family: "nested" as const, timeframe: "1h" as const, rule: RULE, rule_source: "model" as const };
+  it("submits the form, shows the idea drafting, and refreshes until the draft lands", async () => {
+    const base = { ...idea(1, "draft"), text: "Break-even at +1R please.", coins: ["ETHUSDT"], family: "nested" as const, timeframe: "1h" as const };
+    const created = { ...base, drafting: true };
+    const landed = { ...base, rule: RULE, rule_source: "model" as const };
     const create = vi.spyOn(researchIdeasApi, "create").mockResolvedValue(created);
-    render(<Ideas lab={lab(null)} />);
+    list
+      .mockResolvedValueOnce(response([]))
+      .mockResolvedValueOnce(response([created]))
+      .mockResolvedValue(response([landed]));
+    const replace = vi.spyOn(window.history, "replaceState");
+    render(<Ideas lab={lab(null)} pollMs={10} />);
     const form = await screen.findByTestId("idea-form");
     fireEvent.click(within(form).getByRole("button", { name: "Draft the precise rule" }));
     expect(await within(form).findByRole("alert")).toHaveTextContent("Describe the change");
@@ -101,11 +110,37 @@ describe("Ideas tab", () => {
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith({ text: "Break-even at +1R please.", family: "nested", coins: ["ETHUSDT"], timeframe: "1h", examples: [] }),
     );
+    expect(await screen.findByTestId("idea-drafting")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm for tonight" })).toBeDisabled();
+    const rule = await screen.findByTestId("idea-rule");
+    expect(rule).toHaveTextContent("Precise rule (draft)");
+    expect(rule).toHaveTextContent(RULE.change);
+    expect(rule).toHaveTextContent("Yes, as written.");
+    expect(screen.queryByTestId("idea-drafting")).not.toBeInTheDocument();
+    expect(screen.getByTestId("idea-status")).toHaveTextContent("Draft");
+    // No prefill on this visit: the URL is left alone.
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("clears the Day review prefill from the URL once the idea is saved", async () => {
+    const create = vi.spyOn(researchIdeasApi, "create").mockResolvedValue({ ...idea(9, "draft"), drafting: true });
+    const replace = vi.spyOn(window.history, "replaceState");
+    const prefill = { family: "nested" as const, coins: ["BTCUSDT"], timeframe: "30m" as const, example: null };
+    render(<Ideas lab={lab(null)} prefill={prefill} pollMs={60_000} />);
+    const form = await screen.findByTestId("idea-form");
+    fireEvent.change(within(form).getByLabelText("What should change?"), { target: { value: "Break-even at +1R." } });
+    fireEvent.click(within(form).getByRole("button", { name: "Draft the precise rule" }));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(null, "", "/research?tab=ideas"));
+  });
+
+  it("explains a draft that hit the daily limit", async () => {
+    list.mockResolvedValue(response([{ ...idea(8, "draft"), needs_writing: true, draft_error: "daily_limit" }]));
+    render(<Ideas lab={lab(null)} />);
     const card = await screen.findByTestId("idea-card");
-    expect(within(card).getByTestId("idea-status")).toHaveTextContent("Draft");
-    expect(within(card).getByTestId("idea-rule")).toHaveTextContent("Precise rule (draft)");
-    expect(within(card).getByTestId("idea-rule")).toHaveTextContent(RULE.change);
-    expect(within(card).getByTestId("idea-rule")).toHaveTextContent("Yes, as written.");
+    expect(within(card).getByTestId("idea-needs-writing")).toHaveTextContent("today's limit of 30 automatic drafts");
+    expect(within(card).getByRole("button", { name: "Try drafting again" })).toBeDisabled();
+    expect(within(card).getByRole("button", { name: "Write the precise rule" })).toBeEnabled();
   });
 
   it("lets the owner write a rule that needs writing, then confirm it", async () => {

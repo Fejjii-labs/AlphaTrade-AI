@@ -6,6 +6,7 @@ export type SetupFamily = "nested" | "dline" | "sfp";
 export type IdeaTimeframe = "15m" | "30m" | "1h" | "4h";
 export type IdeaStoredStatus = "draft" | "confirmed" | "withdrawn";
 export type LabFit = "expressible" | "needs_extension";
+export type DraftError = "unavailable" | "daily_limit" | "interrupted" | "discarded";
 
 export type IdeaExample = {
   day: string;
@@ -38,6 +39,9 @@ export type Idea = {
   rule: IdeaRule | null;
   rule_source: "model" | "owner" | null;
   needs_writing: boolean;
+  /** A model draft is being written; the page refreshes until it lands. */
+  drafting: boolean;
+  draft_error: DraftError | null;
   draft_prompt_id: string | null;
   draft_prompt_version: number | null;
   draft_model: string | null;

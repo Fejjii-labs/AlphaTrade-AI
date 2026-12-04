@@ -46,15 +46,18 @@ export function labResults(lab: Pick<ResearchLabData, "runs" | "ideaOutcomes">):
     out.set(o.ideaId, { status: "not_expressible", run: null, note: o.note || null, date: o.date });
   }
   const rank = (r: ResearchRun) => `${r.set === "holdout" ? 1 : 0}|${r.timestamp}|${r.key}`;
-  const runs = lab.runs.filter((r) => r.ideaId).sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0));
+  const runs = lab.runs.filter((r) => r.ideaIds?.length).sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0));
   for (const run of runs) {
     const stage = run.set === "holdout" ? "holdout" : "dev";
-    out.set(run.ideaId as string, {
-      status: `${run.passed ? "passed" : "failed"}_${stage}` as IdeaResult["status"],
-      run,
-      note: null,
-      date: run.timestamp.slice(0, 10),
-    });
+    // Several ideas can share one candidate (an idea that duplicated a candidate already tested).
+    for (const ideaId of run.ideaIds) {
+      out.set(ideaId, {
+        status: `${run.passed ? "passed" : "failed"}_${stage}` as IdeaResult["status"],
+        run,
+        note: null,
+        date: run.timestamp.slice(0, 10),
+      });
+    }
   }
   return out;
 }

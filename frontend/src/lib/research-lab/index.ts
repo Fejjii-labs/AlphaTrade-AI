@@ -27,8 +27,8 @@ export type ResearchRun = {
   periodsTotal: number;
   passed: boolean;
   fingerprint: string;
-  /** The owner idea this run tests (research/lab/idea_links.json), or null. */
-  ideaId: string | null;
+  /** The owner ideas linked to this run's candidate (research/lab/idea_links.json); usually none. */
+  ideaIds: string[];
 };
 
 export type ResearchPassRuleSet = {

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FieldError, Input, Label, Select, Textarea } from "@/components/ui/input";
 import { friendlyError } from "@/lib/api/client";
-import { type Idea, type IdeaRule, researchIdeasApi } from "@/lib/api/research-ideas";
+import { type DraftError, type Idea, type IdeaRule, researchIdeasApi } from "@/lib/api/research-ideas";
 import { formatInterval, formatR, setLabel } from "@/lib/research-lab";
 import {
   FAMILY_LABEL,
@@ -29,6 +29,14 @@ const STATUS_VARIANT: Record<IdeaStatus, BadgeProps["variant"]> = {
   failed_dev: "danger",
   failed_holdout: "danger",
   not_expressible: "warning",
+};
+
+export const DRAFT_ERROR_TEXT: Record<DraftError, string> = {
+  unavailable: "the precise rule could not be drafted automatically. Write it yourself, or try drafting again.",
+  daily_limit:
+    "today's limit of 30 automatic drafts is reached. Write the precise rule yourself, or try drafting again tomorrow (UTC).",
+  interrupted: "the automatic draft did not finish. Write the precise rule yourself, or try drafting again.",
+  discarded: "The automatic draft that was running was dropped because you changed the idea meanwhile.",
 };
 
 const EMPTY_RULE: IdeaRule = {
@@ -108,11 +116,18 @@ export function IdeaCard({
           <p className="whitespace-pre-wrap break-words text-body">{idea.text}</p>
         </section>
 
+        {idea.drafting ? (
+          <p className="rounded-control border border-info-border bg-info-muted px-3 py-2 text-body" role="status" data-testid="idea-drafting">
+            Drafting the precise rule… This can take a minute or two; the card updates by itself.
+          </p>
+        ) : null}
         {idea.needs_writing ? (
           <p className="rounded-control border border-warning-border bg-warning-muted px-3 py-2 text-body" data-testid="idea-needs-writing">
-            Draft needs writing: the precise rule could not be drafted automatically. Write it yourself, or try drafting
-            again.
+            Draft needs writing: {DRAFT_ERROR_TEXT[idea.draft_error ?? "unavailable"]}
           </p>
+        ) : null}
+        {!idea.needs_writing && idea.status === "draft" && idea.draft_error === "discarded" ? (
+          <p className="text-caption text-text-muted" data-testid="idea-draft-discarded">{DRAFT_ERROR_TEXT.discarded}</p>
         ) : null}
 
         {editing ? (
@@ -153,14 +168,23 @@ export function IdeaCard({
 
         {status === "draft" && !readOnly && !editing ? (
           <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={busy || idea.needs_writing} onClick={() => void act(() => researchIdeasApi.confirm(idea.id))}>
+            <Button
+              type="button"
+              disabled={busy || idea.drafting || idea.needs_writing || !idea.rule}
+              onClick={() => void act(() => researchIdeasApi.confirm(idea.id))}
+            >
               Confirm for tonight
             </Button>
-            <Button type="button" variant="secondary" disabled={busy} onClick={() => setEditing(true)}>
+            <Button type="button" variant="secondary" disabled={busy || idea.drafting} onClick={() => setEditing(true)}>
               {idea.rule ? "Edit the precise rule" : "Write the precise rule"}
             </Button>
-            <Button type="button" variant="ghost" disabled={busy} onClick={() => void act(() => researchIdeasApi.redraft(idea.id))}>
-              {busy ? "Working…" : "Try drafting again"}
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy || idea.drafting || idea.draft_error === "daily_limit"}
+              onClick={() => void act(() => researchIdeasApi.redraft(idea.id))}
+            >
+              Try drafting again
             </Button>
           </div>
         ) : null}

@@ -14,24 +14,46 @@ import { ideaStatus, type IdeaPrefill, labResults, queuePositions } from "@/lib/
 import { IdeaCard } from "./IdeaCard";
 import { IdeaForm } from "./IdeaForm";
 
+export const DRAFT_POLL_MS = 4000;
+
 /** Research -> Ideas: propose an idea, check its precise draft, confirm it for tonight, and
  * follow it through the nightly lab run. Results are matched from the lab export by idea id. */
-export function Ideas({ lab, prefill = null }: { lab: ResearchLabData; prefill?: IdeaPrefill | null }) {
+export function Ideas({
+  lab,
+  prefill = null,
+  pollMs = DRAFT_POLL_MS,
+}: {
+  lab: ResearchLabData;
+  prefill?: IdeaPrefill | null;
+  pollMs?: number;
+}) {
   const { isGuest } = useGuestSandbox();
   const loader = useCallback(() => researchIdeasApi.list(), []);
   const { data, loading, error, reload } = useAsyncData(loader, [loader]);
   const [ideas, setIdeas] = useState<Idea[] | null>(null);
   useEffect(() => setIdeas(data?.ideas ?? null), [data]);
-
-  const results = useMemo(() => labResults(lab), [lab]);
-  const queue = useMemo(() => queuePositions(ideas ?? [], results), [ideas, results]);
-  const readOnly = isGuest || Boolean(data?.sample);
-  const limit = data?.nightly_limit ?? 5;
+  const anyDrafting = Boolean(ideas?.some((i) => i.drafting));
+  // A model draft lands after the request has answered: refresh until none is in progress.
+  useEffect(() => {
+    if (!anyDrafting) return;
+    const timer = window.setTimeout(() => void reload(), pollMs);
+    return () => window.clearTimeout(timer);
+  }, [anyDrafting, ideas, pollMs, reload]);
   const upsert = (idea: Idea) =>
     setIdeas((prev) => {
       const list = prev ?? [];
       return list.some((i) => i.id === idea.id) ? list.map((i) => (i.id === idea.id ? idea : i)) : [idea, ...list];
     });
+  const created = (idea: Idea) => {
+    upsert(idea);
+    // The Day review prefill has been used: drop it from the URL so a reload starts clean.
+    if (prefill && typeof window !== "undefined") window.history.replaceState(null, "", "/research?tab=ideas");
+  };
+
+  const results = useMemo(() => labResults(lab), [lab]);
+  const queue = useMemo(() => queuePositions(ideas ?? [], results), [ideas, results]);
+  const readOnly = isGuest || Boolean(data?.sample);
+  const limit = data?.nightly_limit ?? 5;
 
   return (
     <div className="space-y-4" data-testid="research-ideas">
@@ -46,7 +68,7 @@ export function Ideas({ lab, prefill = null }: { lab: ResearchLabData; prefill?:
             </CardContent>
           </Card>
         ) : (
-          <IdeaForm key={JSON.stringify(prefill)} watchlist={data.watchlist} prefill={prefill} onCreated={upsert} />
+          <IdeaForm key={JSON.stringify(prefill)} watchlist={data.watchlist} prefill={prefill} onCreated={created} />
         )
       ) : null}
       {data ? (

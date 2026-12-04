@@ -35,7 +35,7 @@ function run(key: string, ideaId: string | null, set: "dev" | "holdout", passed:
     periodsTotal: 2,
     passed,
     fingerprint: "abcd1234",
-    ideaId,
+    ideaIds: ideaId ? [ideaId] : [],
   };
 }
 
@@ -51,6 +51,8 @@ function idea(n: number, status: Idea["status"], confirmedAt: string | null = nu
     rule: null,
     rule_source: null,
     needs_writing: false,
+    drafting: false,
+    draft_error: null,
     draft_prompt_id: null,
     draft_prompt_version: null,
     draft_model: null,
@@ -87,6 +89,12 @@ describe("derived idea status", () => {
     expect(ideaStatus(idea(1, "draft"), results)).toBe("draft");
     expect(ideaStatus(idea(1, "withdrawn"), results)).toBe("withdrawn");
     expect(resultsHref(results.get(id(1))!.run!)).toBe("/research?tab=results&run=1%3Aa%3Aholdout");
+  });
+
+  it("gives every idea linked to one candidate that candidate's result", () => {
+    const shared = labResults({ runs: [{ ...run("7:e:dev", id(20), "dev", true, "2026-12-02T01:00:00Z"), ideaIds: [id(20), id(21)] }], ideaOutcomes: [] });
+    expect(ideaStatus(idea(21, "confirmed"), shared)).toBe("passed_dev");
+    expect(ideaStatus(idea(20, "confirmed"), shared)).toBe("passed_dev");
   });
 
   it("queues waiting ideas in confirmation order, five a night", () => {

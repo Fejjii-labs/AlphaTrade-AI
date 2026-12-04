@@ -20317,6 +20317,24 @@
             "title": "Created At",
             "type": "string"
           },
+          "draft_error": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unavailable",
+                  "daily_limit",
+                  "interrupted",
+                  "discarded"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the last model draft did not land: unavailable (the model could not draft it), daily_limit (the daily cap of drafts was reached), interrupted (it never finished), discarded (the idea changed while it was being written)",
+            "title": "Draft Error"
+          },
           "draft_model": {
             "anyOf": [
               {
@@ -20361,6 +20379,11 @@
               }
             ],
             "title": "Drafted At"
+          },
+          "drafting": {
+            "description": "A model draft is being written (refresh to see it)",
+            "title": "Drafting",
+            "type": "boolean"
           },
           "examples": {
             "items": {
@@ -20473,6 +20496,8 @@
           "rule",
           "rule_source",
           "needs_writing",
+          "drafting",
+          "draft_error",
           "draft_prompt_id",
           "draft_prompt_version",
           "draft_model",
@@ -82798,7 +82823,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Draft the precise rule again",
+        "summary": "Draft the precise rule again (answers at once; the draft lands when ready)",
         "tags": [
           "research"
         ]
