@@ -394,6 +394,187 @@ def test_every_delete_trigger_on_a_cleanup_table_carries_the_guard(world: World)
     assert {name for _table, name, _src in on_cleanup_tables} == set(
         guard.GUARDED_TRIGGER_FUNCTIONS
     )
+    # Each guarded table resolves an organization (own column, or through its parent) or is
+    # deliberately fail-closed: its rows are never deletable, not even for a sandbox.
+    columns = {table.name: set(table.c.keys()) for table in Base.metadata.sorted_tables}
+    for table, _name, _src in on_cleanup_tables:
+        resolves = (
+            "organization_id" in columns[table]
+            or table in guard.RESOLVED_VIA_PARENT
+            or table in guard.FAIL_CLOSED_TABLES
+        )
+        assert resolves, f"{table}: add it to RESOLVED_VIA_PARENT or FAIL_CLOSED_TABLES"
+
+
+@requires_database
+def test_helper_and_trigger_functions_pin_search_path(world: World) -> None:
+    functions = _trigger_functions(world.owner)
+    with world.owner.connect() as connection:
+        rows = connection.execute(
+            text(
+                "SELECT p.proname, p.proconfig FROM pg_proc p "
+                "WHERE p.pronamespace = current_schema()::regnamespace AND p.proname = ANY(:names)"
+            ),
+            {
+                "names": [
+                    guard.HELPER_FUNCTION,
+                    guard.FLAG_FUNCTION,
+                    guard.REASSIGN_FUNCTION,
+                ]
+            },
+        ).all()
+    assert len(rows) == 3
+    assert guard.FLAG_FUNCTION in functions and guard.REASSIGN_FUNCTION in functions
+    for name, config in rows:
+        assert config and any(
+            str(item).startswith("search_path=pg_catalog") and str(item).endswith("pg_temp")
+            for item in config
+        ), name
+
+
+@requires_database
+def test_temp_table_shadows_cannot_make_real_history_deletable(world: World) -> None:
+    """A role that shadows the lookup tables with temp tables still cannot delete real rows."""
+    real = _seeded_organization(world, guest=False, expires_in_hours=None)
+    before = _row_counts(world.owner, real)
+    with Session(world.owner) as session:
+        strategy_ids = list(
+            session.scalars(select(UserStrategy.id).where(UserStrategy.organization_id == real))
+        )
+    assert strategy_ids
+    for engine in (world.limited, world.owner):
+        with Session(engine) as session:
+            session.execute(
+                text("CREATE TEMP TABLE organizations (id uuid, is_guest_sandbox boolean)")
+            )
+            session.execute(
+                text("CREATE TEMP TABLE user_strategies (id uuid, organization_id uuid)")
+            )
+            session.execute(
+                text("CREATE TEMP TABLE execution_receipts (id uuid, organization_id uuid)")
+            )
+            session.execute(text("INSERT INTO organizations VALUES (:org, true)"), {"org": real})
+            for strategy_id in strategy_ids:
+                session.execute(
+                    text("INSERT INTO user_strategies VALUES (:id, :org)"),
+                    {"id": strategy_id, "org": real},
+                )
+            with pytest.raises(DBAPIError, match=_HISTORY_MARKER):
+                session.execute(
+                    StrategyLifecycleEvent.__table__.delete().where(
+                        StrategyLifecycleEvent.organization_id == real
+                    )
+                )
+            session.rollback()
+        with Session(engine) as session:
+            session.execute(
+                text("CREATE TEMP TABLE organizations (id uuid, is_guest_sandbox boolean)")
+            )
+            session.execute(
+                text("CREATE TEMP TABLE user_strategies (id uuid, organization_id uuid)")
+            )
+            session.execute(text("INSERT INTO organizations VALUES (:org, true)"), {"org": real})
+            for strategy_id in strategy_ids:
+                session.execute(
+                    text("INSERT INTO user_strategies VALUES (:id, :org)"),
+                    {"id": strategy_id, "org": real},
+                )
+            with pytest.raises(DBAPIError, match=_VERSION_MARKER):
+                session.execute(
+                    UserStrategyVersion.__table__.delete().where(
+                        UserStrategyVersion.strategy_id.in_(strategy_ids)
+                    )
+                )
+            session.rollback()
+    assert _row_counts(world.owner, real) == before
+
+
+@requires_database
+def test_strategy_parent_cannot_move_to_or_from_a_sandbox(world: World) -> None:
+    real = _seeded_organization(world, guest=False, expires_in_hours=None)
+    guest = _seeded_organization(world, guest=True, expires_in_hours=23)
+    before = _row_counts(world.owner, real)
+    move = text("UPDATE user_strategies SET organization_id = :to WHERE organization_id = :frm")
+    for engine in (world.limited, world.owner):
+        for frm, to in ((real, guest), (guest, real)):
+            with Session(engine) as session:
+                with pytest.raises(DBAPIError, match=guard.REASSIGN_MARKER):
+                    session.execute(move, {"frm": frm, "to": to})
+                session.rollback()
+    # The real strategy versions are still protected, and other updates still work.
+    versions_of_real = select(UserStrategy.id).where(UserStrategy.organization_id == real)
+    with Session(world.limited) as session:
+        with pytest.raises(DBAPIError, match=_VERSION_MARKER):
+            session.execute(
+                UserStrategyVersion.__table__.delete().where(
+                    UserStrategyVersion.strategy_id.in_(versions_of_real)
+                )
+            )
+        session.rollback()
+        session.execute(
+            text("UPDATE user_strategies SET organization_id = organization_id WHERE true")
+        )
+        session.commit()
+    assert _row_counts(world.owner, real) == before
+
+
+@requires_database
+def test_reassign_guard_is_installed_on_both_parents_and_works_on_a_scratch_table(
+    world: World,
+) -> None:
+    """execution_receipts needs a command graph to fill, so the function is also run on a copy."""
+    with world.owner.connect() as connection:
+        installed = {
+            str(table): str(name)
+            for table, name in connection.execute(
+                text(
+                    "SELECT c.relname, t.tgname FROM pg_trigger t "
+                    "JOIN pg_class c ON c.oid = t.tgrelid "
+                    "WHERE NOT t.tgisinternal "
+                    "AND c.relnamespace = current_schema()::regnamespace "
+                    "AND t.tgname = ANY(:names)"
+                ),
+                {"names": list(guard.REASSIGN_TRIGGERS.values())},
+            )
+        }
+    assert installed == guard.REASSIGN_TRIGGERS
+    real, guest, other = (
+        _seeded_organization(world, guest=g, expires_in_hours=None) for g in (False, True, False)
+    )
+    with world.owner.begin() as connection:
+        connection.execute(text("CREATE TABLE scratch_parent (id int, organization_id uuid)"))
+        connection.execute(text("GRANT ALL ON scratch_parent TO CURRENT_USER"))
+        connection.execute(
+            text(
+                "CREATE TRIGGER scratch_reassign BEFORE UPDATE OF organization_id "
+                f"ON scratch_parent FOR EACH ROW EXECUTE FUNCTION {guard.REASSIGN_FUNCTION}()"
+            )
+        )
+        connection.execute(
+            text("INSERT INTO scratch_parent VALUES (1, :a), (2, :b)"), {"a": real, "b": guest}
+        )
+    try:
+        for frm, to in ((real, guest), (guest, real)):
+            with world.owner.connect() as connection:
+                with pytest.raises(DBAPIError, match=guard.REASSIGN_MARKER):
+                    connection.execute(
+                        text(
+                            "UPDATE scratch_parent SET organization_id = :to "
+                            "WHERE organization_id = :frm"
+                        ),
+                        {"frm": frm, "to": to},
+                    )
+                connection.rollback()
+        with world.owner.begin() as connection:  # two real organizations: allowed
+            connection.execute(
+                text(
+                    "UPDATE scratch_parent SET organization_id = :to WHERE organization_id = :frm"
+                ),
+                {"frm": real, "to": other},
+            )
+    finally:
+        with world.owner.begin() as connection:
+            connection.execute(text("DROP TABLE scratch_parent"))
 
 
 @requires_database

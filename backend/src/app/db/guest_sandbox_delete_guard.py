@@ -38,6 +38,18 @@ HELPER_FUNCTION = "alphatrade_guest_sandbox_delete_allowed"
 FLAG_FUNCTION = "alphatrade_forbid_guest_sandbox_flag_change"
 FLAG_TRIGGER = "trg_organizations_guest_sandbox_flag_immutable"
 FLAG_MARKER = "alphatrade_guest_sandbox_flag_immutable"
+REASSIGN_FUNCTION = "alphatrade_forbid_guest_sandbox_parent_reassign"
+REASSIGN_MARKER = "alphatrade_guest_sandbox_parent_reassign"
+# Parents the helper resolves an organization through (table -> trigger name).
+REASSIGN_TRIGGERS: dict[str, str] = {
+    "user_strategies": "trg_user_strategies_guest_sandbox_reassign",
+    "execution_receipts": "trg_execution_receipts_guest_sandbox_reassign",
+}
+# Guarded child tables whose rows carry no organization_id; the helper resolves them here.
+RESOLVED_VIA_PARENT: tuple[str, ...] = ("user_strategy_versions", "execution_transitions")
+# Guarded tables that stay undeletable even for a sandbox: the helper cannot resolve an
+# organization for them, so it refuses (deliberate; cleanup does not delete from them).
+FAIL_CLOSED_TABLES: tuple[str, ...] = ("action_eligibility_identity_bindings",)
 GUARD_MARKER = "guest-sandbox-delete-exemption"
 
 # The statement added at the top of each guarded trigger function. OLD is only read for DELETE.
@@ -51,12 +63,21 @@ GUARD_STATEMENT = (
 
 _FUNCTION_ARRAY = ", ".join(f"'{name}'" for name in GUARDED_TRIGGER_FUNCTIONS)
 
+# The functions below are created from a DO block so the schema they read from is the one the
+# migration runs in (``current_schema()``): every table is schema-qualified and the function pins
+# ``search_path`` to ``pg_catalog``, that schema and ``pg_temp`` last. A role that creates a
+# temporary table named ``organizations`` therefore cannot make a real organization look like a
+# sandbox. ``@SCHEMA@`` is the quoted schema name.
 _HELPER_SQL = f"""
-CREATE OR REPLACE FUNCTION {HELPER_FUNCTION}(table_name text, old_row jsonb)
+DO $guest$
+BEGIN
+  EXECUTE replace($fn$
+CREATE OR REPLACE FUNCTION @SCHEMA@.{HELPER_FUNCTION}(table_name text, old_row jsonb)
 RETURNS boolean
 LANGUAGE plpgsql
 STABLE
-AS $$
+SET search_path = pg_catalog, @SCHEMA@, pg_temp
+AS $body$
 DECLARE
   org_id text;
 BEGIN
@@ -64,33 +85,70 @@ BEGIN
     org_id := old_row ->> 'organization_id';
   ELSIF table_name = 'user_strategy_versions' THEN
     SELECT s.organization_id::text INTO org_id
-    FROM user_strategies s WHERE s.id::text = old_row ->> 'strategy_id';
+    FROM @SCHEMA@.user_strategies s WHERE s.id::text = old_row ->> 'strategy_id';
   ELSIF table_name = 'execution_transitions' THEN
     SELECT r.organization_id::text INTO org_id
-    FROM execution_receipts r WHERE r.id::text = old_row ->> 'receipt_id';
+    FROM @SCHEMA@.execution_receipts r WHERE r.id::text = old_row ->> 'receipt_id';
   END IF;
   IF org_id IS NULL THEN
     RETURN false;
   END IF;
   RETURN EXISTS (
-    SELECT 1 FROM organizations o WHERE o.id::text = org_id AND o.is_guest_sandbox IS TRUE
+    SELECT 1 FROM @SCHEMA@.organizations o WHERE o.id::text = org_id AND o.is_guest_sandbox IS TRUE
   );
 END;
-$$;
+$body$
+$fn$, '@SCHEMA@', quote_ident(current_schema()));
+END;
+$guest$;
 """
 
 _FLAG_FUNCTION_SQL = f"""
-CREATE OR REPLACE FUNCTION {FLAG_FUNCTION}()
+DO $guest$
+BEGIN
+  EXECUTE replace($fn$
+CREATE OR REPLACE FUNCTION @SCHEMA@.{FLAG_FUNCTION}()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $$
+SET search_path = pg_catalog, @SCHEMA@, pg_temp
+AS $body$
 BEGIN
   IF NEW.is_guest_sandbox IS DISTINCT FROM OLD.is_guest_sandbox THEN
     RAISE EXCEPTION USING MESSAGE = '{FLAG_MARKER}', ERRCODE = 'P0001';
   END IF;
   RETURN NEW;
 END;
-$$;
+$body$
+$fn$, '@SCHEMA@', quote_ident(current_schema()));
+END;
+$guest$;
+"""
+
+# The parents the helper resolves an organization through. Moving one to or from a guest
+# sandbox would make its children deletable (or hide them), so that change is refused.
+_REASSIGN_FUNCTION_SQL = f"""
+DO $guest$
+BEGIN
+  EXECUTE replace($fn$
+CREATE OR REPLACE FUNCTION @SCHEMA@.{REASSIGN_FUNCTION}()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, @SCHEMA@, pg_temp
+AS $body$
+BEGIN
+  IF NEW.organization_id IS DISTINCT FROM OLD.organization_id AND EXISTS (
+    SELECT 1 FROM @SCHEMA@.organizations o
+    WHERE o.id::text IN (OLD.organization_id::text, NEW.organization_id::text)
+      AND o.is_guest_sandbox IS TRUE
+  ) THEN
+    RAISE EXCEPTION USING MESSAGE = '{REASSIGN_MARKER}', ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END;
+$body$
+$fn$, '@SCHEMA@', quote_ident(current_schema()));
+END;
+$guest$;
 """
 
 # Adds GUARD_STATEMENT after the first BEGIN of each listed function that exists. Runs again
@@ -153,6 +211,17 @@ $guest$;
 """
 
 
+def _reassign_trigger_statements() -> tuple[str, ...]:
+    statements: list[str] = []
+    for table, trigger in REASSIGN_TRIGGERS.items():
+        statements.append(f"DROP TRIGGER IF EXISTS {trigger} ON {table}")
+        statements.append(
+            f"CREATE TRIGGER {trigger} BEFORE UPDATE OF organization_id ON {table} "
+            f"FOR EACH ROW EXECUTE FUNCTION {REASSIGN_FUNCTION}()"
+        )
+    return tuple(statements)
+
+
 def install_statements() -> tuple[str, ...]:
     """Helper function, the flag trigger on organizations, then the guards."""
     return (
@@ -163,6 +232,8 @@ def install_statements() -> tuple[str, ...]:
             f"CREATE TRIGGER {FLAG_TRIGGER} BEFORE UPDATE ON organizations "
             f"FOR EACH ROW EXECUTE FUNCTION {FLAG_FUNCTION}()"
         ),
+        _REASSIGN_FUNCTION_SQL.strip(),
+        *_reassign_trigger_statements(),
         _ADD_GUARDS_SQL.strip(),
     )
 
@@ -171,6 +242,8 @@ def uninstall_statements() -> tuple[str, ...]:
     """Remove the guards first: they call the helper function."""
     return (
         _REMOVE_GUARDS_SQL.strip(),
+        *(f"DROP TRIGGER IF EXISTS {t} ON {table}" for table, t in REASSIGN_TRIGGERS.items()),
+        f"DROP FUNCTION IF EXISTS {REASSIGN_FUNCTION}()",
         f"DROP TRIGGER IF EXISTS {FLAG_TRIGGER} ON organizations",
         f"DROP FUNCTION IF EXISTS {FLAG_FUNCTION}()",
         f"DROP FUNCTION IF EXISTS {HELPER_FUNCTION}(text, jsonb)",

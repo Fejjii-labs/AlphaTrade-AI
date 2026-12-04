@@ -14,6 +14,11 @@ This migration changes no table and no data:
    The rest of each function body is kept as it is in the database.
 3. ``organizations.is_guest_sandbox`` cannot be changed after insert, so an existing
    organization can never be made deletable.
+4. ``user_strategies`` and ``execution_receipts`` (the parents the helper resolves through)
+   refuse a change of ``organization_id`` to or from a guest sandbox.
+
+The new functions pin ``search_path = pg_catalog, <schema>, pg_temp`` and schema-qualify every
+table they read, so a temporary table cannot shadow ``organizations``.
 
 Downgrade takes the statement out of each function and drops the helper and the flag trigger.
 The SQL is a fixed copy of ``app.db.guest_sandbox_delete_guard`` (a test keeps them equal).
@@ -35,11 +40,15 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 _UPGRADE_SQL: tuple[str, ...] = (
-    r"""CREATE OR REPLACE FUNCTION alphatrade_guest_sandbox_delete_allowed(table_name text, old_row jsonb)
+    r"""DO $guest$
+BEGIN
+  EXECUTE replace($fn$
+CREATE OR REPLACE FUNCTION @SCHEMA@.alphatrade_guest_sandbox_delete_allowed(table_name text, old_row jsonb)
 RETURNS boolean
 LANGUAGE plpgsql
 STABLE
-AS $$
+SET search_path = pg_catalog, @SCHEMA@, pg_temp
+AS $body$
 DECLARE
   org_id text;
 BEGIN
@@ -47,32 +56,68 @@ BEGIN
     org_id := old_row ->> 'organization_id';
   ELSIF table_name = 'user_strategy_versions' THEN
     SELECT s.organization_id::text INTO org_id
-    FROM user_strategies s WHERE s.id::text = old_row ->> 'strategy_id';
+    FROM @SCHEMA@.user_strategies s WHERE s.id::text = old_row ->> 'strategy_id';
   ELSIF table_name = 'execution_transitions' THEN
     SELECT r.organization_id::text INTO org_id
-    FROM execution_receipts r WHERE r.id::text = old_row ->> 'receipt_id';
+    FROM @SCHEMA@.execution_receipts r WHERE r.id::text = old_row ->> 'receipt_id';
   END IF;
   IF org_id IS NULL THEN
     RETURN false;
   END IF;
   RETURN EXISTS (
-    SELECT 1 FROM organizations o WHERE o.id::text = org_id AND o.is_guest_sandbox IS TRUE
+    SELECT 1 FROM @SCHEMA@.organizations o WHERE o.id::text = org_id AND o.is_guest_sandbox IS TRUE
   );
 END;
-$$;""",
-    r"""CREATE OR REPLACE FUNCTION alphatrade_forbid_guest_sandbox_flag_change()
+$body$
+$fn$, '@SCHEMA@', quote_ident(current_schema()));
+END;
+$guest$;""",
+    r"""DO $guest$
+BEGIN
+  EXECUTE replace($fn$
+CREATE OR REPLACE FUNCTION @SCHEMA@.alphatrade_forbid_guest_sandbox_flag_change()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $$
+SET search_path = pg_catalog, @SCHEMA@, pg_temp
+AS $body$
 BEGIN
   IF NEW.is_guest_sandbox IS DISTINCT FROM OLD.is_guest_sandbox THEN
     RAISE EXCEPTION USING MESSAGE = 'alphatrade_guest_sandbox_flag_immutable', ERRCODE = 'P0001';
   END IF;
   RETURN NEW;
 END;
-$$;""",
-    "DROP TRIGGER IF EXISTS trg_organizations_guest_sandbox_flag_immutable ON organizations",
-    "CREATE TRIGGER trg_organizations_guest_sandbox_flag_immutable BEFORE UPDATE ON organizations FOR EACH ROW EXECUTE FUNCTION alphatrade_forbid_guest_sandbox_flag_change()",
+$body$
+$fn$, '@SCHEMA@', quote_ident(current_schema()));
+END;
+$guest$;""",
+    'DROP TRIGGER IF EXISTS trg_organizations_guest_sandbox_flag_immutable ON organizations',
+    'CREATE TRIGGER trg_organizations_guest_sandbox_flag_immutable BEFORE UPDATE ON organizations FOR EACH ROW EXECUTE FUNCTION alphatrade_forbid_guest_sandbox_flag_change()',
+    r"""DO $guest$
+BEGIN
+  EXECUTE replace($fn$
+CREATE OR REPLACE FUNCTION @SCHEMA@.alphatrade_forbid_guest_sandbox_parent_reassign()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, @SCHEMA@, pg_temp
+AS $body$
+BEGIN
+  IF NEW.organization_id IS DISTINCT FROM OLD.organization_id AND EXISTS (
+    SELECT 1 FROM @SCHEMA@.organizations o
+    WHERE o.id::text IN (OLD.organization_id::text, NEW.organization_id::text)
+      AND o.is_guest_sandbox IS TRUE
+  ) THEN
+    RAISE EXCEPTION USING MESSAGE = 'alphatrade_guest_sandbox_parent_reassign', ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END;
+$body$
+$fn$, '@SCHEMA@', quote_ident(current_schema()));
+END;
+$guest$;""",
+    'DROP TRIGGER IF EXISTS trg_user_strategies_guest_sandbox_reassign ON user_strategies',
+    'CREATE TRIGGER trg_user_strategies_guest_sandbox_reassign BEFORE UPDATE OF organization_id ON user_strategies FOR EACH ROW EXECUTE FUNCTION alphatrade_forbid_guest_sandbox_parent_reassign()',
+    'DROP TRIGGER IF EXISTS trg_execution_receipts_guest_sandbox_reassign ON execution_receipts',
+    'CREATE TRIGGER trg_execution_receipts_guest_sandbox_reassign BEFORE UPDATE OF organization_id ON execution_receipts FOR EACH ROW EXECUTE FUNCTION alphatrade_forbid_guest_sandbox_parent_reassign()',
     r"""DO $guest$
 DECLARE
   fn_name text;
@@ -126,9 +171,12 @@ BEGIN
   END LOOP;
 END;
 $guest$;""",
-    "DROP TRIGGER IF EXISTS trg_organizations_guest_sandbox_flag_immutable ON organizations",
-    "DROP FUNCTION IF EXISTS alphatrade_forbid_guest_sandbox_flag_change()",
-    "DROP FUNCTION IF EXISTS alphatrade_guest_sandbox_delete_allowed(text, jsonb)",
+    'DROP TRIGGER IF EXISTS trg_user_strategies_guest_sandbox_reassign ON user_strategies',
+    'DROP TRIGGER IF EXISTS trg_execution_receipts_guest_sandbox_reassign ON execution_receipts',
+    'DROP FUNCTION IF EXISTS alphatrade_forbid_guest_sandbox_parent_reassign()',
+    'DROP TRIGGER IF EXISTS trg_organizations_guest_sandbox_flag_immutable ON organizations',
+    'DROP FUNCTION IF EXISTS alphatrade_forbid_guest_sandbox_flag_change()',
+    'DROP FUNCTION IF EXISTS alphatrade_guest_sandbox_delete_allowed(text, jsonb)',
 )
 
 

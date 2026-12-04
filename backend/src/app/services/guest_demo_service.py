@@ -138,7 +138,11 @@ class GuestDemoService:
         return self._auth._build_auth_response(user, org, tokens, MembershipRole.OWNER)
 
     def _sweep_expired_best_effort(self) -> None:
-        """Free a few expired sandboxes first so the cap reflects live ones (never blocks)."""
+        """Free one expired sandbox first so the cap reflects live ones (never blocks).
+
+        At most one, in its own savepoint, so a bad sandbox costs one retry and not five;
+        the worker does the main sweep.
+        """
         from app.workers.guest_demo_cleanup import default_vector_store, sweep_expired
 
         try:
@@ -147,7 +151,7 @@ class GuestDemoService:
                     self._session,
                     self._settings,
                     store=default_vector_store(self._settings),
-                    limit=5,
+                    limit=1,
                 )
         except Exception as exc:
             logger.warning("guest_sandbox_sweep_failed", error=type(exc).__name__)
