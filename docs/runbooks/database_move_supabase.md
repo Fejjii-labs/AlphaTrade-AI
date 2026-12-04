@@ -72,6 +72,14 @@ the app after the copy starts (step B5) are not carried over.
    - `target_data_api_roles=anon,authenticated` and `anon_public_privileges=N`. On a new
      Supabase project N is above 0 (Supabase's default grants on new tables); the move
      revokes them right after it creates the schema and ends with `anon_public_privileges=0`.
+     N counts grants on tables, single columns and functions in `public`, plus default
+     privileges for new objects: those set on `public` and the global ones that apply to
+     every schema (`pg_default_acl.defaclnamespace = 0`). Default privileges are counted
+     and removed for the connecting role and for every role it can act as.
+   - `default_grants_of_other_owners=N`: default privileges that belong to a role the
+     connecting role cannot act as (on Supabase, `supabase_admin`). They apply only to
+     objects that role creates, never to the tables the move or the app creates, and the
+     move cannot change them. They are reported and do not fail the move.
    - `target_marker=none` (this tool has never written to the project).
 2. Optional: run `backend/scripts/db_retention.py` (dry run) to see live and dead rows per
    table. Dead rows and empty space are not copied, so Supabase starts smaller than Render.
@@ -105,7 +113,8 @@ What it does:
 2. Marks the project `in_progress` (table `alphatrade_move.state`, outside `public`), creates
    the schema with Alembic at the source's revision (no `pg_dump`: the PostgreSQL 18 dump
    format cannot be restored into 17), and removes every privilege `anon` and `authenticated`
-   have on `public`.
+   have on `public`: table, column and function grants, and the default privileges for new
+   objects (those on `public` and the global ones).
 3. Reads Render inside one read-only snapshot and copies each table with `COPY`, parents first.
    Tables that reference each other are loaded together in one transaction with those foreign
    keys deferred until the end. Append-only triggers are switched off only inside that
@@ -123,6 +132,13 @@ kept; any other table is emptied, together with the tables that reference it, an
 If a Supabase table has more rows than Render, it stops and deletes nothing. A project marked
 `complete` (the app may be writing to it) is never touched again; to redo the move, use a new,
 empty project.
+
+If the job stops while Alembic is still creating the schema (the output has no
+`data_api_privileges_revoked=` line yet), do not use `--resume` and do not repair the project by
+hand. `--resume` refuses it (`target revision differs from the source`), and a plain rerun
+refuses it too because `public` is no longer empty. Create a fresh Supabase project (steps
+A1-A6), point `SUPABASE_DATABASE_URL` at it, start again from the dry run (B1), and delete the
+half-built project. Render stays the database throughout; nothing was copied yet.
 
 ### B5. Switch
 
@@ -184,6 +200,6 @@ The free Supabase plan has no backups we can rely on. Back up to Cloudflare R2 (
 | 500 MB cap | Over 500 MB the project goes read-only, so the worker's writes fail. | Retention stays on. `DATABASE_DISK_LIMIT_MB=500` pages at 80% and 90%. The move copies live rows only, so it starts below Render's 262 MB. Growth is in kept-forever tables (Brain setups, decisions, journal); watch the weekly size. |
 | Pooler mode | The transaction pooler breaks session advisory locks and prepared statements; the direct address is IPv6 only. Per-connection `options` may be dropped by the pooler. | Session pooler on port 5432 only. The dry run reports `target_startup_options`; if `ignored`, set the role defaults in B1. |
 | Version gap (18 to 17) | A PostgreSQL 18 `pg_dump` cannot be restored into 17. | The move does not use `pg_dump`: Alembic builds the schema and data moves as COPY text. CI already runs the app on PostgreSQL 16. |
-| Data API exposure | Supabase's REST API can publish `public` to anyone with the project's public key; our tables have no row-level security. | Data API switched off (A5). The move revokes all `anon` / `authenticated` privileges on `public` (tables, sequences, functions and default privileges) and fails verification if any remain. |
+| Data API exposure | Supabase's REST API can publish `public` to anyone with the project's public key; our tables have no row-level security. | Data API switched off (A5). The move revokes all `anon` / `authenticated` privileges on `public` (tables, columns, sequences, functions, and default privileges on `public` and global) and fails verification if any remain. |
 | Outage window | Trading loops stop while the worker is suspended (about 30 to 45 minutes). App writes after the copy starts are lost. | Move with no open demo positions, worker suspended, Sofien not using the app. Rollback is a `DATABASE_URL` change. |
 | Frankfurt latency | Render and Supabase are separate networks in the same region; each query adds a little latency. | Same region chosen. Watch worker cycle times after the switch. |
