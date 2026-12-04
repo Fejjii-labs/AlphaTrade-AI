@@ -3,8 +3,11 @@
   python -I research/lab/export_web.py           # rewrite the JSON
   python -I research/lab/export_web.py --check   # exit 1 when the committed JSON is stale
 
-Reads leaderboard.csv, config.json and candidates/<id>.json. Writes
-frontend/src/lib/research-lab/research-lab.json. Deterministic (no clock, no network, no
+Reads leaderboard.csv, config.json, candidates/<id>.json and the owner-idea side files
+idea_links.json (candidate id -> idea id) and idea_outcomes.json (ideas the lab could not
+express; append-only). Writes frontend/src/lib/research-lab/research-lab.json; each run carries
+``ideaId`` (null unless the candidate came from an owner idea) and the top level carries
+``ideaOutcomes``, so the web app's Ideas tab can match results by idea id. Deterministic (no clock, no network, no
 LLM, no exchange): the same inputs always give the same bytes, so a test can compare the
 committed file with a fresh export. Run it after every run.py that appends a row.
 """
@@ -15,6 +18,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import sys
 from typing import Any
 
@@ -59,6 +63,52 @@ FINDINGS = [
         "source": "docs/strategies/breakeven_check_2026-12-02.md",
     },
 ]
+
+
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+IDEA_OUTCOMES = {"not_expressible"}
+
+
+def _read_json(path: str, default: Any) -> Any:
+    if not os.path.isfile(path):
+        return default
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def idea_links(lab_dir: str) -> dict[str, str]:
+    """idea_links.json: {"<candidate id>": "<idea uuid>"}. Missing file = no links."""
+    links = _read_json(os.path.join(lab_dir, "idea_links.json"), {})
+    if not isinstance(links, dict):
+        raise ValueError("idea_links.json must be an object of candidate id -> idea id")
+    for cid, idea in links.items():
+        if not isinstance(cid, str) or not isinstance(idea, str) or not UUID_RE.match(idea):
+            raise ValueError(f"idea_links.json: bad entry {cid!r}: idea id must be a lowercase UUID")
+    return {cid: links[cid] for cid in sorted(links)}
+
+
+def idea_outcomes(lab_dir: str) -> list[dict[str, str]]:
+    """idea_outcomes.json: append-only list of {ideaId, date, outcome, note}, in file order."""
+    rows = _read_json(os.path.join(lab_dir, "idea_outcomes.json"), [])
+    if not isinstance(rows, list):
+        raise ValueError("idea_outcomes.json must be a list")
+    out = []
+    for row in rows:
+        if not isinstance(row, dict) or set(row) - {"ideaId", "date", "outcome", "note"}:
+            raise ValueError(f"idea_outcomes.json: bad entry {row!r}")
+        idea, day, outcome = row.get("ideaId"), row.get("date"), row.get("outcome")
+        note = row.get("note", "")
+        if not isinstance(idea, str) or not UUID_RE.match(idea):
+            raise ValueError(f"idea_outcomes.json: ideaId must be a lowercase UUID: {row!r}")
+        if not isinstance(day, str) or not DATE_RE.match(day):
+            raise ValueError(f"idea_outcomes.json: date must be YYYY-MM-DD: {row!r}")
+        if outcome not in IDEA_OUTCOMES:
+            raise ValueError(f"idea_outcomes.json: outcome must be one of {sorted(IDEA_OUTCOMES)}")
+        if not isinstance(note, str):
+            raise ValueError(f"idea_outcomes.json: note must be text: {row!r}")
+        out.append({"ideaId": idea, "date": day, "outcome": outcome, "note": note})
+    return out
 
 
 def humanise(candidate_id: str) -> str:
@@ -125,6 +175,7 @@ def _num(value: str) -> float:
 def runs(lab_dir: str) -> list[dict[str, Any]]:
     with open(os.path.join(lab_dir, "leaderboard.csv"), encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
+    links = idea_links(lab_dir)
     out = []
     for index, row in enumerate(rows):
         cid = row["candidate_id"]
@@ -149,6 +200,7 @@ def runs(lab_dir: str) -> list[dict[str, Any]]:
                 "periodsTotal": int(row["periods_total"]),
                 "passed": row["passed"].strip() == "1",
                 "fingerprint": row["candidate_hash"][:8],
+                "ideaId": links.get(cid),
             }
         )
     # Newest first; rows logged in the same second keep their reverse log order.
@@ -166,6 +218,7 @@ def build(lab_dir: str = HERE) -> dict[str, Any]:
         "passRule": pass_rule(config),
         "runs": all_runs,
         "findings": FINDINGS,
+        "ideaOutcomes": idea_outcomes(lab_dir),
     }
 
 

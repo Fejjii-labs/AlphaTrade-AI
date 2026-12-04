@@ -121,7 +121,11 @@ def test_interactive_prompt_history_up_to_v4_is_derived_from_v1() -> None:
 
 
 # Prompts added after the move to files; they have no inline legacy snapshot.
-_ADDED_AFTER_MOVE = {"agent_document_suggestion", "agent_memory_proposal"}
+_ADDED_AFTER_MOVE = {
+    "agent_document_suggestion",
+    "agent_memory_proposal",
+    "research_idea_draft",
+}
 
 
 def test_every_prompt_file_has_a_valid_header() -> None:
