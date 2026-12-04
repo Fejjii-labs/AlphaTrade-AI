@@ -1,0 +1,7 @@
+{
+  "id": "stop-minus-half-after-tp1",
+  "hypothesis": "V1 (PREREG_stop_after_tp1_2026-12-04): trades that reach TP1 and then reverse to the full stop are the main winner-turned-loser case, so moving the stop to entry - 0.5R after TP1 should save more on them than the extra -0.5R stop-outs cost.",
+  "stop": {
+    "mode": "minus_half_r_after_tp1"
+  }
+}
