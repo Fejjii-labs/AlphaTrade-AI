@@ -126,9 +126,15 @@ def test_open_position_tables_are_orm_purge_tables_with_status() -> None:
 
 
 def test_open_positions_sql() -> None:
-    assert purge.open_positions_sql("positions") == (
-        "SELECT count(*) FROM \"positions\" WHERE upper(status::text) = 'OPEN'"
+    plain = "SELECT count(*) FROM \"positions\" t WHERE upper(t.status::text) = 'OPEN'"
+    guest = (
+        "EXISTS (SELECT 1 FROM organizations o "
+        "WHERE o.id = t.organization_id AND o.is_guest_sandbox)"
     )
+    assert purge.open_positions_sql("positions") == plain
+    # Guest demo sandboxes hold sample rows: counted apart, never part of the refusal.
+    assert purge.open_positions_sql("positions", guest=False) == f"{plain} AND NOT {guest}"
+    assert purge.open_positions_sql("positions", guest=True) == f"{plain} AND {guest}"
     with pytest.raises(purge.PurgeRefusedError):
         purge.open_positions_sql("users")
 

@@ -33,6 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.core.guest_sandbox import not_guest_organization
 from app.services.risk_policy.errors import RiskPolicyRejected
 
 if TYPE_CHECKING:
@@ -319,6 +320,10 @@ def _account_pairs(
     )
     if organization_id is not None:
         stmt = stmt.where(RiskPolicyBreakerState.organization_id == organization_id)
+    else:
+        # The worker's sweep over every organization skips guest sandboxes: they hold sample
+        # data, cannot trade, and must not arm a stop or page anyone.
+        stmt = stmt.where(not_guest_organization(RiskPolicyBreakerState.organization_id))
     return list(session.execute(stmt).all())
 
 
@@ -340,7 +345,10 @@ def orphan_breaker_rows(session: Session) -> list[Row[tuple[UUID, UUID]]]:
             (ExecutionAccount.id == RiskPolicyBreakerState.account_id)
             & (ExecutionAccount.organization_id == RiskPolicyBreakerState.organization_id),
         )
-        .where(ExecutionAccount.id.is_(None))
+        .where(
+            ExecutionAccount.id.is_(None),
+            not_guest_organization(RiskPolicyBreakerState.organization_id),
+        )
         .order_by(RiskPolicyBreakerState.organization_id, RiskPolicyBreakerState.account_id)
     )
     return list(session.execute(stmt).all())

@@ -743,3 +743,53 @@ def test_backup_main_prints_no_endpoint_or_bucket(
     out = capsys.readouterr().out
     assert "ConnectError" in out
     assert "r2.example.test" not in out and "private-bucket-name" not in out
+
+
+def test_open_rows_leave_guest_sandbox_sample_trades_out(source: str) -> None:
+    """A guest sandbox's open sample trades are counted apart and do not block a move."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from app.db.models import JournalTrade, Organization
+    from app.schemas.common import (
+        JournalTradeSource,
+        JournalTradeStatus,
+        TradeDirection,
+        TradeResult,
+    )
+
+    def open_trade(organization_id: uuid.UUID) -> JournalTrade:
+        return JournalTrade(
+            id=uuid.uuid4(),
+            organization_id=organization_id,
+            user_id=USER,
+            source=JournalTradeSource.MANUAL,
+            status=JournalTradeStatus.OPEN,
+            symbol="BTCUSDT",
+            timeframe="4h",
+            direction=TradeDirection.LONG,
+            entry_price=Decimal("90000"),
+            entry_time=datetime.now(UTC),
+            result=TradeResult.OPEN,
+        )
+
+    engine = create_engine(db_move.sqlalchemy_url(source))
+    try:
+        with Session(engine) as session:
+            guest = uuid.uuid4()
+            session.add(Organization(id=guest, name="Guest demo", is_guest_sandbox=True))
+            session.flush()
+            session.add_all([open_trade(guest), open_trade(guest), open_trade(ORG)])
+            session.flush()
+            conn = session.connection().connection.driver_connection
+            assert conn is not None
+            assert db_move.open_position_counts(conn)["journal_trades"] == 1
+            assert db_move.open_position_counts(conn, guest=True)["journal_trades"] == 2
+            session.rollback()
+    finally:
+        engine.dispose()
+    with psycopg.connect(source) as check:
+        assert db_move.open_position_counts(check) == {"positions": 0, "journal_trades": 0}

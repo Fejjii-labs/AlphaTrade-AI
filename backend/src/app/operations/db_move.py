@@ -218,14 +218,29 @@ def settings_refusals(settings: Settings) -> list[str]:
     return reasons
 
 
-def open_position_counts(conn: psycopg.Connection[Any]) -> dict[str, int]:
+_GUEST_ROW = (
+    "EXISTS (SELECT 1 FROM organizations o WHERE o.id = t.organization_id AND o.is_guest_sandbox)"
+)
+
+
+def open_position_counts(conn: psycopg.Connection[Any], *, guest: bool = False) -> dict[str, int]:
+    """Open rows per table. Guest demo sandboxes hold sample rows that never change on an
+    exchange, so they are counted apart (``guest=True``) and do not block a move."""
     counts: dict[str, int] = {}
     present = set(list_tables(conn))
+    flagged = conn.execute(
+        "SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' "
+        "AND table_name = 'organizations' AND column_name = 'is_guest_sandbox'"
+    ).fetchone()
     for table in OPEN_POSITION_TABLES:
         if table not in present:
             continue
-        query = sql.SQL("SELECT count(*) FROM {} WHERE upper(status::text) = 'OPEN'").format(
-            sql.Identifier(table)
+        if not flagged:  # a source older than the guest sandbox migration has no sandboxes
+            scope = sql.SQL("AND false") if guest else sql.SQL("")
+        else:
+            scope = sql.SQL("AND " + ("" if guest else "NOT ") + _GUEST_ROW)
+        query = sql.SQL("SELECT count(*) FROM {} t WHERE upper(t.status::text) = 'OPEN' {}").format(
+            sql.Identifier(table), scope
         )
         row = conn.execute(query).fetchone()
         counts[table] = int(row[0]) if row else 0
@@ -998,6 +1013,8 @@ def run_move(
         log(f"source_revision={','.join(data.revision) or 'none'}")
         open_rows = open_position_counts(source)
         log("open_rows " + " ".join(f"{t}={n}" for t, n in open_rows.items()))
+        sample = open_position_counts(source, guest=True)
+        log("open_rows_guest_sandbox " + " ".join(f"{t}={n}" for t, n in sample.items()))
         describe_source(source, data, log)
         log(f"target_tables_in_public={len(list_tables(target))}")
         if dry_run:
