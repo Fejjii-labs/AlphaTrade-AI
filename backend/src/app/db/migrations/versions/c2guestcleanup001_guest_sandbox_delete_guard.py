@@ -18,7 +18,9 @@ This migration changes no table and no data:
    refuse a change of ``organization_id`` to or from a guest sandbox.
 
 The new functions pin ``search_path = pg_catalog, <schema>, pg_temp`` and schema-qualify every
-table they read, so a temporary table cannot shadow ``organizations``.
+table they read, so a temporary table cannot shadow ``organizations``. The guard statement
+calls the helper by its schema-qualified name for the same reason, and the upgrade fails if a
+listed trigger function is missing from the schema.
 
 Downgrade takes the statement out of each function and drops the helper and the flag trigger.
 The SQL is a fixed copy of ``app.db.guest_sandbox_delete_guard`` (a test keeps them equal).
@@ -123,7 +125,8 @@ DECLARE
   fn_name text;
   fn_oid oid;
   definition text;
-  guard constant text := $guard$/* guest-sandbox-delete-exemption:begin */ IF TG_OP = 'DELETE' THEN IF alphatrade_guest_sandbox_delete_allowed(TG_TABLE_NAME::text, to_jsonb(OLD)) THEN RETURN OLD; END IF; END IF; /* guest-sandbox-delete-exemption:end */$guard$;
+  guard constant text := replace(
+    $guard$/* guest-sandbox-delete-exemption:begin */ IF TG_OP = 'DELETE' THEN IF @SCHEMA@.alphatrade_guest_sandbox_delete_allowed(TG_TABLE_NAME::text, pg_catalog.to_jsonb(OLD)) THEN RETURN OLD; END IF; END IF; /* guest-sandbox-delete-exemption:end */$guard$, '@SCHEMA@', quote_ident(current_schema()));
 BEGIN
   FOREACH fn_name IN ARRAY ARRAY['alphatrade_forbid_historical_mutation', 'alphatrade_forbid_strategy_version_semantic_mutation', 'alphatrade_canonical_candidate_retention_guard', 'alphatrade_forbid_canonical_plan_history_mutation', 'reject_trade_plan_revision_mutation', 'risk_policy_versions_immutable', 'experiment_append_only', 'experiment_version_guard', 'experiment_root_guard', 'trendpulse_screening_immutable'] LOOP
     SELECT p.oid INTO fn_oid FROM pg_proc p
@@ -131,7 +134,8 @@ BEGIN
       AND p.pronamespace = current_schema()::regnamespace
       AND p.prorettype = 'trigger'::regtype;
     IF fn_oid IS NULL THEN
-      CONTINUE;
+      RAISE EXCEPTION USING MESSAGE = 'guest sandbox delete guard: missing trigger function '
+        || fn_name || ' in schema ' || current_schema();
     END IF;
     definition := pg_get_functiondef(fn_oid);
     IF position('guest-sandbox-delete-exemption' in definition) > 0 THEN
@@ -153,7 +157,8 @@ DECLARE
   fn_name text;
   fn_oid oid;
   definition text;
-  guard constant text := $guard$/* guest-sandbox-delete-exemption:begin */ IF TG_OP = 'DELETE' THEN IF alphatrade_guest_sandbox_delete_allowed(TG_TABLE_NAME::text, to_jsonb(OLD)) THEN RETURN OLD; END IF; END IF; /* guest-sandbox-delete-exemption:end */$guard$;
+  guard constant text := replace(
+    $guard$/* guest-sandbox-delete-exemption:begin */ IF TG_OP = 'DELETE' THEN IF @SCHEMA@.alphatrade_guest_sandbox_delete_allowed(TG_TABLE_NAME::text, pg_catalog.to_jsonb(OLD)) THEN RETURN OLD; END IF; END IF; /* guest-sandbox-delete-exemption:end */$guard$, '@SCHEMA@', quote_ident(current_schema()));
 BEGIN
   FOREACH fn_name IN ARRAY ARRAY['alphatrade_forbid_historical_mutation', 'alphatrade_forbid_strategy_version_semantic_mutation', 'alphatrade_canonical_candidate_retention_guard', 'alphatrade_forbid_canonical_plan_history_mutation', 'reject_trade_plan_revision_mutation', 'risk_policy_versions_immutable', 'experiment_append_only', 'experiment_version_guard', 'experiment_root_guard', 'trendpulse_screening_immutable'] LOOP
     SELECT p.oid INTO fn_oid FROM pg_proc p

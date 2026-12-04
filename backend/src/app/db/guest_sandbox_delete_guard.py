@@ -53,10 +53,13 @@ FAIL_CLOSED_TABLES: tuple[str, ...] = ("action_eligibility_identity_bindings",)
 GUARD_MARKER = "guest-sandbox-delete-exemption"
 
 # The statement added at the top of each guarded trigger function. OLD is only read for DELETE.
+# ``@SCHEMA@`` becomes the quoted schema of the migration, so the call cannot resolve to a
+# same-named function in a schema the caller controls; built-ins are ``pg_catalog``-qualified.
 GUARD_STATEMENT = (
     f"/* {GUARD_MARKER}:begin */ "
     "IF TG_OP = 'DELETE' THEN "
-    f"IF {HELPER_FUNCTION}(TG_TABLE_NAME::text, to_jsonb(OLD)) THEN RETURN OLD; END IF; "
+    f"IF @SCHEMA@.{HELPER_FUNCTION}(TG_TABLE_NAME::text, pg_catalog.to_jsonb(OLD)) "
+    "THEN RETURN OLD; END IF; "
     "END IF; "
     f"/* {GUARD_MARKER}:end */"
 )
@@ -151,15 +154,17 @@ END;
 $guest$;
 """
 
-# Adds GUARD_STATEMENT after the first BEGIN of each listed function that exists. Runs again
-# safely: a function that already carries the marker is left alone.
+# Adds GUARD_STATEMENT after the first BEGIN of each listed function; a missing function is an
+# error, so a wrong schema cannot leave the guard uninstalled. Runs again safely: a function
+# that already carries the marker is left alone.
 _ADD_GUARDS_SQL = f"""
 DO $guest$
 DECLARE
   fn_name text;
   fn_oid oid;
   definition text;
-  guard constant text := $guard${GUARD_STATEMENT}$guard$;
+  guard constant text := replace(
+    $guard${GUARD_STATEMENT}$guard$, '@SCHEMA@', quote_ident(current_schema()));
 BEGIN
   FOREACH fn_name IN ARRAY ARRAY[{_FUNCTION_ARRAY}] LOOP
     SELECT p.oid INTO fn_oid FROM pg_proc p
@@ -167,7 +172,8 @@ BEGIN
       AND p.pronamespace = current_schema()::regnamespace
       AND p.prorettype = 'trigger'::regtype;
     IF fn_oid IS NULL THEN
-      CONTINUE;
+      RAISE EXCEPTION USING MESSAGE = 'guest sandbox delete guard: missing trigger function '
+        || fn_name || ' in schema ' || current_schema();
     END IF;
     definition := pg_get_functiondef(fn_oid);
     IF position('{GUARD_MARKER}' in definition) > 0 THEN
@@ -190,7 +196,8 @@ DECLARE
   fn_name text;
   fn_oid oid;
   definition text;
-  guard constant text := $guard${GUARD_STATEMENT}$guard$;
+  guard constant text := replace(
+    $guard${GUARD_STATEMENT}$guard$, '@SCHEMA@', quote_ident(current_schema()));
 BEGIN
   FOREACH fn_name IN ARRAY ARRAY[{_FUNCTION_ARRAY}] LOOP
     SELECT p.oid INTO fn_oid FROM pg_proc p

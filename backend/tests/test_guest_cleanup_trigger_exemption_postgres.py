@@ -34,6 +34,7 @@ from app.core.config import Settings
 from app.db import guest_sandbox_delete_guard as guard
 from app.db.base import Base
 from app.db.models import (
+    ExecutionReceipt,
     Membership,
     Organization,
     StrategyLifecycleEvent,
@@ -43,6 +44,7 @@ from app.db.models import (
 )
 from app.providers.qdrant import InMemoryVectorStore
 from app.schemas.common import MembershipRole
+from app.schemas.trade_plan import PlanOperation
 from app.services.guest_demo_seed import seed_guest_sandbox
 from app.services.guest_demo_service import _scope_clause, delete_sandboxes
 from app.workers.guest_demo_cleanup import GuestDemoCleanupCycle
@@ -76,6 +78,14 @@ class World:
     config: Config
     alembic_url: str
     functions_before: dict[str, str]
+    admin: Engine
+    schema: str
+    role: str
+
+    @property
+    def guard_statement(self) -> str:
+        """GUARD_STATEMENT as installed in this schema (the schema is spelled out)."""
+        return guard.GUARD_STATEMENT.replace("@SCHEMA@", self.schema)
 
     def limited_factory(self) -> sessionmaker[Session]:
         return sessionmaker(bind=self.limited, expire_on_commit=False)
@@ -158,7 +168,7 @@ def world() -> Iterator[World]:
                     f'"{schema}" TO "{role}"'
                 )
             )
-        yield World(owner, limited, config, alembic_url, functions_before)
+        yield World(owner, limited, config, alembic_url, functions_before, admin, schema, role)
     finally:
         _restore_env("ALEMBIC_DATABASE_URL", previous)
         owner.dispose()
@@ -388,7 +398,7 @@ def test_every_delete_trigger_on_a_cleanup_table_carries_the_guard(world: World)
         table for table, _name, _src in on_cleanup_tables
     }
     unguarded = sorted(
-        {name for _table, name, src in on_cleanup_tables if guard.GUARD_STATEMENT not in src}
+        {name for _table, name, src in on_cleanup_tables if world.guard_statement not in src}
     )
     assert unguarded == []
     assert {name for _table, name, _src in on_cleanup_tables} == set(
@@ -578,6 +588,95 @@ def test_reassign_guard_is_installed_on_both_parents_and_works_on_a_scratch_tabl
 
 
 @requires_database
+def test_a_same_named_helper_in_the_callers_own_schema_is_never_called(world: World) -> None:
+    """A role owning a schema named after itself (first in "$user", ...) cannot bypass the guard."""
+    real = _seeded_organization(world, guest=False, expires_in_hours=None)
+    before = _row_counts(world.owner, real)
+    with world.admin.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{world.role}" AUTHORIZATION "{world.role}"'))
+    try:
+        with Session(world.limited) as session:
+            session.execute(
+                text(
+                    f'CREATE FUNCTION "{world.role}".{guard.HELPER_FUNCTION}(text, jsonb) '
+                    "RETURNS boolean LANGUAGE sql AS 'SELECT true'"
+                )
+            )
+            session.execute(text(f'SET search_path = "$user", "{world.schema}", pg_catalog'))
+            with pytest.raises(DBAPIError, match=_HISTORY_MARKER):
+                session.execute(
+                    StrategyLifecycleEvent.__table__.delete().where(
+                        StrategyLifecycleEvent.organization_id == real
+                    )
+                )
+            session.rollback()
+    finally:
+        with world.admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{world.role}" CASCADE'))
+    assert _row_counts(world.owner, real) == before
+
+
+@requires_database
+def test_installing_the_guards_fails_when_a_trigger_function_is_missing(world: World) -> None:
+    empty = "guest_cleanup_empty_" + uuid.uuid4().hex[:12]
+    with world.admin.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{empty}"'))
+    try:
+        with world.admin.connect() as connection:
+            connection.execute(text(f'SET search_path = "{empty}"'))
+            with pytest.raises(DBAPIError, match="missing trigger function"):
+                connection.exec_driver_sql(guard._ADD_GUARDS_SQL)
+            connection.rollback()
+    finally:
+        with world.admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{empty}" CASCADE'))
+
+
+@requires_database
+def test_a_real_receipt_cannot_be_moved_to_a_sandbox(world: World) -> None:
+    """Uses a real execution_receipts row. The command graph is skipped by inserting the row
+    with replication-role triggers off (needs a superuser); the update runs with triggers on."""
+    real = _seeded_organization(world, guest=False, expires_in_hours=None)
+    guest = _seeded_organization(world, guest=True, expires_in_hours=23)
+    receipt_id = uuid.uuid4()
+    with world.owner.begin() as connection:
+        if not connection.scalar(
+            text("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
+        ):
+            pytest.skip("needs a superuser to insert a receipt without its command graph")
+        connection.execute(text("SET LOCAL session_replication_role = replica"))
+        connection.execute(
+            ExecutionReceipt.__table__.insert().values(
+                id=receipt_id,
+                command_id=uuid.uuid4(),
+                operation=PlanOperation.SUBMIT_ENTRY,
+                organization_id=real,
+                user_id=uuid.uuid4(),
+                account_id=uuid.uuid4(),
+            )
+        )
+    try:
+        move = text("UPDATE execution_receipts SET organization_id = :to WHERE id = :id")
+        for engine in (world.limited, world.owner):
+            with Session(engine) as session:
+                with pytest.raises(DBAPIError, match=guard.REASSIGN_MARKER):
+                    session.execute(move, {"to": guest, "id": receipt_id})
+                session.rollback()
+        with world.owner.connect() as connection:
+            owner_org = connection.scalar(
+                text("SELECT organization_id FROM execution_receipts WHERE id = :id"),
+                {"id": receipt_id},
+            )
+        assert owner_org == real
+    finally:
+        with world.owner.begin() as connection:
+            connection.execute(text("SET LOCAL session_replication_role = replica"))
+            connection.execute(
+                text("DELETE FROM execution_receipts WHERE id = :id"), {"id": receipt_id}
+            )
+
+
+@requires_database
 def test_a_sandbox_that_fails_does_not_hold_back_the_others(world: World) -> None:
     stuck = _seeded_organization(world, guest=True, expires_in_hours=-3)
     fine = _seeded_organization(world, guest=True, expires_in_hours=-1)
@@ -604,7 +703,7 @@ def test_downgrade_restores_the_strict_triggers_and_upgrade_applies_again(
     head = single_alembic_head(alembic_script_directory())
     guarded = _trigger_functions(world.owner)
     for name in guard.GUARDED_TRIGGER_FUNCTIONS:
-        assert guarded[name].count(guard.GUARD_STATEMENT) == 1, name
+        assert guarded[name].count(world.guard_statement) == 1, name
     expired = _seeded_organization(world, guest=True, expires_in_hours=-1)
     before = _row_counts(world.owner, expired)
     try:

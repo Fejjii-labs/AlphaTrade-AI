@@ -89,7 +89,7 @@ Migration `c2guestcleanup001` fixes this without any role grant. The trigger fun
 through only when the row belongs to an organization with `organizations.is_guest_sandbox IS TRUE`
 (`app.db.guest_sandbox_delete_guard`). Every other organization stays fully protected, UPDATE is still
 refused everywhere, and a row whose organization cannot be resolved is refused. The flag cannot change
-after the organization is inserted, and `user_strategies` and `execution_receipts` (the parents the guard resolves an organization through) refuse an `organization_id` change to or from a sandbox, so a real organization can never become deletable. The guard functions pin `search_path` and schema-qualify their lookups, so a temporary table cannot shadow `organizations`. Cleanup no longer
+after the organization is inserted, and `user_strategies` and `execution_receipts` (the parents the guard resolves an organization through) refuse an `organization_id` change to or from a sandbox, so a real organization can never become deletable. The guard functions pin `search_path`, schema-qualify their lookups, and the trigger functions call the helper by its schema-qualified name, so a temporary table cannot shadow `organizations`. Cleanup no longer
 sets `session_replication_role`, the signup path frees at most one expired sandbox in its own savepoint, and the worker deletes each sandbox in its own transaction, so one failure
 leaves only that sandbox for the next pass (the cycle reports `failed`). A new DELETE-refusing trigger on
 a table cleanup deletes from must be added to `GUARDED_TRIGGER_FUNCTIONS` in a new migration; a test
