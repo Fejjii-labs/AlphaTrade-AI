@@ -2736,7 +2736,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         if before is not None:
             self._queue_ladder_update(session, command, plan, terms, before, store)
         if close_requested:
-            self._follow_owner_close(session, command, plan, report, now)
+            self._follow_owner_close(session, command, plan, report, now, close.stuck_since)
         if report.status == "held":
             reason = report.reason.split(":", 1)[0]
             if reason in OPERATOR_HOLD_REASONS or reason == "fill_refused":
@@ -2799,6 +2799,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         plan: PlanRevision,
         report: DemoStepReport,
         now: datetime,
+        stuck_since: datetime | None = None,
     ) -> None:
         """Record what the owner close did; refuse a request that cannot finish.
 
@@ -2806,21 +2807,27 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         counts as an attempt. Attempts used up, or a position mismatch or uncancellable
         target lasting ``OWNER_CLOSE_STUCK_AFTER``, refuse the request (one page) so it
         does not stay open; the normal stop and target management never stopped.
+
+        ``stuck_since`` is when the request last became unable to send, read from its
+        stored audit events before this step (``DemoCloseState.stuck_since``). Nothing is
+        kept in memory, so a worker restart neither resets nor shortens the limit. The
+        start of a stuck spell is recorded once, and so is its end.
         """
 
         outcome = report.owner_close
         if report.owner_cancelled:  # never counted as failed resting attempts later
             self._note_demo_close(session, command, "cancelled", order_ids=report.owner_cancelled)
         if outcome in ("waiting", "mismatch"):
-            since = _OWNER_STUCK_SINCE.setdefault(command.id, now)
-            if now - since >= OWNER_CLOSE_STUCK_AFTER:
-                _OWNER_STUCK_SINCE.pop(command.id, None)
+            if stuck_since is None:
+                self._note_demo_close(session, command, "stuck", reason=outcome)
+            elif now - stuck_since >= OWNER_CLOSE_STUCK_AFTER:
                 reason = (
                     "venue_position_mismatch" if outcome == "mismatch" else "targets_not_cancelled"
                 )
                 self._refuse_demo_close(session, command, plan, reason)
             return
-        _OWNER_STUCK_SINCE.pop(command.id, None)
+        if stuck_since is not None:
+            self._note_demo_close(session, command, "unstuck")
         if outcome == "sent":
             self._note_demo_close(session, command, "sent", placed=report.owner_sent)
         elif outcome == "failed":
@@ -2844,7 +2851,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         self,
         session: Session,
         command: ExecutionCommand,
-        event: Literal["sent", "failed", "cancelled", "refused"],
+        event: Literal["sent", "failed", "cancelled", "refused", "stuck", "unstuck"],
         *,
         reason: str | None = None,
         placed: tuple[str, ...] = (),
@@ -3467,8 +3474,8 @@ MISMATCH_ALERT_AFTER = timedelta(minutes=5)
 _MISMATCH_SINCE: dict[UUID, datetime] = {}
 # An owner close that cannot be sent (position mismatch, a target that will not cancel)
 # for this long is refused, so the request does not stay open (normal management runs).
+# The start is a stored audit event (demo_close_requests), not process memory.
 OWNER_CLOSE_STUCK_AFTER = timedelta(minutes=5)
-_OWNER_STUCK_SINCE: dict[UUID, datetime] = {}
 
 _LADDER_PROBLEMS = {
     "position_mismatch": (

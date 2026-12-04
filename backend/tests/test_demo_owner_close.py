@@ -12,7 +12,8 @@ the loss lock (it only reduces the position) and is refused under the operator h
 from __future__ import annotations
 
 from contextlib import nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -789,12 +790,29 @@ def test_loop_refuses_a_mismatch_that_lasts(monkeypatch: pytest.MonkeyPatch) -> 
     loop, _store, _venue, notes = _close_loop(venue=CloseVenue(mark=D("105"), position=D("0.4")))
     plan, command, evidence = _ladder_inputs()
     loop._manage_demo_ladder(None, command, plan, evidence)
-    assert notes == []  # a short mismatch (a fill in flight) just waits
+    # A short mismatch (a fill in flight) just waits; its start is recorded once.
+    assert notes == [("stuck", "mismatch", ())]
     now = loop._clock.now()
-    loop_module._OWNER_STUCK_SINCE[COMMAND] = now - loop_module.OWNER_CLOSE_STUCK_AFTER
+    almost = now - loop_module.OWNER_CLOSE_STUCK_AFTER + timedelta(seconds=1)
+    loop._demo_close = lambda session, command: replace(OPEN, stuck_since=almost)
     loop._manage_demo_ladder(None, command, plan, evidence)
-    assert notes == [("refused", "venue_position_mismatch", ())]
-    assert COMMAND not in loop_module._OWNER_STUCK_SINCE
+    assert notes == [("stuck", "mismatch", ())]  # not yet, and not recorded again
+    since = now - loop_module.OWNER_CLOSE_STUCK_AFTER
+    loop._demo_close = lambda session, command: replace(OPEN, stuck_since=since)
+    loop._manage_demo_ladder(None, command, plan, evidence)
+    assert notes[1:] == [("refused", "venue_position_mismatch", ())]
+    assert not hasattr(loop_module, "_OWNER_STUCK_SINCE")  # nothing is kept in memory
+
+
+def test_loop_records_the_end_of_a_stuck_spell_then_sends() -> None:
+    loop, _store, venue, notes = _close_loop()
+    since = loop._clock.now() - loop_module.OWNER_CLOSE_STUCK_AFTER * 3
+    loop._demo_close = lambda session, command: replace(OPEN, stuck_since=since)
+    plan, command, evidence = _ladder_inputs()
+    loop._manage_demo_ladder(None, command, plan, evidence)
+    # The position matches again: the old spell ends and the close goes out, not a refusal.
+    assert notes == [("unstuck", None, ()), ("sent", None, (_client("c"),))]
+    assert venue.placed == [(_client("c"), "sell", D("1.000"))]
 
 
 def test_loop_without_a_request_runs_the_ladder_as_before() -> None:

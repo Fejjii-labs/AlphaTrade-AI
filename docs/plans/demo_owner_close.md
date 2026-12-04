@@ -31,6 +31,9 @@ hand on BloFin leaves a closing order without the bot's client id: the ladder st
 - Runs under the kill switch, worker pause and loss lock (risk reduction). Refused under the
   operator holds, position lineage, an unreadable entry and an unmanageable ladder; refused when
   attempts run out or a mismatch lasts 5 minutes. Every refusal is recorded and pages once.
+  The 5 minutes are counted from a stored audit event (`demo_close_stuck`, recorded once when
+  the close first cannot be sent and once when it can again), not from worker memory, so a
+  worker restart neither resets nor shortens them (follow-up of 4 Dec 2026).
 - Durable and auditable: request, accepted send, failed sends and refusal are audit events on the
   execution command. No migration (one open migration PR at a time).
 - The exit reason "closed by the owner" comes from recorded fills of our own `cn` orders, never

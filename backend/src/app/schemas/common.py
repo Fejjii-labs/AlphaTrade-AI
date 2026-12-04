@@ -325,6 +325,7 @@ class AuditEventType(StrEnum):
     DEMO_CLOSE_SEND_FAILED = "demo_close_send_failed"
     DEMO_CLOSE_TARGETS_CANCELLED = "demo_close_targets_cancelled"
     DEMO_CLOSE_REFUSED = "demo_close_refused"
+    DEMO_CLOSE_STUCK = "demo_close_stuck"
     PAPER_ORDER_REJECTED = "paper_order_rejected"
     EXCHANGE_DEMO_ORDER_CREATED = "exchange_demo_order_created"
     EXCHANGE_DEMO_ORDER_FAILED = "exchange_demo_order_failed"

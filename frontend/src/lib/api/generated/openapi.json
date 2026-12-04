@@ -4040,6 +4040,7 @@
           "demo_close_send_failed",
           "demo_close_targets_cancelled",
           "demo_close_refused",
+          "demo_close_stuck",
           "paper_order_rejected",
           "exchange_demo_order_created",
           "exchange_demo_order_failed",
