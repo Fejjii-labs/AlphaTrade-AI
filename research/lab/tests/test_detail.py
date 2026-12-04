@@ -172,3 +172,5 @@ def test_backfill_refuses_any_mismatch(env):  # noqa: F811
     assert "trade set differs" in attempt(set_sha256="0" * 64)
     assert "hash differs" in attempt(candidate={**stored["candidate"], "skip": {}})
     assert "does not reproduce" in attempt(slots=stored["slots"] + 1)
+    json.dump({"rows": []}, open(stem + ".json", "w"))  # another report in the folder
+    assert _backfill(env)[os.path.basename(stem) + ".json"] == "skipped: not a run result"

@@ -35,6 +35,8 @@ def backfill_one(result_path: str, data: str, config: dict, config_sha: str, mar
     """Return "written", "exists" or "skipped: <why>" for one stored result."""
     with open(result_path) as handle:
         stored = json.load(handle)
+    if not isinstance(stored, dict) or not {"set", "levels", "candidate", "candidate_hash"} <= set(stored):
+        return "skipped: not a run result"
     set_name = stored["set"]
     if set_name not in config["sets"] or config["sets"][set_name].get("locked"):
         return "skipped: locked set"
