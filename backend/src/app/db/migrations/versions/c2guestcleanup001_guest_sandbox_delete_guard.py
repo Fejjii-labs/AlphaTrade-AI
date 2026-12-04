@@ -1,0 +1,148 @@
+"""Guest demo cleanup without extra database privileges.
+
+Cleanup of expired guest demo sandboxes ran ``SET LOCAL session_replication_role = replica``
+to get past the triggers that forbid DELETE on history tables. A managed database role may
+not set that parameter, so cleanup raised and expired sandboxes piled up.
+
+This migration changes no table and no data:
+
+1. ``alphatrade_guest_sandbox_delete_allowed(table, row)``: true only when the row's
+   organization has ``organizations.is_guest_sandbox IS TRUE``.
+2. Each trigger function that refuses DELETE on a table the cleanup deletes from gets one
+   first statement: let a DELETE through when that helper says yes. Rows of every other
+   organization, rows with no resolvable organization, and every UPDATE are refused as before.
+   The rest of each function body is kept as it is in the database.
+3. ``organizations.is_guest_sandbox`` cannot be changed after insert, so an existing
+   organization can never be made deletable.
+
+Downgrade takes the statement out of each function and drops the helper and the flag trigger.
+The SQL is a fixed copy of ``app.db.guest_sandbox_delete_guard`` (a test keeps them equal).
+
+Revision ID: c2guestcleanup001
+Revises: c1applyreq001
+Create Date: 2026-12-04 19:00:00.000000
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from alembic import op
+
+revision: str = "c2guestcleanup001"
+down_revision: str | None = "c1applyreq001"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+_UPGRADE_SQL: tuple[str, ...] = (
+    r"""CREATE OR REPLACE FUNCTION alphatrade_guest_sandbox_delete_allowed(table_name text, old_row jsonb)
+RETURNS boolean
+LANGUAGE plpgsql
+STABLE
+AS $$
+DECLARE
+  org_id text;
+BEGIN
+  IF old_row ? 'organization_id' THEN
+    org_id := old_row ->> 'organization_id';
+  ELSIF table_name = 'user_strategy_versions' THEN
+    SELECT s.organization_id::text INTO org_id
+    FROM user_strategies s WHERE s.id::text = old_row ->> 'strategy_id';
+  ELSIF table_name = 'execution_transitions' THEN
+    SELECT r.organization_id::text INTO org_id
+    FROM execution_receipts r WHERE r.id::text = old_row ->> 'receipt_id';
+  END IF;
+  IF org_id IS NULL THEN
+    RETURN false;
+  END IF;
+  RETURN EXISTS (
+    SELECT 1 FROM organizations o WHERE o.id::text = org_id AND o.is_guest_sandbox IS TRUE
+  );
+END;
+$$;""",
+    r"""CREATE OR REPLACE FUNCTION alphatrade_forbid_guest_sandbox_flag_change()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.is_guest_sandbox IS DISTINCT FROM OLD.is_guest_sandbox THEN
+    RAISE EXCEPTION USING MESSAGE = 'alphatrade_guest_sandbox_flag_immutable', ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END;
+$$;""",
+    "DROP TRIGGER IF EXISTS trg_organizations_guest_sandbox_flag_immutable ON organizations",
+    "CREATE TRIGGER trg_organizations_guest_sandbox_flag_immutable BEFORE UPDATE ON organizations FOR EACH ROW EXECUTE FUNCTION alphatrade_forbid_guest_sandbox_flag_change()",
+    r"""DO $guest$
+DECLARE
+  fn_name text;
+  fn_oid oid;
+  definition text;
+  guard constant text := $guard$/* guest-sandbox-delete-exemption:begin */ IF TG_OP = 'DELETE' THEN IF alphatrade_guest_sandbox_delete_allowed(TG_TABLE_NAME::text, to_jsonb(OLD)) THEN RETURN OLD; END IF; END IF; /* guest-sandbox-delete-exemption:end */$guard$;
+BEGIN
+  FOREACH fn_name IN ARRAY ARRAY['alphatrade_forbid_historical_mutation', 'alphatrade_forbid_strategy_version_semantic_mutation', 'alphatrade_canonical_candidate_retention_guard', 'alphatrade_forbid_canonical_plan_history_mutation', 'reject_trade_plan_revision_mutation', 'risk_policy_versions_immutable', 'experiment_append_only', 'experiment_version_guard', 'experiment_root_guard', 'trendpulse_screening_immutable'] LOOP
+    SELECT p.oid INTO fn_oid FROM pg_proc p
+    WHERE p.proname = fn_name
+      AND p.pronamespace = current_schema()::regnamespace
+      AND p.prorettype = 'trigger'::regtype;
+    IF fn_oid IS NULL THEN
+      CONTINUE;
+    END IF;
+    definition := pg_get_functiondef(fn_oid);
+    IF position('guest-sandbox-delete-exemption' in definition) > 0 THEN
+      CONTINUE;
+    END IF;
+    definition := regexp_replace(definition, '\mBEGIN\M', 'BEGIN ' || guard);
+    IF position(guard in definition) = 0 THEN
+      RAISE EXCEPTION USING MESSAGE = 'guest sandbox delete guard: no BEGIN in ' || fn_name;
+    END IF;
+    EXECUTE definition;
+  END LOOP;
+END;
+$guest$;""",
+)
+
+_DOWNGRADE_SQL: tuple[str, ...] = (
+    r"""DO $guest$
+DECLARE
+  fn_name text;
+  fn_oid oid;
+  definition text;
+  guard constant text := $guard$/* guest-sandbox-delete-exemption:begin */ IF TG_OP = 'DELETE' THEN IF alphatrade_guest_sandbox_delete_allowed(TG_TABLE_NAME::text, to_jsonb(OLD)) THEN RETURN OLD; END IF; END IF; /* guest-sandbox-delete-exemption:end */$guard$;
+BEGIN
+  FOREACH fn_name IN ARRAY ARRAY['alphatrade_forbid_historical_mutation', 'alphatrade_forbid_strategy_version_semantic_mutation', 'alphatrade_canonical_candidate_retention_guard', 'alphatrade_forbid_canonical_plan_history_mutation', 'reject_trade_plan_revision_mutation', 'risk_policy_versions_immutable', 'experiment_append_only', 'experiment_version_guard', 'experiment_root_guard', 'trendpulse_screening_immutable'] LOOP
+    SELECT p.oid INTO fn_oid FROM pg_proc p
+    WHERE p.proname = fn_name
+      AND p.pronamespace = current_schema()::regnamespace
+      AND p.prorettype = 'trigger'::regtype;
+    IF fn_oid IS NULL THEN
+      CONTINUE;
+    END IF;
+    definition := pg_get_functiondef(fn_oid);
+    IF position(guard in definition) = 0 THEN
+      CONTINUE;
+    END IF;
+    EXECUTE replace(definition, 'BEGIN ' || guard, 'BEGIN');
+  END LOOP;
+END;
+$guest$;""",
+    "DROP TRIGGER IF EXISTS trg_organizations_guest_sandbox_flag_immutable ON organizations",
+    "DROP FUNCTION IF EXISTS alphatrade_forbid_guest_sandbox_flag_change()",
+    "DROP FUNCTION IF EXISTS alphatrade_guest_sandbox_delete_allowed(text, jsonb)",
+)
+
+
+def _run(statements: tuple[str, ...]) -> None:
+    bind = op.get_bind()
+    if bind.dialect.name != "postgresql":
+        return
+    for statement in statements:
+        bind.exec_driver_sql(statement)
+
+
+def upgrade() -> None:
+    _run(_UPGRADE_SQL)
+
+
+def downgrade() -> None:
+    _run(_DOWNGRADE_SQL)

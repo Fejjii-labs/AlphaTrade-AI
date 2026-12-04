@@ -131,6 +131,10 @@ def install_historical_immutability(connection: Connection) -> None:
 
         for statement in strategy_version_pg_immutability_install_statements():
             _run_sql(connection, statement)
+    # CREATE OR REPLACE above resets the function bodies, so the guest exemption goes last.
+    from app.db.guest_sandbox_delete_guard import install_guest_sandbox_delete_guard
+
+    install_guest_sandbox_delete_guard(connection)
 
 
 def uninstall_historical_immutability(connection: Connection) -> None:
