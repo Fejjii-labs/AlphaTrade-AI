@@ -14,6 +14,7 @@ import {
   type ResearchLabData,
   type ResearchRun,
   setLabel,
+  versionLabel,
 } from "@/lib/research-lab";
 
 export const RESEARCH_LAB_INTRO =
@@ -47,10 +48,18 @@ function ResultBadge({ passed }: { passed: boolean }) {
 }
 
 function SetBadge({ run }: { run: ResearchRun }) {
+  const version = versionLabel(run);
   return (
-    <Badge variant={run.set === "holdout" ? "info" : "muted"} className="whitespace-nowrap">
-      {setLabel(run.set)}
-    </Badge>
+    <span className="inline-flex flex-col items-start gap-1">
+      <Badge variant={run.set === "holdout" ? "info" : "muted"} className="whitespace-nowrap">
+        {setLabel(run.set)}
+      </Badge>
+      {version ? (
+        <span className="text-caption whitespace-nowrap text-text-muted" data-testid="research-run-version">
+          {version}
+        </span>
+      ) : null}
+    </span>
   );
 }
 
@@ -254,6 +263,14 @@ export function ResearchLab({ data, focusKey = null }: { data: ResearchLabData; 
           Change in R per trade is the idea minus the current rules on the same trades, after costs at{" "}
           {data.passRule.primarySlippageBps} bps slippage. Fingerprint: the first characters of the idea&apos;s
           SHA-256.{updated ? ` Last run ${updated}.` : ""}
+        </p>
+        <p className="text-caption text-text-muted" data-testid="research-version-note">
+          Set and baseline: the version of the trade set and of the current-rules exits a run was scored on. An idea
+          re-tested after either changed is listed once per version
+          {data.current
+            ? `; runs logged now use set v${data.current.setVersion} and baseline v${data.current.baselineVersion}`
+            : ""}
+          . Set v2 holds only the trades the live entry rules would take; baseline v2 exits as the live bot does.
         </p>
       </section>
 

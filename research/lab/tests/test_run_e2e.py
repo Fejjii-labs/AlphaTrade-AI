@@ -74,6 +74,9 @@ def env(tmp_path):
         config["sets"][name]["periods"] = [
             {"name": f"P{i + 1}", "from": a, "to": b, "source": "hist"} for i, (a, b) in enumerate(windows)]
     config["pass_rule"]["holdout"]["min_periods_better"] = 2
+    for name in ("dev", "holdout"):  # synthetic sets: the plain file names, no registered fingerprint
+        config["sets"][name]["file"] = f"{name}.json"
+        config["sets"][name].pop("set_version", None)
     cfg_path = str(tmp_path / "config.json")
     json.dump(config, open(cfg_path, "w"))
     os.makedirs(os.path.join(data, "trades"))
@@ -209,7 +212,7 @@ def test_pass_rule_thresholds():
 def test_cli_works_under_isolated_mode_and_refuses_locked_holdout(env):
     c = write_cand(env, "noshort", skip={"directions": ["short"]})
     base = [sys.executable, "-I", os.path.join(LAB, "run.py"), "--candidate", c, "--data", env["data"],
-            "--leaderboard", env["lb"], "--out", env["out"]]
+            "--leaderboard", env["lb"], "--out", env["out"], "--config", env["cfg"]]
     locked = subprocess.run([*base, "--set", "holdout"], capture_output=True, text=True)
     assert locked.returncode == 2 and "REFUSED" in locked.stderr
     dev = subprocess.run([*base, "--set", "dev"], capture_output=True, text=True)

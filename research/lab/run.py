@@ -231,9 +231,10 @@ def main() -> int:
     ap.add_argument("--data", required=True)
     ap.add_argument("--leaderboard")
     ap.add_argument("--out")
+    ap.add_argument("--config", help="default: config.json next to this file (the tests pass their own)")
     a = ap.parse_args()
     try:
-        run(a.candidate, a.set_name, a.data, leaderboard=a.leaderboard, out_dir=a.out)
+        run(a.candidate, a.set_name, a.data, config_path=a.config, leaderboard=a.leaderboard, out_dir=a.out)
     except store.LabError as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return 2

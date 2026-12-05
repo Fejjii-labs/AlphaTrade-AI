@@ -8,7 +8,12 @@ Also writes one small file per dev run, frontend/public/research-lab/runs/<key12
 is opened: the change in R per trade by coin, period and timeframe (from the stored result) and,
 when results/<key12>_<set>_detail.json exists, the trades the candidate changed most (detail.py). No candles. Locked sets (the holdout) get no file.
 
-Reads leaderboard.csv, config.json, candidates/<id>.json, results/ and the owner-idea side files
+Every run also carries ``setVersion`` and ``baselineVersion``: which trade set and which baseline
+exits its row was scored on, looked up by the row's ``config_sha12`` in trade_sets.json (the
+register of sets and configs). The same candidate re-tested after a set or baseline change is then
+told apart on the page. A row whose config is not registered is an error, never a guess.
+
+Reads leaderboard.csv, config.json, trade_sets.json, candidates/<id>.json, results/ and the owner-idea side files
 idea_links.json (candidate id -> idea id or ids) and idea_outcomes.json (ideas the lab could not
 express; append-only). Writes frontend/src/lib/research-lab/research-lab.json; each run carries
 ``ideaIds`` (the owner ideas linked to its candidate, usually none) and the top level carries
@@ -83,6 +88,11 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 IDEA_OUTCOMES = {"not_expressible"}
 
 
+def _sha12(path: str) -> str:
+    with open(path, "rb") as handle:
+        return hashlib.sha256(handle.read()).hexdigest()[:12]
+
+
 def _read_json(path: str, default: Any) -> Any:
     if not os.path.isfile(path):
         return default
@@ -131,6 +141,22 @@ def idea_outcomes(lab_dir: str) -> list[dict[str, str]]:
             raise ValueError(f"idea_outcomes.json: note must be text: {row!r}")
         out.append({"ideaId": idea, "date": day, "outcome": outcome, "note": note})
     return out
+
+
+def config_versions(lab_dir: str) -> dict[str, dict[str, int]]:
+    """trade_sets.json ``configs``: config_sha12 -> {"set_version", "baseline_version", ...}."""
+    register = _read_json(os.path.join(lab_dir, "trade_sets.json"), None)
+    if not isinstance(register, dict) or not isinstance(register.get("configs"), dict):
+        raise ValueError("trade_sets.json is missing or has no 'configs' object")
+    return register["configs"]
+
+
+def row_versions(versions: dict[str, dict[str, int]], row: dict[str, str]) -> dict[str, int]:
+    """The set and baseline version one leaderboard row was scored on."""
+    entry = versions.get(row["config_sha12"])
+    if entry is None:
+        raise ValueError(f"trade_sets.json: config {row['config_sha12']!r} is not registered")
+    return {"setVersion": int(entry["set_version"]), "baselineVersion": int(entry["baseline_version"])}
 
 
 def humanise(candidate_id: str) -> str:
@@ -399,6 +425,7 @@ def runs(lab_dir: str) -> list[dict[str, Any]]:
     with open(os.path.join(lab_dir, "config.json"), encoding="utf-8") as handle:
         config = json.load(handle)
     links = idea_links(lab_dir)
+    versions = config_versions(lab_dir)
     out = []
     for index, row in enumerate(rows):
         cid = row["candidate_id"]
@@ -410,6 +437,7 @@ def runs(lab_dir: str) -> list[dict[str, Any]]:
                 "title": humanise(cid),
                 "hypothesis": _hypothesis(lab_dir, cid),
                 "set": row["set"],
+                **row_versions(versions, row),
                 "slippageBps": int(row["slippage_bps"]),
                 "trades": int(row["trades_base"]),
                 "tradesTaken": int(row["trades_cand"]),
@@ -438,10 +466,16 @@ def build(lab_dir: str = HERE) -> dict[str, Any]:
     with open(os.path.join(lab_dir, "config.json"), encoding="utf-8") as handle:
         config = json.load(handle)
     all_runs = runs(lab_dir)
+    current = config_versions(lab_dir).get(_sha12(os.path.join(lab_dir, "config.json")))
+    if current is None:
+        raise ValueError("trade_sets.json: the current config.json is not registered")
     return {
         "source": "research/lab/leaderboard.csv",
         "updated": all_runs[0]["timestamp"] if all_runs else None,
         "passRule": pass_rule(config),
+        # What a run logged today is scored on; older rows carry their own versions.
+        "current": {"setVersion": int(current["set_version"]),
+                    "baselineVersion": int(current["baseline_version"])},
         "runs": all_runs,
         "findings": FINDINGS,
         "ideaOutcomes": idea_outcomes(lab_dir),

@@ -1,0 +1,753 @@
+{
+ "baseline": {
+  "v1": {
+   "all": {
+    "hi": 0.07508721011522453,
+    "lo": -0.10343542257150547,
+    "n": 1128,
+    "net_r": -15.988391825342458,
+    "r_per_trade": -0.014174106228140476,
+    "win_rate": 0.3519503546099291
+   },
+   "by_coin": {
+    "BTCUSDT": {
+     "hi": 0.25282089122169665,
+     "lo": -0.21564425751716665,
+     "n": 177,
+     "net_r": 3.2901320828509046,
+     "r_per_trade": 0.018588316852265,
+     "win_rate": 0.3672316384180791
+    },
+    "ETHUSDT": {
+     "hi": 0.33319804947550363,
+     "lo": -0.058942527641237086,
+     "n": 264,
+     "net_r": 36.201728882123184,
+     "r_per_trade": 0.13712776091713327,
+     "win_rate": 0.39015151515151514
+    },
+    "HYPEUSDT": {
+     "hi": -0.02214622445775727,
+     "lo": -0.5812079882537864,
+     "n": 70,
+     "net_r": -21.11739744490403,
+     "r_per_trade": -0.30167710635577183,
+     "win_rate": 0.2857142857142857
+    },
+    "TAOUSDT": {
+     "hi": 0.16524520308882495,
+     "lo": -0.17158518422872815,
+     "n": 313,
+     "net_r": -0.9922070483948531,
+     "r_per_trade": -0.0031699905699516073,
+     "win_rate": 0.35782747603833864
+    },
+    "ZECUSDT": {
+     "hi": 0.056488021917444425,
+     "lo": -0.27603176071361335,
+     "n": 304,
+     "net_r": -33.370648297017674,
+     "r_per_trade": -0.10977186939808445,
+     "win_rate": 0.3190789473684211
+    }
+   },
+   "by_family_timeframe": {
+    "dline 1h": {
+     "hi": 0.24250745916395192,
+     "lo": -0.14160328318923757,
+     "n": 379,
+     "net_r": 19.12134134720837,
+     "r_per_trade": 0.05045208798735718,
+     "win_rate": 0.2796833773087071
+    },
+    "nested 15m": {
+     "hi": 0.07096443435769924,
+     "lo": -0.17997776717474284,
+     "n": 416,
+     "net_r": -22.674773225945067,
+     "r_per_trade": -0.054506666408521795,
+     "win_rate": 0.3894230769230769
+    },
+    "nested 1h": {
+     "hi": 0.23144500391781805,
+     "lo": -0.2461346818182368,
+     "n": 121,
+     "net_r": -0.8887255129753353,
+     "r_per_trade": -0.007344838950209383,
+     "win_rate": 0.3884297520661157
+    },
+    "nested 30m": {
+     "hi": 0.11527284552428654,
+     "lo": -0.2241995854641963,
+     "n": 212,
+     "net_r": -11.546234433630433,
+     "r_per_trade": -0.05446336996995487,
+     "win_rate": 0.3867924528301887
+    }
+   },
+   "dline": {
+    "hi": 0.24250745916395192,
+    "lo": -0.14160328318923757,
+    "n": 379,
+    "net_r": 19.12134134720837,
+    "r_per_trade": 0.05045208798735718,
+    "win_rate": 0.2796833773087071
+   },
+   "nested": {
+    "hi": 0.04602661504517794,
+    "lo": -0.13977757144718284,
+    "n": 749,
+    "net_r": -35.10973317255083,
+    "r_per_trade": -0.04687547820100245,
+    "win_rate": 0.3885180240320427
+   }
+  },
+  "v2": {
+   "all": {
+    "hi": 0.10935338688851226,
+    "lo": -0.08852888287769953,
+    "n": 795,
+    "net_r": 8.277740344298067,
+    "r_per_trade": 0.010412252005406374,
+    "win_rate": 0.37358490566037733
+   },
+   "by_coin": {
+    "BTCUSDT": {
+     "hi": 0.33430022314497787,
+     "lo": -0.14595478344160828,
+     "n": 130,
+     "net_r": 12.242453580719022,
+     "r_per_trade": 0.0941727198516848,
+     "win_rate": 0.4307692307692308
+    },
+    "ETHUSDT": {
+     "hi": 0.24177786059882997,
+     "lo": -0.18459502051855567,
+     "n": 169,
+     "net_r": 4.831949986783178,
+     "r_per_trade": 0.028591420040137146,
+     "win_rate": 0.38461538461538464
+    },
+    "HYPEUSDT": {
+     "hi": 0.014148785510263273,
+     "lo": -0.6153337051001846,
+     "n": 58,
+     "net_r": -17.434362668107717,
+     "r_per_trade": -0.30059245979496063,
+     "win_rate": 0.27586206896551724
+    },
+    "TAOUSDT": {
+     "hi": 0.29212222881063155,
+     "lo": -0.09989363776463837,
+     "n": 220,
+     "net_r": 21.14514501505925,
+     "r_per_trade": 0.09611429552299659,
+     "win_rate": 0.39090909090909093
+    },
+    "ZECUSDT": {
+     "hi": 0.13264727170452045,
+     "lo": -0.2473944787701689,
+     "n": 218,
+     "net_r": -12.50744557015568,
+     "r_per_trade": -0.05737360353282422,
+     "win_rate": 0.3394495412844037
+    }
+   },
+   "by_family_timeframe": {
+    "dline 1h": {
+     "hi": 0.42887778163772994,
+     "lo": -0.15005923351577002,
+     "n": 144,
+     "net_r": 20.074935464781113,
+     "r_per_trade": 0.13940927406097994,
+     "win_rate": 0.3263888888888889
+    },
+    "nested 15m": {
+     "hi": 0.17609126296158195,
+     "lo": -0.1491446551042515,
+     "n": 268,
+     "net_r": 3.610845452882277,
+     "r_per_trade": 0.013473303928665211,
+     "win_rate": 0.3917910447761194
+    },
+    "nested 1h": {
+     "hi": 0.23775147398157945,
+     "lo": -0.19793111075832195,
+     "n": 141,
+     "net_r": 2.8073356072396516,
+     "r_per_trade": 0.019910181611628736,
+     "win_rate": 0.3971631205673759
+    },
+    "nested 30m": {
+     "hi": 0.09081488774251673,
+     "lo": -0.24135518675578116,
+     "n": 242,
+     "net_r": -18.215376180604995,
+     "r_per_trade": -0.07527014950663222,
+     "win_rate": 0.3677685950413223
+    }
+   },
+   "dline": {
+    "hi": 0.42887778163772994,
+    "lo": -0.15005923351577002,
+    "n": 144,
+    "net_r": 20.074935464781113,
+    "r_per_trade": 0.13940927406097994,
+    "win_rate": 0.3263888888888889
+   },
+   "nested": {
+    "hi": 0.084342881894565,
+    "lo": -0.12058618487607976,
+    "n": 651,
+    "net_r": -11.797195120483053,
+    "r_per_trade": -0.018121651490757378,
+    "win_rate": 0.38402457757296465
+   }
+  }
+ },
+ "common": {
+  "n": 640,
+  "same_ladder": 552
+ },
+ "config_sha12": "6865e4e3e92f",
+ "config_version": 3,
+ "counts": {
+  "v1": {
+   "coin": {
+    "BTCUSDT": 177,
+    "ETHUSDT": 264,
+    "HYPEUSDT": 70,
+    "TAOUSDT": 313,
+    "ZECUSDT": 304
+   },
+   "family": {
+    "dline": 379,
+    "nested": 749
+   },
+   "family_timeframe": {
+    "dline 1h": 379,
+    "nested 15m": 416,
+    "nested 1h": 121,
+    "nested 30m": 212
+   },
+   "period": {
+    "2023-11..2024-10": 482,
+    "2024-11..2025-10": 646
+   },
+   "timeframe": {
+    "15m": 416,
+    "1h": 500,
+    "30m": 212
+   },
+   "trades": 1128
+  },
+  "v2": {
+   "coin": {
+    "BTCUSDT": 130,
+    "ETHUSDT": 169,
+    "HYPEUSDT": 58,
+    "TAOUSDT": 220,
+    "ZECUSDT": 218
+   },
+   "family": {
+    "dline": 144,
+    "nested": 651
+   },
+   "family_timeframe": {
+    "dline 1h": 144,
+    "nested 15m": 268,
+    "nested 1h": 141,
+    "nested 30m": 242
+   },
+   "period": {
+    "2023-11..2024-10": 330,
+    "2024-11..2025-10": 465
+   },
+   "timeframe": {
+    "15m": 268,
+    "1h": 285,
+    "30m": 242
+   },
+   "trades": 795
+  }
+ },
+ "dropped": {
+  "dline 1h": {
+   "dline_stop_too_close_for_fees": 303,
+   "position_open_on_coin": 67
+  },
+  "nested 15m": {
+   "live_checks": 604,
+   "nested_against_4h_trend": 784,
+   "nested_stage_below_minimum": 6097,
+   "position_open_on_coin": 141
+  },
+  "nested 1h": {
+   "live_checks": 253,
+   "nested_stage_below_minimum": 1579,
+   "position_open_on_coin": 85
+  },
+  "nested 30m": {
+   "live_checks": 460,
+   "nested_stage_below_minimum": 3078,
+   "position_open_on_coin": 168
+  }
+ },
+ "holdout_v2": {
+  "coin": {
+   "BTCUSDT": 265,
+   "ETHUSDT": 382,
+   "ZECUSDT": 338
+  },
+  "dropped": {
+   "dline 1h": {
+    "dline_reward_risk_below_minimum": 3,
+    "dline_stop_too_close_for_fees": 389,
+    "position_open_on_coin": 97
+   },
+   "nested 15m": {
+    "live_checks": 822,
+    "nested_against_4h_trend": 1033,
+    "nested_stage_below_minimum": 8935,
+    "position_open_on_coin": 182
+   },
+   "nested 1h": {
+    "live_checks": 301,
+    "nested_stage_below_minimum": 2264,
+    "position_open_on_coin": 138
+   },
+   "nested 30m": {
+    "live_checks": 650,
+    "nested_stage_below_minimum": 4542,
+    "position_open_on_coin": 213
+   }
+  },
+  "family": {
+   "dline": 213,
+   "nested": 772
+  },
+  "family_timeframe": {
+   "dline 1h": 213,
+   "nested 15m": 311,
+   "nested 1h": 176,
+   "nested 30m": 285
+  },
+  "file": "holdout_v2.json",
+  "period": {
+   "2020": 262,
+   "2021": 341,
+   "2022": 276,
+   "2023-01..2023-10": 106
+  },
+  "sha256": "5e48eeb3d08997459111d62da8ae29a771374f010d29b8864cfad54caba24c4c",
+  "signals": 20554,
+  "timeframe": {
+   "15m": 311,
+   "1h": 389,
+   "30m": 285
+  },
+  "trades": 985
+ },
+ "retest": [
+  {
+   "candidate_id": "stop-be-after-tp1",
+   "hash12": "0a89840ffd74",
+   "v1": {
+    "ci_high": 0.01101,
+    "ci_low": -0.05983,
+    "config_sha12": "841c1e7f54cd",
+    "diff_per_trade": -0.02441,
+    "passed": false,
+    "periods_better": 0,
+    "v1_rows": 1
+   },
+   "v2": {
+    "ci_high": -0.00369,
+    "ci_low": -0.11125,
+    "config_sha12": "6865e4e3e92f",
+    "diff_per_trade": -0.05747,
+    "passed": false,
+    "periods_better": 0,
+    "periods_total": 2,
+    "trades": 795,
+    "trades_cand": 795
+   },
+   "v2_by_family": {
+    "dline": -0.0850539308255309,
+    "nested": -0.05136929714563392
+   }
+  },
+  {
+   "candidate_id": "stop-minus-half-after-tp1",
+   "hash12": "18708def3f27",
+   "v1": {
+    "ci_high": 0.01625,
+    "ci_low": -0.04722,
+    "config_sha12": "21aa7b93c4b2",
+    "diff_per_trade": -0.01548,
+    "passed": false,
+    "periods_better": 0,
+    "v1_rows": 2
+   },
+   "v2": {
+    "ci_high": 0.00452,
+    "ci_low": -0.07055,
+    "config_sha12": "6865e4e3e92f",
+    "diff_per_trade": -0.03302,
+    "passed": false,
+    "periods_better": 0,
+    "periods_total": 2,
+    "trades": 795,
+    "trades_cand": 795
+   },
+   "v2_by_family": {
+    "dline": 0.00918648979765846,
+    "nested": -0.042351931984357924
+   }
+  },
+  {
+   "candidate_id": "stop-be-on-close-beyond-tp1",
+   "hash12": "daba30bbfd27",
+   "v1": {
+    "ci_high": 0.0008,
+    "ci_low": -0.07302,
+    "config_sha12": "21aa7b93c4b2",
+    "diff_per_trade": -0.03611,
+    "passed": false,
+    "periods_better": 0,
+    "v1_rows": 2
+   },
+   "v2": {
+    "ci_high": 0.01243,
+    "ci_low": -0.07601,
+    "config_sha12": "6865e4e3e92f",
+    "diff_per_trade": -0.03179,
+    "passed": false,
+    "periods_better": 0,
+    "periods_total": 2,
+    "trades": 795,
+    "trades_cand": 795
+   },
+   "v2_by_family": {
+    "dline": -0.04364301493929462,
+    "nested": -0.029164480852254898
+   }
+  },
+  {
+   "candidate_id": "stop-be-after-tp2",
+   "hash12": "7304a45b2eae",
+   "v1": {
+    "ci_high": 0.00671,
+    "ci_low": -0.01737,
+    "config_sha12": "21aa7b93c4b2",
+    "diff_per_trade": -0.00533,
+    "passed": false,
+    "periods_better": 0,
+    "v1_rows": 2
+   },
+   "v2": {
+    "ci_high": 0.00471,
+    "ci_low": -0.01943,
+    "config_sha12": "6865e4e3e92f",
+    "diff_per_trade": -0.00736,
+    "passed": false,
+    "periods_better": 0,
+    "periods_total": 2,
+    "trades": 795,
+    "trades_cand": 795
+   },
+   "v2_by_family": {
+    "dline": 0.010153186584422482,
+    "nested": -0.011237484671503066
+   }
+  },
+  {
+   "candidate_id": "tp1-30-minus-half",
+   "hash12": "de16af02ff50",
+   "v1": {
+    "ci_high": 0.04402,
+    "ci_low": -0.03658,
+    "config_sha12": "21aa7b93c4b2",
+    "diff_per_trade": 0.00372,
+    "passed": false,
+    "periods_better": 1,
+    "v1_rows": 2
+   },
+   "v2": {
+    "ci_high": 0.05388,
+    "ci_low": -0.04302,
+    "config_sha12": "6865e4e3e92f",
+    "diff_per_trade": 0.00543,
+    "passed": false,
+    "periods_better": 1,
+    "periods_total": 2,
+    "trades": 795,
+    "trades_cand": 657
+   },
+   "v2_by_family": {
+    "dline": -0.00810645199530526,
+    "nested": 0.008426228437431462
+   }
+  },
+  {
+   "candidate_id": "tp2-time-exit-12",
+   "hash12": "387827137337",
+   "v1": {
+    "ci_high": -0.02098,
+    "ci_low": -0.10171,
+    "config_sha12": "21aa7b93c4b2",
+    "diff_per_trade": -0.06134,
+    "passed": false,
+    "periods_better": 0,
+    "v1_rows": 2
+   },
+   "v2": {
+    "ci_high": -0.01138,
+    "ci_low": -0.10459,
+    "config_sha12": "6865e4e3e92f",
+    "diff_per_trade": -0.05798,
+    "passed": false,
+    "periods_better": 0,
+    "periods_total": 2,
+    "trades": 795,
+    "trades_cand": 795
+   },
+   "v2_by_family": {
+    "dline": -0.0750911955916425,
+    "nested": -0.05419843650996027
+   }
+  },
+  {
+   "candidate_id": "runner-swing-x4",
+   "hash12": "84acc7d4b98e",
+   "v1": {
+    "ci_high": 0.00774,
+    "ci_low": -0.00997,
+    "config_sha12": "841c1e7f54cd",
+    "diff_per_trade": -0.00111,
+    "passed": false,
+    "periods_better": 0,
+    "v1_rows": 1
+   },
+   "v2": {
+    "ci_high": 0.01969,
+    "ci_low": -0.00757,
+    "config_sha12": "6865e4e3e92f",
+    "diff_per_trade": 0.00606,
+    "passed": false,
+    "periods_better": 1,
+    "periods_total": 2,
+    "trades": 795,
+    "trades_cand": 795
+   },
+   "v2_by_family": {
+    "dline": 0.0,
+    "nested": 0.0074056887946029205
+   }
+  },
+  {
+   "candidate_id": "runner-swing-from-tp2",
+   "hash12": "2ddf88602b84",
+   "v1": {
+    "ci_high": 0.01263,
+    "ci_low": -0.00957,
+    "config_sha12": "841c1e7f54cd",
+    "diff_per_trade": 0.00153,
+    "passed": false,
+    "periods_better": 1,
+    "v1_rows": 1
+   },
+   "v2": {
+    "ci_high": 0.01272,
+    "ci_low": -0.02158,
+    "config_sha12": "6865e4e3e92f",
+    "diff_per_trade": -0.00443,
+    "passed": false,
+    "periods_better": 0,
+    "periods_total": 2,
+    "trades": 795,
+    "trades_cand": 795
+   },
+   "v2_by_family": {
+    "dline": 0.0,
+    "nested": -0.005411737291786035
+   }
+  },
+  {
+   "candidate_id": "runner-giveback-lock",
+   "hash12": "6944c2bac534",
+   "v1": {
+    "ci_high": 0.00842,
+    "ci_low": -0.02601,
+    "config_sha12": "841c1e7f54cd",
+    "diff_per_trade": -0.0088,
+    "passed": false,
+    "periods_better": 0,
+    "v1_rows": 1
+   },
+   "v2": {
+    "ci_high": -0.00115,
+    "ci_low": -0.04826,
+    "config_sha12": "6865e4e3e92f",
+    "diff_per_trade": -0.0247,
+    "passed": false,
+    "periods_better": 0,
+    "periods_total": 2,
+    "trades": 795,
+    "trades_cand": 795
+   },
+   "v2_by_family": {
+    "dline": 0.0,
+    "nested": -0.030169558869928035
+   }
+  },
+  {
+   "candidate_id": "stop-struct-swing-trade",
+   "hash12": "434877d9e505",
+   "v1": {
+    "ci_high": 0.01097,
+    "ci_low": -0.05993,
+    "config_sha12": "841c1e7f54cd",
+    "diff_per_trade": -0.02448,
+    "passed": false,
+    "periods_better": 0,
+    "v1_rows": 1
+   },
+   "v2": {
+    "ci_high": 0.00494,
+    "ci_low": -0.09036,
+    "config_sha12": "6865e4e3e92f",
+    "diff_per_trade": -0.04271,
+    "passed": false,
+    "periods_better": 0,
+    "periods_total": 2,
+    "trades": 795,
+    "trades_cand": 795
+   },
+   "v2_by_family": {
+    "dline": 0.0,
+    "nested": -0.05215560608793593
+   }
+  },
+  {
+   "candidate_id": "stop-struct-swing-htf",
+   "hash12": "5e80be129058",
+   "v1": {
+    "ci_high": 0.01106,
+    "ci_low": -0.05977,
+    "config_sha12": "841c1e7f54cd",
+    "diff_per_trade": -0.02436,
+    "passed": false,
+    "periods_better": 0,
+    "v1_rows": 1
+   },
+   "v2": {
+    "ci_high": 0.00548,
+    "ci_low": -0.08961,
+    "config_sha12": "6865e4e3e92f",
+    "diff_per_trade": -0.04206,
+    "passed": false,
+    "periods_better": 0,
+    "periods_total": 2,
+    "trades": 795,
+    "trades_cand": 795
+   },
+   "v2_by_family": {
+    "dline": 0.0,
+    "nested": -0.05136929714563392
+   }
+  },
+  {
+   "candidate_id": "stop-struct-step-lock",
+   "hash12": "f1b81ea48562",
+   "v1": {
+    "ci_high": 0.00801,
+    "ci_low": -0.06499,
+    "config_sha12": "841c1e7f54cd",
+    "diff_per_trade": -0.02849,
+    "passed": false,
+    "periods_better": 0,
+    "v1_rows": 1
+   },
+   "v2": {
+    "ci_high": 0.00015,
+    "ci_low": -0.09731,
+    "config_sha12": "6865e4e3e92f",
+    "diff_per_trade": -0.04858,
+    "passed": false,
+    "periods_better": 0,
+    "periods_total": 2,
+    "trades": 795,
+    "trades_cand": 795
+   },
+   "v2_by_family": {
+    "dline": 0.0,
+    "nested": -0.05932382319872033
+   }
+  },
+  {
+   "candidate_id": "stop-struct-range",
+   "hash12": "34e5b9febc16",
+   "v1": {
+    "ci_high": 0.01232,
+    "ci_low": -0.0584,
+    "config_sha12": "841c1e7f54cd",
+    "diff_per_trade": -0.02304,
+    "passed": false,
+    "periods_better": 0,
+    "v1_rows": 1
+   },
+   "v2": {
+    "ci_high": 0.00703,
+    "ci_low": -0.08797,
+    "config_sha12": "6865e4e3e92f",
+    "diff_per_trade": -0.04047,
+    "passed": false,
+    "periods_better": 0,
+    "periods_total": 2,
+    "trades": 795,
+    "trades_cand": 795
+   },
+   "v2_by_family": {
+    "dline": 0.0,
+    "nested": -0.04942388580905096
+   }
+  },
+  {
+   "candidate_id": "stop-struct-no-be-swing-from-tp2",
+   "hash12": "fc7429c4bd1e",
+   "v1": {
+    "ci_high": 0.00515,
+    "ci_low": -0.00387,
+    "config_sha12": "841c1e7f54cd",
+    "diff_per_trade": 0.00064,
+    "passed": false,
+    "periods_better": 1,
+    "v1_rows": 1
+   },
+   "v2": {
+    "ci_high": 0.00377,
+    "ci_low": -0.00622,
+    "config_sha12": "6865e4e3e92f",
+    "diff_per_trade": -0.00123,
+    "passed": false,
+    "periods_better": 1,
+    "periods_total": 2,
+    "trades": 795,
+    "trades_cand": 795
+   },
+   "v2_by_family": {
+    "dline": 0.0,
+    "nested": -0.0014986435978798485
+   }
+  }
+ ],
+ "slippage_bps": 3,
+ "v1_sha12": "ef7c37ad19a1",
+ "v2_sha12": "deda70d865ee",
+ "wide_stops": {
+  "all": 70,
+  "dline": 13,
+  "nested": 57
+ }
+}

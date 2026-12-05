@@ -7,6 +7,11 @@ the schema and the scoring.
 ## Setup (the owner or the parent session gives you these)
 
 - `DATA` = the data folder (outside the repo) holding `klines/`, `klines1m/`, `funding/`, `trades/`.
+  From 5 Dec 2026 the loop runs on the **version 2 trade sets** (`trades/dev_v2.json`, and
+  `trades/holdout_v2.json` when a candidate has passed dev): the trades the live entry rules
+  would take (README, "Trade set history"). `config.json` points at them and the runner refuses
+  any other file, so there is nothing to choose. If `DATA` does not exist, the parent session
+  builds it as "Building DATA" below says.
 - `N` = the most candidates you may create in this run (default **3**; with owner ideas,
   min(5, max(3, number of owner ideas)), see "Owner ideas").
 - `IDEAS` = the owner's confirmed ideas for tonight, if any: the JSON printed by
@@ -15,12 +20,51 @@ the schema and the scoring.
 - A branch named `claude/lab-<topic>` (your agent's prefix). Never push to `main` or to another
   agent's branch.
 
+## Building DATA (the version 2 sets)
+
+Done by the parent session, or by you when the owner's brief says so. It is the only step that
+uses the network besides `git`: public candles and funding from `data.binance.vision`, nothing
+else. Keep the folder outside `research/` and `backend/`; downloads are untrusted data. Run from
+`backend/` so that `app` imports.
+
+```bash
+D=/path/outside/the/repo/lab-data-v2
+ALL=BTCUSDT,ETHUSDT,ZECUSDT,TAOUSDT,HYPEUSDT
+# 1. candles and funding for the dev period (months before a coin was listed print "missing")
+python3 -I ../research/backtests/download_klines.py $D/klines   $ALL 15m,30m,1h,2h,4h 2023-09 2025-12-01
+python3 -I ../research/backtests/download_klines.py $D/klines1m $ALL 1m 2023-09 2025-12-01
+python3 -I ../research/backtests/download_klines.py $D/funding  $ALL funding 2023-09 2025-12-01
+# 2. raw detector signals, dev period: every coin x (nested 15m, nested 30m, nested 1h, dline 1h)
+#    x the four half-years 2023-11-01 2024-05-01 2024-11-01 2025-05-01 2025-11-01 (80 files;
+#    0.5 to 3 minutes each, run a few in parallel)
+PYTHONPATH=src .venv/bin/python ../research/lab/signals.py $D BTCUSDT nested 15m 2023-11-01 2024-05-01
+# ... the other 79
+# 3. the set; the last line prints its fingerprint
+python -I ../research/lab/build_trades.py --data $D --set dev        # must print sha deda70d865ee
+```
+
+The fingerprint must be the one registered in `trade_sets.json` (dev v2: `deda70d865ee...`,
+795 trades). The archives are fixed files and the build is deterministic, so a rebuilt folder
+gives the same set; `run.py` refuses to run when it does not. If it does not match, stop and
+report: do not edit `trade_sets.json`, `config.json` or the set.
+
+The holdout set is built **only when a candidate has passed dev**, the same way with the holdout
+period: candles from `2020-01` for BTC, ETH and ZEC into the same folders (steps 1 with
+`BTCUSDT,ETHUSDT,ZECUSDT ... 2020-01 2025-12-01`), signals for those three coins over the eight
+half-years from `2020-01-01` to `2023-11-01` (the last one ends `2023-11-01`), then
+`build_trades.py --data $D --set holdout` (must print the holdout fingerprint registered in
+`trade_sets.json`). Building it prints only a count and a fingerprint. Never open the file,
+never print its trades or their results, and run nothing on it except the one `run.py --set
+holdout` of a dev-passer (rule 5).
+
 ## Hard rules
 
 1. **Never edit** `run.py`, `replay.py`, `schema.py`, `stats.py`, `store.py`, `losers.py`,
    `detail.py`, `backfill_detail.py`,
-   `signals.py`, `build_trades.py`, `export_live.py`, `export_web.py`, `config.json`, the trade
-   sets or manifest in `DATA`, `tests/`, or any row already in `leaderboard.csv`. The pass rule is
+   `signals.py`, `build_trades.py`, `export_live.py`, `export_web.py`, `trade_set_v2_report.py`,
+   `config.json`, `trade_sets.json` (the register of set fingerprints), the trade
+   sets or manifest in `DATA`, `tests/`, any row already in `leaderboard.csv`, or any existing
+   file in `results/` (`results/V1_RECORD.sha256` pins the version 1 record). The pass rule is
    fixed. If you think the harness is wrong, write that in the journal and stop; do not fix it
    yourself. Only the owner changes `config.json` (README, "Config history"); after such a change
    earlier rows stay as they are and a candidate needs a new dev run under the current config
@@ -33,12 +77,13 @@ the schema and the scoring.
    writes and removes them, you never edit one by hand).
 3. **No network, no API keys, no LLM calls, no secrets.** The runner is offline. The one allowed
    network use is `git` against this repository's own remote: `git fetch` of its branches (the
-   "Owner ideas" step 1 below) and the final `git push` of your own branch. Nothing else reaches
-   the network.
+   "Owner ideas" step 1 below) and the final `git push` of your own branch. The data folder is the
+   one exception, and only when your brief asks you to build it: `download_klines.py` from
+   `data.binance.vision` ("Building DATA"). Nothing else reaches the network.
 4. **At most `N` candidates per run.** A candidate is one idea: one change (or one filter), fixed
    numbers, written before it is run. Do not sweep numbers: no "same rule, threshold 1.0, 1.2, 1.5".
    A second variant of the same idea counts against `N`.
-5. **The holdout is for confirmation, not for exploring.** Never open `holdout.json`, never read
+5. **The holdout is for confirmation, not for exploring.** Never open `holdout_v2.json`, never read
    holdout results for any candidate other than the one you are running, never rerun a candidate
    on the holdout (the runner refuses it anyway). Do not look for a way around the lock.
 6. **Never tune a candidate after seeing its holdout result.** If it fails, it stays failed. Write
@@ -47,10 +92,14 @@ the schema and the scoring.
 
 ## Each run
 
-1. **Read.** `results/losers_dev.md` (baseline losing-trade diagnostics; regenerate with
+1. **Read.** `results/losers_dev_v2.md` (baseline losing-trade diagnostics on the version 2 dev
+   set; `losers_dev.md` is the version 1 record; regenerate with
    `python -I research/lab/losers.py --data DATA` if missing), `leaderboard.csv` (what has been
    tried, what passed, how many trials), and the last entries of `JOURNAL.md`. Do not repeat an
-   idea already on the leaderboard (same hash) or one the journal says to avoid.
+   idea already on the leaderboard **on the current set** (same hash and the current
+   `set_sha12`) or one the journal says to avoid. Rows with set `ef7c37ad19a1` are the version 1
+   record: an idea tried only there may be tried again on version 2, and counts against `N`.
+   `results/trade_set_v2_dev.md` has the version 2 baseline per family, timeframe and coin.
 2. **Hypothesis.** Write one sentence in plain words: what kind of losing trade the change should
    fix, and why it should not break winners. Base it on the diagnostics.
 3. **Candidate.** Create one file `candidates/<id>.json` following the schema in `README.md`.
@@ -115,7 +164,9 @@ the scope (`family`, `coins`, `timeframe`), `confirmed_payload` and `confirmed_s
    `export_web.py` then lists the idea in `ideaIds` on the candidate's leaderboard rows and the app
    shows its result.
 5. **A duplicate of a candidate already tested.** If the confirmed rule normalizes to a candidate
-   hash already on `leaderboard.csv` (`python -I -c` with `schema.candidate_hash(schema.normalize(...))`
+   hash already on `leaderboard.csv` **with the current set** (`set_sha12` of dev v2; a hash seen
+   only on the version 1 set `ef7c37ad19a1` is run again on version 2 with the existing candidate
+   file, and its idea is linked to that candidate) (`python -I -c` with `schema.candidate_hash(schema.normalize(...))`
    from `research/lab/`), do not re-run it and do not create a new candidate: add the idea id to
    that existing candidate's entry in `idea_links.json`, turning the value into a list
    (`"<candidate id>": ["<earlier idea id>", "<this idea id>"]`, or `[<this idea id>]` when the

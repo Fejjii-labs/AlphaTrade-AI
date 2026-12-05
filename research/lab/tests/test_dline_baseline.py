@@ -32,7 +32,7 @@ def trade(family="dline", be=True, ladder=LADDER):
 
 def test_the_committed_config_is_version_2_with_dline_break_even_off():
     config, _ = store.load_config(os.path.join(LAB, "config.json"))
-    assert config["version"] == 2
+    assert config["version"] >= 2  # version 3 changed the sets only (test_trade_set_v2.py)
     assert config["baseline_rules"]["dline"] == {"be_after_tp1": False}
     assert config["baseline_rules"]["nested"] == {"be_after_tp1": False}
     assert "no stop move after any target" in config["baseline"]["dline"]

@@ -17,7 +17,7 @@ OTHER = "1c8f9a8d-2e3b-4d4c-8f9a-8b7c6d5e4f3a"
 @pytest.fixture
 def lab(tmp_path):
     """A copy of the lab inputs export_web reads (leaderboard, config, candidates)."""
-    for name in ("leaderboard.csv", "config.json"):
+    for name in ("leaderboard.csv", "config.json", "trade_sets.json"):
         shutil.copy(os.path.join(LAB, name), tmp_path / name)
     shutil.copytree(os.path.join(LAB, "candidates"), tmp_path / "candidates")
     return tmp_path
