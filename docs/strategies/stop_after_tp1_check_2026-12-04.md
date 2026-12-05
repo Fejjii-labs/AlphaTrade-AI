@@ -222,3 +222,10 @@ dline: diff per trade by coin [95%]:
 | V4 | +0.043 [-0.12, +0.21] (n=64) | +0.056 [-0.08, +0.19] (n=100) | -0.105 [-0.18, -0.03] (n=17) | +0.055 [-0.05, +0.16] (n=96) | +0.020 [-0.10, +0.14] (n=102) |
 | V5 | +0.027 [-0.16, +0.21] (n=64) | -0.086 [-0.19, +0.02] (n=100) | +0.343 [-0.17, +0.85] (n=17) | -0.047 [-0.13, +0.03] (n=96) | -0.042 [-0.12, +0.04] (n=102) |
 
+## Update, 5 Dec 2026: D-line re-checked against the live baseline
+
+The D-line caveat above is resolved. The lab's D-line baseline was corrected to the live exits (no
+stop move after TP1) and the five variants were re-run against it: none passed, and on D-line all
+five are now slightly worse than the live exits. See
+`docs/strategies/dline_baseline_retest_2026-12-05.md`. The numbers above stay as the record under
+the old baseline (config `841c1e7f54cd`).
