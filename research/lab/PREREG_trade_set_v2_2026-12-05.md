@@ -150,3 +150,30 @@ Binance candles stand in for BloFin; funding is an estimate; the gates in the ta
 modelled; one-minute bars decide the order inside a minute (stop first). The trade sets are fixed:
 a candidate that changes exit timing does not change which later signals the one-position rule
 would have blocked.
+
+## Amendment 1 (5 Dec 2026, after independent review; before any holdout use)
+
+The text above is unchanged. One rule was built wrongly and is corrected here.
+
+- **Rule 7, 4h trend.** The first build treated the trend as unknown only with fewer than 51 closed
+  4h candles. Live asks its market source for at least 150 (`services/governed_blofin_demo.py`,
+  `_nested_trend_refusal`, `min_final_bars=TREND_READ_BARS`) and treats a failed read as unknown,
+  so with 51 to 149 closed candles live does not trade Nested 15m. The corrected rule: **fewer
+  than 150 closed 4h candles = unknown = no trade** (`config.json`
+  `trend_4h_unknown_below_read_bars`). It only matters in the first 25 days of a coin's candles
+  (TAO and HYPE after listing on dev; the start of 2020 on the holdout).
+- **Consequence.** Both sets were rebuilt: dev `deda70d865ee` (795) -> `ceb1939b66e6` (791);
+  holdout `5e48eeb3d089` (985) -> `481647ac3bc4` (980). The config SHA changed
+  (`6865e4e3e92f` -> `70c8b0e23495`, still version 3, never merged in its first form). The first
+  build is recorded in `trade_sets.json` `superseded`.
+- **The holdout was not involved.** No candidate and no report had run on either holdout build,
+  and nothing of either was read: only fingerprints and counts.
+- **Dev had been seen.** The baseline and the fourteen candidates had already been run on the
+  first dev build (all failed). They were re-run unchanged on the corrected set, in the same
+  order; the 14 rows of the first build existed only on this branch and were removed from it
+  (commit `36a4834a` keeps them). The corrected numbers differ in the third decimal; no pass or
+  fail changed. The correction was not chosen by looking at results: it came from the review of
+  the live code.
+- **Also from the review.** `run.py` now refuses any config that is not the registered current
+  one and opens a locked set only with the lab's own leaderboard; a re-run on another trade set
+  counts as another dev trial.

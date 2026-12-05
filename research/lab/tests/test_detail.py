@@ -16,7 +16,7 @@ from test_run_e2e import env, go, key12, write_cand  # noqa: F401  (env is a fix
 def runner_run(env, cand):  # noqa: F811
     import run as runner
 
-    return runner.run(cand, "dev", env["data"], config_path=env["cfg"], leaderboard=env["lb"],
+    return runner.run(cand, "dev", env["data"], config_path=env["cfg"], leaderboard=env["lb"], register=env["reg"],
                       out_dir=env["out"], quiet=False)
 
 

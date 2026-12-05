@@ -38,6 +38,19 @@ def load_config(path: str) -> tuple[dict, str]:
 REGISTER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trade_sets.json")
 
 
+def check_config_registered(config_sha: str, register: str | None = None) -> None:
+    """Refuse any config that is not the register's ``current_config``.
+
+    A copied config that drops ``locked`` or ``set_version``, or loosens the pass rule, has another
+    SHA-256 and never runs: not on dev, not on the holdout. Only a maintainer changes the register.
+    """
+    with open(register or REGISTER) as handle:
+        current = json.load(handle).get("current_config")
+    if not current or config_sha[:12] != current:
+        raise LabError(f"config {config_sha[:12]} is not the registered current config ({current}, "
+                       "trade_sets.json). Refusing to run.")
+
+
 def registered_set(set_version: int, set_name: str, register: str | None = None) -> dict | None:
     """The entry of one set in ``trade_sets.json`` ({"sha256", "trades", ...}), or None."""
     with open(register or REGISTER) as handle:

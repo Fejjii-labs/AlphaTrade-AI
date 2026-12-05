@@ -40,13 +40,18 @@ def reference_trend(closes):  # backend services/nested_htf_trend.htf_trend, cop
 def test_the_4h_trend_reads_only_closed_candles_and_at_most_150_of_them():
     closes = [100.0] * 60 + [float(100 + i) for i in range(1, 200)]
     h4 = bars_4h(closes)
-    for k in (40, 51, 52, 120, 200, 259):
+    for k in (150, 151, 200, 259):
         ms = T0 + k * H4  # the first k candles are closed at ms
-        assert build_trades.trend_4h_live(h4, ms) == reference_trend(closes[max(0, k - 150):k])
+        assert build_trades.trend_4h_live(h4, ms) == reference_trend(closes[k - 150:k]) == 1
         assert build_trades.trend_4h_live(h4, ms + H4 - MIN) == build_trades.trend_4h_live(h4, ms)
-    assert build_trades.trend_4h_live(h4, T0 + 50 * H4) == 0  # 50 candles: unknown
-    falling = bars_4h([float(300 - i) for i in range(100)])
-    assert build_trades.trend_4h_live(falling, T0 + 100 * H4) == -1
+    # live asks for at least 150 closed 4h candles; with fewer the trend is unknown (no trade)
+    for k in (40, 51, 120, 149):
+        assert reference_trend(closes[:k]) != 0 or k < 51
+        assert build_trades.trend_4h_live(h4, T0 + k * H4) == 0
+    falling = bars_4h([float(300 - i) for i in range(200)])
+    assert build_trades.trend_4h_live(falling, T0 + 200 * H4) == -1
+    assert build_trades.trend_4h_live(falling, T0 + 149 * H4) == 0
+    assert build_trades.trend_4h_live(falling, T0 + 149 * H4, need_full_read=False) == -1  # not the live rule
 
 
 def test_htf_swings_come_from_the_256_trigger_candles_grouped_four_at_a_time():
@@ -68,15 +73,19 @@ def test_htf_swings_come_from_the_256_trigger_candles_grouped_four_at_a_time():
     assert build_trades.htf_levels_live(gap, "1h", ms, 1) == []
 
 
-def market(sym_price=100.0, n=400, trend=1):
+def market(sym_price=100.0, n=800, trend=1):
     mk = make_market(flat_rows(n * 60, sym_price), n_bars=n, price=sym_price)
     mk.bars["15m"], mk.bars["30m"] = flat_bars("15m", 4 * n, sym_price), flat_bars("30m", 2 * n, sym_price)
-    closes = [sym_price - trend * 20 + trend * 0.1 * i for i in range(len(mk.bars["4h"]["c"]))]
+    mk.bars["4h"] = flat_bars("4h", 200, sym_price)
+    closes = [sym_price - trend * 20 + trend * 0.1 * i for i in range(200)]
     mk.bars["4h"]["c"] = np.array(closes)
     return mk
 
 
-def nested_row(tf="15m", direction="long", stage="N2", at=T0 + 300 * HOUR):
+AT = T0 + 700 * HOUR  # 175 closed 4h candles: the trend is known
+
+
+def nested_row(tf="15m", direction="long", stage="N2", at=AT):
     from datetime import UTC, datetime
     sign = 1 if direction == "long" else -1
     return {"family": "nested", "symbol": "BTCUSDT", "timeframe": tf, "direction": direction,
@@ -84,7 +93,7 @@ def nested_row(tf="15m", direction="long", stage="N2", at=T0 + 300 * HOUR):
             "stop": str(100 - sign * 1.0), "target": str(100 + sign * 3.0)}
 
 
-def dline_row(stop, direction="long", at=T0 + 300 * HOUR):
+def dline_row(stop, direction="long", at=AT):
     from datetime import UTC, datetime
     sign = 1 if direction == "long" else -1
     risk = abs(100 - stop)
@@ -101,10 +110,10 @@ def test_nested_15m_trades_only_with_the_4h_trend_and_other_timeframes_are_not_f
     assert build_trades.build_one_reason(nested_row("30m", "short"), up, RULES)[1] is None
     assert build_trades.build_one_reason(nested_row("1h", "short"), up, RULES)[1] is None
     assert build_trades.build_one_reason(nested_row("15m", "short"), up, None)[1] is None  # the v1 build
-    young = market(trend=1)
-    young.bars["4h"] = {k: v[:40] for k, v in young.bars["4h"].items()}  # under 51 candles: unknown
-    early = nested_row("15m", "long", at=T0 + 150 * HOUR)
-    assert build_trades.build_one_reason(early, young, RULES) == (None, "nested_against_4h_trend")
+    early = nested_row("15m", "long", at=T0 + 596 * HOUR)  # 149 closed 4h candles: unknown, as live
+    assert build_trades.build_one_reason(early, up, RULES) == (None, "nested_against_4h_trend")
+    assert build_trades.build_one_reason(nested_row("15m", "long", at=T0 + 600 * HOUR), up, RULES)[1] is None
+    assert build_trades.build_one_reason(nested_row("30m", "long", at=T0 + 596 * HOUR), up, RULES)[1] is None
     assert build_trades.build_one_reason(nested_row(stage="N1"), up, RULES) == (None, "nested_stage_below_minimum")
 
 
@@ -128,6 +137,7 @@ def test_the_committed_config_is_version_3_and_only_the_sets_changed():
         "_comment": config["trade_set_rules"]["_comment"], "version": 2, "one_position_per": "coin",
         "nested": {"timeframes": ["15m", "30m", "1h"], "stages": ["N2", "N3", "N4_PLUS"],
                    "trend_4h_timeframes": ["15m"], "trend_4h_read_bars": 150,
+                   "trend_4h_unknown_below_read_bars": True,
                    "htf_swing_trigger_candles": 256},
         "dline": {"timeframes": ["1h"], "min_reward_risk_tp2": 2, "min_stop_distance_percent": 1.5}}
     assert config["baseline_rules"]["dline"] == {"be_after_tp1": False}
@@ -136,7 +146,10 @@ def test_the_committed_config_is_version_3_and_only_the_sets_changed():
     register = json.load(open(os.path.join(LAB, "trade_sets.json")))
     assert register["configs"][sha[:12]] == {"config_version": 3, "baseline_version": 2, "set_version": 2,
                                               "since": "2026-12-05"}
-    assert register["current_set_version"] == 2
+    assert register["current_set_version"] == 2 and register["current_config"] == sha[:12]
+    store.check_config_registered(sha)
+    with pytest.raises(store.LabError, match="not the registered current config"):
+        store.check_config_registered("21aa7b93c4b2" + "0" * 52)  # an earlier config no longer runs
 
 
 def test_the_register_holds_both_set_versions_and_no_outcome():
@@ -197,7 +210,8 @@ def test_rows_and_results_logged_on_the_version_1_set_are_untouched():
     assert {r["config_sha12"] for r in rows[:31]} == {"841c1e7f54cd", "21aa7b93c4b2"}
     new = rows[31:]
     assert new and all(r["set_sha12"] != "ef7c37ad19a1" for r in new)
-    assert all(r["set"] == "dev" or r["passed"] in {"0", "1"} for r in new)
+    assert not [r for r in rows if r["set"] == "holdout"]  # no candidate has used the holdout
+    assert {r["set_sha12"] for r in new} == {store.registered_set(2, "dev")["sha256"][:12]}
     with open(os.path.join(LAB, "results", "V1_RECORD.sha256")) as handle:
         record = [line.split() for line in handle if line.strip()]
     assert len(record) == 105  # every result file that existed before the version 2 sets

@@ -80,7 +80,8 @@ docstring) and merges the file with `build_trades.py --set dev --live live_trade
   (`config.json` `trade_set_rules`, read from the live code and the staging settings on
   2026-12-05; `PREREG_trade_set_v2_2026-12-05.md`):
   - Nested: 15m, 30m, 1h; stage N2 and later; 15m only with the 4h trend (last closed 4h close
-    against its EMA-50 over the last 150 candles, unknown = no trade); TP2/TP3 swings from the 256
+    against its EMA-50 over the last 150 candles; fewer than 150 closed 4h candles, as when a coin
+    is newly listed, = unknown = no trade); TP2/TP3 swings from the 256
     trigger candles the bot reads, grouped four at a time into the chart 4x up.
   - D-line: 1h; reward to TP2 at least 2x risk; stop at least 1.5% of the entry away.
   - Both: the live pre-trade checks (`bt3y_common.live_checks`); one open position per coin
@@ -102,11 +103,11 @@ docstring) and merges the file with `build_trades.py --set dev --live live_trade
 
 ## The current sets (version 2, built 2026-12-05)
 
-- **Dev** `deda70d865ee...`: 14,414 raw detector signals (BTC, ETH, ZEC, TAO, HYPE; TAO from 2024-04,
-  HYPE from 2024-11) gave 795 trades: 651 Nested and 144 D-line (Nested 15m 268,
-  30m 242, 1h 141; D-line 1h 144). Baseline at 3 bps: net +8.3R, +0.010R per trade (Nested -11.8R, D-line +20.1R)
+- **Dev** `ceb1939b66e6...`: 14,414 raw detector signals (BTC, ETH, ZEC, TAO, HYPE; TAO from 2024-04,
+  HYPE from 2024-11) gave 791 trades: 647 Nested and 144 D-line (Nested 15m 263,
+  30m 243, 1h 141; D-line 1h 144). Baseline at 3 bps: net +4.2R, +0.005R per trade (Nested -15.8R, D-line +20.1R)
   (`results/trade_set_v2_dev.md`). No live demo trades are in it (`export_live.py` has not been run).
-- **Holdout** `5e48eeb3d089...`: 985 trades (BTC, ETH, ZEC): 772 Nested and 213 D-line.
+- **Holdout** `481647ac3bc4...`: 980 trades (BTC, ETH, ZEC): 767 Nested and 213 D-line.
   Built so that a dev-passer can be confirmed at once; **never run and never read**: only its
   fingerprint and counts are known (`trade_sets.json`). It is opened by `run.py --set holdout`
   only, once per candidate that passed dev under the current config.
@@ -120,7 +121,11 @@ a new config version. Earlier sets, rows and result files are never edited or de
 | Set version | Fingerprints (12) | Built | Rules |
 |---|---|---|---|
 | 1 | dev `ef7c37ad19a1` (1,128 trades: 749 Nested, 379 D-line); holdout never built | 2026-12-03 | Nested 15m/30m/1h stage N2+, D-line 1h with reward to TP2 at least 2x risk, live pre-trade checks, one position per coin **and family** (D-line overlaps judged with break-even after TP1), Nested TP2/TP3 swings from the last 120 candles of the 4x chart. Net -16.0R at 3 bps with the live exits (Nested -35.1R, D-line +19.1R). |
-| 2 | dev `deda70d865ee` (795 trades); holdout `5e48eeb3d089` (985 trades, locked) | 2026-12-05 | Owner-approved (`PREREG_trade_set_v2_2026-12-05.md`). Adds the live entry rules version 1 did not apply: D-line stop at least 1.5% away (removed 303 of 514 dev D-line signals), Nested 15m only with the 4h trend, Nested TP2/TP3 swings from the 256 trigger candles the bot reads, one position per coin across both families with the live exits. Report: `docs/strategies/trade_set_v2_2026-12-05.md`. |
+| 2 | dev `ceb1939b66e6` (791 trades); holdout `481647ac3bc4` (980 trades, locked) | 2026-12-05 | Owner-approved (`PREREG_trade_set_v2_2026-12-05.md`). Adds the live entry rules version 1 did not apply: D-line stop at least 1.5% away (removed 303 of 514 dev D-line signals), Nested 15m only with the 4h trend, Nested TP2/TP3 swings from the 256 trigger candles the bot reads, one position per coin across both families with the live exits. Report: `docs/strategies/trade_set_v2_2026-12-05.md`. |
+
+The first build of version 2 (dev `deda70d865ee`, holdout `5e48eeb3d089`, config `6865e4e3e92f`)
+allowed Nested 15m with 51 to 149 closed 4h candles; live needs 150. It was rebuilt before merge
+and before any holdout use (`trade_sets.json` `superseded`); its 14 dev rows never reached `main`.
 
 On the web page every run carries a small label, "Set v1 · baseline v2" for example
 (`export_web.py`, from `trade_sets.json`): the set version, and the baseline version (1 = D-line
@@ -140,7 +145,7 @@ together (see `run.py` above). The holdout lock only accepts a passing dev row u
 |---|---|---|---|
 | 1 | `841c1e7f54cd` | 2026-12-03 | First version. D-line baseline assumed break-even after TP1 (the flag stored on each trade). |
 | 2 | `21aa7b93c4b2` | 2026-12-05 | Owner-approved (`PREREG_dline_baseline_retest_2026-12-05.md`). New `baseline_rules`: D-line no longer moves the stop after TP1, as live (`GOVERNED_DEMO_LADDER_BREAKEVEN=false` applies to every demo ladder). Nested pinned to the same (no change in behaviour). Sets, periods, slippage and the pass rule unchanged. |
-| 3 | `6865e4e3e92f` | 2026-12-05 | Owner-approved (`PREREG_trade_set_v2_2026-12-05.md`). Trade set version 2: `sets.*.file` = `dev_v2.json` / `holdout_v2.json` with `set_version` 2, and the new `trade_set_rules` block that `build_trades.py` reads. Baseline exits, periods, slippage and the pass rule unchanged. |
+| 3 | `70c8b0e23495` | 2026-12-05 | Owner-approved (`PREREG_trade_set_v2_2026-12-05.md`). Trade set version 2: `sets.*.file` = `dev_v2.json` / `holdout_v2.json` with `set_version` 2, and the new `trade_set_rules` block that `build_trades.py` reads. Baseline exits, periods, slippage and the pass rule unchanged. |
 
 `results/losers_dev.md` and the earlier `*_dev_extra` reports were written under config version 1;
 `stop_after_tp1_dev_extra_v2.*` under version 2. All of them are on set version 1.
@@ -181,7 +186,16 @@ only (not `id` or `hypothesis`).
   better in >= 3 of the 4 periods (2020, 2021, 2022, 2023-01..10).
 - **Holdout lock**: `--set holdout` is refused unless the candidate hash already has a passing dev
   row under the current `config.json`, and only once per hash. Each use is a leaderboard row. The
-  report states the number of holdout trials so far as a multiple-testing note.
+  report states the number of holdout trials so far as a multiple-testing note. The lock is per
+  candidate hash across set versions: a candidate confirmed on holdout v2 can never be confirmed
+  again on a later holdout.
+- **Only the registered config runs**: `run.py` refuses any config whose SHA-256 is not
+  `trade_sets.json` `current_config`, for every set, so a copied config (no lock, no set version,
+  a looser pass rule) scores nothing; a locked set is also refused with any `--leaderboard` other
+  than the lab's own.
+- **Trial counts**: a candidate re-run on another trade set is another look at the data and counts
+  as another dev trial (candidate hash and set fingerprint together); each report also gives the
+  number of distinct candidates and the trials on its own set.
 
 ## No look-ahead
 
@@ -195,7 +209,7 @@ Binance candles stand in for BloFin prices; funding is an estimate; the baseline
 entry rules were read from the live code and the staging settings on 2026-12-05, not from fills.
 Live entry gates the sets do not apply (`PREREG_trade_set_v2_2026-12-05.md` has the reasons): the
 liquidation buffer (needs the leverage stored in the staging database and BloFin's maintenance
-tiers; 70 of the 795 dev trades have a stop wider than 4.5% of the entry, about where it would start to refuse at 10x), the grade gate
+tiers; 70 of the 791 dev trades have a stop wider than 4.5% of the entry, about where it would start to refuse at 10x), the grade gate
 (a database switch, UNKNOWN), the daily and equity stops, size, margin and order-book checks, quote
 freshness and the Binance/BloFin price difference. The entry is the Binance next-candle open, not
 the BloFin book. The Nested ladder keeps the backtest arithmetic (a level counts when it is more

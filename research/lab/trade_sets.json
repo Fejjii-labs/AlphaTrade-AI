@@ -1,6 +1,18 @@
 {
  "_comment": "Register of the lab's trade sets and configs. Maintainer only (AGENT_LOOP.md rule 1): agents never edit it. store.load_trade_set refuses a set whose SHA-256 is not the one registered here for the config's set_version; export_web.py labels every leaderboard row with the set and baseline version of its config_sha12. Counts only: no outcome of any set is stored here. History: README.md, 'Trade set history'.",
  "current_set_version": 2,
+ "current_config": "70c8b0e23495",
+ "superseded": [
+  {
+   "set_version": 2,
+   "built": "2026-12-05",
+   "never_merged": true,
+   "dev_sha256_12": "deda70d865ee",
+   "holdout_sha256_12": "5e48eeb3d089",
+   "config_sha12": "6865e4e3e92f",
+   "why": "First build of set version 2. It allowed Nested 15m with 51 to 149 closed 4h candles; live needs 150. Rebuilt before merge and before any holdout use; its 14 dev rows were removed from the branch (commit 36a4834a keeps them)."
+  }
+ ],
  "versions": [
   {
    "set_version": 1,
@@ -32,33 +44,33 @@
    "sets": {
     "dev": {
      "file": "dev_v2.json",
-     "sha256": "deda70d865eedfa13a981c5e16f6e11aa526b7ee51b17da6d539e38563eedbdb",
-     "trades": 795,
+     "sha256": "ceb1939b66e61b6f2fc7dbc7ae8b285979920346e13b83eb9f2c41b0595b900e",
+     "trades": 791,
      "family": {
       "dline": 144,
-      "nested": 651
+      "nested": 647
      },
      "timeframe": {
-      "15m": 268,
+      "15m": 263,
       "1h": 285,
-      "30m": 242
+      "30m": 243
      },
      "coin": {
       "BTCUSDT": 130,
       "ETHUSDT": 169,
-      "HYPEUSDT": 58,
-      "TAOUSDT": 220,
+      "HYPEUSDT": 56,
+      "TAOUSDT": 218,
       "ZECUSDT": 218
      },
      "period": {
-      "2023-11..2024-10": 330,
-      "2024-11..2025-10": 465
+      "2023-11..2024-10": 328,
+      "2024-11..2025-10": 463
      },
      "family_timeframe": {
       "dline 1h": 144,
-      "nested 15m": 268,
+      "nested 15m": 263,
       "nested 1h": 141,
-      "nested 30m": 242
+      "nested 30m": 243
      },
      "signals": 14414,
      "dropped": {
@@ -67,10 +79,10 @@
        "position_open_on_coin": 67
       },
       "nested 15m": {
-       "live_checks": 604,
-       "nested_against_4h_trend": 784,
+       "live_checks": 601,
+       "nested_against_4h_trend": 798,
        "nested_stage_below_minimum": 6097,
-       "position_open_on_coin": 141
+       "position_open_on_coin": 135
       },
       "nested 1h": {
        "live_checks": 253,
@@ -80,37 +92,37 @@
       "nested 30m": {
        "live_checks": 460,
        "nested_stage_below_minimum": 3078,
-       "position_open_on_coin": 168
+       "position_open_on_coin": 167
       }
      }
     },
     "holdout": {
      "file": "holdout_v2.json",
-     "sha256": "5e48eeb3d08997459111d62da8ae29a771374f010d29b8864cfad54caba24c4c",
-     "trades": 985,
+     "sha256": "481647ac3bc4f2502a7f807e28556e3a8ce5d2be27dd874bcf9e0f14d2454522",
+     "trades": 980,
      "family": {
       "dline": 213,
-      "nested": 772
+      "nested": 767
      },
      "timeframe": {
-      "15m": 311,
+      "15m": 306,
       "1h": 389,
       "30m": 285
      },
      "coin": {
-      "BTCUSDT": 265,
-      "ETHUSDT": 382,
-      "ZECUSDT": 338
+      "BTCUSDT": 263,
+      "ETHUSDT": 381,
+      "ZECUSDT": 336
      },
      "period": {
-      "2020": 262,
+      "2020": 257,
       "2021": 341,
       "2022": 276,
       "2023-01..2023-10": 106
      },
      "family_timeframe": {
       "dline 1h": 213,
-      "nested 15m": 311,
+      "nested 15m": 306,
       "nested 1h": 176,
       "nested 30m": 285
      },
@@ -122,10 +134,10 @@
        "position_open_on_coin": 97
       },
       "nested 15m": {
-       "live_checks": 822,
-       "nested_against_4h_trend": 1033,
+       "live_checks": 809,
+       "nested_against_4h_trend": 1053,
        "nested_stage_below_minimum": 8935,
-       "position_open_on_coin": 182
+       "position_open_on_coin": 180
       },
       "nested 1h": {
        "live_checks": 301,
@@ -155,7 +167,7 @@
    "set_version": 1,
    "since": "2026-12-05"
   },
-  "6865e4e3e92f": {
+  "70c8b0e23495": {
    "config_version": 3,
    "baseline_version": 2,
    "set_version": 2,

@@ -57,16 +57,19 @@ def iso_ms(text: str) -> int:
     return int(datetime.fromisoformat(text).timestamp() * 1000)
 
 
-def trend_4h_live(h4: dict, ms: int, read_bars: int = 150, period: int = 50) -> int:
+def trend_4h_live(h4: dict, ms: int, read_bars: int = 150, period: int = 50,
+                  need_full_read: bool = True) -> int:
     """The live 4h trend at ``ms`` (backend ``services/nested_htf_trend.htf_trend``): +1 / -1 / 0.
 
     The last ``read_bars`` 4h candles closed by ``ms``; EMA-``period`` seeded with the first close
-    and run over all of them; +1 when the last close is above it, -1 otherwise; 0 (unknown) with
-    fewer than ``period`` + 1 candles.
+    and run over all of them; +1 when the last close is above it, -1 otherwise. 0 (unknown, so no
+    trade) with fewer than ``read_bars`` closed candles: live asks its market source for at least
+    that many (``governed_blofin_demo._nested_trend_refusal``, ``min_final_bars=TREND_READ_BARS``)
+    and treats a failed read as an unknown trend.
     """
     end = bisect_right(h4["t"], ms - TF_MIN["4h"] * MIN)  # candles with close time <= ms
     closes = [float(c) for c in h4["c"][max(0, end - read_bars):end]]
-    if len(closes) < period + 1:
+    if len(closes) < (max(read_bars, period + 1) if need_full_read else period + 1):
         return 0
     smoothing, ema = 2.0 / (period + 1), closes[0]
     for close in closes:
@@ -131,7 +134,8 @@ def _build(row: dict, mk: Market, rules: dict | None):
         if row.get("stage") not in (set(fam["stages"]) if rules else NESTED_STAGES):
             return "nested_stage_below_minimum"
         if rules and tf in fam["trend_4h_timeframes"] and trend_4h_live(
-                mk.bars["4h"], sig_ms, fam["trend_4h_read_bars"]) != sign:
+                mk.bars["4h"], sig_ms, fam["trend_4h_read_bars"],
+                need_full_read=fam["trend_4h_unknown_below_read_bars"]) != sign:
             return "nested_against_4h_trend"
         if rules:  # as live: swings of the 4x chart built from the trigger candles the bot reads
             htf = htf_levels_live(b, tf, sig_ms, sign, fam["htf_swing_trigger_candles"])

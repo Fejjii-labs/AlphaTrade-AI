@@ -86,8 +86,16 @@ def env(tmp_path):
         json.dump(make_trades(), open(path, "w"))
         manifest[name] = store.sha256_file(path)
     json.dump(manifest, open(os.path.join(data, "trades", "manifest.json"), "w"))
-    return {"data": data, "cfg": cfg_path, "lb": str(tmp_path / "lb.csv"), "out": str(tmp_path / "out"),
-            "tmp": tmp_path}
+    env = {"data": data, "cfg": cfg_path, "lb": str(tmp_path / "lb.csv"), "out": str(tmp_path / "out"),
+           "tmp": tmp_path, "reg": str(tmp_path / "trade_sets.json")}
+    reregister(env)
+    return env
+
+
+def reregister(env):
+    """The test's own register names the test config as current (what a maintainer does for real)."""
+    json.dump({"current_config": store.load_config(env["cfg"])[1][:12], "versions": [], "configs": {}},
+              open(env["reg"], "w"))
 
 
 def key12(env, res):
@@ -104,7 +112,7 @@ def write_cand(env, name, **kw):
 
 def go(env, cand, set_name):
     return runner.run(cand, set_name, env["data"], config_path=env["cfg"], leaderboard=env["lb"],
-                      out_dir=env["out"], quiet=True)
+                      out_dir=env["out"], quiet=True, register=env["reg"])
 
 
 def test_baseline_candidate_has_zero_difference_and_is_logged(env):
@@ -175,6 +183,9 @@ def test_a_dev_pass_under_another_config_does_not_unlock(env):
     cfg = json.load(open(env["cfg"]))
     cfg["pass_rule"]["dev"]["min_diff_r_per_trade"] = 0.051  # the rule changed after the dev pass
     json.dump(cfg, open(env["cfg"], "w"))
+    with pytest.raises(store.LabError, match="not the registered current config"):
+        go(env, c, "holdout")  # an unregistered config never runs
+    reregister(env)  # the owner registers the new config: the old dev pass still does not count
     with pytest.raises(store.LabError, match="locked"):
         go(env, c, "holdout")
 
@@ -211,9 +222,59 @@ def test_pass_rule_thresholds():
 
 def test_cli_works_under_isolated_mode_and_refuses_locked_holdout(env):
     c = write_cand(env, "noshort", skip={"directions": ["short"]})
-    base = [sys.executable, "-I", os.path.join(LAB, "run.py"), "--candidate", c, "--data", env["data"],
-            "--leaderboard", env["lb"], "--out", env["out"], "--config", env["cfg"]]
+    args = ["--candidate", c, "--data", env["data"], "--leaderboard", env["lb"], "--out", env["out"],
+            "--config", env["cfg"]]
+    # The command line has no way to name another register; the test calls main() with its own.
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import run; "
+            "sys.exit(run.main(sys.argv[3:], register=sys.argv[2]))")
+    base = [sys.executable, "-I", "-c", code, LAB, env["reg"], *args]
     locked = subprocess.run([*base, "--set", "holdout"], capture_output=True, text=True)
-    assert locked.returncode == 2 and "REFUSED" in locked.stderr
+    assert locked.returncode == 2 and "REFUSED" in locked.stderr and "locked" in locked.stderr
     dev = subprocess.run([*base, "--set", "dev"], capture_output=True, text=True)
     assert dev.returncode == 0 and "# noshort on dev:" in dev.stdout, dev.stderr
+    # The real command line with a copied config is refused for every set (the real register).
+    for set_name in ("dev", "holdout"):
+        plain = subprocess.run([sys.executable, "-I", os.path.join(LAB, "run.py"), *args, "--set", set_name],
+                               capture_output=True, text=True)
+        assert plain.returncode == 2 and "not the registered current config" in plain.stderr
+
+
+def test_a_copied_config_cannot_open_the_holdout_or_skip_the_register(env):
+    """The bypass of the review (M1): drop the lock and the set version, loosen the dev rule."""
+    c = write_cand(env, "noshort", skip={"directions": ["short"]})
+    cfg = json.load(open(env["cfg"]))
+    cfg["sets"]["holdout"].pop("locked", None)
+    cfg["pass_rule"]["dev"]["min_diff_r_per_trade"] = -99
+    json.dump(cfg, open(env["cfg"], "w"))
+    for register in (None, env["reg"]):  # the real register and the (now stale) test register
+        for set_name in ("holdout", "dev"):
+            with pytest.raises(store.LabError, match="not the registered current config"):
+                runner.run(c, set_name, env["data"], config_path=env["cfg"], leaderboard=env["lb"],
+                           out_dir=env["out"], quiet=True, register=register)
+    assert not os.path.exists(env["lb"])  # nothing was scored or logged
+
+
+def test_the_real_config_opens_the_holdout_only_with_the_lab_leaderboard(env):
+    c = write_cand(env, "noshort", skip={"directions": ["short"]})
+    forged = env["lb"]  # a leaderboard with a "passing" dev row under the real config
+    _, sha = store.load_config(os.path.join(LAB, "config.json"))
+    import schema
+    store.append_leaderboard(forged, {"candidate_hash": schema.candidate_hash(schema.load_candidate(c)),
+                                      "set": "dev", "passed": 1, "config_sha12": sha[:12], "slippage_bps": 3})
+    with pytest.raises(store.LabError, match="only run against the lab's own leaderboard"):
+        runner.run(c, "holdout", env["data"], leaderboard=forged, out_dir=env["out"], quiet=True)
+
+
+def test_a_rerun_on_another_trade_set_counts_as_another_dev_trial(env):
+    c = write_cand(env, "noshort", skip={"directions": ["short"]})
+    first = go(env, c, "dev")
+    assert (first["dev_trials_so_far"], first["dev_trials_this_set"], first["dev_candidates_so_far"]) == (1, 1, 1)
+    path = os.path.join(env["data"], "trades", "dev.json")
+    json.dump(json.load(open(path))[:-1], open(path, "w"))  # a rebuilt set: another fingerprint
+    manifest = os.path.join(env["data"], "trades", "manifest.json")
+    m = json.load(open(manifest))
+    m["dev.json"] = store.sha256_file(path)
+    json.dump(m, open(manifest, "w"))
+    again = go(env, c, "dev")
+    assert (again["dev_trials_so_far"], again["dev_trials_this_set"], again["dev_candidates_so_far"]) == (2, 1, 1)
+    assert "2 dev trials so far (1 distinct candidates" in runner.markdown(again)

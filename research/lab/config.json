@@ -34,6 +34,7 @@
       "stages": ["N2", "N3", "N4_PLUS"],
       "trend_4h_timeframes": ["15m"],
       "trend_4h_read_bars": 150,
+      "trend_4h_unknown_below_read_bars": true,
       "htf_swing_trigger_candles": 256
     },
     "dline": {

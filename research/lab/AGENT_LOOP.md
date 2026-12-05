@@ -7,9 +7,11 @@ the schema and the scoring.
 ## Setup (the owner or the parent session gives you these)
 
 - `DATA` = the data folder (outside the repo) holding `klines/`, `klines1m/`, `funding/`, `trades/`.
-  From 5 Dec 2026 the loop runs on the **version 2 trade sets** (`trades/dev_v2.json`, and
-  `trades/holdout_v2.json` when a candidate has passed dev): the trades the live entry rules
-  would take (README, "Trade set history"). `config.json` points at them and the runner refuses
+  From 5 Dec 2026 the loop runs on the **version 2 trade sets**: `trades/dev_v2.json`
+  (`ceb1939b66e6`) and `trades/holdout_v2.json` (`481647ac3bc4`), the trades the live entry rules
+  would take (README, "Trade set history"). Both are built and registered in `trade_sets.json`;
+  the holdout stays locked and has never been run or read. A rebuilt `DATA` needs the holdout
+  file only when a candidate has passed dev. `config.json` points at them and the runner refuses
   any other file, so there is nothing to choose. If `DATA` does not exist, the parent session
   builds it as "Building DATA" below says.
 - `N` = the most candidates you may create in this run (default **3**; with owner ideas,
@@ -40,16 +42,16 @@ python3 -I ../research/backtests/download_klines.py $D/funding  $ALL funding 202
 PYTHONPATH=src .venv/bin/python ../research/lab/signals.py $D BTCUSDT nested 15m 2023-11-01 2024-05-01
 # ... the other 79
 # 3. the set; the last line prints its fingerprint
-python -I ../research/lab/build_trades.py --data $D --set dev        # must print sha deda70d865ee
+python -I ../research/lab/build_trades.py --data $D --set dev        # must print sha ceb1939b66e6
 ```
 
-The fingerprint must be the one registered in `trade_sets.json` (dev v2: `deda70d865ee...`,
-795 trades). The archives are fixed files and the build is deterministic, so a rebuilt folder
+The fingerprint must be the one registered in `trade_sets.json` (dev v2: `ceb1939b66e6...`,
+791 trades). The archives are fixed files and the build is deterministic, so a rebuilt folder
 gives the same set; `run.py` refuses to run when it does not. If it does not match, stop and
 report: do not edit `trade_sets.json`, `config.json` or the set.
 
-The holdout set is built **only when a candidate has passed dev**, the same way with the holdout
-period: candles from `2020-01` for BTC, ETH and ZEC into the same folders (steps 1 with
+The holdout set (already registered: `481647ac3bc4...`, 980 trades, locked) is rebuilt in a new
+`DATA` folder **only when a candidate has passed dev**, the same way with the holdout period: candles from `2020-01` for BTC, ETH and ZEC into the same folders (steps 1 with
 `BTCUSDT,ETHUSDT,ZECUSDT ... 2020-01 2025-12-01`), signals for those three coins over the eight
 half-years from `2020-01-01` to `2023-11-01` (the last one ends `2023-11-01`), then
 `build_trades.py --data $D --set holdout` (must print the holdout fingerprint registered in
@@ -86,6 +88,10 @@ holdout` of a dev-passer (rule 5).
 5. **The holdout is for confirmation, not for exploring.** Never open `holdout_v2.json`, never read
    holdout results for any candidate other than the one you are running, never rerun a candidate
    on the holdout (the runner refuses it anyway). Do not look for a way around the lock.
+   `run.py` runs only the registered current config with the lab's own `leaderboard.csv`:
+   never use `--config`, `--leaderboard`, `--out`, a copied config, a copied or hand-made
+   register, a renamed set file or a direct call of `run()` to get around the register or the
+   lock. A refusal is reported, not worked around.
 6. **Never tune a candidate after seeing its holdout result.** If it fails, it stays failed. Write
    it down and move on.
 7. Report honestly. A failed or weak result is a result; do not rephrase it as promising.

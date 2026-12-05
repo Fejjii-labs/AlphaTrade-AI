@@ -104,12 +104,12 @@
   },
   "v2": {
    "all": {
-    "hi": 0.10935338688851226,
-    "lo": -0.08852888287769953,
-    "n": 795,
-    "net_r": 8.277740344298067,
-    "r_per_trade": 0.010412252005406374,
-    "win_rate": 0.37358490566037733
+    "hi": 0.10454036056855914,
+    "lo": -0.09381968960615075,
+    "n": 791,
+    "net_r": 4.240025365632523,
+    "r_per_trade": 0.0053603354812042005,
+    "win_rate": 0.37168141592920356
    },
    "by_coin": {
     "BTCUSDT": {
@@ -129,20 +129,20 @@
      "win_rate": 0.38461538461538464
     },
     "HYPEUSDT": {
-     "hi": 0.014148785510263273,
-     "lo": -0.6153337051001846,
-     "n": 58,
-     "net_r": -17.434362668107717,
-     "r_per_trade": -0.30059245979496063,
-     "win_rate": 0.27586206896551724
+     "hi": -0.015569572305103918,
+     "lo": -0.6474901669775794,
+     "n": 56,
+     "net_r": -18.565672699915133,
+     "r_per_trade": -0.3315298696413417,
+     "win_rate": 0.26785714285714285
     },
     "TAOUSDT": {
-     "hi": 0.29212222881063155,
-     "lo": -0.09989363776463837,
-     "n": 220,
-     "net_r": 21.14514501505925,
-     "r_per_trade": 0.09611429552299659,
-     "win_rate": 0.39090909090909093
+     "hi": 0.2807097573053924,
+     "lo": -0.11338186677143694,
+     "n": 218,
+     "net_r": 18.23874006820114,
+     "r_per_trade": 0.08366394526697771,
+     "win_rate": 0.3853211009174312
     },
     "ZECUSDT": {
      "hi": 0.13264727170452045,
@@ -163,12 +163,12 @@
      "win_rate": 0.3263888888888889
     },
     "nested 15m": {
-     "hi": 0.17609126296158195,
-     "lo": -0.1491446551042515,
-     "n": 268,
-     "net_r": 3.610845452882277,
-     "r_per_trade": 0.013473303928665211,
-     "win_rate": 0.3917910447761194
+     "hi": 0.1665862731221421,
+     "lo": -0.16158180292032595,
+     "n": 263,
+     "net_r": 0.6580878315388219,
+     "r_per_trade": 0.002502235100908068,
+     "win_rate": 0.38783269961977185
     },
     "nested 1h": {
      "hi": 0.23775147398157945,
@@ -179,12 +179,12 @@
      "win_rate": 0.3971631205673759
     },
     "nested 30m": {
-     "hi": 0.09081488774251673,
-     "lo": -0.24135518675578116,
-     "n": 242,
-     "net_r": -18.215376180604995,
-     "r_per_trade": -0.07527014950663222,
-     "win_rate": 0.3677685950413223
+     "hi": 0.08617528209586651,
+     "lo": -0.24502576388950498,
+     "n": 243,
+     "net_r": -19.30033353792707,
+     "r_per_trade": -0.07942524089681922,
+     "win_rate": 0.3662551440329218
     }
    },
    "dline": {
@@ -196,20 +196,20 @@
     "win_rate": 0.3263888888888889
    },
    "nested": {
-    "hi": 0.084342881894565,
-    "lo": -0.12058618487607976,
-    "n": 651,
-    "net_r": -11.797195120483053,
-    "r_per_trade": -0.018121651490757378,
-    "win_rate": 0.38402457757296465
+    "hi": 0.07823585595461137,
+    "lo": -0.12718457341720357,
+    "n": 647,
+    "net_r": -15.834910099148583,
+    "r_per_trade": -0.02447435873129611,
+    "win_rate": 0.38176197836166925
    }
   }
  },
  "common": {
-  "n": 640,
-  "same_ladder": 552
+  "n": 637,
+  "same_ladder": 549
  },
- "config_sha12": "6865e4e3e92f",
+ "config_sha12": "70c8b0e23495",
  "config_version": 3,
  "counts": {
   "v1": {
@@ -245,30 +245,30 @@
    "coin": {
     "BTCUSDT": 130,
     "ETHUSDT": 169,
-    "HYPEUSDT": 58,
-    "TAOUSDT": 220,
+    "HYPEUSDT": 56,
+    "TAOUSDT": 218,
     "ZECUSDT": 218
    },
    "family": {
     "dline": 144,
-    "nested": 651
+    "nested": 647
    },
    "family_timeframe": {
     "dline 1h": 144,
-    "nested 15m": 268,
+    "nested 15m": 263,
     "nested 1h": 141,
-    "nested 30m": 242
+    "nested 30m": 243
    },
    "period": {
-    "2023-11..2024-10": 330,
-    "2024-11..2025-10": 465
+    "2023-11..2024-10": 328,
+    "2024-11..2025-10": 463
    },
    "timeframe": {
-    "15m": 268,
+    "15m": 263,
     "1h": 285,
-    "30m": 242
+    "30m": 243
    },
-   "trades": 795
+   "trades": 791
   }
  },
  "dropped": {
@@ -277,10 +277,10 @@
    "position_open_on_coin": 67
   },
   "nested 15m": {
-   "live_checks": 604,
-   "nested_against_4h_trend": 784,
+   "live_checks": 601,
+   "nested_against_4h_trend": 798,
    "nested_stage_below_minimum": 6097,
-   "position_open_on_coin": 141
+   "position_open_on_coin": 135
   },
   "nested 1h": {
    "live_checks": 253,
@@ -290,14 +290,14 @@
   "nested 30m": {
    "live_checks": 460,
    "nested_stage_below_minimum": 3078,
-   "position_open_on_coin": 168
+   "position_open_on_coin": 167
   }
  },
  "holdout_v2": {
   "coin": {
-   "BTCUSDT": 265,
-   "ETHUSDT": 382,
-   "ZECUSDT": 338
+   "BTCUSDT": 263,
+   "ETHUSDT": 381,
+   "ZECUSDT": 336
   },
   "dropped": {
    "dline 1h": {
@@ -306,10 +306,10 @@
     "position_open_on_coin": 97
    },
    "nested 15m": {
-    "live_checks": 822,
-    "nested_against_4h_trend": 1033,
+    "live_checks": 809,
+    "nested_against_4h_trend": 1053,
     "nested_stage_below_minimum": 8935,
-    "position_open_on_coin": 182
+    "position_open_on_coin": 180
    },
    "nested 1h": {
     "live_checks": 301,
@@ -324,29 +324,29 @@
   },
   "family": {
    "dline": 213,
-   "nested": 772
+   "nested": 767
   },
   "family_timeframe": {
    "dline 1h": 213,
-   "nested 15m": 311,
+   "nested 15m": 306,
    "nested 1h": 176,
    "nested 30m": 285
   },
   "file": "holdout_v2.json",
   "period": {
-   "2020": 262,
+   "2020": 257,
    "2021": 341,
    "2022": 276,
    "2023-01..2023-10": 106
   },
-  "sha256": "5e48eeb3d08997459111d62da8ae29a771374f010d29b8864cfad54caba24c4c",
+  "sha256": "481647ac3bc4f2502a7f807e28556e3a8ce5d2be27dd874bcf9e0f14d2454522",
   "signals": 20554,
   "timeframe": {
-   "15m": 311,
+   "15m": 306,
    "1h": 389,
    "30m": 285
   },
-  "trades": 985
+  "trades": 980
  },
  "retest": [
   {
@@ -362,19 +362,19 @@
     "v1_rows": 1
    },
    "v2": {
-    "ci_high": -0.00369,
-    "ci_low": -0.11125,
-    "config_sha12": "6865e4e3e92f",
-    "diff_per_trade": -0.05747,
+    "ci_high": -0.00327,
+    "ci_low": -0.11107,
+    "config_sha12": "70c8b0e23495",
+    "diff_per_trade": -0.05717,
     "passed": false,
     "periods_better": 0,
     "periods_total": 2,
-    "trades": 795,
-    "trades_cand": 795
+    "trades": 791,
+    "trades_cand": 791
    },
    "v2_by_family": {
     "dline": -0.0850539308255309,
-    "nested": -0.05136929714563392
+    "nested": -0.050964267195397206
    }
   },
   {
@@ -390,19 +390,19 @@
     "v1_rows": 2
    },
    "v2": {
-    "ci_high": 0.00452,
-    "ci_low": -0.07055,
-    "config_sha12": "6865e4e3e92f",
-    "diff_per_trade": -0.03302,
+    "ci_high": 0.00399,
+    "ci_low": -0.07143,
+    "config_sha12": "70c8b0e23495",
+    "diff_per_trade": -0.03372,
     "passed": false,
     "periods_better": 0,
     "periods_total": 2,
-    "trades": 795,
-    "trades_cand": 795
+    "trades": 791,
+    "trades_cand": 791
    },
    "v2_by_family": {
     "dline": 0.00918648979765846,
-    "nested": -0.042351931984357924
+    "nested": -0.04327123693712058
    }
   },
   {
@@ -418,19 +418,19 @@
     "v1_rows": 2
    },
    "v2": {
-    "ci_high": 0.01243,
-    "ci_low": -0.07601,
-    "config_sha12": "6865e4e3e92f",
-    "diff_per_trade": -0.03179,
+    "ci_high": 0.0113,
+    "ci_low": -0.07747,
+    "config_sha12": "70c8b0e23495",
+    "diff_per_trade": -0.03309,
     "passed": false,
     "periods_better": 0,
     "periods_total": 2,
-    "trades": 795,
-    "trades_cand": 795
+    "trades": 791,
+    "trades_cand": 791
    },
    "v2_by_family": {
     "dline": -0.04364301493929462,
-    "nested": -0.029164480852254898
+    "nested": -0.03073551006243952
    }
   },
   {
@@ -446,19 +446,19 @@
     "v1_rows": 2
    },
    "v2": {
-    "ci_high": 0.00471,
-    "ci_low": -0.01943,
-    "config_sha12": "6865e4e3e92f",
-    "diff_per_trade": -0.00736,
+    "ci_high": 0.00473,
+    "ci_low": -0.01953,
+    "config_sha12": "70c8b0e23495",
+    "diff_per_trade": -0.0074,
     "passed": false,
     "periods_better": 0,
     "periods_total": 2,
-    "trades": 795,
-    "trades_cand": 795
+    "trades": 791,
+    "trades_cand": 791
    },
    "v2_by_family": {
     "dline": 0.010153186584422482,
-    "nested": -0.011237484671503066
+    "nested": -0.01130695907441808
    }
   },
   {
@@ -474,19 +474,19 @@
     "v1_rows": 2
    },
    "v2": {
-    "ci_high": 0.05388,
-    "ci_low": -0.04302,
-    "config_sha12": "6865e4e3e92f",
-    "diff_per_trade": 0.00543,
+    "ci_high": 0.05551,
+    "ci_low": -0.04156,
+    "config_sha12": "70c8b0e23495",
+    "diff_per_trade": 0.00698,
     "passed": false,
     "periods_better": 1,
     "periods_total": 2,
-    "trades": 795,
-    "trades_cand": 657
+    "trades": 791,
+    "trades_cand": 654
    },
    "v2_by_family": {
     "dline": -0.00810645199530526,
-    "nested": 0.008426228437431462
+    "nested": 0.010332761778539565
    }
   },
   {
@@ -502,19 +502,19 @@
     "v1_rows": 2
    },
    "v2": {
-    "ci_high": -0.01138,
-    "ci_low": -0.10459,
-    "config_sha12": "6865e4e3e92f",
-    "diff_per_trade": -0.05798,
+    "ci_high": -0.00997,
+    "ci_low": -0.10356,
+    "config_sha12": "70c8b0e23495",
+    "diff_per_trade": -0.05677,
     "passed": false,
     "periods_better": 0,
     "periods_total": 2,
-    "trades": 795,
-    "trades_cand": 795
+    "trades": 791,
+    "trades_cand": 791
    },
    "v2_by_family": {
     "dline": -0.0750911955916425,
-    "nested": -0.05419843650996027
+    "nested": -0.052688196911472536
    }
   },
   {
@@ -530,19 +530,19 @@
     "v1_rows": 1
    },
    "v2": {
-    "ci_high": 0.01969,
-    "ci_low": -0.00757,
-    "config_sha12": "6865e4e3e92f",
-    "diff_per_trade": 0.00606,
+    "ci_high": 0.02034,
+    "ci_low": -0.007,
+    "config_sha12": "70c8b0e23495",
+    "diff_per_trade": 0.00667,
     "passed": false,
     "periods_better": 1,
     "periods_total": 2,
-    "trades": 795,
-    "trades_cand": 795
+    "trades": 791,
+    "trades_cand": 791
    },
    "v2_by_family": {
     "dline": 0.0,
-    "nested": 0.0074056887946029205
+    "nested": 0.008155545629669457
    }
   },
   {
@@ -558,19 +558,19 @@
     "v1_rows": 1
    },
    "v2": {
-    "ci_high": 0.01272,
-    "ci_low": -0.02158,
-    "config_sha12": "6865e4e3e92f",
-    "diff_per_trade": -0.00443,
+    "ci_high": 0.0131,
+    "ci_low": -0.02137,
+    "config_sha12": "70c8b0e23495",
+    "diff_per_trade": -0.00413,
     "passed": false,
     "periods_better": 0,
     "periods_total": 2,
-    "trades": 795,
-    "trades_cand": 795
+    "trades": 791,
+    "trades_cand": 791
    },
    "v2_by_family": {
     "dline": 0.0,
-    "nested": -0.005411737291786035
+    "nested": -0.005055011547638693
    }
   },
   {
@@ -586,19 +586,19 @@
     "v1_rows": 1
    },
    "v2": {
-    "ci_high": -0.00115,
-    "ci_low": -0.04826,
-    "config_sha12": "6865e4e3e92f",
-    "diff_per_trade": -0.0247,
+    "ci_high": -0.00116,
+    "ci_low": -0.04851,
+    "config_sha12": "70c8b0e23495",
+    "diff_per_trade": -0.02483,
     "passed": false,
     "periods_better": 0,
     "periods_total": 2,
-    "trades": 795,
-    "trades_cand": 795
+    "trades": 791,
+    "trades_cand": 791
    },
    "v2_by_family": {
     "dline": 0.0,
-    "nested": -0.030169558869928035
+    "nested": -0.0303591351679412
    }
   },
   {
@@ -614,19 +614,19 @@
     "v1_rows": 1
    },
    "v2": {
-    "ci_high": 0.00494,
-    "ci_low": -0.09036,
-    "config_sha12": "6865e4e3e92f",
-    "diff_per_trade": -0.04271,
+    "ci_high": 0.00539,
+    "ci_low": -0.09006,
+    "config_sha12": "70c8b0e23495",
+    "diff_per_trade": -0.04233,
     "passed": false,
     "periods_better": 0,
     "periods_total": 2,
-    "trades": 795,
-    "trades_cand": 795
+    "trades": 791,
+    "trades_cand": 791
    },
    "v2_by_family": {
     "dline": 0.0,
-    "nested": -0.05215560608793593
+    "nested": -0.05175543739854807
    }
   },
   {
@@ -642,19 +642,19 @@
     "v1_rows": 1
    },
    "v2": {
-    "ci_high": 0.00548,
-    "ci_low": -0.08961,
-    "config_sha12": "6865e4e3e92f",
-    "diff_per_trade": -0.04206,
+    "ci_high": 0.00593,
+    "ci_low": -0.0893,
+    "config_sha12": "70c8b0e23495",
+    "diff_per_trade": -0.04169,
     "passed": false,
     "periods_better": 0,
     "periods_total": 2,
-    "trades": 795,
-    "trades_cand": 795
+    "trades": 791,
+    "trades_cand": 791
    },
    "v2_by_family": {
     "dline": 0.0,
-    "nested": -0.05136929714563392
+    "nested": -0.050964267195397206
    }
   },
   {
@@ -670,19 +670,19 @@
     "v1_rows": 1
    },
    "v2": {
-    "ci_high": 0.00015,
-    "ci_low": -0.09731,
-    "config_sha12": "6865e4e3e92f",
-    "diff_per_trade": -0.04858,
+    "ci_high": 0.0014,
+    "ci_low": -0.09618,
+    "config_sha12": "70c8b0e23495",
+    "diff_per_trade": -0.04739,
     "passed": false,
     "periods_better": 0,
     "periods_total": 2,
-    "trades": 795,
-    "trades_cand": 795
+    "trades": 791,
+    "trades_cand": 791
    },
    "v2_by_family": {
     "dline": 0.0,
-    "nested": -0.05932382319872033
+    "nested": -0.05793751724776954
    }
   },
   {
@@ -698,19 +698,19 @@
     "v1_rows": 1
    },
    "v2": {
-    "ci_high": 0.00703,
-    "ci_low": -0.08797,
-    "config_sha12": "6865e4e3e92f",
-    "diff_per_trade": -0.04047,
+    "ci_high": 0.00749,
+    "ci_low": -0.08766,
+    "config_sha12": "70c8b0e23495",
+    "diff_per_trade": -0.04009,
     "passed": false,
     "periods_better": 0,
     "periods_total": 2,
-    "trades": 795,
-    "trades_cand": 795
+    "trades": 791,
+    "trades_cand": 791
    },
    "v2_by_family": {
     "dline": 0.0,
-    "nested": -0.04942388580905096
+    "nested": -0.04900682858625422
    }
   },
   {
@@ -726,25 +726,25 @@
     "v1_rows": 1
    },
    "v2": {
-    "ci_high": 0.00377,
-    "ci_low": -0.00622,
-    "config_sha12": "6865e4e3e92f",
+    "ci_high": 0.00379,
+    "ci_low": -0.00626,
+    "config_sha12": "70c8b0e23495",
     "diff_per_trade": -0.00123,
     "passed": false,
     "periods_better": 1,
     "periods_total": 2,
-    "trades": 795,
-    "trades_cand": 795
+    "trades": 791,
+    "trades_cand": 791
    },
    "v2_by_family": {
     "dline": 0.0,
-    "nested": -0.0014986435978798485
+    "nested": -0.0015079087824107903
    }
   }
  ],
  "slippage_bps": 3,
  "v1_sha12": "ef7c37ad19a1",
- "v2_sha12": "deda70d865ee",
+ "v2_sha12": "ceb1939b66e6",
  "wide_stops": {
   "all": 70,
   "dline": 13,
