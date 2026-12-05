@@ -210,13 +210,56 @@ def test_rows_and_results_logged_on_the_version_1_set_are_untouched():
     assert {r["config_sha12"] for r in rows[:31]} == {"841c1e7f54cd", "21aa7b93c4b2"}
     new = rows[31:]
     assert new and all(r["set_sha12"] != "ef7c37ad19a1" for r in new)
-    assert not [r for r in rows if r["set"] == "holdout"]  # no candidate has used the holdout
-    assert {r["set_sha12"] for r in new} == {store.registered_set(2, "dev")["sha256"][:12]}
+    check_rows_after_v1(new)
     with open(os.path.join(LAB, "results", "V1_RECORD.sha256")) as handle:
         record = [line.split() for line in handle if line.strip()]
     assert len(record) == 105  # every result file that existed before the version 2 sets
     for digest, name in record:  # same check as: cd results && sha256sum -c V1_RECORD.sha256
         assert store.sha256_file(os.path.join(LAB, "results", name)) == digest, name
+
+
+def check_rows_after_v1(new: list[dict]) -> None:
+    """What stays true of the rows after the version 1 record, also after real holdout runs."""
+    dev_sha, holdout_sha = (store.registered_set(2, name)["sha256"][:12] for name in ("dev", "holdout"))
+    dev = [r for r in new if r["set"] == "dev"]
+    holdout = [r for r in new if r["set"] == "holdout"]
+    assert len(dev) + len(holdout) == len(new)
+    assert {r["set_sha12"] for r in dev} <= {dev_sha}
+    assert {r["set_sha12"] for r in holdout} <= {holdout_sha}
+    hashes = [r["candidate_hash"] for r in holdout]
+    assert len(hashes) == len(set(hashes))  # one holdout run per candidate
+    for i, r in enumerate(new):
+        if r["set"] == "holdout":  # an earlier passing dev row of the same candidate and config
+            assert any(d["set"] == "dev" and d["passed"] == "1" and d["candidate_hash"] == r["candidate_hash"]
+                       and d["config_sha12"] == r["config_sha12"] for d in new[:i]), r["candidate_id"]
+
+
+def test_the_row_checks_accept_a_legitimate_holdout_run_and_reject_the_others(tmp_path):
+    dev_sha, holdout_sha = (store.registered_set(2, name)["sha256"][:12] for name in ("dev", "holdout"))
+    lb = str(tmp_path / "leaderboard.csv")
+
+    def row(set_name, passed, cand="a" * 64, config="c" * 12):
+        return {"candidate_id": "x", "candidate_hash": cand, "set": set_name, "passed": passed,
+                "set_sha12": dev_sha if set_name == "dev" else holdout_sha, "config_sha12": config,
+                "slippage_bps": 3}
+
+    for r in (row("dev", 0, cand="b" * 64), row("dev", 1), row("holdout", 0)):  # a dev pass, then its one holdout run
+        store.append_leaderboard(lb, r)
+    good = store.read_leaderboard(lb)
+    check_rows_after_v1(good)
+    store.check_holdout_allowed(good[:2], "a" * 64, "c" * 64)  # the lock allowed exactly that run
+    bad = {
+        "a second holdout run of the candidate": [*good, good[2]],
+        "a holdout run without a dev pass": [good[0], {**good[2], "candidate_hash": "b" * 64}],
+        "a dev pass under another config": [{**good[1], "config_sha12": "d" * 12}, good[2]],
+        "a holdout run before the dev pass": [good[2], good[1]],
+        "a holdout row on another set": [good[1], {**good[2], "set_sha12": "0" * 12}],
+        "a dev row on the version 1 set": [{**good[1], "set_sha12": "ef7c37ad19a1"}],
+    }
+    for why, rows in bad.items():
+        with pytest.raises(AssertionError):
+            check_rows_after_v1(rows)
+        assert why
 
 
 def test_the_web_export_labels_every_run_with_its_set_and_baseline():
