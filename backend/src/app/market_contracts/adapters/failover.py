@@ -6,9 +6,13 @@ not copy a secondary price into a primary observation.
 
 from __future__ import annotations
 
+import threading
+import weakref
 from datetime import datetime
 from typing import NoReturn
 from uuid import UUID
+
+import structlog
 
 from app.market_contracts.adapters.protocol import PerpetualMarketSource
 from app.market_contracts.cursor import TradeStreamSnapshot
@@ -30,6 +34,21 @@ from app.schemas.common import Timeframe
 from app.schemas.nested_continuation import EvidenceAvailability
 
 _SWITCH_ERRORS = (UpstreamBanError, RegionalProviderFailureError, RateLimitedError)
+
+logger = structlog.get_logger(__name__)
+
+# Tracked sources that are on their secondary venue right now. The paper worker
+# reads this once per cycle to log and page a failover (market_ban_visibility).
+# Weak references: a source that is dropped without ``close`` cannot pin "active".
+_ON_SECONDARY: weakref.WeakSet[FailoverPerpetualSource] = weakref.WeakSet()
+_ON_SECONDARY_GUARD = threading.Lock()
+
+
+def failover_symbols_on_secondary() -> tuple[str, ...]:
+    """Provider symbols of tracked sources that currently read the secondary venue."""
+
+    with _ON_SECONDARY_GUARD:
+        return tuple(sorted({item.secondary_symbol for item in _ON_SECONDARY}))
 
 
 def _require_market_data_kind(primary_kind: ProviderKind, secondary_kind: ProviderKind) -> None:
@@ -69,8 +88,34 @@ class FailoverPerpetualSource:
         self._primary_instrument = primary_instrument
         self._secondary_instrument = secondary_instrument
         self._using_secondary = False
+        self._tracked = False
         self.name = primary.name
         self.kind = primary.kind
+
+    @property
+    def secondary_symbol(self) -> str:
+        return self._secondary_instrument.provider_symbol
+
+    @property
+    def trade_history_is_tail_only(self) -> bool:
+        """True while the active venue serves only its newest prints (Bybit)."""
+
+        return bool(getattr(self.active_source, "trade_history_is_tail_only", False))
+
+    def track_failover(self) -> None:
+        """Count this source in ``failover_symbols_on_secondary`` (worker scans only)."""
+
+        self._tracked = True
+        self._note_venue()
+
+    def _note_venue(self) -> None:
+        if not self._tracked:
+            return
+        with _ON_SECONDARY_GUARD:
+            if self._using_secondary:
+                _ON_SECONDARY.add(self)
+            else:
+                _ON_SECONDARY.discard(self)
 
     @property
     def using_secondary(self) -> bool:
@@ -282,6 +327,8 @@ class FailoverPerpetualSource:
     def close(self) -> None:
         """Close both venues' HTTP clients. Each source closes only what it owns."""
 
+        with _ON_SECONDARY_GUARD:
+            _ON_SECONDARY.discard(self)
         for source in (self._primary, self._secondary):
             close = getattr(source, "close", None)
             if callable(close):
@@ -300,6 +347,13 @@ class FailoverPerpetualSource:
         self._using_secondary = False
         self.name = self._primary.name
         self.kind = self._primary.kind
+        self._note_venue()
+        logger.info(
+            "market_source_switched",
+            symbol=self.secondary_symbol,
+            active=self._primary.name,
+            reason="primary_healthy",
+        )
         return self._primary_instrument
 
     def _primary_ban_remaining(self) -> float | None:
@@ -334,6 +388,13 @@ class FailoverPerpetualSource:
         self._using_secondary = True
         self.name = self._secondary.name
         self.kind = self._secondary.kind
+        self._note_venue()
+        logger.warning(
+            "market_source_switched",
+            symbol=self.secondary_symbol,
+            active=self._secondary.name,
+            reason=type(exc).__name__,
+        )
         raise EvidenceSourceSwitchRequiredError(
             "Primary perpetual source failed. The primary payload was not published.",
             instrument=self._secondary_instrument,
