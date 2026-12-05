@@ -163,3 +163,17 @@ costs R; V1-V5 test softer versions of that. D-line's harness baseline already h
 OFF as the owner's brief assumes); V1-V4 replace it, V5 keeps it.
 
 (Holdout trials so far: 0. Dev trials: 21 distinct candidates; 5 more pre-registered, not run.)
+
+## 2026-12-04 stop-after-TP1 V1-V5: dev results (run 2026-12-05 by the parent session)
+The candidates registered above were run unchanged on dev `ef7c37ad19a1` (1,128 slots) at 3 bps.
+- V1 stop-minus-half-after-tp1 (18708def3f27): Dev +0.004 R per trade, FAIL; Holdout not run.
+- V2 stop-be-on-close-beyond-tp1 (daba30bbfd27): Dev -0.016, 0/2 periods, FAIL; Holdout not run.
+- V3 stop-be-after-tp2 (7304a45b2eae): Dev +0.014, FAIL; Holdout not run.
+- V4 tp1-30-minus-half (de16af02ff50): Dev +0.024, FAIL; Holdout not run.
+- V5 tp2-time-exit-12 (387827137337): Dev -0.049, 0/2 periods, FAIL; Holdout not run.
+Note: protecting the trade after TP1 trades losers-after-TP1 for winners cut short; none beats the
+live exits by the bar. Nested TP1-then-negative: 143 of 434 at baseline; V2 56 (but 81 TP2/TP3
+trades cut, -116R). D-line baseline in the harness has break-even ON while live has it OFF:
+D-line comparisons are against a non-live baseline (owner decision needed to change config).
+
+(Holdout trials so far: 0. Dev trials: 26 distinct candidates.)
