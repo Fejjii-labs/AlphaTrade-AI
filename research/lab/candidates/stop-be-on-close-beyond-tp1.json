@@ -1,0 +1,7 @@
+{
+  "id": "stop-be-on-close-beyond-tp1",
+  "hypothesis": "V2 (PREREG_stop_after_tp1_2026-12-04): keeping the original stop after TP1 until a trigger candle closes beyond TP1, then break-even plus fees, avoids break-even noise on wick-only TP1 fills and still protects trades with follow-through.",
+  "stop": {
+    "mode": "be_on_close_beyond_tp1"
+  }
+}

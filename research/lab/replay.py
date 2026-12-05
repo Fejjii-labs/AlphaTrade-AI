@@ -49,6 +49,8 @@ ATR_TRAIL_MULT = 3.0  # trail = atr: best price since entry -/+ 3 x ATR(14) of t
 EXT_SHARE = 0.5  # ext_half: this share of the runner exits at the 1.618 extension
 TIME_STOP_BARS = 12  # time_stop: closed trigger candles without a new best price
 EXT_FILE = "nested_ext.json"  # <data>/trades/: trade id -> 1.618 extension price (nested_ext.py)
+# PREREG_stop_after_tp1_2026-12-04.md; fixed numbers, not candidate parameters
+TP2_EXIT_BARS = 12  # tp2_time_exit: closed trigger candles after the TP1 candle without TP2
 
 
 def minutes_from_arrays(t0: int, o, h, low, c) -> Minutes:
@@ -325,7 +327,7 @@ def trail_swing_stop(mk: Market, tf: str, sign: int, ms: int, close_px: float) -
 def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: float,
              ladder, *, stop_mode: str, x: float = 1.0, trail: int = TRAIL, slip_bps: float = 0.0,
              structure: dict | None = None, runner: dict | None = None,
-             ext_price: float | None = None):
+             ext_price: float | None = None, tp2_exit: bool = False):
     """One trade on 1-minute bars. Returns dict(r, net_r, fund_r, exit_ms, hits, fills) or None.
 
     stop_mode: none | be_after_tp1 | minus_half_r_after_tp1 | be_at_r (break-even once price
@@ -338,6 +340,12 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
     it reached +2R; PREREG_exit_ideas: ``trail = atr`` trails 3 x ATR(14) of the trigger chart from
     the best price since entry, ``time_stop`` closes the runner after 12 closed trigger candles
     without a new best price, ``ext_half`` puts half of the runner on a limit at ``ext_price``).
+    PREREG_stop_after_tp1_2026-12-04: be_after_tp2 (break-even plus fees once TP2 fills) |
+    be_on_close_beyond_tp1 (after TP1, break-even plus fees from the minute after the first
+    trigger candle, from the TP1 candle on, that closes strictly beyond TP1; only while targets
+    remain); ``tp2_exit`` (with any stop_mode): after TP1, if TP2 has not filled by the close of
+    the 12th closed trigger candle after the TP1 candle, the rest closes at the next candle's
+    open (a market exit, slipped like a stop).
     """
     M, bars = mk.M, mk.bars[tf]
     risk = (entry - stop) * sign
@@ -446,8 +454,33 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
 
     last_price = float(ladder[-1][0]) if len(ladder) else None
     trailing = False
+    close_be = stop_mode == "be_on_close_beyond_tp1"
+    tp1_price = float(ladder[0][0]) if len(ladder) else None
+    tp1_k = None  # trigger candle in which TP1 filled
+    timed_out = False
     while remaining > 1e-9 and targets:
-        if early and hits >= 2:  # stop.trail_from = tp2: trail every trigger candle from TP2 on
+        if tp1_k is not None and (close_be or (tp2_exit and hits < 2)):
+            k = bisect_right(bars["t"], M.t0 + cur * MIN) - 1
+            if 1 <= k < len(bars["t"]) and int(bars["t"][k]) == M.t0 + cur * MIN:
+                kc = k - 1  # ``cur`` opens candle k: candle k - 1 has just closed
+                if close_be and kc >= tp1_k and (float(bars["c"][kc]) - tp1_price) * sign > 0:
+                    tighten(be_level)  # from minute ``cur``, the minute after the close
+                    close_be = False
+                if tp2_exit and hits < 2 and kc - tp1_k >= TP2_EXIT_BARS:
+                    q = cur
+                    while q < M.n - 1 and np.isnan(o_arr[q]):
+                        q += 1
+                    close(remaining, float(o_arr[q]), q - 1, True)  # market exit at the open
+                    timed_out = True
+                    break
+            end = candle_end(cur)
+            j = touch(cur, end, True)
+            if j is None:
+                cur = end
+                if cur >= M.n:
+                    break
+                continue
+        elif early and hits >= 2:  # stop.trail_from = tp2: trail every trigger candle from TP2 on
             if not trailing:
                 trailing = True
                 trail_to(cur)
@@ -477,6 +510,10 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
                 tighten(be_level)
             elif hits == 1 and stop_mode == "minus_half_r_after_tp1":
                 tighten(neg_level)
+            elif hits == 2 and stop_mode == "be_after_tp2":
+                tighten(be_level)
+            if hits == 1 and tp1_k is None:
+                tp1_k = bisect_right(bars["t"], M.t0 + j * MIN) - 1
         if trigger is not None and (fav - trigger) * sign >= 0:
             tighten(be_level)
             trigger = None
@@ -486,7 +523,7 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
             if level is not None:
                 tighten(level)
         cur = j + 1
-    if remaining > 1e-9 and not targets and cur < M.n:
+    if remaining > 1e-9 and not targets and cur < M.n and not timed_out:
         k = bisect_right(bars["t"], M.t0 + cur * MIN) - 1  # candle containing minute ``cur``
         tf_ms = TF_MIN[tf] * MIN
         atr_on = runner is not None and runner["trail"] == "atr"
@@ -566,7 +603,19 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
     else:
         mfe = 0.0
     return {"r": net + fund_r, "net_r": net, "fund_r": fund_r, "exit_ms": int(exit_ms),
-            "hits": hits, "fills": fills, "mfe_r": mfe}
+            "hits": hits, "fills": fills, "mfe_r": mfe, "final_stop": float(S),
+            "timed_out": timed_out}
+
+
+def shift_tp1(ladder: list[tuple[float, float]], shift: float) -> list[tuple[float, float]]:
+    """tp1_shift: move ``shift`` of the position from the TP2 leg to the TP1 leg (same prices).
+
+    Needs two targets and a TP2 leg of at least ``shift``; otherwise the ladder is unchanged.
+    """
+    if len(ladder) < 2 or ladder[1][1] < shift - 1e-9:
+        return list(ladder)
+    (p1, f1), (p2, f2), *rest = ladder
+    return [(p1, round(f1 + shift, 10)), (p2, round(f2 - shift, 10)), *rest]
 
 
 def baseline_stop_mode(trade: dict) -> str:
@@ -587,6 +636,9 @@ def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float) -> dict:
         fr = adapt_fractions(st["fractions"], len(ladder))
         ladder = [(p, f) for (p, _), f in zip(ladder, fr, strict=True)]
         changed_ladder = True
+    if cand.get("tp1_shift"):  # PREREG_stop_after_tp1_2026-12-04 (V4)
+        ladder = shift_tp1(ladder, cand["tp1_shift"])
+        changed_ladder = True
     if changed_ladder and cand["enforce_live_checks"] and live_checks(
             trade["sign"], trade["entry"], trade["stop"], ladder) is not None:
         return {"taken": False, "reason": "live_checks", "r": 0.0, "exit_ms": None, "hits": 0, "mfe_r": 0.0}
@@ -598,11 +650,14 @@ def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float) -> dict:
             structure = cand["stop"]
         else:
             runner = cand["stop"]
+    tp2_exit = mode == "tp2_time_exit"  # the family's baseline stop rule plus the time exit
+    if tp2_exit:
+        mode = "baseline"
     mode = baseline_stop_mode(trade) if mode == "baseline" else mode
     res = simulate(mk, trade["tf"], trade["sign"], trade["entry_ms"], trade["entry"], trade["stop"],
                    ladder, stop_mode=mode, x=cand["stop"].get("x", 1.0),
                    trail=trade.get("trail", TRAIL), slip_bps=slip_bps, structure=structure,
-                   runner=runner,
+                   runner=runner, tp2_exit=tp2_exit,
                    ext_price=mk.ext.get(trade.get("id")) if runner and runner.get("ext_half") else None)
     if res is None:
         return {"taken": False, "reason": "bad_geometry", "r": 0.0, "exit_ms": None, "hits": 0, "mfe_r": 0.0}

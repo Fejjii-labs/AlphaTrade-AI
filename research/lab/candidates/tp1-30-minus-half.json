@@ -1,0 +1,8 @@
+{
+  "id": "tp1-30-minus-half",
+  "hypothesis": "V4 (PREREG_stop_after_tp1_2026-12-04): banking 30% at TP1 (TP2 leg 15 points smaller) plus a -0.5R stop after TP1 makes a trade that reached TP1 close to break-even in the worst case, at the cost of less exposure to TP2.",
+  "tp1_shift": 0.15,
+  "stop": {
+    "mode": "minus_half_r_after_tp1"
+  }
+}

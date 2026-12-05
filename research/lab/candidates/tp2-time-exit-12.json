@@ -1,0 +1,7 @@
+{
+  "id": "tp2-time-exit-12",
+  "hypothesis": "V5 (PREREG_stop_after_tp1_2026-12-04): a trade that reached TP1 but has not reached TP2 within 12 closed trigger candles is more likely to reverse than to reach TP2, so closing the rest at the next candle open keeps the TP1 gain.",
+  "stop": {
+    "mode": "tp2_time_exit"
+  }
+}

@@ -144,3 +144,36 @@ Holdout: not run (did not pass dev)
 Note: Almost never acts (13 runners): the 5-candle trail nearly always closes a stalled runner before 12 candles pass. Fourth and fifth dev readings that the runner rule barely moves R per trade at a 15% runner; stop testing runner trails.
 
 (Holdout trials so far: 0. Dev trials: 21 distinct candidates.)
+
+## 2026-12-04 stop-after-TP1 V1-V5: NOT RUN (no data in this session)
+Pre-registered in `PREREG_stop_after_tp1_2026-12-04.md` (pushed before any change). Harness extension
+committed separately with unit tests. No dev or holdout run: the data folder (`klines/`, `klines1m/`,
+`funding/`, `trades/` with the dev set `ef7c37ad19a1`) is not in this container, and tonight's rule
+allows no network except git, so the set could not be rebuilt from `data.binance.vision`. No
+leaderboard row was written. The candidates below are ready to run unchanged in a session that has
+the data (`run.py --set dev`, then `stop_after_tp1_report.py`).
+- V1 stop-minus-half-after-tp1 (18708def3f27): Dev not run; Holdout not run.
+- V2 stop-be-on-close-beyond-tp1 (daba30bbfd27): Dev not run; Holdout not run.
+- V3 stop-be-after-tp2 (7304a45b2eae): Dev not run; Holdout not run.
+- V4 tp1-30-minus-half (de16af02ff50): Dev not run; Holdout not run.
+- V5 tp2-time-exit-12 (387827137337): Dev not run; Holdout not run.
+Note: no result tonight. The closest earlier dev reading (stop-be-after-tp1, 0a89840ffd74: -0.024 R
+per trade [-0.060, +0.011], 0/2 periods better) suggests, unproven, that break-even right after TP1
+costs R; V1-V5 test softer versions of that. D-line's harness baseline already has break-even after TP1 (not
+OFF as the owner's brief assumes); V1-V4 replace it, V5 keeps it.
+
+(Holdout trials so far: 0. Dev trials: 21 distinct candidates; 5 more pre-registered, not run.)
+
+## 2026-12-04 stop-after-TP1 V1-V5: dev results (run 2026-12-05 by the parent session)
+The candidates registered above were run unchanged on dev `ef7c37ad19a1` (1,128 slots) at 3 bps.
+- V1 stop-minus-half-after-tp1 (18708def3f27): Dev +0.004 R per trade, FAIL; Holdout not run.
+- V2 stop-be-on-close-beyond-tp1 (daba30bbfd27): Dev -0.016, 0/2 periods, FAIL; Holdout not run.
+- V3 stop-be-after-tp2 (7304a45b2eae): Dev +0.014, FAIL; Holdout not run.
+- V4 tp1-30-minus-half (de16af02ff50): Dev +0.024, FAIL; Holdout not run.
+- V5 tp2-time-exit-12 (387827137337): Dev -0.049, 0/2 periods, FAIL; Holdout not run.
+Note: protecting the trade after TP1 trades losers-after-TP1 for winners cut short; none beats the
+live exits by the bar. Nested TP1-then-negative: 143 of 434 at baseline; V2 56 (but 81 TP2/TP3
+trades cut, -116R). D-line baseline in the harness has break-even ON while live has it OFF:
+D-line comparisons are against a non-live baseline (owner decision needed to change config).
+
+(Holdout trials so far: 0. Dev trials: 26 distinct candidates.)

@@ -10,10 +10,13 @@ import hashlib
 import json
 
 SCHEMA_VERSION = 1
-TOP = {"schema", "id", "hypothesis", "tp", "legs", "stop", "filters", "skip", "enforce_live_checks"}
+TOP = {"schema", "id", "hypothesis", "tp", "legs", "stop", "filters", "skip", "enforce_live_checks",
+       "tp1_shift"}
 TP_MODES = {"baseline", "fixed_r", "swing"}
 STOP_MODES = {"baseline", "none", "be_after_tp1", "minus_half_r_after_tp1", "be_at_r", "structure",
-              "runner"}
+              "runner",
+              # PREREG_stop_after_tp1_2026-12-04.md (fixed numbers live in replay.py)
+              "be_on_close_beyond_tp1", "be_after_tp2", "tp2_time_exit"}
 STRUCTURE_LEVELS = {"swing", "range", "step"}  # see replay.structure_stop
 STRUCTURE_TFS = {"trade", "x4"}  # the trigger timeframe, or the chart 4x up
 LEVEL_TFS = {"trade", "1h", "4h"}
@@ -251,9 +254,17 @@ def normalize(raw: dict) -> dict:
     enforce = raw.get("enforce_live_checks", True)
     if not isinstance(enforce, bool):
         raise CandidateError("enforce_live_checks must be true or false")
-    return {"schema": SCHEMA_VERSION, "id": cid, "hypothesis": hyp.strip(), "tp": out_tp,
-            "legs": legs, "stop": out_stop, "filters": out_f, "skip": out_skip,
-            "enforce_live_checks": enforce}
+    out = {"schema": SCHEMA_VERSION, "id": cid, "hypothesis": hyp.strip(), "tp": out_tp,
+           "legs": legs, "stop": out_stop, "filters": out_f, "skip": out_skip,
+           "enforce_live_checks": enforce}
+    # PREREG_stop_after_tp1_2026-12-04.md: move this fraction from the TP2 leg to the TP1 leg of
+    # every trade's own ladder (same prices). In the normalized candidate only when used, so
+    # earlier candidate hashes stay unchanged.
+    if raw.get("tp1_shift") is not None:
+        if mode != "baseline" or legs is not None or out_stop.get("fractions") is not None:
+            raise CandidateError("tp1_shift needs the baseline ladder (no tp, legs or stop.fractions)")
+        out["tp1_shift"] = _num(raw["tp1_shift"], "tp1_shift", 0.01, 0.5)
+    return out
 
 
 def candidate_hash(cand: dict) -> str:
