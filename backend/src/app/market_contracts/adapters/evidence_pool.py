@@ -7,6 +7,7 @@ request. The pool is in-memory: a process restart starts empty.
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.core.config import Settings
@@ -27,6 +28,7 @@ AGGTRADES_REQUEST_TTL_SECONDS = 15.0
 class _PoolKey:
     base_url: str
     weight_per_minute: int
+    burst_share: float
     max_backoff_seconds: float
     cache_entries: int
     cache_ttl_seconds: float
@@ -41,6 +43,7 @@ class BinanceEvidencePool:
         self.budget = SlidingWeightBudget(
             limit=key.weight_per_minute,
             max_wait_seconds=max(key.max_backoff_seconds, 60.0),
+            burst_share=key.burst_share,
         )
         self.cache = ClosedAggTradeCache(
             max_entries=key.cache_entries,
@@ -79,6 +82,7 @@ def shared_binance_evidence_pool(settings: Settings) -> BinanceEvidencePool:
     key = _PoolKey(
         base_url=settings.market_data_futures_base_url.rstrip("/"),
         weight_per_minute=settings.binance_request_weight_per_minute,
+        burst_share=float(getattr(settings, "binance_request_weight_burst_share", 0.0)),
         max_backoff_seconds=settings.binance_request_max_backoff_seconds,
         cache_entries=settings.binance_evidence_cache_entries,
         cache_ttl_seconds=settings.binance_evidence_cache_ttl_seconds,
@@ -90,6 +94,24 @@ def shared_binance_evidence_pool(settings: Settings) -> BinanceEvidencePool:
             pool = BinanceEvidencePool(key)
             _POOLS[key] = pool
         return pool
+
+
+def scope_shared_budget(settings: Settings, limit: int) -> Callable[[], None]:
+    """Lower this process's shared Binance budget to ``limit``. Returns the undo.
+
+    The API serves a few chat, status and chart reads; the paper worker owns the
+    sustained polling. Both leave through the same outbound IPs, so the API takes
+    a small budget and the two together stay well under the exchange cap.
+    """
+
+    budget = shared_binance_evidence_pool(settings).budget
+    previous = budget.limit
+    budget.limit = max(20, min(previous, int(limit)))
+
+    def undo() -> None:
+        budget.limit = previous
+
+    return undo
 
 
 def reset_shared_binance_evidence_pools() -> None:

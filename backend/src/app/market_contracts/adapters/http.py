@@ -220,6 +220,7 @@ class ReadOnlyHttpGetClient:
         binance_host = (urlsplit(self._base_url).hostname or "").lower() in (
             APPROVED_BINANCE_USDM_REST_HOSTS
         )
+        self._binance_host = binance_host
         if rest_gate is None and transport is None and client is None and binance_host:
             rest_gate = process_binance_rest_gate()
         self._gate = rest_gate
@@ -312,7 +313,12 @@ class ReadOnlyHttpGetClient:
             try:
                 response = self._exchange_get(url, params)
             except httpx.TransportError as exc:
-                record_request(weight=weight, retry=attempt > 0)
+                record_request(
+                    path=normalized_path,
+                    binance=self._binance_host,
+                    weight=weight,
+                    retry=attempt > 0,
+                )
                 self._log_http_failure(
                     status=None,
                     exception_type=type(exc).__name__,
@@ -340,7 +346,13 @@ class ReadOnlyHttpGetClient:
                     exc=None,
                     path=normalized_path,
                 )
-                record_request(weight=weight, rate_limited=True, retry=attempt > 0)
+                record_request(
+                    path=normalized_path,
+                    binance=self._binance_host,
+                    weight=weight,
+                    rate_limited=True,
+                    retry=attempt > 0,
+                )
                 gate_seconds = self._note_gate_failure("rate_limit", last_retry_after, response)
                 delay = bounded_backoff_seconds(
                     attempt=attempt,
@@ -374,7 +386,13 @@ class ReadOnlyHttpGetClient:
                     exc=None,
                     path=normalized_path,
                 )
-                record_request(weight=weight, rate_limited=True, retry=attempt > 0)
+                record_request(
+                    path=normalized_path,
+                    binance=self._binance_host,
+                    weight=weight,
+                    rate_limited=True,
+                    retry=attempt > 0,
+                )
                 delay = bounded_backoff_seconds(
                     attempt=attempt,
                     retry_after_seconds=retry_after,
@@ -405,7 +423,7 @@ class ReadOnlyHttpGetClient:
                     exc=None,
                     path=normalized_path,
                 )
-                record_request(weight=weight)
+                record_request(path=normalized_path, binance=self._binance_host, weight=weight)
                 raise RegionalProviderFailureError(
                     f"{self._failure_label} source rejected the runtime region "
                     f"(HTTP {response.status_code})."
@@ -420,11 +438,13 @@ class ReadOnlyHttpGetClient:
                     exc=exc,
                     path=normalized_path,
                 )
-                record_request(weight=weight)
+                record_request(path=normalized_path, binance=self._binance_host, weight=weight)
                 raise RegionalProviderFailureError(
                     f"{self._failure_label} source returned HTTP {response.status_code}."
                 ) from exc
-            record_request(weight=weight, retry=attempt > 0)
+            record_request(
+                path=normalized_path, binance=self._binance_host, weight=weight, retry=attempt > 0
+            )
             self._pause.clear()
             if self._gate is not None:
                 self._gate.note_success(response.headers)

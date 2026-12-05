@@ -94,8 +94,15 @@ def ladder_settings(settings: Settings) -> LadderSettings:
 
 
 def binance_candle_reader(settings: Settings) -> CandleReader:
-    """Paginated ``/fapi/v1/klines`` reads (1500 per request), closed candles only."""
+    """Paginated ``/fapi/v1/klines`` reads, closed candles only.
 
+    A page asks only for the candles still missing (Binance charges 1, 2, 5 or 10
+    weight by ``limit``), and the reads count against the process's shared Binance
+    budget instead of a private one. A full budget fails the read at once: the
+    review is not urgent and the next cycle retries.
+    """
+
+    from app.market_contracts.adapters.evidence_pool import shared_binance_evidence_pool
     from app.market_contracts.adapters.http import ReadOnlyHttpGetClient
 
     def read(symbol: str, interval: str, start: datetime, end: datetime) -> list[Candle]:
@@ -106,6 +113,7 @@ def binance_candle_reader(settings: Settings) -> CandleReader:
             timeout_seconds=10.0,
             failure_label="Day review Binance USD-M",
             fail_fast_rate_limits=True,
+            budget=shared_binance_evidence_pool(settings).budget,
         )
         out: list[Candle] = []
         cursor = start
@@ -113,6 +121,7 @@ def binance_candle_reader(settings: Settings) -> CandleReader:
             for _ in range(20):  # bounded: 20 x 1500 candles
                 if cursor >= end:
                     break
+                page = min(1500, max(int((end - cursor) / step) + 2, 1))
                 rows = client.get_json(
                     "/fapi/v1/klines",
                     {
@@ -120,7 +129,7 @@ def binance_candle_reader(settings: Settings) -> CandleReader:
                         "interval": interval,
                         "startTime": int(cursor.timestamp() * 1000),
                         "endTime": int(end.timestamp() * 1000) - 1,
-                        "limit": 1500,
+                        "limit": page,
                     },
                 )
                 batch = [_kline(row, step) for row in rows or []]
@@ -129,7 +138,7 @@ def binance_candle_reader(settings: Settings) -> CandleReader:
                     break
                 out.extend(batch)
                 cursor = batch[-1].interval_end
-                if len(rows) < 1500:
+                if len(rows) < page:
                     break
         finally:
             client.close()

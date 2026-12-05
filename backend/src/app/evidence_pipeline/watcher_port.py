@@ -22,6 +22,7 @@ from app.evidence_pipeline.types import AssembledCanonicalEvidence
 from app.market_contracts.enums import SourceFamily
 from app.market_contracts.errors import (
     ContractUnavailableError,
+    EvidenceSourceSwitchRequiredError,
     FormingCandleError,
     MarketContractError,
     RegionalProviderFailureError,
@@ -82,6 +83,37 @@ def resolve_watcher_scan_policy(
         return None
 
 
+def assemble_on_one_venue[T](
+    assemble: Callable[[], T],
+    *,
+    rerun_allowed: Callable[[], bool] | None = None,
+    on_refused: Callable[[EvidenceSourceSwitchRequiredError], None] | None = None,
+) -> T:
+    """Run one assembly; after a primary-venue failure run it once more on the secondary.
+
+    ``FailoverPerpetualSource`` raises ``EvidenceSourceSwitchRequiredError`` and
+    keeps nothing of the failed read. The second run starts from the beginning,
+    so every candle and the quote of one decision come from the one active venue.
+    A second switch error is not retried. ``rerun_allowed`` can refuse the rerun
+    (the two venues do not agree on which bar is due); the next poll then scans
+    on the secondary. ``on_refused`` sees a switch error that ends the scan.
+    """
+
+    try:
+        return assemble()
+    except EvidenceSourceSwitchRequiredError as exc:
+        if rerun_allowed is not None and not rerun_allowed():
+            if on_refused is not None:
+                on_refused(exc)
+            raise
+    try:
+        return assemble()
+    except EvidenceSourceSwitchRequiredError as exc:
+        if on_refused is not None:
+            on_refused(exc)
+        raise
+
+
 class AssemblingWatcherScanEvidence:
     """Loads freshly assembled first-slice evidence for one tenant scan.
 
@@ -100,9 +132,11 @@ class AssemblingWatcherScanEvidence:
         symbol: str = "BTCUSDT",
         monitor: MonitorPort | None = None,
         market_projection: bool = False,
+        rerun_after_switch: Callable[[], bool] | None = None,
     ) -> None:
         self._assembler = assembler
         self._market_projection = market_projection
+        self._rerun_after_switch = rerun_after_switch
         self._executable_resolver = executable_resolver
         self._session = session
         self._store = watcher_store
@@ -278,11 +312,15 @@ class AssemblingWatcherScanEvidence:
                     if isinstance(executable.authored_spec, DlineLiveSpec)
                     else assemble_nested
                 )
-                assembled = assemble_family(
-                    self._assembler,
-                    executable=executable,
-                    organization_id=organization_id,
-                    session=self._session,
+                assembled = assemble_on_one_venue(
+                    lambda: assemble_family(
+                        self._assembler,
+                        executable=executable,
+                        organization_id=organization_id,
+                        session=self._session,
+                    ),
+                    rerun_allowed=self._rerun_after_switch,
+                    on_refused=lambda exc: self._record_unavailable(executable, exc),
                 )
             else:
                 assembled = self._assembler.assemble(
@@ -332,6 +370,15 @@ class AssemblingWatcherScanEvidence:
             policy_authority=authority,
             evidence_diagnostics=() if ohlcv_family else self._assembler.diagnostics,
         )
+
+    def _record_unavailable(self, executable: object, exc: Exception) -> None:
+        """SFP keeps an availability record for a scan that a venue switch ended."""
+
+        from app.strategy_brain.sfp.contracts import SfpSpec
+        from app.strategy_brain.sfp_runtime.assembly import record_sfp_unavailable
+
+        if isinstance(getattr(executable, "authored_spec", None), SfpSpec):
+            record_sfp_unavailable(self._assembler, executable, self._session, exc)
 
     @staticmethod
     def _raise_undiagnosed(

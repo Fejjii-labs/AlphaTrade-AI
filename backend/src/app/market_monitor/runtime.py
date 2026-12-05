@@ -234,12 +234,13 @@ class SymbolMonitorRuntime:
         recovered = self._maybe_recover_primary(evaluated)
         if recovered is not None:
             self._rebind(recovered, evaluated)
+        self._follow_active_venue(evaluated)
         if self._in_backoff(evaluated):
             self._reason = MonitorReason.BACKOFF
             return self._project(evaluated)
         self._resync_if_beyond_lookback(evaluated)
         try:
-            self._fetch_and_ingest(evaluated)
+            self._fetch_and_ingest_tail_aware(evaluated)
             self._refresh_ohlcv(evaluated)
             self._clear_backoff()
         except EvidenceSourceSwitchRequiredError as exc:
@@ -332,6 +333,50 @@ class SymbolMonitorRuntime:
             gap_seconds=round((now - anchor).total_seconds(), 1),
         )
         self._rebind(self.instrument, now)
+
+    def _follow_active_venue(self, now: datetime) -> None:
+        """Rebind when a scan on the same failover source already changed venue.
+
+        Scans share this monitor's source. One of them may switch it to the
+        secondary, or return it to the primary, between two ticks. The monitor
+        then opens a new epoch on that venue instead of reading under the old
+        identity (which the source refuses as a wrong source).
+        """
+
+        if not callable(getattr(self._source, "try_recover_primary", None)):
+            return
+        active = getattr(self._source, "active_instrument", None)
+        instrument = active() if callable(active) else None
+        if (
+            isinstance(instrument, InstrumentIdentity)
+            and instrument.provider_symbol == self.instrument.provider_symbol
+            and instrument.instrument_id != self.instrument.instrument_id
+        ):
+            self._rebind(instrument, now)
+            self._clear_backoff()
+
+    def _fetch_and_ingest_tail_aware(self, now: datetime) -> None:
+        """Fetch trades; on a tail-only venue a lost overlap opens a fresh epoch.
+
+        Binance backfills a gap by time range. Bybit serves only its newest
+        prints, so once a poll misses the last proven print the old epoch can
+        never be continued. The monitor then does what a restart does: it drops
+        continuity and proves a new window from this poll. Nothing is stitched
+        across the gap, and a page that cannot prove the new window still fails
+        closed through the caller's gap handling.
+        """
+
+        try:
+            self._fetch_and_ingest(now)
+        except GapDetectedError:
+            if not getattr(self._source, "trade_history_is_tail_only", False):
+                raise
+            logger.warning(
+                "market_monitor_resync_after_tail_gap",
+                symbol=self.instrument.provider_symbol,
+            )
+            self._rebind(self.instrument, now)
+            self._fetch_and_ingest(now)
 
     def _maybe_recover_primary(self, now: datetime) -> InstrumentIdentity | None:
         del now

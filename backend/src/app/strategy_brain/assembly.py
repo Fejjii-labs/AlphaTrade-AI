@@ -5,7 +5,6 @@ Quote acquisition is optional here; existing paper execution still requires
 fresh contracted live evidence and all existing account/risk gates.
 """
 
-from contextlib import suppress
 from datetime import timedelta
 from uuid import uuid5
 
@@ -23,7 +22,12 @@ from app.evidence_pipeline.types import (
 )
 from app.market_contracts.catalog import instrument_for_source
 from app.market_contracts.enums import DataCompleteness, FreshnessState
-from app.market_contracts.errors import DuplicateDataError, MarketContractError, StaleEvidenceError
+from app.market_contracts.errors import (
+    DuplicateDataError,
+    EvidenceSourceSwitchRequiredError,
+    MarketContractError,
+    StaleEvidenceError,
+)
 from app.market_contracts.first_slice import first_slice_identity
 from app.market_contracts.hashing import with_content_hash
 from app.market_contracts.identity import interval_timedelta
@@ -38,6 +42,37 @@ from app.strategy_brain.detector import NAMESPACE, NestedDetection, detect_neste
 from app.strategy_brain.records import attach_paper_result, record_detections, scoped_setup_id
 
 logger = structlog.get_logger(__name__)
+
+
+def scan_quote(
+    source: object,
+    *,
+    identity: object,
+    instrument: object,
+    evaluated_at: object,
+    connection_id: object,
+    replay: bool,
+) -> object | None:
+    """The scan's current price, or None when it cannot be read.
+
+    A venue switch is not swallowed: the candles of this assembly came from the
+    venue that just failed, so the caller starts again on the secondary instead
+    of pairing them with no quote (or, later, with a fill quote of another venue).
+    """
+
+    try:
+        return quote_current_price(
+            source,  # type: ignore[arg-type]
+            identity=identity,  # type: ignore[arg-type]
+            instrument=instrument,  # type: ignore[arg-type]
+            evaluated_at=evaluated_at,  # type: ignore[arg-type]
+            connection_id=connection_id,  # type: ignore[arg-type]
+            replay=replay,
+        )
+    except EvidenceSourceSwitchRequiredError:
+        raise
+    except MarketContractError:
+        return None
 
 
 def assemble_nested(
@@ -217,6 +252,15 @@ def assemble_ohlcv_family(
         role_timeframes=policy.role_timeframes,
     )
     window = evidence_window_from_assessment_command(command)
+    # Before any record: a venue switch on this read restarts the whole assembly.
+    quote = scan_quote(
+        source,
+        identity=identity,
+        instrument=instrument,
+        evaluated_at=now,
+        connection_id=uuid5(NAMESPACE, window.content_hash),
+        replay=replay,
+    )
     if session is not None:
         if sfp:
             record_sfp_scan(
@@ -238,16 +282,6 @@ def assemble_ohlcv_family(
                 evidence_hash=window.content_hash,
                 evaluated_at=now,
             )
-    quote = None
-    with suppress(MarketContractError):
-        quote = quote_current_price(
-            source,
-            identity=identity,
-            instrument=instrument,
-            evaluated_at=now,
-            connection_id=uuid5(NAMESPACE, window.content_hash),
-            replay=replay,
-        )
     return AssembledCanonicalEvidence(
         organization_id=organization_id,
         replay=replay,

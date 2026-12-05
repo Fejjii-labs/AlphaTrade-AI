@@ -40,7 +40,9 @@ from app.market_contracts.enums import VenueId
 from app.market_contracts.errors import (
     ContractUnavailableError,
     EvidenceSourceSwitchRequiredError,
+    RateLimitedError,
     StaleEvidenceError,
+    UpstreamBanError,
     WrongInstrumentError,
     WrongMarketError,
 )
@@ -93,6 +95,22 @@ class WatchlistContractDiscovery:
         self.verdicts: dict[tuple[str, VenueId], ContractVerdict] = {}
         self._cache: OrderedDict[tuple[str, VenueId], tuple[float, ContractVerdict]] = OrderedDict()
         self._binance: tuple[float, dict | None] | None = None
+        # Symbols this process has seen listed on Binance USD-M.
+        self._binance_seen: set[str] = set()
+
+    def binance_listing_known(self, symbol: str) -> bool:
+        """A Binance USD-M listing on record for this symbol.
+
+        Either this process verified it against exchangeInfo, or it is one of the
+        rows of the in-repo catalog (``default_contract_book``, AT-ADR-077). A
+        symbol in neither has never been proven on the primary venue, so an
+        unreachable Binance is not a reason to read it from the secondary.
+        """
+
+        token = symbol.strip().upper()
+        return token in self._binance_seen or default_contract_book().supports(
+            token, VenueId.BINANCE
+        )
 
     def __call__(self, book: ContractBook, symbols: Sequence[str]) -> ContractBook:
         if perpetual_source_is_replay(self.settings):
@@ -126,6 +144,8 @@ class WatchlistContractDiscovery:
                     while len(self._cache) > 10:
                         self._cache.popitem(last=False)
                     verdicts[key] = verdict
+                    if venue is VenueId.BINANCE and verdict.state is ContractCheck.VERIFIED:
+                        self._binance_seen.add(symbol.strip().upper())
                     if verdict.contract is not None and verdict.state is ContractCheck.VERIFIED:
                         result = result.with_contract(verdict.contract)
         self.book, self.verdicts = result, verdicts
@@ -334,14 +354,111 @@ class SymbolMarketFactory:
 
     @staticmethod
     def _dispose(entry: tuple) -> None:
+        # A symbol dropped while on Bybit must stop counting as "on the backup"
+        # at once, not when the wrapper is garbage-collected.
+        untrack = getattr(entry[0], "untrack_failover", None)
+        if callable(untrack):
+            untrack()
         for source in entry[3]:
             close = getattr(source, "close", None)
             if callable(close):
                 close()
 
+    def _has_bybit_secondary(self) -> bool:
+        return self.settings.perpetual_evidence_secondary_source == "bybit_usdt_perpetual"
+
+    def _require_listed(self, symbol: str, venue: VenueId) -> None:
+        """The primary listing, or the verified Bybit listing while the primary is unreachable.
+
+        A Binance ban or standby that starts before the first listing read leaves
+        Binance "provider_unreachable" for the whole pause. With the Bybit secondary
+        configured that must not stop the symbol: each read still rechecks its own venue.
+        """
+
+        try:
+            self.discovery.require(symbol, venue)
+        except ContractUnavailableError as exc:
+            if (
+                exc.reason != "provider_unreachable"
+                or venue is VenueId.BYBIT
+                or not self._may_fail_over(symbol)
+            ):
+                raise
+            self.discovery.require(symbol, VenueId.BYBIT)
+
+    def _binance_paused(self) -> tuple[str, float] | None:
+        gate = self.discovery._rest_gate()
+        return None if gate is None else gate.remaining()
+
+    def _may_fail_over(self, symbol: str) -> bool:
+        """Whether an unreachable Binance listing may be answered by the Bybit secondary.
+
+        Only for a symbol with a Binance listing on record, and only while the
+        Binance REST gate is closed or the symbol's source is already on Bybit
+        (the listing cache can lag the reopened gate by a minute). A symbol never
+        verified on Binance stays a refusal.
+        """
+
+        if not self._has_bybit_secondary() or not self.discovery.binance_listing_known(symbol):
+            return False
+        entry = self._entries.get(symbol)
+        on_secondary = entry is not None and bool(getattr(entry[0], "using_secondary", False))
+        return on_secondary or self._binance_paused() is not None
+
+    def failover_covers(self, symbol: str) -> bool:
+        """True when a scan of ``symbol`` may go ahead although Binance is unreachable."""
+
+        if not self._may_fail_over(symbol):
+            return False
+        try:
+            self.discovery.require(symbol, VenueId.BYBIT)
+        except ContractUnavailableError:
+            return False
+        return True
+
+    def _primary_listed(self, symbol: str) -> bool:
+        listed = self.discovery.verdicts.get((symbol, VenueId.BINANCE))
+        return listed is not None and listed.state is ContractCheck.VERIFIED
+
+    def _same_bar_on_both_venues(self) -> bool:
+        """False inside Binance's post-close admission window.
+
+        There Binance still evaluates the previous bar while Bybit already admits
+        the new one. A rerun on Bybit would evaluate the new bar under the previous
+        bar's idempotency key, and the next poll would evaluate it again under its own.
+        """
+
+        now = self._clock() if self._clock is not None else datetime.now(UTC)
+        return not _binance_settling(now)
+
+    def _require_primary_listing(self, symbol: str) -> None:
+        """Binance eligibility before a primary read.
+
+        While the Binance REST gate is closed (418 ban, 429 pause, startup standby)
+        an unreachable listing is that same pause, so it is raised as the pause.
+        The failover wrapper then switches the whole source to Bybit. Any other
+        refusal (unsupported or unverified contract) stays a refusal.
+        """
+
+        try:
+            self.discovery.require(symbol, VenueId.BINANCE)
+        except ContractUnavailableError as exc:
+            closed = self._binance_paused()
+            if (
+                exc.reason != "provider_unreachable"
+                or closed is None
+                or not self.discovery.binance_listing_known(symbol)
+            ):
+                raise
+            kind, left = closed
+            error = UpstreamBanError if kind == "ban" else RateLimitedError
+            raise error(
+                "Binance USD-M REST is paused for this process.", retry_after_seconds=left
+            ) from exc
+
     def composition(self, symbol: str) -> tuple:
         venue = venue_for_evidence_source(self.settings.perpetual_evidence_source)
-        self.discovery.require(symbol, venue)
+        self._require_listed(symbol, venue)
         entry = self._entries.get(symbol)
         if entry is not None:
             self._entries.move_to_end(symbol)
@@ -354,7 +471,7 @@ class SymbolMarketFactory:
             raw = [source._primary, source._secondary]
             source._primary = _EligibleSource(
                 raw[0],
-                lambda: self.discovery.require(symbol, VenueId.BINANCE),
+                lambda: self._require_primary_listing(symbol),
                 lambda: self._read(symbol),
             )
             source._secondary = _EligibleSource(
@@ -362,6 +479,8 @@ class SymbolMarketFactory:
                 lambda: self.discovery.require(symbol, VenueId.BYBIT),
                 lambda: self._read(symbol),
             )
+            source.primary_ready = lambda: self._primary_listed(symbol)
+            source.track_failover()
         else:
             raw = [source]
             source = _EligibleSource(
@@ -388,6 +507,11 @@ class SymbolMarketFactory:
 
     def __call__(self, session: Session | None, store: WatcherStore, symbol: str):
         source, catalog, monitor, _ = self.composition(symbol)
+        if isinstance(source, FailoverPerpetualSource) and source.using_secondary:
+            # Scopes without a monitor tick (projected ones) would stay on Bybit
+            # for good. Ask before this scan reads anything; the monitor follows.
+            # ``primary_ready`` holds it back until Binance lists the symbol again.
+            source.try_recover_primary()
         lifetime = (
             SqlAlchemySetupLifetimeStore(session) if session is not None else SetupLifetimeStore()
         )
@@ -404,6 +528,7 @@ class SymbolMarketFactory:
             symbol=symbol,
             monitor=MarketMonitorWatcherPort(monitor),
             market_projection=self.settings.watcher_apply_strategies_to_watchlist,
+            rerun_after_switch=self._same_bar_on_both_venues,
         )
 
     def poll_monitor(self, symbol: str) -> None:
