@@ -775,8 +775,13 @@ class Settings(BaseSettings):
     # Agent chat only. The whole market quote stops at this wall clock.
     # Worker and Watcher scans keep the request retry settings below.
     agent_chat_market_retrieval_budget_seconds: float = Field(default=15.0, ge=1.0, le=60.0)
-    # Public USD-M request-weight budget. 2400/min is the exchange IP cap.
-    binance_request_weight_per_minute: int = Field(default=1800, ge=20, le=2400)
+    # Public USD-M request-weight budget. 2400/min is the exchange IP cap, and
+    # Render's outbound IPs are shared, so the cap is not ours alone. 1200 leaves
+    # half of it free (was 1800 until the 2026-12-05 bans).
+    binance_request_weight_per_minute: int = Field(default=1200, ge=20, le=2400)
+    # Share of that budget the worker's shared clients may spend inside any 10 s.
+    # Spreads the top-of-hour bar close and a restart catch-up. 0 = no smoothing.
+    binance_request_weight_burst_share: float = Field(default=0.3, ge=0.0, le=1.0)
     # One retry. Extra retries during HTTP 418/429 multiply request weight.
     # Retry-After is still honored inside that single retry.
     binance_request_max_retries: int = Field(default=1, ge=0, le=8)

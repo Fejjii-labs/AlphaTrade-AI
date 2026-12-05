@@ -40,7 +40,9 @@ from app.market_contracts.enums import VenueId
 from app.market_contracts.errors import (
     ContractUnavailableError,
     EvidenceSourceSwitchRequiredError,
+    RateLimitedError,
     StaleEvidenceError,
+    UpstreamBanError,
     WrongInstrumentError,
     WrongMarketError,
 )
@@ -339,9 +341,53 @@ class SymbolMarketFactory:
             if callable(close):
                 close()
 
+    def _has_bybit_secondary(self) -> bool:
+        return self.settings.perpetual_evidence_secondary_source == "bybit_usdt_perpetual"
+
+    def _require_listed(self, symbol: str, venue: VenueId) -> None:
+        """The primary listing, or the verified Bybit listing while the primary is unreachable.
+
+        A Binance ban or standby that starts before the first listing read leaves
+        Binance "provider_unreachable" for the whole pause. With the Bybit secondary
+        configured that must not stop the symbol: each read still rechecks its own venue.
+        """
+
+        try:
+            self.discovery.require(symbol, venue)
+        except ContractUnavailableError as exc:
+            if (
+                exc.reason != "provider_unreachable"
+                or venue is VenueId.BYBIT
+                or not self._has_bybit_secondary()
+            ):
+                raise
+            self.discovery.require(symbol, VenueId.BYBIT)
+
+    def _require_primary_listing(self, symbol: str) -> None:
+        """Binance eligibility before a primary read.
+
+        While the Binance REST gate is closed (418 ban, 429 pause, startup standby)
+        an unreachable listing is that same pause, so it is raised as the pause.
+        The failover wrapper then switches the whole source to Bybit. Any other
+        refusal (unsupported or unverified contract) stays a refusal.
+        """
+
+        try:
+            self.discovery.require(symbol, VenueId.BINANCE)
+        except ContractUnavailableError as exc:
+            gate = self.discovery._rest_gate()
+            closed = None if gate is None else gate.remaining()
+            if exc.reason != "provider_unreachable" or closed is None:
+                raise
+            kind, left = closed
+            error = UpstreamBanError if kind == "ban" else RateLimitedError
+            raise error(
+                "Binance USD-M REST is paused for this process.", retry_after_seconds=left
+            ) from exc
+
     def composition(self, symbol: str) -> tuple:
         venue = venue_for_evidence_source(self.settings.perpetual_evidence_source)
-        self.discovery.require(symbol, venue)
+        self._require_listed(symbol, venue)
         entry = self._entries.get(symbol)
         if entry is not None:
             self._entries.move_to_end(symbol)
@@ -354,7 +400,7 @@ class SymbolMarketFactory:
             raw = [source._primary, source._secondary]
             source._primary = _EligibleSource(
                 raw[0],
-                lambda: self.discovery.require(symbol, VenueId.BINANCE),
+                lambda: self._require_primary_listing(symbol),
                 lambda: self._read(symbol),
             )
             source._secondary = _EligibleSource(
@@ -362,6 +408,7 @@ class SymbolMarketFactory:
                 lambda: self.discovery.require(symbol, VenueId.BYBIT),
                 lambda: self._read(symbol),
             )
+            source.track_failover()
         else:
             raw = [source]
             source = _EligibleSource(
@@ -388,6 +435,13 @@ class SymbolMarketFactory:
 
     def __call__(self, session: Session | None, store: WatcherStore, symbol: str):
         source, catalog, monitor, _ = self.composition(symbol)
+        if isinstance(source, FailoverPerpetualSource) and source.using_secondary:
+            # Scopes without a monitor tick (projected ones) would stay on Bybit
+            # for good. Ask before this scan reads anything; the monitor follows.
+            # Only once Binance lists the symbol again, or the first read would refuse.
+            listed = self.discovery.verdicts.get((symbol, VenueId.BINANCE))
+            if listed is not None and listed.state is ContractCheck.VERIFIED:
+                source.try_recover_primary()
         lifetime = (
             SqlAlchemySetupLifetimeStore(session) if session is not None else SetupLifetimeStore()
         )

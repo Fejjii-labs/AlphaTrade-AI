@@ -45,6 +45,8 @@ from dataclasses import dataclass
 
 import structlog
 
+from app.market_contracts.adapters.request_budget import own_weight_last_minute
+
 AGGTRADES_PATH = "/fapi/v1/aggTrades"
 # Binance USD-M IP limit is 2400 weight per minute. Pause before reaching it.
 USED_WEIGHT_SOFT_LIMIT = 2000
@@ -213,6 +215,7 @@ class BinanceRestGate:
             pause_seconds=round(seconds, 1),
             strikes=strikes,
             used_weight_1m=self.last_used_weight,
+            own_weight_1m=own_weight_last_minute(),
         )
         if listener is not None:
             try:
@@ -262,6 +265,9 @@ class BinanceRestGate:
             used_weight_1m=used,
             warn_threshold=self._warn_threshold,
             soft_limit=self._soft_limit,
+            # What this process sent in the same minute. A header far above it is
+            # other traffic on the shared outbound IP.
+            own_weight_1m=own_weight_last_minute(),
         )
 
     def set_failure_listener(self, listener: FailureListener | None) -> None:

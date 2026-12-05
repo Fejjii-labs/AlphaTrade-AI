@@ -27,6 +27,7 @@ AGGTRADES_REQUEST_TTL_SECONDS = 15.0
 class _PoolKey:
     base_url: str
     weight_per_minute: int
+    burst_share: float
     max_backoff_seconds: float
     cache_entries: int
     cache_ttl_seconds: float
@@ -41,6 +42,7 @@ class BinanceEvidencePool:
         self.budget = SlidingWeightBudget(
             limit=key.weight_per_minute,
             max_wait_seconds=max(key.max_backoff_seconds, 60.0),
+            burst_share=key.burst_share,
         )
         self.cache = ClosedAggTradeCache(
             max_entries=key.cache_entries,
@@ -79,6 +81,7 @@ def shared_binance_evidence_pool(settings: Settings) -> BinanceEvidencePool:
     key = _PoolKey(
         base_url=settings.market_data_futures_base_url.rstrip("/"),
         weight_per_minute=settings.binance_request_weight_per_minute,
+        burst_share=float(getattr(settings, "binance_request_weight_burst_share", 0.0)),
         max_backoff_seconds=settings.binance_request_max_backoff_seconds,
         cache_entries=settings.binance_evidence_cache_entries,
         cache_ttl_seconds=settings.binance_evidence_cache_ttl_seconds,

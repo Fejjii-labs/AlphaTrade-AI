@@ -22,6 +22,7 @@ from app.evidence_pipeline.types import AssembledCanonicalEvidence
 from app.market_contracts.enums import SourceFamily
 from app.market_contracts.errors import (
     ContractUnavailableError,
+    EvidenceSourceSwitchRequiredError,
     FormingCandleError,
     MarketContractError,
     RegionalProviderFailureError,
@@ -80,6 +81,21 @@ def resolve_watcher_scan_policy(
         )
     except (StrategyEvaluationPolicyError, NotFoundError):
         return None
+
+
+def assemble_on_one_venue[T](assemble: Callable[[], T]) -> T:
+    """Run one assembly; after a primary-venue failure run it once more on the secondary.
+
+    ``FailoverPerpetualSource`` raises ``EvidenceSourceSwitchRequiredError`` and
+    keeps nothing of the failed read. The second run starts from the beginning,
+    so every candle and the quote of one decision come from the one active venue.
+    A second switch error is not retried.
+    """
+
+    try:
+        return assemble()
+    except EvidenceSourceSwitchRequiredError:
+        return assemble()
 
 
 class AssemblingWatcherScanEvidence:
@@ -278,11 +294,13 @@ class AssemblingWatcherScanEvidence:
                     if isinstance(executable.authored_spec, DlineLiveSpec)
                     else assemble_nested
                 )
-                assembled = assemble_family(
-                    self._assembler,
-                    executable=executable,
-                    organization_id=organization_id,
-                    session=self._session,
+                assembled = assemble_on_one_venue(
+                    lambda: assemble_family(
+                        self._assembler,
+                        executable=executable,
+                        organization_id=organization_id,
+                        session=self._session,
+                    )
                 )
             else:
                 assembled = self._assembler.assemble(

@@ -38,6 +38,31 @@ execution, BloFin submission, or journal automation. Canonical read HTTP and the
 | Staging intended source | `PERPETUAL_EVIDENCE_SOURCE=binance_usdm` (public read-only; see `docs/live_market_staging_activation.md`) |
 | Staging secondary | `PERPETUAL_EVIDENCE_SECONDARY_SOURCE=bybit_usdt_perpetual` at `https://api.bybit.com` (`GET /v5/market/kline` and `/v5/market/recent-trade`, `category=linear` only). A Binance HTTP 418, HTTP 429, or regional failure switches the whole observation onto Bybit and opens a new connection epoch. The first recent-trade page on a connection must reach the requested start. Later pages extend that proven tail when they still contain its last execution id. A page that drops that print fails closed. A buffer that never proved the requested start fails closed. Bybit `seq` is a cross sequence, not a per-trade id. A later read that drops the last proven print fails closed. |
 
+### Failover during a Binance ban (AT-ADR-153)
+
+- A closed Binance REST gate (HTTP 418 ban, HTTP 429 pause, startup standby) switches
+  each Watcher symbol source to Bybit on its next read. The worker logs
+  `market_source_switched` per symbol and `market_source_failover_active` /
+  `market_source_failover_ended` once per process. A ban sends one Telegram message
+  on the switch and one on the switch back; a 429 pause or standby is logged only.
+- One decision reads one venue. An SFP, D-line or Nested assembly that hits the switch
+  starts again on Bybit; nothing of the failed Binance read is kept.
+- Bybit `recent-trade` has no time range. When a poll no longer contains the last proven
+  print, the monitor opens a fresh epoch from that poll instead of staying `gap`. It
+  does not claim continuity across the gap.
+- An unsupported or unverified Binance contract is still a refusal, not a failover.
+- The source returns to Binance once the gate is open, Binance lists the symbol and its
+  status read is healthy.
+
+### Request weight
+
+`BINANCE_REQUEST_WEIGHT_PER_MINUTE` (default 1200; the exchange IP cap is 2400 and
+Render outbound IPs are shared) bounds the worker's shared clients.
+`BINANCE_REQUEST_WEIGHT_BURST_SHARE` (default 0.3) is the part of that budget usable
+inside any 10 seconds, so a bar close or a restart catch-up is spread out.
+`binance_used_weight_high` and `binance_rest_throttled` log `own_weight_1m` (this
+process, by endpoint class) next to Binance's per-IP `used_weight_1m`.
+
 Spot `/api/v3/*` and Coin-M `dapi.binance.com` cannot satisfy this contract.
 The legacy `binance-public` spot adapter is unchanged and is not an evidence source
 for the slice.
