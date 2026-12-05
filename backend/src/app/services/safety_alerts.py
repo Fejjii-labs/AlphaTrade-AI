@@ -79,6 +79,7 @@ _KILL_SWITCH_SOURCES = frozenset(
         "global_setting",
         "drawdown",
         "account_equity_stop",
+        "account_equity_stop_missed_snapshot",
         "breaker",
         "fail_closed",
         "exit_monitor",
@@ -242,6 +243,11 @@ _KILL_SWITCH_WHY: dict[str, str] = {
     "manual": "It was switched on by hand.",
     "drawdown": "The drawdown limit was reached.",
     "account_equity_stop": "The account equity stop was reached.",
+    "account_equity_stop_missed_snapshot": (
+        "The start-of-day equity snapshot was missed and there was no recent reading to "
+        "use instead. This is a missed snapshot, not a measured loss. Check that the "
+        "worker is running before you turn it off."
+    ),
     "breaker": "A safety breaker tripped.",
     "exit_monitor": "The exit monitor found a problem with an open trade.",
     "demo_protection": (

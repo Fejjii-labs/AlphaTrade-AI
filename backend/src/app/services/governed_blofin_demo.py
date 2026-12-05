@@ -3164,6 +3164,29 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             return False
         return True
 
+    def sweep_demo_equity(self, session: Session) -> None:
+        """Read demo venue equity once and run the account equity stop on it.
+
+        Each reconcile runs this, and the Watcher runs it again when 00:00 UTC
+        passes inside a long cycle. It reads the venue and never places an order.
+        """
+
+        if not self._uses_demo_risk_v2() or demo_posture_refusal(self._settings) is not None:
+            return
+        try:
+            equity = self._get_provider().read_demo_equity()
+        except Exception as exc:
+            diagnostic = failure_diagnostics(exc, stage="balance")
+            logger.warning("demo_equity_sweep_failed reason=%s", diagnostic["reason_code"])
+            return
+        self._check_demo_equity(
+            session,
+            UUID(self._settings.governed_blofin_demo_organization_id),
+            UUID(self._settings.governed_blofin_demo_user_id),
+            UUID(self._settings.governed_blofin_demo_account_id),
+            equity,
+        )
+
     def reconcile_pending(self, session: Session) -> tuple[str, ...]:
         from app.experiments.models import ExperimentSampleRow
         from app.experiments.native_producer import ORIGIN
@@ -3246,20 +3269,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             # Newer commands wait while the window is full; say so (audit C-1, H-4).
             logger.warning("governed_demo_reconcile_window_full window=%s", RECONCILE_WINDOW)
             _page_window_full(self._settings, session)
-        if self._uses_demo_risk_v2():
-            try:
-                equity = self._get_provider().read_demo_equity()
-            except Exception as exc:
-                diagnostic = failure_diagnostics(exc, stage="balance")
-                logger.warning("demo_equity_sweep_failed reason=%s", diagnostic["reason_code"])
-            else:
-                self._check_demo_equity(
-                    session,
-                    UUID(self._settings.governed_blofin_demo_organization_id),
-                    UUID(self._settings.governed_blofin_demo_user_id),
-                    UUID(self._settings.governed_blofin_demo_account_id),
-                    equity,
-                )
+        self.sweep_demo_equity(session)
         governed = tuple(self._reconcile_isolated(session, identity) for identity in ids)
         # Aged manual demo entries are outside governed lineage but still gate
         # every governed entry via has_demo_entry_history; resolve proven-closed ones.

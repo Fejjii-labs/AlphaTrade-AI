@@ -20,7 +20,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from math import ceil
 from types import FrameType
 from typing import TYPE_CHECKING, Any
@@ -368,6 +368,8 @@ class WatcherPaperRuntime:
         self._organization_id: UUID | None = None
         self._organization_cursor: UUID | None = None
         self._probes_completed = 0
+        # UTC day of this cycle's last demo equity-stop check (see _run_cycle).
+        self._demo_equity_day: date | None = None
         self._assignment_observations: dict[str, list[dict[str, Any]]] = {}
         self._approach_cooldowns: dict[UUID, dict[UUID, datetime]] = {}
         self._assignment_configured = False
@@ -738,6 +740,7 @@ class WatcherPaperRuntime:
     def _run_cycle(self) -> WatcherPaperCycleReport:
         self._probes_completed = 0
         self._project_watchlist_status()
+        self._demo_equity_day = self._clock.now().astimezone(UTC).date()
         self._reconcile_governed_demo_effects()
         refused = self._activation_refusal()
         if refused is not None:
@@ -788,6 +791,7 @@ class WatcherPaperRuntime:
                     read_market = read_market or scan.market_read_completed
                     self._note_monitor_eligibility(scan)
                     self._refresh_monitor_safely()
+                    self._sweep_demo_equity_on_new_utc_day()
                 if read_market and len(ordered) > 1:
                     # A new-bar read (or a catch-up after a ban/restart) holds
                     # that symbol's aggTrade window. Return it before the next
@@ -1059,6 +1063,28 @@ class WatcherPaperRuntime:
         except Exception:
             # Scanning still runs; the next cycle retries the reconcile (audit H-4).
             logger.error("governed_demo_reconcile_cycle_failed", exc_info=True)
+
+    def _sweep_demo_equity_on_new_utc_day(self) -> None:
+        """Take the demo equity stop's day snapshot when 00:00 UTC passes mid-cycle.
+
+        The stop is checked once per cycle, in the reconcile at its start. A cycle
+        that starts before midnight and ends long after it would otherwise leave
+        the new day's first check to the next cycle, past the grace window.
+        """
+
+        today = self._clock.now().astimezone(UTC).date()
+        if today == self._demo_equity_day:
+            return
+        self._demo_equity_day = today
+        if not self._enabled or self._session_factory is None or self._settings is None:
+            return
+        try:
+            sweep_governed_demo_equity_once(
+                self._settings, self._session_factory, self._clock, self._canonical_runtime
+            )
+        except Exception:
+            # The next cycle's reconcile checks again; a late check carries the baseline.
+            logger.error("governed_demo_equity_rollover_sweep_failed", exc_info=True)
 
     def _activation_refusal(self) -> WatcherPaperCycleReport | None:
         gate = self._activation_gate
@@ -2464,6 +2490,37 @@ def _review_sfp_spotter_outcomes(
             logger.info("sfp_spotter_outcomes_written", count=reviewed)
     except Exception:
         logger.warning("sfp_spotter_outcome_failed", exc_info=True)
+
+
+def sweep_governed_demo_equity_once(
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    clock: Clock,
+    canonical_runtime: object | None = None,
+) -> None:
+    """Run the governed demo account equity stop once, outside the reconcile.
+
+    It reads demo venue equity and writes the stop's baseline and last reading.
+    It never places an order.
+    """
+
+    if not settings.governed_blofin_demo_enabled:
+        return
+    from app.runtime.canonical import (
+        ProductionCanonicalRuntime,
+        build_production_canonical_runtime,
+    )
+    from app.services.governed_blofin_demo import GovernedBloFinDemoLoop
+
+    runtime = canonical_runtime
+    if runtime is None:
+        runtime = build_production_canonical_runtime(
+            session_factory, settings=settings, clock=clock
+        )
+    if not isinstance(runtime, ProductionCanonicalRuntime):
+        return
+    with session_factory() as session:
+        GovernedBloFinDemoLoop(runtime, settings, clock).sweep_demo_equity(session)
 
 
 def reconcile_governed_demo_once(

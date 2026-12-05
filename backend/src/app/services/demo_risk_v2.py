@@ -13,7 +13,12 @@ from app.core.config import Settings
 from app.db.models import AccountRiskAccountingState, BotRiskSettings
 from app.providers.exchange.demo_order_book import MAXIMUM_QUOTE_BPS
 from app.schemas.trade_plan import TradePlanRevision
-from app.services.risk_policy.equity_stop import _arm, evaluate_equity_stop
+from app.services.risk_policy.equity_stop import (
+    _arm,
+    evaluate_equity_stop,
+    log_baseline_carried,
+    reading_is_newer,
+)
 from app.services.risk_policy.plan_sizing import _GRADE_BY_CODE, PROFILE_SIZING_GRADE
 from app.services.risk_policy.profile import Grade
 
@@ -155,10 +160,24 @@ def enforce_demo_equity_stop(
         trip_at_threshold=True,
         equity=equity,
         now=now,
+        last_equity=accounting.demo_equity_last,
+        last_equity_at=accounting.demo_equity_last_at,
+        carry_window=timedelta(seconds=settings.account_equity_stop_baseline_carry_seconds),
     )
     if verdict.new_baseline is not None:
         accounting.demo_equity_baseline = verdict.new_baseline
         accounting.demo_equity_baseline_date = verdict.day
+    log_baseline_carried(
+        verdict,
+        organization_id=accounting.organization_id,
+        account_id=accounting.account_id,
+        read_at=accounting.demo_equity_last_at,
+    )
+    # Every usable venue reading is kept, so a first check that comes late after
+    # 00:00 UTC can take the day's baseline from the last one before midnight.
+    if verdict.equity is not None and reading_is_newer(now, accounting.demo_equity_last_at):
+        accounting.demo_equity_last = verdict.equity
+        accounting.demo_equity_last_at = now
     if not verdict.trip or accounting.demo_equity_stop_tripped_on == verdict.day:
         return False
     accounting.demo_equity_stop_tripped_on = verdict.day

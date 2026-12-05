@@ -2272,6 +2272,12 @@ class AccountRiskAccountingState(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     demo_equity_baseline: Mapped[Decimal | None] = mapped_column(_MONEY, nullable=True)
     demo_equity_baseline_date: Mapped[date_type | None] = mapped_column(Date, nullable=True)
     demo_equity_stop_tripped_on: Mapped[date_type | None] = mapped_column(Date, nullable=True)
+    # Newest usable venue equity reading. A day whose first check is late takes
+    # its baseline from the last reading before 00:00 UTC.
+    demo_equity_last: Mapped[Decimal | None] = mapped_column(_MONEY, nullable=True)
+    demo_equity_last_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     demo_loss_utc_date: Mapped[date_type | None] = mapped_column(Date, nullable=True)
     # Local trading day the trade-slot counters were last aligned to.
     # NULL means the row predates daily alignment and still holds a lifetime count.
