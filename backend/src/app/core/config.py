@@ -782,6 +782,9 @@ class Settings(BaseSettings):
     # Share of that budget the worker's shared clients may spend inside any 10 s.
     # Spreads the top-of-hour bar close and a restart catch-up. 0 = no smoothing.
     binance_request_weight_burst_share: float = Field(default=0.3, ge=0.0, le=1.0)
+    # The API process (chat, status, chart reads) caps its shared budget here.
+    # Worker 1200 + API 300 = 1500 of the 2400 IP cap.
+    binance_api_request_weight_per_minute: int = Field(default=300, ge=20, le=2400)
     # One retry. Extra retries during HTTP 418/429 multiply request weight.
     # Retry-After is still honored inside that single retry.
     binance_request_max_retries: int = Field(default=1, ge=0, le=8)

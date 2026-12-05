@@ -29,6 +29,12 @@ FAILOVER_ACTIVE = "market_source_failover_active"
 FAILOVER_ENDED = "market_source_failover_ended"
 # How long a ban may run before "the backup has not taken over" is paged.
 FAILOVER_GRACE_SECONDS = 120
+FAILOVER_ACTIVE_ALERT_COMPONENT = "market_failover_active_alert"
+FAILOVER_ENDED_ALERT_COMPONENT = "market_failover_ended_alert"
+FAILOVER_PAGE_COOLDOWN_SECONDS = 900
+FAILOVER_PAGE_RETRY_SECONDS = 60
+# Binance bans last at most 3 days; an older undelivered pair is not resumed.
+FAILOVER_STATE_MAX_AGE_SECONDS = 3 * 86_400
 _BYBIT_SECONDARY = "bybit_usdt_perpetual"
 
 
@@ -42,7 +48,10 @@ class MarketBanPublisher:
         self._alerted_ban: float | None = None
         self._alerted_starved: float | None = None
         self._failover_symbols: tuple[str, ...] = ()
-        self._failover_paged = False
+        # None until the persisted pair of alert rows has been read once.
+        self._failover_paged: bool | None = None
+        self._page_tried: dict[str, datetime] = {}
+        self._ledgers: dict[str, object] = {}
         self._ban_seen: tuple[float | None, datetime] | None = None
 
     def observe(self, *, now: datetime | None = None) -> None:
@@ -76,11 +85,13 @@ class MarketBanPublisher:
             self._ban_seen = (state.ban_started_epoch, now)
         waited = (now - self._ban_seen[1]).total_seconds()
         backup = self._has_backup()
-        if backup and not self._failover_paged and waited < FAILOVER_GRACE_SECONDS:
+        on_backup = bool(self._failover_symbols)
+        if backup and not on_backup and waited < FAILOVER_GRACE_SECONDS:
             return  # the first read after the ban switches the source; page that instead
         self._alerted_ban = state.ban_started_epoch
         logger.error("binance_rest_ban_started", until=None if until is None else until.isoformat())
-        if not self._failover_paged:
+        if not on_backup:
+            # On Bybit the switch page (or its cooldown) already speaks for this ban.
             self._alert(until, now, backup_configured=backup)
 
     def _has_backup(self) -> bool:
@@ -104,9 +115,12 @@ class MarketBanPublisher:
         elif self._failover_symbols and not symbols:
             logger.info(FAILOVER_ENDED, symbols=list(self._failover_symbols), active="binance_usdm")
         self._failover_symbols = symbols
+        if self._failover_paged is None:
+            # A restart inside a ban must not page the switch again, and must still
+            # page the switch back: the pair is read from the two alert rows.
+            self._failover_paged = self._switch_page_outstanding(now)
         if symbols and banned and not self._failover_paged:
-            self._failover_paged = True
-            self._page(
+            self._failover_paged = self._page(
                 FAILOVER_ACTIVE,
                 "Binance USD-M banned this worker's IP (HTTP 418). Market data switched to "
                 "Bybit, the backup source, and the Watcher keeps making paper decisions on "
@@ -116,24 +130,64 @@ class MarketBanPublisher:
                 | ({} if until is None else {"until": until.isoformat()}),
                 now,
             )
-        elif not symbols and self._failover_paged:
-            self._failover_paged = False
-            self._page(
+        elif self._failover_paged and not symbols and not banned:
+            # Only as the answer to a switch page that was sent, and only once
+            # Binance is not banned: a restart inside a ban has no source on Bybit yet.
+            self._failover_paged = not self._page(
                 FAILOVER_ENDED,
                 "Binance USD-M answers again. Market data switched back from Bybit to Binance.",
                 {"status": "on_primary", "source": "binance_usdm"},
                 now,
             )
 
-    def _page(self, code: str, message: str, fields: dict[str, str], now: datetime) -> None:
+    def _switch_page_outstanding(self, now: datetime) -> bool:
+        """True when a switch page was delivered and its switch-back page was not."""
+
+        from app.persistence.runtime_status import load_runtime_rows
+
+        try:
+            with self._factory() as session:
+                rows = load_runtime_rows(session)
+        except Exception:
+            return False
+        sent = getattr(rows.get(FAILOVER_ACTIVE_ALERT_COMPONENT), "last_delivery_at", None)
+        if sent is None or (now - _aware(sent)).total_seconds() > FAILOVER_STATE_MAX_AGE_SECONDS:
+            return False
+        back = getattr(rows.get(FAILOVER_ENDED_ALERT_COMPONENT), "last_delivery_at", None)
+        return back is None or _aware(back) < _aware(sent)
+
+    def _page(self, code: str, message: str, fields: dict[str, str], now: datetime) -> bool:
+        """Send one failover page. True when it was delivered.
+
+        The switch page has a stable key and a 15 minute cooldown, kept in its own
+        runtime-status row, so repeated short bans (and restarts) page at most once
+        per window. The switch-back page is sent only as the answer to a delivered
+        switch page, so it needs no cooldown and is never swallowed by one. An
+        undelivered page is tried again at most once a minute.
+        """
+
         from app.services.paper_exit_monitor import ExitMonitorAlert
         from app.services.worker_heartbeat import RuntimeStatusHeartbeatLedger, raise_prepared_alert
 
-        # One key per switch: the cooldown must never swallow a switch-back.
-        fields = fields | {"dedup_key": f"{code}:{now:%Y%m%dT%H%M%S}"}
-        alert = ExitMonitorAlert(code=code, severity="warning", message=message, fields=fields)
-        ledger = RuntimeStatusHeartbeatLedger(self._factory, component=MARKET_GATE_ALERT_COMPONENT)
-        raise_prepared_alert(self._settings, alert, now=now, ledger=ledger)
+        tried = self._page_tried.get(code)
+        if tried is not None and (now - tried).total_seconds() < FAILOVER_PAGE_RETRY_SECONDS:
+            return False
+        self._page_tried[code] = now
+        ledger = self._ledgers.get(code)
+        if ledger is None:
+            active = code == FAILOVER_ACTIVE
+            ledger = RuntimeStatusHeartbeatLedger(
+                self._factory,
+                cooldown_seconds=FAILOVER_PAGE_COOLDOWN_SECONDS if active else 0,
+                component=(
+                    FAILOVER_ACTIVE_ALERT_COMPONENT if active else FAILOVER_ENDED_ALERT_COMPONENT
+                ),
+            )
+            self._ledgers[code] = ledger
+        alert = ExitMonitorAlert(
+            code=code, severity="warning", message=message, fields=fields | {"dedup_key": code}
+        )
+        return bool(raise_prepared_alert(self._settings, alert, now=now, ledger=ledger))
 
     def _check_starved(self, now: datetime) -> None:
         """Audit M-5: page once per streak when the request budget has refused every
@@ -220,6 +274,10 @@ class MarketBanPublisher:
         )
         ledger = RuntimeStatusHeartbeatLedger(self._factory, component=MARKET_GATE_ALERT_COMPONENT)
         raise_prepared_alert(self._settings, alert, now=now, ledger=ledger)
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 def project_market_ban(row: object | None, *, now: datetime) -> MarketDataBanObservation:

@@ -1995,6 +1995,13 @@ class WatcherPaperRuntime:
         venue = venue_for_evidence_source(mode)
         verdict = self._contract_verdicts.get((symbol, venue))
         if verdict is not None and verdict.state is not ContractCheck.VERIFIED:
+            # A Binance ban or pause that began before the first listing read leaves
+            # the primary "provider_unreachable". With a listing on record and the
+            # Bybit secondary verified, the scan goes on and its source fails over.
+            # Unsupported and never-verified contracts are still refused here.
+            covers = getattr(self._evidence_factory, "failover_covers", None)
+            if verdict.reason == "provider_unreachable" and callable(covers) and covers(symbol):
+                return None
             return verdict.reason
         return availability_for_symbol(
             symbol, source_mode=mode, book=self._contract_book, verdicts=self._contract_verdicts

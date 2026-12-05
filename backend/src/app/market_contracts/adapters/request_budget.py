@@ -214,7 +214,7 @@ class SlidingWeightBudget:
             with self._lock:
                 now = self._clock()
                 self._evict(now)
-                burst_wait = self._burst_wait(now, weight)
+                burst_wait = self._burst_wait(now, weight, bulk=bulk)
                 if self._used_unlocked(now) + weight <= ceiling and burst_wait is None:
                     self._events.append((now, weight))
                     note_budget_ok()
@@ -234,12 +234,18 @@ class SlidingWeightBudget:
         self._evict(current)
         return sum(weight for _stamp, weight in self._events)
 
-    def _burst_wait(self, now: float, weight: int) -> float | None:
-        """Seconds until ``weight`` fits the short window, or None when it fits now."""
+    def _burst_wait(self, now: float, weight: int, *, bulk: bool = False) -> float | None:
+        """Seconds until ``weight`` fits the short window, or None when it fits now.
+
+        Bulk reads (aggTrades) may fill only ``BULK_SHARE_OF_BUDGET`` of the short
+        window too, so candle reads for exits and trade management never queue
+        behind the trade tape.
+        """
 
         if self.burst_share <= 0 or self.burst_seconds <= 0:
             return None
-        cap = max(weight, int(self.limit * self.burst_share))
+        cap = int(self.limit * self.burst_share)
+        cap = max(weight, int(cap * BULK_SHARE_OF_BUDGET) if bulk else cap)
         recent = [(stamp, used) for stamp, used in self._events if stamp > now - self.burst_seconds]
         if sum(used for _stamp, used in recent) + weight <= cap:
             return None

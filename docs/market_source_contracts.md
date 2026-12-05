@@ -36,7 +36,7 @@ execution, BloFin submission, or journal automation. Canonical read HTTP and the
 | Preferred live source | `https://fapi.binance.com` `/fapi/v1/klines` and `/fapi/v1/aggTrades` |
 | Process default | `PERPETUAL_EVIDENCE_SOURCE=replay` (local, CI, production, rollback) |
 | Staging intended source | `PERPETUAL_EVIDENCE_SOURCE=binance_usdm` (public read-only; see `docs/live_market_staging_activation.md`) |
-| Staging secondary | `PERPETUAL_EVIDENCE_SECONDARY_SOURCE=bybit_usdt_perpetual` at `https://api.bybit.com` (`GET /v5/market/kline` and `/v5/market/recent-trade`, `category=linear` only). A Binance HTTP 418, HTTP 429, or regional failure switches the whole observation onto Bybit and opens a new connection epoch. The first recent-trade page on a connection must reach the requested start. Later pages extend that proven tail when they still contain its last execution id. A page that drops that print fails closed. A buffer that never proved the requested start fails closed. Bybit `seq` is a cross sequence, not a per-trade id. A later read that drops the last proven print fails closed. |
+| Staging secondary | `PERPETUAL_EVIDENCE_SECONDARY_SOURCE=bybit_usdt_perpetual` at `https://api.bybit.com` (`GET /v5/market/kline` and `/v5/market/recent-trade`, `category=linear` only). A Binance HTTP 418, HTTP 429, or regional failure switches the whole observation onto Bybit and opens a new connection epoch. The first recent-trade page on a connection must reach the requested start. Later pages extend that proven tail when they still contain its last execution id. A page that drops that print ends that connection's proof: the adapter refuses the read, and a canonical trade window (CVD) on that connection fails closed. The live monitor then opens a new connection epoch from the same poll and proves a new window (see the failover section below); it never joins the two. A buffer that never proved the requested start fails closed. Bybit `seq` is a cross sequence, not a per-trade id. |
 
 ### Failover during a Binance ban (AT-ADR-153)
 
@@ -50,16 +50,28 @@ execution, BloFin submission, or journal automation. Canonical read HTTP and the
 - Bybit `recent-trade` has no time range. When a poll no longer contains the last proven
   print, the monitor opens a fresh epoch from that poll instead of staying `gap`. It
   does not claim continuity across the gap.
-- An unsupported or unverified Binance contract is still a refusal, not a failover.
+- Only a symbol with a Binance listing on record fails over: one this process verified
+  against `exchangeInfo`, or a row of the in-repo catalog (`default_contract_book`,
+  AT-ADR-077), and only with its Bybit listing verified live. An unsupported contract,
+  or a symbol never verified on Binance, is still a refusal.
+- Inside Binance's 60 second post-close admission window a scan that hits the switch is
+  not rerun on Bybit (the two venues disagree on which bar is due); the next poll scans
+  on Bybit.
 - The source returns to Binance once the gate is open, Binance lists the symbol and its
-  status read is healthy.
+  status read is healthy. Watcher scans, the monitor and the exit monitor all ask.
+- Telegram: the switch message at most once per 15 minutes (kept in its own runtime-status
+  row, so a restart does not resend it); the switch-back message only as the answer to a
+  delivered switch message and only once Binance is not banned.
 
 ### Request weight
 
 `BINANCE_REQUEST_WEIGHT_PER_MINUTE` (default 1200; the exchange IP cap is 2400 and
 Render outbound IPs are shared) bounds the worker's shared clients.
 `BINANCE_REQUEST_WEIGHT_BURST_SHARE` (default 0.3) is the part of that budget usable
-inside any 10 seconds, so a bar close or a restart catch-up is spread out.
+inside any 10 seconds, so a bar close or a restart catch-up is spread out; aggTrades may
+fill only 80% of that short window, the rest is kept for candle and other small reads.
+The API process lowers its own shared budget to `BINANCE_API_REQUEST_WEIGHT_PER_MINUTE`
+(default 300) at startup, so worker and API together stay at 1500.
 `binance_used_weight_high` and `binance_rest_throttled` log `own_weight_1m` (this
 process, by endpoint class) next to Binance's per-IP `used_weight_1m`.
 

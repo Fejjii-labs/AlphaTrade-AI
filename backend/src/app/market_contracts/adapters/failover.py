@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 import weakref
+from collections.abc import Callable
 from datetime import datetime
 from typing import NoReturn
 from uuid import UUID
@@ -89,6 +90,8 @@ class FailoverPerpetualSource:
         self._secondary_instrument = secondary_instrument
         self._using_secondary = False
         self._tracked = False
+        # Optional veto on the way back (the Watcher: Binance lists the symbol).
+        self.primary_ready: Callable[[], bool] | None = None
         self.name = primary.name
         self.kind = primary.kind
 
@@ -340,6 +343,8 @@ class FailoverPerpetualSource:
         if not self._using_secondary:
             return None
         if self._primary_ban_remaining() is not None:
+            return None
+        if self.primary_ready is not None and not self.primary_ready():
             return None
         report = self._primary.status()
         if report.health is not ProviderHealth.HEALTHY or report.using_fallback or report.is_mock:

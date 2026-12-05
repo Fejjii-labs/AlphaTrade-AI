@@ -131,10 +131,8 @@ def assemble_dline(
     organization_id: object,
     session: Session | None,
 ) -> AssembledCanonicalEvidence:
-    from contextlib import suppress
 
     from app.evidence_pipeline.canonical import semantic_source_from_identity
-    from app.evidence_pipeline.current_price import quote_current_price
     from app.evidence_pipeline.instrument_tick import resolve_bundle_tick_size
     from app.evidence_pipeline.types import CompletenessReport, EvidenceClockReport
     from app.market_contracts.catalog import instrument_for_source
@@ -147,6 +145,7 @@ def assemble_dline(
     from app.signal_fusion.adapters import AssessmentCommand
     from app.signal_fusion.enums import EvidenceAdapterKind, EvidenceRole
     from app.signal_fusion.types import HalfOpenInterval, TriggerIdentity
+    from app.strategy_brain.assembly import scan_quote
     from app.strategy_brain.records import record_detections
 
     spec = executable.authored_spec
@@ -239,6 +238,15 @@ def assemble_dline(
         role_timeframes=policy.role_timeframes,
     )
     window = evidence_window_from_assessment_command(command)
+    # Before any record: a venue switch on this read restarts the whole assembly.
+    quote = scan_quote(
+        source,
+        identity=identity,
+        instrument=instrument,
+        evaluated_at=now,
+        connection_id=uuid5(DLINE_LIVE_NAMESPACE, window.content_hash),
+        replay=replay,
+    )
     if session is not None:
         record_detections(
             session,
@@ -251,16 +259,6 @@ def assemble_dline(
             evidence_hash=window.content_hash,
             evaluated_at=now,
             family=DLINE_FAMILY,
-        )
-    quote = None
-    with suppress(MarketContractError):
-        quote = quote_current_price(
-            source,
-            identity=identity,
-            instrument=instrument,
-            evaluated_at=now,
-            connection_id=uuid5(DLINE_LIVE_NAMESPACE, window.content_hash),
-            replay=replay,
         )
     return AssembledCanonicalEvidence(
         organization_id=organization_id,

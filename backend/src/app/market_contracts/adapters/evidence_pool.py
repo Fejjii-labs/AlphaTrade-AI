@@ -7,6 +7,7 @@ request. The pool is in-memory: a process restart starts empty.
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.core.config import Settings
@@ -93,6 +94,24 @@ def shared_binance_evidence_pool(settings: Settings) -> BinanceEvidencePool:
             pool = BinanceEvidencePool(key)
             _POOLS[key] = pool
         return pool
+
+
+def scope_shared_budget(settings: Settings, limit: int) -> Callable[[], None]:
+    """Lower this process's shared Binance budget to ``limit``. Returns the undo.
+
+    The API serves a few chat, status and chart reads; the paper worker owns the
+    sustained polling. Both leave through the same outbound IPs, so the API takes
+    a small budget and the two together stay well under the exchange cap.
+    """
+
+    budget = shared_binance_evidence_pool(settings).budget
+    previous = budget.limit
+    budget.limit = max(20, min(previous, int(limit)))
+
+    def undo() -> None:
+        budget.limit = previous
+
+    return undo
 
 
 def reset_shared_binance_evidence_pools() -> None:

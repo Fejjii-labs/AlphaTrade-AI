@@ -4896,15 +4896,24 @@ See docs/trendpulse_screening_contract.md and verification handoff.
      is not claimed across the gap. A page that cannot prove the new window
      still fails closed. Binance gap handling is unchanged.
   3. While the Binance REST gate is closed, an unreachable Binance listing
-     is raised as that pause, so the wrapper switches. An unsupported or
-     unverified contract stays a refusal. Each read still rechecks the
-     listing of the venue it reads.
-  4. An OHLCV-family assembly that hits the switch is run once more from
-     the start on the secondary venue.
+     is raised as that pause, so the wrapper switches, at the Watcher's
+     contract gate as well as at the source. This applies only to a symbol
+     with a Binance listing on record: verified by this process, or a row of
+     the in-repo catalog (AT-ADR-077), with the Bybit listing verified live.
+     An unsupported contract, or a symbol never verified on Binance, stays
+     a refusal. Each read still rechecks the listing of the venue it reads.
+     There is no persisted contract catalog; the in-repo one is the record
+     that survives a restart.
+  4. An OHLCV-family assembly that hits the switch, on a candle read or on
+     the quote read, is run once more from the start on the secondary venue.
+     Inside Binance's post-close admission window it is not rerun, because
+     Bybit already admits the new bar and the scan key still names the
+     previous one; the next poll scans on Bybit.
   5. The freshness gate, the risk engine, kill switches and the execution
      modes are unchanged.
-  6. Request weight: default budget 1200 per minute (was 1800), at most
-     30% of it inside any 10 seconds for the worker's shared clients, the
+  6. Request weight: default budget 1200 per minute (was 1800) for the
+     worker and 300 for the API process, at most
+     30% of it inside any 10 seconds for the shared clients, the
      cycle-gate monitor and the Day review reader on the shared budget, and
      Day review pages sized to the candles they need.
 - **Alternatives considered:** Accept a closed-candle probe as cycle-gate

@@ -415,3 +415,358 @@ def test_day_review_reads_ask_for_the_missing_candles_on_the_shared_budget(monke
     assert seen["limit"] == 98  # weight 1, not the 10 a 1500-row page costs
     assert seen["budget"] is shared_binance_evidence_pool(settings).budget
     assert seen["closed"] is True
+
+
+# --------------------------------------------------------------------------- review fixes
+
+
+def _runtime(factory: SymbolMarketFactory, symbol: str):
+    from uuid import uuid4
+
+    from app.signal_fusion.lifecycle import CandidateLifecycleService
+    from app.signal_fusion.memory import InMemoryCandidateRepository
+    from app.watcher.fusion_evaluation import BoundEvaluationClock
+    from app.watcher.memory import FakeClock
+    from app.workers.watcher_paper import WatcherPaperRuntime
+    from app.workers.watcher_paper_targets import PaperScanTarget
+    from app.workers.watcher_watchlist import replace_watchlist
+
+    target = PaperScanTarget(uuid4(), uuid4(), uuid4(), uuid4(), uuid4(), "a" * 64, "v1", symbol)
+    return WatcherPaperRuntime(
+        store=InMemoryWatcherStore(),
+        lifecycle=CandidateLifecycleService(
+            repository=InMemoryCandidateRepository(), clock=BoundEvaluationClock()
+        ),
+        clock=FakeClock(T0),
+        enabled=True,
+        watchlist_mode=True,
+        watchlist=replace_watchlist([(symbol, True)]),
+        symbols=[symbol],
+        evidence_factory=factory,
+        history_source=factory,
+        contract_discoverer=factory.discovery,
+        target_loader=lambda _s: (target,),
+        kill_switch_probe=lambda _o: False,
+        settings=factory.settings,
+    )
+
+
+def test_a_worker_restarted_inside_a_ban_scans_on_bybit(banned) -> None:
+    """B1: the Watcher's own contract gate lets the scan reach the failover source."""
+
+    factory, venues, _clock = banned
+    factory._clock = lambda: venues.now
+    worker = _runtime(factory, SYMBOL)
+
+    report = worker.run_cycle()
+
+    scan = report.scans[0]
+    assert scan.reason_code != "provider_unreachable"
+    assert scan.status != "blocked"
+    source = factory.composition(SYMBOL)[0]
+    assert source.using_secondary
+    assert failover_symbols_on_secondary() == (SYMBOL,)
+    assert worker.symbol_status.snapshot()[0].market_source == "bybit-usdt-perpetual"
+    assert venues.binance_calls == []
+
+
+def test_a_symbol_never_verified_on_binance_does_not_fail_over() -> None:
+    """M3: Bybit lists it, Binance was never read, the catalog does not hold it."""
+
+    reset_shared_binance_evidence_pools()
+    symbol = "DOGEUSDT"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("instruments-info"), request.url
+        row = {
+            "symbol": symbol,
+            "baseCoin": "DOGE",
+            "quoteCoin": "USDT",
+            "contractType": "LinearPerpetual",
+            "status": "Trading",
+        }
+        result = {"category": "linear", "list": [row]}
+        return httpx.Response(200, json={"retCode": 0, "retMsg": "OK", "result": result})
+
+    factory = SymbolMarketFactory(_settings(), transport=httpx.MockTransport(handler))
+    gate = BinanceRestGate(rng=lambda: 0.0)
+    gate.note_failure("ban", 2378.0)
+    factory.discovery._gate = gate
+    worker = _runtime(factory, symbol)
+    try:
+        report = worker.run_cycle()
+        assert not factory.discovery.binance_listing_known(symbol)
+        assert not factory.failover_covers(symbol)
+        assert report.scans[0].status == "blocked"
+        assert report.scans[0].reason_code == "provider_unreachable"
+        with pytest.raises(ContractUnavailableError):
+            factory.composition(symbol)
+        assert failover_symbols_on_secondary() == ()
+    finally:
+        factory.retain(())
+
+
+def test_the_monitor_does_not_return_to_binance_before_it_lists_the_symbol(banned) -> None:
+    """L1: Binance answers again, but its listing has not been read yet."""
+
+    factory, venues, clock = banned
+    source, _catalog, monitor, _raw = factory.composition(SYMBOL)
+    monitor.tick(SYMBOL, now=T0)
+    clock[0] = 3000.0
+    venues.binance_up = True
+
+    venues.now = T0 + timedelta(seconds=20)
+    snapshot = monitor.tick(SYMBOL, now=venues.now)  # must not raise ContractUnavailableError
+
+    assert source.using_secondary
+    assert snapshot.source_family is SourceFamily.BYBIT_USDT_PERPETUAL_PUBLIC
+
+
+def test_a_ban_on_the_quote_read_restarts_the_assembly(monkeypatch) -> None:
+    """M1: the switch is not swallowed with the other quote failures."""
+
+    from app.market_contracts.errors import MarketContractError
+    from app.strategy_brain import assembly
+
+    def switch(*_a: object, **_k: object) -> None:
+        raise EvidenceSourceSwitchRequiredError("switch", instrument=None)
+
+    def outage(*_a: object, **_k: object) -> None:
+        raise MarketContractError("no trades in the freshness window")
+
+    arguments = {
+        "identity": None,
+        "instrument": None,
+        "evaluated_at": T0,
+        "connection_id": None,
+        "replay": False,
+    }
+    monkeypatch.setattr(assembly, "quote_current_price", outage)
+    assert assembly.scan_quote(object(), **arguments) is None
+    monkeypatch.setattr(assembly, "quote_current_price", switch)
+    runs: list[str] = []
+
+    def assemble() -> str:
+        runs.append("run")
+        if len(runs) == 1:
+            assembly.scan_quote(object(), **arguments)
+        return "bybit candles and bybit quote"
+
+    assert assemble_on_one_venue(assemble) == "bybit candles and bybit quote"
+    assert len(runs) == 2
+
+
+def test_the_quote_is_read_before_anything_is_recorded() -> None:
+    import inspect
+
+    from app.strategy_brain import assembly
+    from app.strategy_brain.dline import runtime as dline
+
+    for body, record in (
+        (inspect.getsource(assembly.assemble_ohlcv_family), "record_sfp_scan("),
+        (inspect.getsource(dline.assemble_dline), "record_detections("),
+    ):
+        assert "suppress(MarketContractError)" not in body
+        assert body.index("scan_quote(") < body.index(record)
+
+
+def test_no_rerun_inside_the_admission_window_and_the_refusal_is_recorded() -> None:
+    """L7 and L8."""
+
+    refused: list[Exception] = []
+    runs: list[int] = []
+
+    def assemble() -> str:
+        runs.append(1)
+        raise EvidenceSourceSwitchRequiredError("switch", instrument=None)
+
+    with pytest.raises(EvidenceSourceSwitchRequiredError):
+        assemble_on_one_venue(assemble, rerun_allowed=lambda: False, on_refused=refused.append)
+    assert (len(runs), len(refused)) == (1, 1)  # the next poll scans the new bar on Bybit
+
+    with pytest.raises(EvidenceSourceSwitchRequiredError):
+        assemble_on_one_venue(assemble, rerun_allowed=lambda: True, on_refused=refused.append)
+    assert (len(runs), len(refused)) == (3, 2)  # the rerun failed too: recorded once
+
+
+def test_the_factory_refuses_a_rerun_only_while_binance_is_settling() -> None:
+    moment = [datetime(2026, 12, 5, 19, 0, 30, tzinfo=UTC)]
+    factory = SymbolMarketFactory(_settings(), clock=lambda: moment[0])
+    assert factory._same_bar_on_both_venues() is False
+    moment[0] = datetime(2026, 12, 5, 19, 1, 5, tzinfo=UTC)
+    assert factory._same_bar_on_both_venues() is True
+
+
+def test_the_exit_monitor_source_asks_to_return_to_binance() -> None:
+    """L3."""
+
+    from app.services.paper_exit_candles import PaperExitCandleLoader
+
+    asked: list[int] = []
+    source = SimpleNamespace(try_recover_primary=lambda: asked.append(1))
+    loader = PaperExitCandleLoader(_settings(), {"process:binance_usdm": source})  # type: ignore[dict-item]
+    assert loader._source_for("binance_usdm", "process") is source
+    assert asked == [1]
+
+
+def test_aggtrades_leave_room_in_the_short_window_for_candle_reads() -> None:
+    """L2."""
+
+    budget = SlidingWeightBudget(
+        limit=1200, burst_share=0.3, max_wait_seconds=0.0, _clock=lambda: 0.0
+    )
+    for _ in range(14):  # 280 of the 288 the trade tape may use in 10 seconds
+        budget.acquire(20, sleeper=lambda _s: None, bulk=True)
+    with pytest.raises(RateLimitedError):
+        budget.acquire(20, sleeper=lambda _s: None, bulk=True)
+    for _ in range(40):  # 80 more for candles, up to the full 360
+        budget.acquire(2, sleeper=lambda _s: None)
+
+
+def test_the_api_process_takes_a_small_share_of_the_budget() -> None:
+    """L6."""
+
+    from app.market_contracts.adapters.evidence_pool import (
+        scope_shared_budget,
+        shared_binance_evidence_pool,
+    )
+
+    reset_shared_binance_evidence_pools()
+    settings = _settings()
+    budget = shared_binance_evidence_pool(settings).budget
+    assert (budget.limit, settings.binance_api_request_weight_per_minute) == (1200, 300)
+    undo = scope_shared_budget(settings, settings.binance_api_request_weight_per_minute)
+    assert shared_binance_evidence_pool(settings).budget.limit == 300
+    undo()
+    assert budget.limit == 1200
+    reset_shared_binance_evidence_pools()
+
+
+# --------------------------------------------------------------------------- Telegram, M2
+
+
+class _Rows:
+    """The runtime-status table, as far as the alert ledgers use it."""
+
+    def __init__(self) -> None:
+        self.rows: dict[str, SimpleNamespace] = {}
+
+    def __call__(self) -> _Rows:
+        return self
+
+    def __enter__(self) -> _Rows:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def get(self, _model: object, component: str) -> SimpleNamespace | None:
+        return self.rows.get(component)
+
+    def write(self, _factory: object, row: object) -> None:
+        self.rows[row.component] = SimpleNamespace(  # type: ignore[attr-defined]
+            last_error_code=row.last_error_code,  # type: ignore[attr-defined]
+            last_delivery_at=getattr(row, "last_delivery_at", None),
+        )
+
+
+def _durable_publisher(monkeypatch: pytest.MonkeyPatch, rows: _Rows):
+    """A publisher whose pages go through the real ledgers (cooldown and rows)."""
+
+    from app.services.market_ban_visibility import MarketBanPublisher
+
+    gate = SimpleNamespace(
+        closed_kind=None, until_epoch=None, last_status_code=None, banned=False,
+        ban_started_epoch=None,
+    )  # fmt: skip
+    symbols: list[str] = []
+    pages: list[str] = []
+
+    def send(_settings: object, alert: object, *, now: datetime, ledger: object) -> bool:
+        key = alert.fields["dedup_key"]  # type: ignore[attr-defined]
+        if not ledger.should_send(key, now):  # type: ignore[attr-defined]
+            return False
+        pages.append(alert.code)  # type: ignore[attr-defined]
+        ledger.remember(key, now)  # type: ignore[attr-defined]
+        return True
+
+    monkeypatch.setattr(
+        "app.market_contracts.adapters.binance_rest_gate.process_binance_rest_gate_state",
+        lambda: gate,
+    )
+    monkeypatch.setattr(
+        "app.market_contracts.adapters.failover.failover_symbols_on_secondary",
+        lambda: tuple(symbols),
+    )
+    monkeypatch.setattr("app.persistence.runtime_status.publish_runtime_status", rows.write)
+    monkeypatch.setattr("app.services.worker_heartbeat.publish_runtime_status", rows.write)
+    monkeypatch.setattr(
+        "app.persistence.runtime_status.load_runtime_rows", lambda _session: dict(rows.rows)
+    )
+    monkeypatch.setattr("app.services.worker_heartbeat.raise_prepared_alert", send)
+    settings = SimpleNamespace(
+        watcher_paper_worker_id="w", perpetual_evidence_secondary_source="bybit_usdt_perpetual"
+    )
+    return MarketBanPublisher(settings, rows), gate, symbols, pages  # type: ignore[arg-type]
+
+
+def _unban(gate: SimpleNamespace) -> None:
+    gate.closed_kind, gate.banned, gate.until_epoch = None, False, None
+
+
+def test_repeated_short_bans_page_one_switch_and_one_switch_back(monkeypatch) -> None:
+    publisher, gate, symbols, pages = _durable_publisher(monkeypatch, _Rows())
+    start = datetime(2026, 12, 5, 19, 0, 21, tzinfo=UTC)
+    for offset in (0, 180, 360, 540):  # four two-minute bans inside 15 minutes
+        now = start + timedelta(seconds=offset)
+        _ban(gate, now)
+        symbols[:] = [SYMBOL]
+        publisher.observe(now=now)
+        publisher.observe(now=now + timedelta(seconds=70))
+        _unban(gate)
+        symbols.clear()
+        publisher.observe(now=now + timedelta(seconds=120))
+        publisher.observe(now=now + timedelta(seconds=140))
+    assert pages == ["market_source_failover_active", "market_source_failover_ended"]
+
+    later = start + timedelta(minutes=30)  # a new ban after the window pages again
+    _ban(gate, later)
+    symbols[:] = [SYMBOL]
+    publisher.observe(now=later)
+    assert pages[-1] == "market_source_failover_active"
+    assert len(pages) == 3
+
+
+def test_a_restart_inside_a_ban_keeps_the_pair_of_messages(monkeypatch) -> None:
+    rows = _Rows()
+    publisher, gate, symbols, pages = _durable_publisher(monkeypatch, rows)
+    start = datetime(2026, 12, 5, 20, 1, 5, tzinfo=UTC)
+    _ban(gate, start)
+    symbols[:] = [SYMBOL]
+    publisher.observe(now=start)
+    assert pages == ["market_source_failover_active"]
+
+    # Restart 30 minutes into the 78 minute ban: a new publisher, no source switched yet.
+    restarted, gate, symbols, pages = _durable_publisher(monkeypatch, rows)
+    _ban(gate, start)
+    again = start + timedelta(minutes=30)
+    restarted.observe(now=again)  # still banned, nothing on Bybit yet: no "answers again"
+    symbols[:] = [SYMBOL]
+    restarted.observe(now=again + timedelta(seconds=20))
+    assert pages == []  # "switched" is not sent a second time
+
+    _unban(gate)
+    symbols.clear()
+    restarted.observe(now=start + timedelta(minutes=79))
+    assert pages == ["market_source_failover_ended"]  # and the switch back is not lost
+
+
+def test_binance_answers_again_is_never_sent_while_banned(monkeypatch) -> None:
+    publisher, gate, symbols, pages = _durable_publisher(monkeypatch, _Rows())
+    now = datetime(2026, 12, 5, 19, 0, 21, tzinfo=UTC)
+    _ban(gate, now)
+    symbols[:] = [SYMBOL]
+    publisher.observe(now=now)
+    symbols.clear()  # sources dropped (watchlist change) while the ban is still on
+    publisher.observe(now=now + timedelta(seconds=30))
+    assert pages == ["market_source_failover_active"]

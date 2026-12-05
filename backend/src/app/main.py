@@ -7,7 +7,7 @@ logic so it stays a thin, testable composition layer.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Protocol
 
@@ -153,9 +153,11 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     from app.db.keepalive import start_database_keepalive, stop_database_keepalive
 
     keepalive = start_database_keepalive(settings)
+    restore_budget = _scope_api_binance_budget(settings, in_process_watcher=paper_runtime)
 
     yield
 
+    restore_budget()
     await stop_database_keepalive(keepalive)
     if paper_runtime is not None:
         paper_runtime.stop()
@@ -163,6 +165,25 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         worker_driver.stop()
     # TODO(slice-18): close Qdrant client gracefully when using live vector store.
     logger.info("shutdown")
+
+
+def _scope_api_binance_budget(
+    settings: Settings, *, in_process_watcher: object | None
+) -> Callable[[], None]:
+    """Give the API process its small Binance budget.
+
+    A local in-process Watcher keeps the full one.
+    """
+
+    if in_process_watcher is not None:
+        return lambda: None
+    try:
+        from app.market_contracts.adapters.evidence_pool import scope_shared_budget
+
+        return scope_shared_budget(settings, settings.binance_api_request_weight_per_minute)
+    except Exception:
+        logger.warning("binance_api_budget_scope_failed")
+        return lambda: None
 
 
 class _BackgroundStoppable(Protocol):

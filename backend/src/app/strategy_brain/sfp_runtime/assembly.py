@@ -70,21 +70,33 @@ def assemble_sfp(
             session=session,
         )
     except EvidenceSourceSwitchRequiredError:
-        # Not an outage of this scan: the caller assembles again on the secondary venue.
+        # Not yet an outage of this scan: the caller assembles again on the secondary
+        # venue, and records the scan unavailable itself when that does not happen.
         raise
     except (MarketContractError, ValueError) as exc:
-        if session is not None:
-            availability = (
-                EvidenceAvailability.STALE
-                if isinstance(exc, StaleEvidenceError)
-                else EvidenceAvailability.MISSING
-            )
-            record_sfp_availability(
-                session,
-                executable=executable,
-                availability=availability,
-                reason_codes=("required_sfp_evidence_unavailable",),
-                evaluated_at=assembler._default_clock(),
-                evidence_hash="unavailable",
-            )
+        record_sfp_unavailable(assembler, executable, session, exc)
         raise
+
+
+def record_sfp_unavailable(
+    assembler: FirstSliceEvidenceAssembler,
+    executable: ExecutableStrategyPolicy,
+    session: Session | None,
+    exc: Exception,
+) -> None:
+    """Persist that this SFP scan had no usable evidence. No session, no record."""
+
+    if session is None:
+        return
+    record_sfp_availability(
+        session,
+        executable=executable,
+        availability=(
+            EvidenceAvailability.STALE
+            if isinstance(exc, StaleEvidenceError)
+            else EvidenceAvailability.MISSING
+        ),
+        reason_codes=("required_sfp_evidence_unavailable",),
+        evaluated_at=assembler._default_clock(),
+        evidence_hash="unavailable",
+    )
