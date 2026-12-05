@@ -54,6 +54,23 @@ def load_trade_set(data: str, set_name: str, config: dict) -> tuple[list[dict], 
         return json.load(handle), actual
 
 
+def run_key(cand_hash: str, config_sha: str) -> str:
+    """12 hex digits naming one candidate under one config (config version 2 and later)."""
+    return hashlib.sha256(f"{cand_hash}:{config_sha[:12]}".encode()).hexdigest()[:12]
+
+
+def result_stem(cand_hash: str, set_name: str, config: dict, config_sha: str) -> str:
+    """File stem of a run's result files in ``results/``.
+
+    Config version 1: ``<candidate hash12>_<set>``. From version 2: ``<run_key>_<set>``, so the
+    same candidate re-run after a config change (same candidate hash) never overwrites the result
+    stored under the earlier config. The candidate hash and config SHA are inside the file.
+    """
+    if int(config.get("version", 1)) < 2:
+        return f"{cand_hash[:12]}_{set_name}"
+    return f"{run_key(cand_hash, config_sha)}_{set_name}"
+
+
 def read_leaderboard(path: str) -> list[dict]:
     if not os.path.exists(path):
         return []

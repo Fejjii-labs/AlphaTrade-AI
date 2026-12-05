@@ -10,7 +10,7 @@ import backfill_detail
 import detail
 import schema
 import store
-from test_run_e2e import env, go, write_cand  # noqa: F401  (env is a fixture)
+from test_run_e2e import env, go, key12, write_cand  # noqa: F401  (env is a fixture)
 
 
 def runner_run(env, cand):  # noqa: F811
@@ -79,7 +79,7 @@ def test_build_is_deterministic_and_ties_keep_slot_order():
 
 
 def _stem(env, res):  # noqa: F811
-    return os.path.join(env["out"], f"{res['candidate_hash'][:12]}_{res['set']}")
+    return os.path.join(env["out"], f"{key12(env, res)}_{res['set']}")
 
 
 def test_a_dev_run_writes_detail_that_matches_its_score(env):  # noqa: F811
@@ -133,7 +133,7 @@ def test_the_holdout_never_gets_a_detail_file(env):  # noqa: F811
     assert os.path.exists(_stem(env, res) + ".json")
     assert not os.path.exists(_stem(env, res) + "_detail.json")
     assert sorted(n for n in os.listdir(env["out"]) if n.endswith("_detail.json")) == [
-        f"{res['candidate_hash'][:12]}_dev_detail.json"]
+        f"{key12(env, res)}_dev_detail.json"]
 
 
 def _backfill(env):  # noqa: F811
@@ -183,7 +183,7 @@ def test_backfill_refuses_any_mismatch(env):  # noqa: F811
 
 def test_backfill_skips_a_holdout_file_by_name_without_opening_it(env, monkeypatch):  # noqa: F811
     res = go(env, write_cand(env, "noshort", skip={"directions": ["short"]}), "dev")
-    holdout = os.path.join(env["out"], f"{res['candidate_hash'][:12]}_holdout.json")
+    holdout = os.path.join(env["out"], f"{key12(env, res)}_holdout.json")
     open(holdout, "w").write("{ this is not JSON")  # would raise if it were parsed
     opened = []
     real_open = open
@@ -235,4 +235,4 @@ def test_a_failing_detail_write_never_costs_the_run_or_its_report(env, monkeypat
 def test_the_detail_file_is_written_whole(env):  # noqa: F811
     res = go(env, write_cand(env, "noshort", skip={"directions": ["short"]}), "dev")
     assert sorted(n for n in os.listdir(env["out"]) if "detail" in n) == [
-        f"{res['candidate_hash'][:12]}_dev_detail.json"]  # no .tmp left behind
+        f"{key12(env, res)}_dev_detail.json"]  # no .tmp left behind

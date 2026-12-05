@@ -78,7 +78,8 @@ def main() -> int:
     for k, cid in IDEAS.items():
         cands[k] = schema.load_candidate(os.path.join(HERE, "candidates", f"{cid}.json"))
     markets: dict = {}
-    res = {k: replay_all(trades, c, a.data, [slip], markets)[slip] for k, c in cands.items()}
+    rules = config.get("baseline_rules")  # the baseline is the config's (version 2: D-line no break-even)
+    res = {k: replay_all(trades, c, a.data, [slip], markets, rules)[slip] for k, c in cands.items()}
     r = {k: np.array([x["r"] for x in v]) for k, v in res.items()}
     labels = np.array(labels)
     fam = np.array([t["family"] for t in trades])

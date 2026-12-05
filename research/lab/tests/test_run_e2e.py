@@ -87,6 +87,12 @@ def env(tmp_path):
             "tmp": tmp_path}
 
 
+def key12(env, res):
+    """The 12 hex digits run.py names this run's result files with (store.result_stem)."""
+    config, sha = store.load_config(env["cfg"])
+    return store.result_stem(res["candidate_hash"], "x", config, sha)[:12]
+
+
 def write_cand(env, name, **kw):
     path = str(env["tmp"] / f"{name}.json")
     json.dump({"id": name, "hypothesis": HYP, **kw}, open(path, "w"))
@@ -106,7 +112,7 @@ def test_baseline_candidate_has_zero_difference_and_is_logged(env):
     rows = store.read_leaderboard(env["lb"])
     assert len(rows) == 1 and rows[0]["set"] == "dev" and rows[0]["candidate_hash"] == res["candidate_hash"]
     assert rows[0]["set_sha12"] and rows[0]["config_sha12"] and rows[0]["timestamp_utc"].endswith("Z")
-    stem = os.path.join(env["out"], f"{res['candidate_hash'][:12]}_dev")
+    stem = os.path.join(env["out"], key12(env, res) + "_dev")
     assert os.path.exists(stem + ".json") and open(stem + ".md").read().startswith("# same on dev")
 
 

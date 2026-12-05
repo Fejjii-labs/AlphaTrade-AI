@@ -177,3 +177,33 @@ trades cut, -116R). D-line baseline in the harness has break-even ON while live 
 D-line comparisons are against a non-live baseline (owner decision needed to change config).
 
 (Holdout trials so far: 0. Dev trials: 26 distinct candidates.)
+
+## 2026-12-05 D-line baseline corrected to live (config version 2), stop-after-TP1 V1-V5 re-run
+Owner-approved harness change (Sofien, 5 Dec), pre-registered in
+`PREREG_dline_baseline_retest_2026-12-05.md` before the change and before any run. `config.json`
+version 1 -> 2 (`841c1e7f54cd` -> `21aa7b93c4b2`): the D-line baseline no longer moves the stop to
+break-even after TP1, as live (`GOVERNED_DEMO_LADDER_BREAKEVEN=false` applies to every demo
+ladder). Trade set unchanged (`ef7c37ad19a1`), candidate hashes unchanged, earlier rows and result
+files untouched (new result files are named by candidate and config). With the old config the
+changed code reproduces the stored 4 Dec V1 result exactly.
+Baseline, new vs old, D-line 379 trades at 3 bps: -0.008 -> +0.050 R per trade, paired +0.059
+[-0.032, +0.149], +22.3R; TP1 trades ending net negative 0 -> 53 of 159. Nested identical. All
+trades: -0.034 -> -0.014 R per trade.
+The same five candidates, unchanged, against the new baseline (dev, 3 bps):
+- V1 stop-minus-half-after-tp1 (18708def3f27): Dev -0.015 R per trade [-0.047, +0.016], periods better 0/2, passed no; Holdout not run.
+- V2 stop-be-on-close-beyond-tp1 (daba30bbfd27): Dev -0.036 [-0.073, +0.001], 0/2, passed no; Holdout not run.
+- V3 stop-be-after-tp2 (7304a45b2eae): Dev -0.005 [-0.017, +0.007], 0/2, passed no; Holdout not run.
+- V4 tp1-30-minus-half (de16af02ff50): Dev +0.004 [-0.037, +0.044], 1/2, passed no; Holdout not run.
+- V5 tp2-time-exit-12 (387827137337): Dev -0.061 [-0.102, -0.021], 0/2, passed no; Holdout not run.
+Note: the D-line gains of 4 Dec (V1 +0.047, V3 +0.043, V4 +0.037 per D-line trade) came from
+replacing a break-even that live does not have. Against the live exits every variant is negative
+on D-line (V1 -0.012, V2 -0.045, V3 -0.016, V4 -0.022, V5 -0.063). Protecting after TP1 still
+costs more in winners cut short than it saves; stop testing stop-after-TP1 rules on this set.
+Found while reading the live code, not fixed because they are in the trade set: live refuses
+D-line stops closer than 1.5% (179 of 379 dev D-line trades), takes Nested 15m only with the 4h
+trend (175 of 416 are not), and reads Nested higher-timeframe swings from about 64 candles, not
+120 (about 181 of 749 ladders would differ). Owner decision needed on rebuilding the set.
+Details: `docs/strategies/dline_baseline_retest_2026-12-05.md`.
+
+(Holdout trials so far: 0. Dev trials: 26 distinct candidates; these five have now been run on dev
+under two baselines.)

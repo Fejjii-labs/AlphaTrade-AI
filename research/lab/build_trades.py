@@ -12,8 +12,12 @@ Baseline exits (assumptions about live, as in docs/strategies/nested_fresh_check
 - nested: market entry at the next candle's open; TP1 at 0.75R (15%); TP2 (50%) and TP3 (20%)
   at the first of the measured move / 4x higher-timeframe swing; no break-even; 15% runner
   trails the last 5 closed candles;
-- dline: market entry at the next candle's open; the detector's own ladder; break-even after
-  TP1; runner trails 5 candles; refused when reward:risk to TP2 is below 2 at the quote.
+- dline: market entry at the next candle's open; the detector's own ladder; runner trails 5
+  candles; refused when reward:risk to TP2 is below 2 at the quote. Each trade stores ``be: true``
+  (the first assumption: break-even after TP1). Live has it off, so ``config.json`` version 2
+  overrides the flag (``baseline_rules``); ``recorded_r`` and the one-position rule of a set built
+  from now on follow the config. The dev set ``ef7c37ad19a1`` was built before that, with
+  break-even on for D-line.
 Every trade must also pass the live pre-trade checks (bt3y_common.live_checks).
 """
 
@@ -94,6 +98,7 @@ def main() -> int:
             rows += json.load(handle)
     rows.sort(key=lambda r: (r["detected_at"], r["timeframe"], r["direction"]))
     markets, trades, busy_until = {}, [], {}
+    rules = config.get("baseline_rules")  # recorded_r and the one-position rule use the config baseline
     stats = {"signals": 0, "not_tradable": 0, "overlap_skipped": 0}
     for row in rows:
         sig = iso_ms(row["detected_at"])
@@ -114,7 +119,8 @@ def main() -> int:
         t["recorded_r"] = {}
         for s in config["slippage_bps"]:
             res = simulate(markets[sym], t["tf"], t["sign"], t["entry_ms"], t["entry"], t["stop"],
-                           t["ladder"], stop_mode=baseline_stop_mode(t), trail=t["trail"], slip_bps=s)
+                           t["ladder"], stop_mode=baseline_stop_mode(t, rules), trail=t["trail"],
+                           slip_bps=s)
             if res is None:
                 break
             t["recorded_r"][str(s)] = round(res["r"], 6)

@@ -56,7 +56,9 @@ def _write_detail(lab, row, n=3, **meta_change):
 def test_every_stored_dev_run_gets_a_breakdown_file_without_trade_lists(lab):
     files = export_web.run_files(str(lab))
     rows = _rows(lab)
-    assert sorted(files) == sorted({f"{r['candidate_hash'][:12]}_dev.json" for r in rows})
+    stored = set(os.listdir(lab / "results"))
+    want = {next(n for n in export_web.result_names(r) if n in stored) for r in rows}
+    assert sorted(files) == sorted(want)  # one file per stored run: a re-run under a new config keeps both
     for run in export_web.runs(str(lab)):
         assert run["detail"]["trades"] is False and run["detail"]["file"] in files
         payload = json.loads(files[run["detail"]["file"]])

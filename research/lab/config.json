@@ -1,6 +1,6 @@
 {
-  "_comment": "FIXED. Agents never edit this file (AGENT_LOOP.md). Its SHA-256 is written on every leaderboard row, so a change is visible. The pass rule is judged on the primary slippage level.",
-  "version": 1,
+  "_comment": "FIXED. Agents never edit this file (AGENT_LOOP.md). Its SHA-256 is written on every leaderboard row, so a change is visible. The pass rule is judged on the primary slippage level. History: README.md, 'Config history'.",
+  "version": 2,
   "slippage_bps": [0, 3, 5],
   "primary_slippage_bps": 3,
   "sets": {
@@ -36,9 +36,14 @@
     }
   },
   "baseline": {
-    "_comment": "Baseline (live-rules) exits are stored on every trade by build_trades.py; this only documents the assumption.",
+    "_comment": "Plain words. The ladder of every trade is stored on the trade by build_trades.py; the stop rule after TP1 is baseline_rules below.",
     "nested": "TP1 0.75R 15%, TP2 50% and TP3 20% at the first of measured move / 4x HTF swing, break-even off, 15% runner trails 5 candles",
-    "dline": "the detector's own live ladder, break-even after TP1, runner trails 5 candles",
+    "dline": "the detector's own live ladder (TP1 15% halfway to the structure extreme, TP2 50% at the structure extreme, TP3 20% at the latest higher-timeframe swing beyond TP2, or TP2 70% when there is none), no stop move after any target (live: GOVERNED_DEMO_LADDER_BREAKEVEN=false applies to every demo ladder), 15% runner trails 5 candles after the last target",
     "live": "the demo trade's own targets and fractions; break-even after TP1 when the export says so"
+  },
+  "baseline_rules": {
+    "_comment": "Read by replay.baseline_stop_mode. Per family, be_after_tp1 overrides the break-even flag stored on each trade (the dev set stores true for D-line, from the first assumption). A family not listed keeps the trade's stored flag.",
+    "nested": {"be_after_tp1": false},
+    "dline": {"be_after_tp1": false}
   }
 }

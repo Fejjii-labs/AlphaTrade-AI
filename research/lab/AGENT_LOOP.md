@@ -22,7 +22,9 @@ the schema and the scoring.
    `signals.py`, `build_trades.py`, `export_live.py`, `export_web.py`, `config.json`, the trade
    sets or manifest in `DATA`, `tests/`, or any row already in `leaderboard.csv`. The pass rule is
    fixed. If you think the harness is wrong, write that in the journal and stop; do not fix it
-   yourself.
+   yourself. Only the owner changes `config.json` (README, "Config history"); after such a change
+   earlier rows stay as they are and a candidate needs a new dev run under the current config
+   before the holdout lock opens.
 2. **Never change production code, settings, env values or deploy anything.** You only create files
    in `candidates/`, and the files the runner writes (`leaderboard.csv`, `results/`), append to
    `JOURNAL.md`, `idea_links.json` and `idea_outcomes.json` (owner ideas only), and regenerate

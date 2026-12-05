@@ -57,8 +57,9 @@ def backfill_one(result_path: str, data: str, config: dict, config_sha: str, mar
         return "skipped: trade set differs from the run's set"
     trades, labels, _ = runner.assign_periods(trades, config["sets"][set_name]["periods"])
     slips = config["slippage_bps"]
-    base = runner.replay_all(trades, runner.BASELINE, data, slips, markets)
-    new = runner.replay_all(trades, cand, data, slips, markets)
+    rules = config.get("baseline_rules")
+    base = runner.replay_all(trades, runner.BASELINE, data, slips, markets, rules)
+    new = runner.replay_all(trades, cand, data, slips, markets, rules)
     levels = json.loads(json.dumps(runner.score(trades, labels, base, new, slips)))
     if len(trades) != stored["slots"] or levels != stored["levels"]:
         return "skipped: the replay does not reproduce the stored numbers exactly"

@@ -10,6 +10,13 @@ paired difference vs the baseline (all, Nested, D-line; by period and by coin pe
 "winners turned losers" count (reached TP1, ended net negative), the baseline TP2/TP3 trades the
 variant closed early and what that cost, and how often each rule acted. It writes no leaderboard
 row and never reads the holdout set.
+
+From config version 2 (PREREG_dline_baseline_retest_2026-12-05.md) the baseline is the config's
+(D-line without break-even) and the output goes to results/stop_after_tp1_dev_extra_v<version>.*,
+so the 4 Dec files stay as they are. Three report-only blocks are added: the new baseline against
+the old one (the flags stored on the trades), the same tables on the trades the live entry filters
+would take (D-line stop at least 1.5% from the entry; Nested 15m with the 4h trend), and how many
+trades overlap an earlier open trade of the same coin and family under the new baseline.
 """
 
 from __future__ import annotations
@@ -30,6 +37,8 @@ import stats  # noqa: E402
 VARIANTS = {"V1": "stop-minus-half-after-tp1", "V2": "stop-be-on-close-beyond-tp1",
             "V3": "stop-be-after-tp2", "V4": "tp1-30-minus-half", "V5": "tp2-time-exit-12"}
 SCOPES = ("all", "nested", "dline")
+DLINE_MIN_STOP_PCT = 1.5  # live GOVERNED_DEMO_DLINE_MIN_STOP_DISTANCE_PERCENT (staging, 5 Dec 2026)
+NESTED_TREND_TFS = ("15m",)  # live GOVERNED_DEMO_NESTED_HTF_TREND_TIMEFRAMES
 
 
 def _arr(res, key, default=0):
@@ -96,14 +105,52 @@ def metrics(trades: list[dict], labels, res: dict) -> dict:
     return out
 
 
+def baseline_change(trades: list[dict], old: list[dict], new: list[dict]) -> dict:
+    """The corrected baseline (``new``) against the earlier one (``old``), per scope."""
+    fam = np.array([t["family"] for t in trades])
+    masks = {"all": np.ones(len(trades), bool), "nested": fam == "nested", "dline": fam == "dline"}
+    ro, rn = _arr(old, "r", 0.0).astype(float), _arr(new, "r", 0.0).astype(float)
+    return {s: {"old": side(old, m), "new": side(new, m), "paired": paired(ro, rn, m),
+                "r_changed": int((m & (np.abs(rn - ro) > 1e-12)).sum()),
+                "better": int((m & (rn > ro + 1e-12)).sum()), "worse": int((m & (rn < ro - 1e-12)).sum())}
+            for s, m in masks.items()}
+
+
+def live_takes(trade: dict, trend: int) -> bool:
+    """Would the live entry filters the set does not apply take this trade?"""
+    if trade["family"] == "dline":
+        return abs(trade["entry"] - trade["stop"]) * 100 >= trade["entry"] * DLINE_MIN_STOP_PCT
+    if trade["family"] == "nested" and trade["tf"] in NESTED_TREND_TFS:
+        return trend == trade["sign"]
+    return True
+
+
+def overlaps(trades: list[dict], res: list[dict]) -> dict:
+    """Trades entered while an earlier trade of the same coin and family is still open in ``res``."""
+    out, busy = {}, {}
+    order = sorted(range(len(trades)), key=lambda i: trades[i]["entry_ms"])
+    for i in order:
+        t, x = trades[i], res[i]
+        key = (t["family"], t["symbol"])
+        o = out.setdefault(t["family"], {"n": 0, "net_r": 0.0})
+        if t["entry_ms"] < busy.get(key, 0):
+            o["n"] += 1
+            o["net_r"] += float(x["r"])
+        elif x.get("exit_ms"):
+            busy[key] = x["exit_ms"]
+    return out
+
+
 def main() -> int:
+    import replay
     import store
     from run import BASELINE, assign_periods, replay_all
 
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--data", required=True)
     a = ap.parse_args()
-    config, _ = store.load_config(os.path.join(HERE, "config.json"))
+    config, config_sha = store.load_config(os.path.join(HERE, "config.json"))
+    version, rules = int(config.get("version", 1)), config.get("baseline_rules")
     trades, set_sha = store.load_trade_set(a.data, "dev", config)  # dev only, manifest-checked
     trades, labels, _ = assign_periods(trades, config["sets"]["dev"]["periods"])
     slip = config["primary_slippage_bps"]
@@ -111,9 +158,19 @@ def main() -> int:
     for k, cid in VARIANTS.items():
         cands[k] = schema.load_candidate(os.path.join(HERE, "candidates", f"{cid}.json"))
     markets: dict = {}
-    res = {k: replay_all(trades, c, a.data, [slip], markets)[slip] for k, c in cands.items()}
+    res = {k: replay_all(trades, c, a.data, [slip], markets, rules)[slip] for k, c in cands.items()}
     out = {"set_sha12": set_sha[:12], "slippage_bps": slip, **metrics(trades, labels, res)}
     path = os.path.join(HERE, "results", "stop_after_tp1_dev_extra")
+    if version >= 2:  # never overwrite the files written under config version 1
+        path += f"_v{version}"
+        out["config_sha12"], out["config_version"] = config_sha[:12], version
+        old = replay_all(trades, BASELINE, a.data, [slip], markets, None)[slip]
+        out["baseline_change"] = baseline_change(trades, old, res["base"])
+        keep = [i for i, t in enumerate(trades)
+                if live_takes(t, replay.trend_4h(markets[t["symbol"]], t["signal_ms"]))]
+        out["live_subset"] = metrics([trades[i] for i in keep], [labels[i] for i in keep],
+                                     {k: [v[i] for i in keep] for k, v in res.items()})
+        out["overlaps"] = {"new": overlaps(trades, res["base"]), "old": overlaps(trades, old)}
     with open(path + ".json", "w") as handle:
         json.dump(out, handle, sort_keys=True, indent=1)
     with open(path + ".md", "w") as handle:
@@ -127,7 +184,41 @@ def f(x, d=3):
 
 
 def markdown(o: dict) -> str:
-    lines = [f"# Stop after TP1: extra dev metrics ({o['slippage_bps']} bps, set `{o['set_sha12']}`)", "",
+    text = tables(o)
+    if "baseline_change" not in o:
+        return text
+    lines = [text, "## The corrected baseline against the old one (report only)", "",
+             f"Config version {o['config_version']} (`{o['config_sha12']}`): D-line no longer moves the "
+             "stop to break-even after TP1. Old = the flags stored on the trades (config version 1).", "",
+             "| scope | old R/trade [95%] | new R/trade [95%] | new - old per trade [95%] | net | "
+             "TP1 trades net negative: old -> new | R changed (better / worse) |", "|---|---|---|---|---|---|---|"]
+    for s in SCOPES:
+        e = o["baseline_change"][s]
+        a, b, p = e["old"], e["new"], e["paired"]
+        lines.append(
+            f"| {s} | {f(a['r_per_trade'])} [{f(a['r_lo'])}, {f(a['r_hi'])}] | {f(b['r_per_trade'])} "
+            f"[{f(b['r_lo'])}, {f(b['r_hi'])}] | {f(p['diff'])} [{f(p['lo'])}, {f(p['hi'])}] | "
+            f"{f(p['net'], 1)} | {a['tp1_then_negative']} of {a['reached_tp1']} ({f(a['tp1_then_negative_r'], 1)}R)"
+            f" -> {b['tp1_then_negative']} of {b['reached_tp1']} ({f(b['tp1_then_negative_r'], 1)}R) | "
+            f"{e['r_changed']} ({e['better']} / {e['worse']}) |")
+    ov = o["overlaps"]
+    lines += ["", "Overlaps (a trade entered while an earlier trade of the same coin and family is still "
+              "open; the set was built with the old exits): " + "; ".join(
+                  f"{fam} {ov['new'].get(fam, {}).get('n', 0)} under the new baseline "
+                  f"({f(ov['new'].get(fam, {}).get('net_r', 0.0), 1)}R), "
+                  f"{ov['old'].get(fam, {}).get('n', 0)} under the old"
+                  for fam in sorted(ov["new"])) + ".", "",
+              "## Sensitivity: only trades the live entry filters would take (report only)", "",
+              f"D-line with the stop at least {DLINE_MIN_STOP_PCT}% from the entry; Nested 15m only with the "
+              "4h trend. These filters are live settings the dev set does not apply. No pass rule here.", "",
+              tables(o["live_subset"] | {"slippage_bps": o["slippage_bps"], "set_sha12": o["set_sha12"]},
+                     head=False)]
+    return "\n".join(lines)
+
+
+def tables(o: dict, head: bool = True) -> str:
+    title = f"# Stop after TP1: extra dev metrics ({o['slippage_bps']} bps, set `{o['set_sha12']}`)"
+    lines = [*([title, ""] if head else []),
              f"Slots: {o['slots']['all']} ({o['slots']['nested']} Nested, {o['slots']['dline']} D-line). "
              "Read-only; the pass rule is run.py's. Reached TP1 = at least one target filled in that "
              "replay; negative = net R < 0 after fees, funding and slippage.", "",
