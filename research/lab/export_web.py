@@ -3,10 +3,10 @@
   python -I research/lab/export_web.py           # rewrite the JSON
   python -I research/lab/export_web.py --check   # exit 1 when the committed JSON is stale
 
-Also writes one small file per dev run, frontend/public/research-lab/runs/<hash12>_<set>.json,
-which the Results tab fetches when a run is opened: the change in R per trade by coin, period and
-timeframe (from the stored result) and, when results/<hash12>_<set>_detail.json exists, the trades
-the candidate changed most (detail.py). No candles. Locked sets (the holdout) get no file.
+Also writes one small file per dev run, frontend/public/research-lab/runs/<key12>_<set>.json
+(the name of the stored result, see ``result_names``), which the Results tab fetches when a run
+is opened: the change in R per trade by coin, period and timeframe (from the stored result) and,
+when results/<key12>_<set>_detail.json exists, the trades the candidate changed most (detail.py). No candles. Locked sets (the holdout) get no file.
 
 Reads leaderboard.csv, config.json, candidates/<id>.json, results/ and the owner-idea side files
 idea_links.json (candidate id -> idea id or ids) and idea_outcomes.json (ideas the lab could not
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
@@ -193,19 +194,36 @@ def _num(value: str) -> float:
     return round(float(value), 5)
 
 
-def _stored_result(lab_dir: str, row: dict[str, str], config: dict[str, Any]) -> dict[str, Any] | None:
-    """The stored result of this leaderboard row, or None.
+def result_names(row: dict[str, str]) -> list[str]:
+    """Where run.py may have stored this row's result (store.result_stem), likeliest first.
+
+    Config version 2 and later: 12 hex of SHA-256("<candidate hash>:<config sha12>") (a re-run
+    under a changed config keeps the earlier file). Config version 1: the candidate hash12.
+    """
+    keyed = hashlib.sha256(f"{row['candidate_hash']}:{row['config_sha12']}".encode()).hexdigest()[:12]
+    return [f"{keyed}_{row['set']}.json", f"{row['candidate_hash'][:12]}_{row['set']}.json"]
+
+
+def _stored_result(
+    lab_dir: str, row: dict[str, str], config: dict[str, Any]
+) -> tuple[str, dict[str, Any]] | None:
+    """(file name, stored result) of this leaderboard row, or None.
 
     None for a locked set (the holdout shows only what the leaderboard shows), when no result file
-    exists, or when the file belongs to another run of the same candidate (a re-run overwrites it).
+    exists, or when the file belongs to another run of the same candidate (a re-run under the same
+    config overwrites it).
     """
     if config["sets"].get(row["set"], {"locked": True}).get("locked"):
         return None
-    name = f"{row['candidate_hash'][:12]}_{row['set']}.json"
-    result = _read_json(os.path.join(lab_dir, "results", name), None)
-    if not isinstance(result, dict):
-        return None
-    same = (
+    for name in result_names(row):
+        result = _read_json(os.path.join(lab_dir, "results", name), None)
+        if isinstance(result, dict) and _same_run(result, row):
+            return name, result
+    return None
+
+
+def _same_run(result: dict[str, Any], row: dict[str, str]) -> bool:
+    return (
         result.get("candidate_hash") == row["candidate_hash"]
         and result.get("set") == row["set"]
         and result.get("run_at") == row["timestamp_utc"]
@@ -213,12 +231,11 @@ def _stored_result(lab_dir: str, row: dict[str, str], config: dict[str, Any]) ->
         and str(result.get("config_sha256", "")).startswith(row["config_sha12"])
         and str(result.get("primary_slippage_bps")) == row["slippage_bps"]
     )
-    return result if same else None
 
 
-def _stored_detail(lab_dir: str, result: dict[str, Any]) -> dict[str, Any] | None:
-    """results/<hash12>_<set>_detail.json when it belongs to exactly this stored result."""
-    stem = f"{result['candidate_hash'][:12]}_{result['set']}"
+def _stored_detail(lab_dir: str, name: str, result: dict[str, Any]) -> dict[str, Any] | None:
+    """The ``_detail.json`` next to result file ``name`` when it belongs to exactly that result."""
+    stem = name[: -len(".json")]
     try:
         detail = _read_json(os.path.join(lab_dir, "results", f"{stem}_detail.json"), None)
     except (OSError, ValueError) as exc:  # unreadable or not JSON: the run keeps its breakdowns
@@ -282,12 +299,13 @@ def _web_trade(row: dict[str, Any]) -> dict[str, Any]:
 
 def run_file(lab_dir: str, row: dict[str, str], config: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     """(file name, payload) of the per-run file of one leaderboard row, or None."""
-    result = _stored_result(lab_dir, row, config)
-    if result is None:
+    stored = _stored_result(lab_dir, row, config)
+    if stored is None:
         return None
+    file_name, result = stored
     primary = result["levels"][str(result["primary_slippage_bps"])]
     periods = [p["name"] for p in config["sets"][row["set"]]["periods"]]
-    detail = _stored_detail(lab_dir, result)
+    detail = _stored_detail(lab_dir, file_name, result)
     lists = None
     if detail is not None:
         try:
@@ -298,7 +316,7 @@ def run_file(lab_dir: str, row: dict[str, str], config: dict[str, Any]) -> tuple
                 "worsened": [_web_trade(t) for t in detail["worsened"]],
             }
         except (KeyError, TypeError, ValueError) as exc:  # malformed: the run keeps its breakdowns
-            name = f"{row['candidate_hash'][:12]}_{row['set']}_detail.json"
+            name = file_name.replace(".json", "_detail.json")
             print(f"warning: {name} skipped ({type(exc).__name__}: {exc})", file=sys.stderr)
             lists = None
     payload = {
@@ -314,7 +332,7 @@ def run_file(lab_dir: str, row: dict[str, str], config: dict[str, Any]) -> tuple
         },
         "lists": lists,
     }
-    return f"{row['candidate_hash'][:12]}_{row['set']}.json", _fit(payload)
+    return file_name, _fit(payload)
 
 
 def _fit(payload: dict[str, Any]) -> dict[str, Any]:

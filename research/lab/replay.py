@@ -618,12 +618,24 @@ def shift_tp1(ladder: list[tuple[float, float]], shift: float) -> list[tuple[flo
     return [(p1, round(f1 + shift, 10)), (p2, round(f2 - shift, 10)), *rest]
 
 
-def baseline_stop_mode(trade: dict) -> str:
-    return "be_after_tp1" if trade.get("be") else "none"
+def baseline_stop_mode(trade: dict, rules: dict | None = None) -> str:
+    """The baseline (live-rules) stop rule of one trade: ``be_after_tp1`` or ``none``.
+
+    ``rules`` = ``config.json`` ``baseline_rules`` (config version 2): per family, ``be_after_tp1``
+    overrides the break-even flag ``build_trades.py`` stored on the trade. A family that is not
+    listed, or no rules at all (config version 1), keeps the stored flag.
+    """
+    rule = (rules or {}).get(trade.get("family"))
+    be = rule["be_after_tp1"] if isinstance(rule, dict) and "be_after_tp1" in rule else trade.get("be")
+    return "be_after_tp1" if be else "none"
 
 
-def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float) -> dict:
-    """Replay under ``cand``. Result: dict(taken, reason, r, exit_ms, hits). Skipped: r = 0."""
+def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float,
+                 baseline_rules: dict | None = None) -> dict:
+    """Replay under ``cand``. Result: dict(taken, reason, r, exit_ms, hits). Skipped: r = 0.
+
+    ``baseline_rules``: see ``baseline_stop_mode`` (what "baseline" means for the stop).
+    """
     reason = skip_reason(trade, cand, mk)
     if reason:
         return {"taken": False, "reason": reason, "r": 0.0, "exit_ms": None, "hits": 0, "mfe_r": 0.0}
@@ -653,7 +665,7 @@ def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float) -> dict:
     tp2_exit = mode == "tp2_time_exit"  # the family's baseline stop rule plus the time exit
     if tp2_exit:
         mode = "baseline"
-    mode = baseline_stop_mode(trade) if mode == "baseline" else mode
+    mode = baseline_stop_mode(trade, baseline_rules) if mode == "baseline" else mode
     res = simulate(mk, trade["tf"], trade["sign"], trade["entry_ms"], trade["entry"], trade["stop"],
                    ladder, stop_mode=mode, x=cand["stop"].get("x", 1.0),
                    trail=trade.get("trail", TRAIL), slip_bps=slip_bps, structure=structure,

@@ -64,7 +64,7 @@ def main() -> int:
     markets, rows = {}, []
     for t in trades:
         mk = markets.setdefault(t["symbol"], Market.load(a.data, t["symbol"]))
-        res = replay_trade(t, runner.BASELINE, mk, slip)
+        res = replay_trade(t, runner.BASELINE, mk, slip, config.get("baseline_rules"))
         rows.append((features(t, mk, res), res["r"]))
     n, losers = len(rows), [r for _, r in rows if r < 0]
     out = {"set_sha256": sha, "slippage_bps": slip, "trades": n, "losers": len(losers),

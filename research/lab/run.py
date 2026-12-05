@@ -3,9 +3,11 @@
   python -I research/lab/run.py --candidate research/lab/candidates/x.json --set dev --data <dir>
 
 <dir> holds klines/ klines1m/ funding/ (CSV candles, outside the repo) and trades/ (the sets and
-manifest.json written by build_trades.py). Outputs: results/<hash12>_<set>.json and .md, one
-row appended to leaderboard.csv and, for an unlocked set, results/<hash12>_<set>_detail.json
-(the most-changed trades for the web app's charts; display only). Deterministic; no LLM, no API key, no network.
+manifest.json written by build_trades.py). Outputs: results/<key12>_<set>.json and .md, one
+row appended to leaderboard.csv and, for an unlocked set, results/<key12>_<set>_detail.json
+(the most-changed trades for the web app's charts; display only). <key12> = store.result_stem:
+the candidate hash under config version 1, a hash of candidate and config from version 2, so a
+re-run under a changed config never overwrites the earlier record. Deterministic; no LLM, no API key, no network.
 Exit codes: 0 ran; 2 refused (holdout locked, set edited, bad candidate).
 """
 
@@ -48,15 +50,18 @@ def assign_periods(trades: list[dict], periods: list[dict]) -> tuple[list[dict],
     return kept, labels, dropped
 
 
-def replay_all(trades, cand, data, slips, markets):
-    """results[slip] = list of replay dicts, one per trade (same order)."""
+def replay_all(trades, cand, data, slips, markets, baseline_rules=None):
+    """results[slip] = list of replay dicts, one per trade (same order).
+
+    ``baseline_rules`` = ``config["baseline_rules"]`` (None = the flags stored on the trades).
+    """
     out = {s: [] for s in slips}
     for t in trades:
         sym = t["symbol"]
         if sym not in markets:
             markets[sym] = Market.load(data, sym)
         for s in slips:
-            out[s].append(replay_trade(t, cand, markets[sym], s))
+            out[s].append(replay_trade(t, cand, markets[sym], s, baseline_rules))
     return out
 
 
@@ -107,8 +112,9 @@ def run(candidate_path, set_name, data, config_path=None, leaderboard=None, out_
         raise store.LabError("no trades in the set inside the configured periods")
     slips, primary = config["slippage_bps"], config["primary_slippage_bps"]
     markets: dict = {}
-    base = replay_all(trades, BASELINE, data, slips, markets)
-    new = replay_all(trades, cand, data, slips, markets)
+    rules = config.get("baseline_rules")
+    base = replay_all(trades, BASELINE, data, slips, markets, rules)
+    new = replay_all(trades, cand, data, slips, markets, rules)
     levels = score(trades, labels, base, new, slips)
     prim = levels[str(primary)]
     report_only = {p["name"] for p in periods if p.get("report_only")}
@@ -149,7 +155,7 @@ def run(candidate_path, set_name, data, config_path=None, leaderboard=None, out_
     }
     store.append_leaderboard(leaderboard, row)  # logged before anything is shown: every use counts
     os.makedirs(out_dir, exist_ok=True)
-    stem = os.path.join(out_dir, f"{chash[:12]}_{set_name}")
+    stem = os.path.join(out_dir, store.result_stem(chash, set_name, config, config_sha))
     with open(stem + ".json", "w") as handle:
         json.dump(result, handle, sort_keys=True, separators=(",", ":"))  # one line: keeps diffs small
     md = markdown(result)
