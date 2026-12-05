@@ -59,9 +59,11 @@ execution, BloFin submission, or journal automation. Canonical read HTTP and the
   on Bybit.
 - The source returns to Binance once the gate is open, Binance lists the symbol and its
   status read is healthy. Watcher scans, the monitor and the exit monitor all ask.
-- Telegram: the switch message at most once per 15 minutes (kept in its own runtime-status
-  row, so a restart does not resend it); the switch-back message only as the answer to a
-  delivered switch message and only once Binance is not banned.
+- Telegram: one switch message per failover and one switch-back message as its answer,
+  sent only once Binance is not banned. Both are kept in their own runtime-status rows,
+  so a restart inside a ban neither resends the switch nor loses the switch back. A switch
+  message that follows another with no switch back in between waits 15 minutes; one that
+  follows a switch back is sent at once.
 
 ### Request weight
 

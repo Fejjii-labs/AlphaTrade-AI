@@ -105,7 +105,7 @@ _COOLDOWN_SECONDS = {
     "worker_config_degraded": 6 * 3600,
     "market_data_banned": 900,
     "market_data_starved": 1800,
-    "market_source_failover_active": 900,  # at most one switch page per 15 minutes
+    "market_source_failover_active": 1,  # its cooldown lives in market_ban_visibility
     "market_source_failover_ended": 1,  # sent only as the answer to a delivered switch page
     "worker_memory_watchdog_repeat": 900,
     "worker_unclean_exit": 900,

@@ -354,6 +354,11 @@ class SymbolMarketFactory:
 
     @staticmethod
     def _dispose(entry: tuple) -> None:
+        # A symbol dropped while on Bybit must stop counting as "on the backup"
+        # at once, not when the wrapper is garbage-collected.
+        untrack = getattr(entry[0], "untrack_failover", None)
+        if callable(untrack):
+            untrack()
         for source in entry[3]:
             close = getattr(source, "close", None)
             if callable(close):

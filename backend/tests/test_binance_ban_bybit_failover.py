@@ -714,27 +714,62 @@ def _unban(gate: SimpleNamespace) -> None:
     gate.closed_kind, gate.banned, gate.until_epoch = None, False, None
 
 
-def test_repeated_short_bans_page_one_switch_and_one_switch_back(monkeypatch) -> None:
+def test_every_ban_pages_its_switch_and_its_switch_back(monkeypatch) -> None:
+    """A ban that starts right after "back on Binance" is not silent."""
+
     publisher, gate, symbols, pages = _durable_publisher(monkeypatch, _Rows())
     start = datetime(2026, 12, 5, 19, 0, 21, tzinfo=UTC)
-    for offset in (0, 180, 360, 540):  # four two-minute bans inside 15 minutes
+    for offset in (0, 180):  # the second ban starts 3 minutes after the first
         now = start + timedelta(seconds=offset)
         _ban(gate, now)
         symbols[:] = [SYMBOL]
         publisher.observe(now=now)
-        publisher.observe(now=now + timedelta(seconds=70))
+        publisher.observe(now=now + timedelta(seconds=20))  # no repeat while on Bybit
         _unban(gate)
         symbols.clear()
         publisher.observe(now=now + timedelta(seconds=120))
         publisher.observe(now=now + timedelta(seconds=140))
-    assert pages == ["market_source_failover_active", "market_source_failover_ended"]
+    assert pages == [
+        "market_source_failover_active",
+        "market_source_failover_ended",
+        "market_source_failover_active",
+        "market_source_failover_ended",
+    ]
 
-    later = start + timedelta(minutes=30)  # a new ban after the window pages again
-    _ban(gate, later)
+
+def test_a_second_switch_page_with_no_switch_back_waits_for_the_cooldown(monkeypatch) -> None:
+    rows = _Rows()
+    publisher, gate, symbols, pages = _durable_publisher(monkeypatch, rows)
+    start = datetime(2026, 12, 5, 19, 0, 21, tzinfo=UTC)
+    _ban(gate, start)
     symbols[:] = [SYMBOL]
-    publisher.observe(now=later)
-    assert pages[-1] == "market_source_failover_active"
-    assert len(pages) == 3
+    publisher.observe(now=start)
+    assert pages == ["market_source_failover_active"]
+
+    # A process that lost the "paged" state (its first read of the rows failed).
+    again, gate, symbols, pages = _durable_publisher(monkeypatch, rows)
+    again._failover_paged = False
+    _ban(gate, start)
+    symbols[:] = [SYMBOL]
+    again.observe(now=start + timedelta(minutes=5))
+    assert pages == []
+    again.observe(now=start + timedelta(minutes=16))
+    assert pages == ["market_source_failover_active"]
+
+
+def test_a_dropped_symbol_leaves_the_tracked_set_without_garbage_collection(banned) -> None:
+    import gc
+
+    factory, _venues, _clock = banned
+    gc.disable()
+    try:
+        _source, _catalog, monitor, _raw = factory.composition(SYMBOL)
+        monitor.tick(SYMBOL, now=T0)
+        assert failover_symbols_on_secondary() == (SYMBOL,)
+        factory.retain(())
+        assert failover_symbols_on_secondary() == ()
+    finally:
+        gc.enable()
 
 
 def test_a_restart_inside_a_ban_keeps_the_pair_of_messages(monkeypatch) -> None:

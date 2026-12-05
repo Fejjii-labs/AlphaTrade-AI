@@ -51,7 +51,7 @@ class MarketBanPublisher:
         # None until the persisted pair of alert rows has been read once.
         self._failover_paged: bool | None = None
         self._page_tried: dict[str, datetime] = {}
-        self._ledgers: dict[str, object] = {}
+        self._last_page: str | None = None
         self._ban_seen: tuple[float | None, datetime] | None = None
 
     def observe(self, *, now: datetime | None = None) -> None:
@@ -159,11 +159,12 @@ class MarketBanPublisher:
     def _page(self, code: str, message: str, fields: dict[str, str], now: datetime) -> bool:
         """Send one failover page. True when it was delivered.
 
-        The switch page has a stable key and a 15 minute cooldown, kept in its own
-        runtime-status row, so repeated short bans (and restarts) page at most once
-        per window. The switch-back page is sent only as the answer to a delivered
-        switch page, so it needs no cooldown and is never swallowed by one. An
-        undelivered page is tried again at most once a minute.
+        Both pages have a stable key and their own runtime-status row. A switch
+        page that follows another switch page with no switch back in between waits
+        out a 15 minute cooldown (also across a restart). The switch-back page is
+        sent only as the answer to a delivered switch page, and a switch page that
+        follows it is sent at once. An undelivered page is tried again at most once
+        a minute.
         """
 
         from app.services.paper_exit_monitor import ExitMonitorAlert
@@ -173,21 +174,39 @@ class MarketBanPublisher:
         if tried is not None and (now - tried).total_seconds() < FAILOVER_PAGE_RETRY_SECONDS:
             return False
         self._page_tried[code] = now
-        ledger = self._ledgers.get(code)
-        if ledger is None:
-            active = code == FAILOVER_ACTIVE
-            ledger = RuntimeStatusHeartbeatLedger(
-                self._factory,
-                cooldown_seconds=FAILOVER_PAGE_COOLDOWN_SECONDS if active else 0,
-                component=(
-                    FAILOVER_ACTIVE_ALERT_COMPONENT if active else FAILOVER_ENDED_ALERT_COMPONENT
-                ),
-            )
-            self._ledgers[code] = ledger
+        active = code == FAILOVER_ACTIVE
+        # The cooldown only stops a second "switched" with no "back" in between.
+        # After a delivered "back" the next switch is paged at once, so the last
+        # message never says "back on Binance" while the bot is on Bybit.
+        repeated = active and not self._back_was_last_page(now)
+        ledger = RuntimeStatusHeartbeatLedger(
+            self._factory,
+            cooldown_seconds=FAILOVER_PAGE_COOLDOWN_SECONDS if repeated else 0,
+            component=FAILOVER_ACTIVE_ALERT_COMPONENT if active else FAILOVER_ENDED_ALERT_COMPONENT,
+        )
         alert = ExitMonitorAlert(
             code=code, severity="warning", message=message, fields=fields | {"dedup_key": code}
         )
-        return bool(raise_prepared_alert(self._settings, alert, now=now, ledger=ledger))
+        sent = bool(raise_prepared_alert(self._settings, alert, now=now, ledger=ledger))
+        if sent:
+            self._last_page = code
+        return sent
+
+    def _back_was_last_page(self, now: datetime) -> bool:
+        """True when the newest delivered failover page is the switch back (or none exists)."""
+
+        if self._last_page is not None:
+            return self._last_page == FAILOVER_ENDED
+        from app.persistence.runtime_status import load_runtime_rows
+
+        try:
+            with self._factory() as session:
+                rows = load_runtime_rows(session)
+        except Exception:
+            return False
+        sent = getattr(rows.get(FAILOVER_ACTIVE_ALERT_COMPONENT), "last_delivery_at", None)
+        back = getattr(rows.get(FAILOVER_ENDED_ALERT_COMPONENT), "last_delivery_at", None)
+        return sent is None or (back is not None and _aware(back) >= _aware(sent))
 
     def _check_starved(self, now: datetime) -> None:
         """Audit M-5: page once per streak when the request budget has refused every

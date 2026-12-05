@@ -111,6 +111,13 @@ class FailoverPerpetualSource:
         self._tracked = True
         self._note_venue()
 
+    def untrack_failover(self) -> None:
+        """Leave the tracked set now (the owner dropped this source)."""
+
+        self._tracked = False
+        with _ON_SECONDARY_GUARD:
+            _ON_SECONDARY.discard(self)
+
     def _note_venue(self) -> None:
         if not self._tracked:
             return
