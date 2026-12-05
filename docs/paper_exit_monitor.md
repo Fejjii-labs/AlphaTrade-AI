@@ -225,8 +225,20 @@ open position whose row is older than
 `ACCOUNT_EQUITY_STOP_MARK_MAX_AGE_SECONDS` (default 900), a stale mark
 (`equity_stale`); or a baseline from an earlier day after
 `ACCOUNT_EQUITY_STOP_BASELINE_GRACE_SECONDS` (default 900) past midnight
-(`baseline_stale`). A row that was never snapshotted (`day_start_on` NULL)
-seeds its baseline without tripping. The audit row is
+with no recent reading to carry (`baseline_stale`). Each sweep stores its
+reading as the account's last one. When the first check of a UTC day comes
+after the grace window, the last reading before 00:00 UTC becomes that day's
+baseline if it is at most `ACCOUNT_EQUITY_STOP_BASELINE_CARRY_SECONDS`
+(default 7200, 0 turns this off) old, and the drawdown is judged against it
+as usual; the log line is `account_equity_stop_baseline_carried`. The paper
+sweep does not carry across a `default_account_balance` edit. An older or
+missing reading still arms the switch; that page and the stored reason say
+it was a missed snapshot, not a measured loss (kill-switch source
+`account_equity_stop_missed_snapshot`). The governed demo stop
+(`demo_risk_v2.py`, venue equity, `daily_stop_pct`) follows the same rules.
+It is checked in each Watcher cycle's reconcile, and once more inside a
+cycle as soon as a scan ends on a new UTC day. A row that was never
+snapshotted (`day_start_on` NULL) seeds its baseline without tripping. The audit row is
 `kill_switch_triggered` with `resource_type=account_equity_stop` and
 `reason=ACCOUNT_DAILY_DRAWDOWN`, carrying cause, baseline, equity, drawdown
 and threshold percents. The switch arms at most once per UTC day, is armed
@@ -258,6 +270,7 @@ entries. The streak and daily-lock notes above only move those figures.
 | --- | --- | --- |
 | `account_equity_stop_threshold_percent` | `ACCOUNT_EQUITY_STOP_THRESHOLD_PERCENT` | `10` |
 | `account_equity_stop_baseline_grace_seconds` | `ACCOUNT_EQUITY_STOP_BASELINE_GRACE_SECONDS` | `900` |
+| `account_equity_stop_baseline_carry_seconds` | `ACCOUNT_EQUITY_STOP_BASELINE_CARRY_SECONDS` | `7200` |
 | `account_equity_stop_mark_max_age_seconds` | `ACCOUNT_EQUITY_STOP_MARK_MAX_AGE_SECONDS` | `900` |
 | `account_equity_stop_sweep_stale_after_seconds` | `ACCOUNT_EQUITY_STOP_SWEEP_STALE_AFTER_SECONDS` | `900` |
 

@@ -444,6 +444,11 @@ class Settings(BaseSettings):
         default=Decimal("10"), gt=Decimal("0"), le=Decimal("50")
     )
     account_equity_stop_baseline_grace_seconds: int = Field(default=900, ge=60, le=3600)
+    # When the first check of a UTC day comes after the grace window, the last
+    # equity reading before 00:00 UTC becomes that day's baseline if it is no
+    # older than this, and the drawdown is judged against it. An older or
+    # missing reading still arms the switch. 0 turns the carry-over off.
+    account_equity_stop_baseline_carry_seconds: int = Field(default=7200, ge=0, le=21600)
     # Stop equity is balance + all-time realized + unrealized of open
     # positions. An open position whose row was last written longer ago than
     # this is a stale mark, and the stop fails closed (cause equity_stale).
