@@ -276,3 +276,31 @@ leaderboard; a re-run on another trade set now counts as another dev trial.
 
 (Holdout trials so far: 0. Dev trials: 40 = 26 distinct candidates, 14 of them also on dev v2;
 the superseded first build of v2 was a further look at these 14.)
+
+## 2026-12-05 Nightly loop: entries and target placement on dev v2 (`ceb1939b66e6`, config `70c8b0e23495`)
+Pre-registered and pushed before any run (`docs/strategies/research_loop_2026-12-05.md`, commit
+008b58d). The brief's three ideas cannot be expressed in the frozen schema, so none was run as an
+approximation: a minimum TP1-TP2 gap (no rule spaces targets), an entry-distance cap past the
+break level or a retest entry (no break-level field, no entry rule), and the trades the 1:1
+planned reward check refused (they are not in the fixed set). Owner ideas: none tonight. N = 3.
+
+## 2026-12-05 filter-opposing-level-1r (e94b33edfcc4), re-run on dev v2
+Hypothesis: see candidates/filter-opposing-level-1r.json (unchanged v1 file; skip when the nearest 4h swing ahead is closer than 1R)
+Dev: +0.028 R per trade [-0.042, +0.097], periods better 1/2, passed no; trades 791->365, losers skipped 273 (+279.3R), winners skipped 153 (-257.6R)
+Holdout: not run (did not pass dev)
+Note: v1 +0.023 in both periods; v2 +0.081 in the first year and -0.010 in the second. Skips 54% of trades for a small net of two large numbers; ZEC and HYPE carry the gain (+36R), TAO and BTC give some back. Not a lead on its own.
+
+## 2026-12-05 tp-swing-1h-bounded (51d3284f235c), re-run on dev v2
+Hypothesis: see candidates/tp-swing-1h-bounded.json (unchanged v1 file; targets at successive 1h swings, 0.75R-3R)
+Dev: -0.015 R per trade [-0.089, +0.060], periods better 0/2, passed no; trades 791->622 (169 fail the live checks), losers fixed 152, winners broken 148 (-257.5R)
+Holdout: not run (did not pass dev)
+Note: Nearest-1h-swing targets fail the 1:1 planned reward check on 21% of trades (91 of 144 D-line) and cost D-line -0.120R per trade. Avoid nearer, swing-based targets.
+
+## 2026-12-05 tp-fixed-075-15-3 (cedda95ecee3)
+Hypothesis: see candidates/tp-fixed-075-15-3.json (fixed TP1 0.75R / TP2 1.5R / TP3 3R, legs 15/50/20)
+Dev: -0.036 R per trade [-0.076, +0.003], periods better 0/2, passed no; trades 791->791, losers fixed 109 (+55.2R), winners broken 161 (-124.7R)
+Holdout: not run (did not pass dev)
+Note: Win rate rises 37.2% -> 41.7% but net R falls 28.5R; capping TP2 at 1.5R cuts winners more than it saves losers, worst on D-line (-0.114) and BTC. The level-based targets earn their place; avoid tighter fixed ladders.
+
+(Holdout trials so far: 0. Dev trials: 43 = 27 distinct candidates; 17 on dev v2.)
+Harness note (not fixed; agents do not edit tests): after these runs `research/lab/tests/test_export_web_runs.py::test_an_older_run_of_a_rerun_candidate_gets_no_file` fails (187 of 188 lab and export tests pass). It copies the real `leaderboard.csv` and assumes the candidate in its first row, `filter-opposing-level-1r`, has exactly one earlier run. Tonight's legitimate v2 re-run gives it a second stored run (`[True, False, False]` against `[True, False]`). The test passes on `main`. The owner or maintainer should decide whether the test should pin its own fixture row.
