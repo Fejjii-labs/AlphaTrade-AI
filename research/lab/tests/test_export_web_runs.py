@@ -18,7 +18,7 @@ LAB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 @pytest.fixture
 def lab(tmp_path):
     """A copy of the lab inputs export_web reads, with the stored dev results but no detail."""
-    for name in ("leaderboard.csv", "config.json"):
+    for name in ("leaderboard.csv", "config.json", "trade_sets.json"):
         shutil.copy(os.path.join(LAB, name), tmp_path / name)
     shutil.copytree(os.path.join(LAB, "candidates"), tmp_path / "candidates")
     os.makedirs(tmp_path / "results")

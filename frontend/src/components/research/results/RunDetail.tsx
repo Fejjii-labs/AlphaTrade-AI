@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { useGuestSandbox } from "@/hooks/useGuestSandbox";
 import { coinLabel } from "@/lib/format";
-import { formatR, type ResearchRun } from "@/lib/research-lab";
+import { formatR, type ResearchRun, versionLabel } from "@/lib/research-lab";
 import {
   DEFAULT_SORT,
   formatTradeR,
@@ -269,6 +269,11 @@ export function RunDetail({ run }: { run: ResearchRun }) {
   }
   return (
     <div className="space-y-4" data-testid="run-detail">
+      {versionLabel(run) ? (
+        <p className="text-caption text-text-muted" data-testid="run-detail-version">
+          Scored on: {versionLabel(run)}.
+        </p>
+      ) : null}
       {loading && !data ? <LoadingState label="Loading the detail of this run…" /> : null}
       {error ? <ErrorState message={error} onRetry={() => void reload()} /> : null}
       {data ? (

@@ -35,8 +35,39 @@ def load_config(path: str) -> tuple[dict, str]:
     return cfg, sha256_file(path)
 
 
-def load_trade_set(data: str, set_name: str, config: dict) -> tuple[list[dict], str]:
-    """Trades of one set, verified against ``<data>/trades/manifest.json`` (written by build_trades)."""
+REGISTER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trade_sets.json")
+
+
+def check_config_registered(config_sha: str, register: str | None = None) -> None:
+    """Refuse any config that is not the register's ``current_config``.
+
+    A copied config that drops ``locked`` or ``set_version``, or loosens the pass rule, has another
+    SHA-256 and never runs: not on dev, not on the holdout. Only a maintainer changes the register.
+    """
+    with open(register or REGISTER) as handle:
+        current = json.load(handle).get("current_config")
+    if not current or config_sha[:12] != current:
+        raise LabError(f"config {config_sha[:12]} is not the registered current config ({current}, "
+                       "trade_sets.json). Refusing to run.")
+
+
+def registered_set(set_version: int, set_name: str, register: str | None = None) -> dict | None:
+    """The entry of one set in ``trade_sets.json`` ({"sha256", "trades", ...}), or None."""
+    with open(register or REGISTER) as handle:
+        versions = json.load(handle)["versions"]
+    for entry in versions:
+        if entry["set_version"] == set_version:
+            return entry["sets"].get(set_name)
+    return None
+
+
+def load_trade_set(data: str, set_name: str, config: dict, register: str | None = None) -> tuple[list[dict], str]:
+    """Trades of one set, verified against ``<data>/trades/manifest.json`` (written by build_trades).
+
+    When the config names a ``set_version`` for the set (config version 3 and later), the file must
+    also be the one registered for that version in ``trade_sets.json``: a rebuilt data folder has
+    to reproduce the set exactly, and a set of another version is never run by mistake.
+    """
     folder = os.path.join(data, "trades")
     name = config["sets"][set_name]["file"]
     path = os.path.join(folder, name)
@@ -50,6 +81,16 @@ def load_trade_set(data: str, set_name: str, config: dict) -> tuple[list[dict], 
     actual = sha256_file(path)
     if manifest.get(name) != actual:
         raise LabError(f"{name} does not match the manifest: the set was edited. Refusing to run.")
+    version = config["sets"][set_name].get("set_version")
+    if version is not None:
+        entry = registered_set(int(version), set_name, register)
+        if not entry or not entry.get("sha256"):
+            raise LabError(f"set version {version} of {set_name!r} has no fingerprint in trade_sets.json. "
+                           "Refusing to run.")
+        if entry["sha256"] != actual:
+            raise LabError(f"{name} ({actual[:12]}) is not the registered set version {version} "
+                           f"({entry['sha256'][:12]}, trade_sets.json). Rebuild the data folder as "
+                           "AGENT_LOOP.md says; do not edit the register. Refusing to run.")
     with open(path) as handle:
         return json.load(handle), actual
 

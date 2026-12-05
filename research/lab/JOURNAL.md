@@ -207,3 +207,72 @@ Details: `docs/strategies/dline_baseline_retest_2026-12-05.md`.
 
 (Holdout trials so far: 0. Dev trials: 26 distinct candidates; these five have now been run on dev
 under two baselines.)
+
+## 2026-12-05 Trade sets v2 (live entry rules, config version 3), fourteen candidates re-run on dev v2
+Owner-approved harness change (Sofien, 5 Dec), pre-registered in `PREREG_trade_set_v2_2026-12-05.md`
+before any set was built and before any run. `config.json` version 2 -> 3 (`21aa7b93c4b2` ->
+`6865e4e3e92f`): the sets are now `dev_v2.json` (`deda70d865ee`, 795 slots: 651 Nested, 144 D-line)
+and `holdout_v2.json` (`5e48eeb3d089`, 985 trades: 772 Nested, 213 D-line; locked, counts only,
+never run or read). New entry rules, as live: D-line stop at least 1.5% away, Nested 15m only with
+the 4h trend, Nested TP2/TP3 swings from the 256 trigger candles, one position per coin across
+both families with the live exits. The v1 set `ef7c37ad19a1`, its 31 rows and its result files are
+untouched (`results/V1_RECORD.sha256`); fingerprints are registered in `trade_sets.json`.
+Baseline (live exits, 3 bps), v1 -> v2: all -0.014 [-0.103, +0.075] -> +0.010 [-0.089, +0.109];
+Nested -0.047 -> -0.018 [-0.121, +0.084]; D-line +0.050 -> +0.139 [-0.150, +0.429]. Intervals
+overlap: not distinguishable.
+The same candidates, unchanged, on dev v2 (795 slots, 3 bps):
+- stop-be-after-tp1 (0a89840ffd74): Dev -0.057 R per trade [-0.111, -0.004], periods better 0/2, passed no; Holdout not run.
+- V1 stop-minus-half-after-tp1 (18708def3f27): Dev -0.033 [-0.071, +0.005], 0/2, passed no; Holdout not run.
+- V2 stop-be-on-close-beyond-tp1 (daba30bbfd27): Dev -0.032 [-0.076, +0.012], 0/2, passed no; Holdout not run.
+- V3 stop-be-after-tp2 (7304a45b2eae): Dev -0.007 [-0.019, +0.005], 0/2, passed no; Holdout not run.
+- V4 tp1-30-minus-half (de16af02ff50): Dev +0.005 [-0.043, +0.054], 1/2, passed no; Holdout not run.
+- V5 tp2-time-exit-12 (387827137337): Dev -0.058 [-0.105, -0.011], 0/2, passed no; Holdout not run.
+- R1 runner-swing-x4 (84acc7d4b98e): Dev +0.006 [-0.008, +0.020], 1/2, passed no; Holdout not run.
+- R2 runner-swing-from-tp2 (2ddf88602b84): Dev -0.004 [-0.022, +0.013], 0/2, passed no; Holdout not run.
+- R3 runner-giveback-lock (6944c2bac534): Dev -0.025 [-0.048, -0.001], 0/2, passed no; Holdout not run.
+- S1 stop-struct-swing-trade (434877d9e505): Dev -0.043 [-0.090, +0.005], 0/2, passed no; Holdout not run.
+- S2 stop-struct-swing-htf (5e80be129058): Dev -0.042 [-0.090, +0.005], 0/2, passed no; Holdout not run.
+- S3 stop-struct-step-lock (f1b81ea48562): Dev -0.049 [-0.097, +0.000], 0/2, passed no; Holdout not run.
+- S4 stop-struct-range (34e5b9febc16): Dev -0.040 [-0.088, +0.007], 0/2, passed no; Holdout not run.
+- S5 stop-struct-no-be-swing-from-tp2 (fc7429c4bd1e): Dev -0.001 [-0.006, +0.004], 1/2, passed no; Holdout not run.
+Note: the earlier "none passed" holds on live-matching trades. Break-even after TP1 is now clearly
+negative in both families (Nested -0.051, D-line -0.085), which supports the live setting. Avoid
+further stop-after-TP1, structure-stop and give-back variants. Not modelled (reasons in the
+pre-registration): liquidation buffer, grade gate, account-state and order-book gates. From now
+on runs use the v2 sets; an idea tried only on v1 may be tried again and counts as a trial.
+Details: `docs/strategies/trade_set_v2_2026-12-05.md`, `results/trade_set_v2_dev.md`.
+
+(Holdout trials so far: 0. Dev trials: 26 distinct candidates; fourteen of them now also on dev v2.)
+
+## 2026-12-05 Trade sets v2 corrected after review (4h trend needs 150 closed candles); fourteen candidates re-run
+The entry above was written on the first build of set version 2. An independent review found that
+it allowed Nested 15m with 51 to 149 closed 4h candles; live needs 150. Corrected before merge and
+before any holdout use (`PREREG_trade_set_v2_2026-12-05.md`, Amendment 1). The sets are now
+`dev_v2.json` `ceb1939b66e6` (791 slots: 647 Nested, 144 D-line) and `holdout_v2.json`
+`481647ac3bc4` (980 trades: 767 Nested, 213 D-line; locked, counts only, never run or read);
+config `70c8b0e23495` (version 3). The first build (dev `deda70d865ee`, holdout `5e48eeb3d089`,
+config `6865e4e3e92f`) is superseded: its 14 dev rows were only on the branch and were replaced;
+the numbers in the entry above are superseded by the ones below (they differ in the third decimal).
+Baseline (live exits, 3 bps), v1 -> v2: all -0.014 [-0.103, +0.075] -> +0.005 [-0.094, +0.105];
+Nested -0.047 -> -0.024 [-0.127, +0.078]; D-line +0.050 -> +0.139 [-0.150, +0.429].
+The same candidates, unchanged, on dev v2 `ceb1939b66e6` (791 slots, 3 bps):
+- stop-be-after-tp1 (0a89840ffd74): Dev -0.057 R per trade [-0.111, -0.003], periods better 0/2, passed no; Holdout not run.
+- V1 stop-minus-half-after-tp1 (18708def3f27): Dev -0.034 [-0.071, +0.004], 0/2, passed no; Holdout not run.
+- V2 stop-be-on-close-beyond-tp1 (daba30bbfd27): Dev -0.033 [-0.077, +0.011], 0/2, passed no; Holdout not run.
+- V3 stop-be-after-tp2 (7304a45b2eae): Dev -0.007 [-0.020, +0.005], 0/2, passed no; Holdout not run.
+- V4 tp1-30-minus-half (de16af02ff50): Dev +0.007 [-0.042, +0.056], 1/2, passed no; Holdout not run.
+- V5 tp2-time-exit-12 (387827137337): Dev -0.057 [-0.104, -0.010], 0/2, passed no; Holdout not run.
+- R1 runner-swing-x4 (84acc7d4b98e): Dev +0.007 [-0.007, +0.020], 1/2, passed no; Holdout not run.
+- R2 runner-swing-from-tp2 (2ddf88602b84): Dev -0.004 [-0.021, +0.013], 0/2, passed no; Holdout not run.
+- R3 runner-giveback-lock (6944c2bac534): Dev -0.025 [-0.049, -0.001], 0/2, passed no; Holdout not run.
+- S1 stop-struct-swing-trade (434877d9e505): Dev -0.042 [-0.090, +0.005], 0/2, passed no; Holdout not run.
+- S2 stop-struct-swing-htf (5e80be129058): Dev -0.042 [-0.089, +0.006], 0/2, passed no; Holdout not run.
+- S3 stop-struct-step-lock (f1b81ea48562): Dev -0.047 [-0.096, +0.001], 0/2, passed no; Holdout not run.
+- S4 stop-struct-range (34e5b9febc16): Dev -0.040 [-0.088, +0.007], 0/2, passed no; Holdout not run.
+- S5 stop-struct-no-be-swing-from-tp2 (fc7429c4bd1e): Dev -0.001 [-0.006, +0.004], 1/2, passed no; Holdout not run.
+Note: no pass or fail changed; the conclusions of the entry above stand. Also from the review:
+`run.py` runs only the registered current config and opens a locked set only with the lab's own
+leaderboard; a re-run on another trade set now counts as another dev trial.
+
+(Holdout trials so far: 0. Dev trials: 40 = 26 distinct candidates, 14 of them also on dev v2;
+the superseded first build of v2 was a further look at these 14.)

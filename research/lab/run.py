@@ -90,11 +90,15 @@ def write_detail(stem: str, trades, labels, base, new, result: dict) -> None:
     os.replace(tmp, stem + "_detail.json")
 
 
-def run(candidate_path, set_name, data, config_path=None, leaderboard=None, out_dir=None, quiet=False):
+def run(candidate_path, set_name, data, config_path=None, leaderboard=None, out_dir=None, quiet=False,
+        register=None):
+    """``register`` = another trade_sets.json. Only the tests pass one; the command line cannot."""
     config_path = config_path or os.path.join(HERE, "config.json")
-    leaderboard = leaderboard or os.path.join(HERE, "leaderboard.csv")
+    default_leaderboard = os.path.join(HERE, "leaderboard.csv")
+    leaderboard = leaderboard or default_leaderboard
     out_dir = out_dir or os.path.join(HERE, "results")
     config, config_sha = store.load_config(config_path)
+    store.check_config_registered(config_sha, register)  # before anything else: no other config runs
     if set_name not in config["sets"]:
         raise store.LabError(f"unknown set {set_name!r}")
     try:
@@ -104,8 +108,11 @@ def run(candidate_path, set_name, data, config_path=None, leaderboard=None, out_
     chash = schema.candidate_hash(cand)
     rows = store.read_leaderboard(leaderboard)
     if config["sets"][set_name].get("locked"):  # the lock is checked before the set is even read
+        if register is None and os.path.abspath(leaderboard) != os.path.abspath(default_leaderboard):
+            raise store.LabError("a locked set is only run against the lab's own leaderboard.csv: "
+                                 "--leaderboard cannot be used to open the holdout")
         store.check_holdout_allowed(rows, chash, config_sha)
-    trades, set_sha = store.load_trade_set(data, set_name, config)
+    trades, set_sha = store.load_trade_set(data, set_name, config, register)
     periods = config["sets"][set_name]["periods"]
     trades, labels, dropped = assign_periods(trades, periods)
     if not trades:
@@ -133,8 +140,12 @@ def run(candidate_path, set_name, data, config_path=None, leaderboard=None, out_
         "pass_rule": rule, "passed": passed, "fail_reasons": fails, "not_taken_reasons": reasons,
         "periods_better": better, "periods_scored": len(scored), "levels": levels,
     }
-    after = [*rows, {"set": set_name, "candidate_hash": chash}]
-    result["dev_trials_so_far"] = len({r["candidate_hash"] for r in after if r["set"] == "dev"})
+    after = [*rows, {"set": set_name, "candidate_hash": chash, "set_sha12": set_sha[:12]}]
+    dev = {(r["candidate_hash"], r["set_sha12"]) for r in after if r["set"] == "dev"}
+    # A candidate re-run on another trade set is another trial (it is another look at the data).
+    result["dev_trials_so_far"] = len(dev)
+    result["dev_trials_this_set"] = len({h for h, s in dev if s == set_sha[:12]})
+    result["dev_candidates_so_far"] = len({h for h, _ in dev})
     result["holdout_trials_so_far"] = store.holdout_trials(after)
     row = {
         "timestamp_utc": result["run_at"], "candidate_id": cand["id"], "candidate_hash": chash,
@@ -217,23 +228,27 @@ def markdown(r: dict) -> str:
                        f"{f(v['diff_per_trade'])} | {f(v['diff_net_r'], 1)} | {v['trade_count_change']:+d} |")
         out.append("")
     out += [f"Better in {r['periods_better']} of {r['periods_scored']} scored periods. Multiple testing: "
-            f"{r['dev_trials_so_far']} distinct candidates have been tried on dev and "
-            f"{r['holdout_trials_so_far']} on the holdout so far. A random candidate passes a "
+            f"{r['dev_trials_so_far']} dev trials so far ({r.get('dev_candidates_so_far', '?')} distinct "
+            f"candidates; one re-run on another trade set counts again; {r.get('dev_trials_this_set', '?')} "
+            f"on this set) and {r['holdout_trials_so_far']} candidates on the holdout. A random candidate passes a "
             "one-sided 95% interval about 2.5% of the time by luck, so expect about "
             f"{0.025 * r['holdout_trials_so_far']:.2f} false holdout passes by now.", ""]
     return "\n".join(out)
 
 
-def main() -> int:
+def main(argv=None, register=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--candidate", required=True)
     ap.add_argument("--set", required=True, choices=["dev", "holdout"], dest="set_name")
     ap.add_argument("--data", required=True)
     ap.add_argument("--leaderboard")
     ap.add_argument("--out")
-    a = ap.parse_args()
+    ap.add_argument("--config", help="default: config.json next to this file. Any config that is not the "
+                    "registered current one (trade_sets.json) is refused")
+    a = ap.parse_args(argv)
     try:
-        run(a.candidate, a.set_name, a.data, leaderboard=a.leaderboard, out_dir=a.out)
+        run(a.candidate, a.set_name, a.data, config_path=a.config, leaderboard=a.leaderboard, out_dir=a.out,
+            register=register)
     except store.LabError as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return 2

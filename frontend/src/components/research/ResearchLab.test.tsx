@@ -3,7 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import ResearchPage from "@/app/(app)/research/page";
 import { RESEARCH_LAB_INTRO, ResearchLab } from "@/components/research/ResearchLab";
-import { formatInterval, formatR, RESEARCH_LAB, type ResearchLabData, type ResearchRun } from "@/lib/research-lab";
+import {
+  formatInterval,
+  formatR,
+  RESEARCH_LAB,
+  type ResearchLabData,
+  type ResearchRun,
+  versionLabel,
+} from "@/lib/research-lab";
 
 function run(overrides: Partial<ResearchRun>): ResearchRun {
   return {
@@ -75,6 +82,28 @@ describe("ResearchLab", () => {
     expect(screen.getAllByTestId("research-run-card")).toHaveLength(2);
   });
 
+  it("labels each run with the trade set and baseline it was scored on", () => {
+    const first = run({ key: "0:a:dev", title: "Stop break-even after TP2", setVersion: 1, baselineVersion: 1 });
+    const again = run({ key: "1:a:dev", title: "Stop break-even after TP2", setVersion: 1, baselineVersion: 2 });
+    const rebuilt = run({ key: "2:a:dev", title: "Stop break-even after TP2", setVersion: 2, baselineVersion: 2 });
+    const unlabelled = run({ key: "3:b:dev", title: "Older export" });
+    const data = { ...lab([rebuilt, again, first, unlabelled]), current: { setVersion: 2, baselineVersion: 2 } };
+    render(<ResearchLab data={data} />);
+
+    const rows = within(table()).getAllByRole("row").slice(1);
+    expect(within(rows[0]!).getByTestId("research-run-version")).toHaveTextContent("Set v2 · baseline v2");
+    expect(within(rows[1]!).getByTestId("research-run-version")).toHaveTextContent("Set v1 · baseline v2");
+    expect(within(rows[2]!).getByTestId("research-run-version")).toHaveTextContent("Set v1 · baseline v1");
+    expect(within(rows[3]!).queryByTestId("research-run-version")).toBeNull();
+    // The phone cards carry the same label.
+    const cards = screen.getAllByTestId("research-run-card");
+    expect(within(cards[0]!).getByTestId("research-run-version")).toHaveTextContent("Set v2 · baseline v2");
+    expect(screen.getByTestId("research-version-note")).toHaveTextContent(
+      "runs logged now use set v2 and baseline v2",
+    );
+    expect(versionLabel({ setVersion: 2 })).toBeNull();
+  });
+
   it("shows an empty state when the log has no runs", () => {
     render(<ResearchLab data={lab([])} />);
     expect(within(table()).getByText("No runs logged yet.")).toBeInTheDocument();
@@ -91,6 +120,7 @@ describe("ResearchLab", () => {
     for (const item of RESEARCH_LAB.runs) {
       expect(document.body.textContent).not.toContain(item.key);
       expect(item.fingerprint).toMatch(/^[0-9a-f]{8}$/);
+      expect(versionLabel(item)).toMatch(/^Set v[12] · baseline v[12]$/);
     }
   });
 });

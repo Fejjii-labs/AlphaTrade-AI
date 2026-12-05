@@ -5,7 +5,7 @@
 Replays the baseline (live rules) on the dev set at the primary slippage and tabulates the
 losers: by coin, family, timeframe, UTC hour block, 4h-trend alignment, volatility tercile,
 stop distance, distance to the nearest opposing 1h level, and by how far the trade went in
-favour before it lost (MFE, in R). Writes results/losers_dev.md and .json. The holdout is never
+favour before it lost (MFE, in R). Writes results/losers_dev.md and .json (losers_dev_v<n>.* from set version 2). The holdout is never
 read here. Deterministic; no network.
 """
 
@@ -87,10 +87,12 @@ def main() -> int:
                for k, v in sorted(agg.items())]
         md.append("")
     os.makedirs(a.out, exist_ok=True)
-    with open(os.path.join(a.out, "losers_dev.json"), "w") as handle:
+    version = config["sets"]["dev"].get("set_version")  # set version 2 and later: own files, so
+    stem = "losers_dev" if version is None else f"losers_dev_v{version}"  # the v1 report is kept
+    with open(os.path.join(a.out, f"{stem}.json"), "w") as handle:
         json.dump(out, handle, sort_keys=True, separators=(",", ":"))
     text = "\n".join(md)
-    with open(os.path.join(a.out, "losers_dev.md"), "w") as handle:
+    with open(os.path.join(a.out, f"{stem}.md"), "w") as handle:
         handle.write(text)
     print(text)
     return 0

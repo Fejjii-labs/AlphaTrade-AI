@@ -13,6 +13,12 @@ export type ResearchRun = {
   title: string;
   hypothesis: string | null;
   set: ResearchSet;
+  /**
+   * Which trade set and which baseline exit rules the run was scored on (research/lab/trade_sets.json,
+   * looked up by the row's config). The same idea re-tested after either changed is a separate run.
+   */
+  setVersion?: number;
+  baselineVersion?: number;
   slippageBps: number;
   trades: number;
   tradesTaken: number;
@@ -57,6 +63,8 @@ export type ResearchLabData = {
   source: string;
   updated: string | null;
   passRule: { primarySlippageBps: number; slippageBps: number[]; sets: ResearchPassRuleSet[] };
+  /** What a run logged today is scored on. */
+  current?: { setVersion: number; baselineVersion: number };
   runs: ResearchRun[];
   findings: ResearchFinding[];
   ideaOutcomes: ResearchIdeaOutcome[];
@@ -72,6 +80,12 @@ export function formatR(value: number): string {
 
 export function formatInterval(low: number, high: number): string {
   return `${formatR(low)} to ${formatR(high)}`;
+}
+
+/** "Set v2 · baseline v2", or null for a run exported without versions. */
+export function versionLabel(run: Pick<ResearchRun, "setVersion" | "baselineVersion">): string | null {
+  if (run.setVersion == null || run.baselineVersion == null) return null;
+  return `Set v${run.setVersion} · baseline v${run.baselineVersion}`;
 }
 
 export function setLabel(set: ResearchSet): string {
