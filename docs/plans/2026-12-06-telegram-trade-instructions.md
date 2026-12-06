@@ -266,6 +266,40 @@ iterating; the full backend gate once at the merge-ready head
 7. Demo `order-algo` support is UNKNOWN; the first call on demo decides D2's
    fallback.
 
+## 11. Owner decisions (Sofien, 6 Dec 2026, ~16:40 UTC)
+
+Sofien approved the plan in his own message to the coordinator on 6 Dec 2026
+(~16:40 UTC): "Yeah, you can go ahead with everything." / "You can add a new
+database table, of course" / "implement all of this and then we can refine".
+His answers to section 10, as relayed by the coordinator:
+
+1. D1 approved: Telegram trades go through the bot's normal path (an
+   `owner_instruction` plan authority through the unchanged risk claim, ladder,
+   backup stop and journal); the CHECK-constraint change and migration are
+   approved.
+2. Risk: the configured risk per trade.
+3. Take-profits: the message's TPs when given; otherwise at the next
+   support/resistance levels beyond the entry, found with the bot's existing
+   structure code (higher-chart swing levels, as the Nested first-level ladder
+   uses), with the bot's ladder sizes (TP1 15%, then 50% + 20%, or 70%; 15%
+   runner). No level found: the bot's standard ladder, and the reply says so.
+4. Distance bounds 8% / 10%: fine.
+5. Conditions: for a level that trades against the move into it (a short
+   after a rise into resistance, a long after a fall into support) the
+   exhaustion guards are the default: volume and momentum must fade into the
+   level, and a candle that slices through the level means no trade (skipped,
+   with the reason). `instant` / `limit` rests the raw trigger order on BloFin
+   with no guards.
+6. Latency: adopt every route that cuts it; the "now" path should be one
+   order request (keep-alive client, pre-warmed account state, checks in
+   memory/DB), target < 0.5 s to acknowledgement, with the risk engine BLOCK
+   still final.
+
+Review of PRs 643–646 (6 Dec): `claims()` now needs a side, a listed coin and
+a number (or an exact `list` / `cancel <coin>` / `cancel all`); coin suffixes
+normalize to the base coin and only `TELEGRAM_TRADE_COINS` are accepted; the
+risk fraction is bounded in validation too.
+
 ## Deviations
 
 - Phase 1a came to ~1,900 non-test lines, over the ~800 split threshold, so the
