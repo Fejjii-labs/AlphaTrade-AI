@@ -109,6 +109,8 @@ def test_risk_fraction_is_bounded_in_validation_too() -> None:
         ("long ETH @3150 sl 3100", "level_at_price"),
         ("long ETH now sl 2800", "stop_too_far"),
         ("long ETH @3180 sl 3120 exp 4d", "expiry_too_long"),
+        ("long ETH @3180 sl 3120 tp 4600", "target_too_far"),
+        ("long ETH @3180 sl 3170 tp 3500", "target_too_far"),
     ],
 )
 def test_refusals(text: str, reason: str) -> None:
