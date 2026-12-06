@@ -26,7 +26,6 @@ from app.services.demo_ladder_telegram import (
     LadderUpdate,
     format_demo_ladder_update_text,
     ladder_update,
-    messaged_stop_move_keys,
 )
 from app.services.demo_trade_telegram import (
     format_demo_trade_closed_text,
@@ -100,7 +99,7 @@ def _step(
     after = rebuild_position_state(state, fills=fills, stop_moves=moves)
     update = ladder_update(
         before_fill_ids=frozenset(f.fill_id for f in state.fills),
-        before_move_keys=frozenset(messaged_stop_move_keys(state)),
+        before_move_keys=frozenset(m.key for m in state.stop_moves),  # as the live caller
         after=after,
     )
     return after, update
@@ -158,8 +157,8 @@ def telegram_samples() -> list[dict[str, str]]:
         strategy=_STRATEGY,
         timeframe=_TIMEFRAME,
         direction=_LONG,
-        # As the governed demo close records it: the take-profit fills, then the stop.
-        exit_reason="verified_blofin_demo_sl_tp",
+        # As the governed demo close records a ladder trade: normal (TP) fills, then the stop.
+        exit_reason="verified_blofin_demo_normal_sl",
         entry_price=_ENTRY,
         exit_price=average_exit.quantize(Decimal("0.001")),
         stop_price=_STOP,

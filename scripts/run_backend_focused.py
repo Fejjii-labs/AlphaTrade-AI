@@ -68,7 +68,7 @@ DEMO_SAFETY_PATHS = (
 GUEST_TELEGRAM_SAMPLE_PATHS = (
     "backend/src/app/services/demo_trade_telegram.py",
     "backend/src/app/services/demo_ladder_telegram.py",
-    "backend/src/app/services/candidate_alerts/content.py",
+    "backend/src/app/candidate_alerts/content.py",
     "backend/src/app/services/partial_exits/",
     "backend/src/app/services/guest_demo_telegram_sample.py",
 )
