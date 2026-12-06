@@ -91,7 +91,10 @@ export const SAMPLE_RUN_INTRO =
   `Sample data. An example of what each test shows: "${SAMPLE_RUN_TITLE}", replayed on made-up trades and prices. ` +
   "Open a trade to see it under the current rules and under the idea, side by side. The real runs are listed below.";
 
-/** The demo's sample run, as a run row (its file is loaded by RunDetail's sample mode). */
+/**
+ * The demo's sample run, as a run row for RunDetail's sample mode, which reads only `title`.
+ * The other fields are placeholders: never render this row as a real run (RunCard, tables).
+ */
 const SAMPLE_RUN: ResearchRun = {
   key: "sample",
   timestamp: "",

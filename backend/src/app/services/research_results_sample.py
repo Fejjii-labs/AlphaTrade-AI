@@ -29,7 +29,7 @@ from app.services.day_review import PATH_INTERVAL
 from app.services.day_review_sample import SAMPLE_LADDER, sample_candles
 from app.services.day_review_sim import PlanInput, SimResult, simulate
 
-SAMPLE_RUN_TITLE = "Stop to break-even after TP1"
+SAMPLE_RUN_TITLE = "Stop to break-even after TP1 (sample)"
 SAMPLE_RUN_FILE = "frontend/public/research-lab/sample/sample-run.json"
 SAMPLE_COINS = ("BTCUSDT", "ETHUSDT", "ZECUSDT", "TAOUSDT", "HYPEUSDT")
 _TIMEFRAMES = {"15m": 15, "30m": 30, "1h": 60}
@@ -94,7 +94,9 @@ def _plans() -> list[tuple[str, str, PlanInput]]:
             tf = rng.choice(tuple(_TIMEFRAMES))
             minutes = _TIMEFRAMES[tf]
             confirmed = at - timedelta(minutes=at.minute % minutes)
-            bars = sample_candles(symbol, tf, confirmed - timedelta(minutes=minutes * 12), confirmed)
+            bars = sample_candles(
+                symbol, tf, confirmed - timedelta(minutes=minutes * 12), confirmed
+            )
             if len(bars) >= 12:
                 last, first = bars[-1].close, bars[0].close
                 long = last >= first

@@ -137,6 +137,8 @@ function WithCandles({
   // The route answers a demo workspace with made-up sample candles; never draw real levels on
   // them. Only the demo's sample run (made-up levels on those same candles) is drawn on them.
   if (data?.sample && !sampleCandles) return <>{children(null)}</>;
+  // And the sample run's made-up levels are drawn only on made-up candles, never on real ones.
+  if (sampleCandles && data && !data.sample) return <>{children(null)}</>;
   return <>{children({ loading, error, candles: data?.candles ?? null, reload: () => void reload() })}</>;
 }
 

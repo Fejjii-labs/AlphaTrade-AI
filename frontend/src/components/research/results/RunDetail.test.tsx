@@ -397,6 +397,17 @@ describe("Results: the demo's sample run", () => {
     expect(candles).toHaveBeenCalled();
   });
 
+  it("never draws the sample run's made-up levels on real candles", async () => {
+    guest.isGuest = true;
+    fetchMock.mockResolvedValue(new Response(JSON.stringify(detail({ set: "sample", fingerprint: "sample" }))));
+    render(<ResearchLab data={lab([run()])} />);
+    const section = screen.getByTestId("research-sample-run");
+    fireEvent.click(await within(section).findByRole("button", { name: /BTC long/ }));
+    const panel = await within(section).findByTestId("trade-compare");
+    await waitFor(() => expect(candles).toHaveBeenCalled());
+    expect(within(panel).queryByTestId("candle-chart")).not.toBeInTheDocument();
+  });
+
   it("refuses a file that is not the sample run", async () => {
     guest.isGuest = true;
     render(<ResearchLab data={lab([run()])} />);

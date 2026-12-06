@@ -52,8 +52,9 @@ def test_every_sample_trade_sits_on_the_sample_candles_the_guest_route_serves() 
         low = min(float(bar.low) for bar in bars)
         high = max(float(bar.high) for bar in bars)
         assert float(bars[0].open) == trade["entry"]
-        for _time, _fraction, price, _kind in trade["base"]["fills"]:
-            assert low * 0.999 <= price <= high * 1.001, trade["id"]
+        for side in ("base", "cand"):
+            for _time, _fraction, price, _kind in trade[side]["fills"]:
+                assert low * 0.999 <= price <= high * 1.001, (trade["id"], side)
 
 
 def test_sample_run_names_no_real_account_data() -> None:
