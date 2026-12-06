@@ -4927,3 +4927,45 @@ See docs/trendpulse_screening_contract.md and verification handoff.
   `market_source_failover_ended` log lines; one Telegram message when a ban
   moves market data to Bybit and one when it is back. Tests in
   `backend/tests/test_binance_ban_bybit_failover.py`.
+
+## AT-ADR-154 — A late first check carries the last pre-midnight equity reading, for one hour at most
+- **Date:** 2026-12-06
+- **Status:** Proposed (PR `claude/equity-stop-followups`; the carry itself shipped in #637)
+- **Context:** On 2026-12-05 the demo account's first equity check of the UTC
+  day came at 00:17:24, past the 900 s grace window, and the account equity
+  stop (AT-ADR-152) armed the kill switch with `baseline_stale` and no loss.
+- **Decision:** When today's baseline is missing past
+  `ACCOUNT_EQUITY_STOP_BASELINE_GRACE_SECONDS`, the last usable reading taken
+  before 00:00 UTC becomes today's baseline if it is at most
+  `ACCOUNT_EQUITY_STOP_BASELINE_CARRY_SECONDS` old at the check (default 3600,
+  0 turns it off, bounded 0–21600). The drawdown is then judged against it as
+  usual, so a real breach still arms. With no such reading the stop still arms
+  as a missed snapshot (`account_equity_stop_missed_snapshot`). The paper sweep
+  does not carry across a `default_account_balance` edit.
+  - Cap: 3600 s. The reading comes at most one Watcher cycle before midnight
+    and the late check at most one scan after it (the in-cycle rollover
+    check), about 40 minutes with the 19-minute cycles of 2026-12-05, whose
+    gap was 28 minutes. Any equity gain between the reading and midnight is
+    forgiven, so the cap is kept close to that bound (it was 7200 in #637).
+  - Trace: each carry writes a `risk_warning` audit row
+    (`resource_type=account_equity_stop_baseline`) and the log line
+    `account_equity_stop_baseline_carried`, with `baseline_source`,
+    `last_reading_at`, `last_reading_age_seconds` and `carry_cap_seconds`. A
+    breach on that check arms with source
+    `account_equity_stop_carried_baseline`; trip audit rows and the stored
+    kill-switch reason carry the same fields.
+  - Unreadable demo equity: nothing is judged and nothing arms; each demo entry
+    re-reads equity and is refused `demo_equity_unverified`. The worker pages
+    `demo_equity_unreadable` (mandatory) once the day's baseline is overdue,
+    with the time until which a good reading can still carry, or after 3
+    failed reads in a row whatever the baseline. The failure count and the
+    one-hour page cooldown live in a durable runtime-status row per account.
+    The paper stop still arms on unreadable equity (a database read); the
+    demo stop does not (a venue call that can fail transiently).
+- **Alternatives considered:** A wider grace window (rejected: inside grace
+  the baseline is the current reading, so it would forgive more of a loss
+  made just after midnight). Arming on an unreadable demo read (rejected: it
+  would arm a false kill switch on a venue blip while entries are already
+  refused).
+- **Safety impact:** Paper and BloFin demo only. Narrows the carry from two
+  hours to one; no order path, credential or threshold change.

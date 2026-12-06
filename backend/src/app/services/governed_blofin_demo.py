@@ -133,7 +133,9 @@ from app.services.demo_risk_v2 import (
     demo_stop_sized_contracts,
     enforce_demo_equity_stop,
     family_risk_payload,
+    note_demo_equity_read_ok,
     plan_family_risk_percent,
+    report_demo_equity_unreadable,
     sfp_risk_note,
     valid_demo_equity,
 )
@@ -3178,7 +3180,16 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         except Exception as exc:
             diagnostic = failure_diagnostics(exc, stage="balance")
             logger.warning("demo_equity_sweep_failed reason=%s", diagnostic["reason_code"])
+            self._report_demo_equity_unreadable(session, str(diagnostic["reason_code"]))
             return
+        if not valid_demo_equity(equity):
+            self._report_demo_equity_unreadable(session, "equity_unusable")
+            return
+        note_demo_equity_read_ok(
+            session,
+            account_id=UUID(self._settings.governed_blofin_demo_account_id),
+            now=self._clock.now(),
+        )
         self._check_demo_equity(
             session,
             UUID(self._settings.governed_blofin_demo_organization_id),
@@ -3186,6 +3197,23 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             UUID(self._settings.governed_blofin_demo_account_id),
             equity,
         )
+
+    def _report_demo_equity_unreadable(self, session: Session, reason: str) -> None:
+        """Log, and page while today's baseline is overdue. Never arms; entries stay refused."""
+
+        try:
+            report_demo_equity_unreadable(
+                session,
+                self._settings,
+                organization_id=UUID(self._settings.governed_blofin_demo_organization_id),
+                account_id=UUID(self._settings.governed_blofin_demo_account_id),
+                now=self._clock.now(),
+                reason=reason,
+            )
+            session.commit()
+        except Exception:
+            session.rollback()
+            logger.error("demo_equity_unreadable_report_failed", exc_info=True)
 
     def reconcile_pending(self, session: Session) -> tuple[str, ...]:
         from app.experiments.models import ExperimentSampleRow

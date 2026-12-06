@@ -2,28 +2,42 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import ROUND_FLOOR, Decimal, InvalidOperation
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+import structlog
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.db.models import AccountRiskAccountingState, BotRiskSettings
+from app.db.runtime_status import ControlledRuntimeStatusRow
 from app.providers.exchange.demo_order_book import MAXIMUM_QUOTE_BPS
 from app.schemas.trade_plan import TradePlanRevision
 from app.services.risk_policy.equity_stop import (
     _arm,
     evaluate_equity_stop,
-    log_baseline_carried,
     reading_is_newer,
+    record_baseline_carried,
 )
 from app.services.risk_policy.plan_sizing import _GRADE_BY_CODE, PROFILE_SIZING_GRADE
 from app.services.risk_policy.profile import Grade
 
 if TYPE_CHECKING:
     from app.providers.exchange.governed_blofin import DemoVenueSnapshot
+
+_logger = structlog.get_logger(__name__)
+
+# Page: demo venue equity could not be read while today's baseline is overdue,
+# or for DEMO_EQUITY_FAILED_READS_TO_PAGE sweeps in a row.
+DEMO_EQUITY_UNREADABLE_CODE = "demo_equity_unreadable"
+DEMO_EQUITY_FAILED_READS_TO_PAGE = 3
+DEMO_EQUITY_UNREADABLE_COOLDOWN = timedelta(hours=1)
+# Durable read state, one runtime-status row per account (see _read_state).
+DEMO_EQUITY_READ_COMPONENT_PREFIX = "demo_equity_read:"
+DEMO_EQUITY_READ_MARKET_SOURCE = "demo_equity_read"
 
 
 def valid_demo_equity(equity: Decimal | None) -> bool:
@@ -167,11 +181,13 @@ def enforce_demo_equity_stop(
     if verdict.new_baseline is not None:
         accounting.demo_equity_baseline = verdict.new_baseline
         accounting.demo_equity_baseline_date = verdict.day
-    log_baseline_carried(
+    record_baseline_carried(
+        session,
         verdict,
         organization_id=accounting.organization_id,
+        user_id=user_id,
         account_id=accounting.account_id,
-        read_at=accounting.demo_equity_last_at,
+        carry_seconds=settings.account_equity_stop_baseline_carry_seconds,
     )
     # Every usable venue reading is kept, so a first check that comes late after
     # 00:00 UTC can take the day's baseline from the last one before midnight.
@@ -190,6 +206,162 @@ def enforce_demo_equity_stop(
         verdict=verdict,
         threshold_percent=threshold,
         settings=settings,
+    )
+    return True
+
+
+def _read_state_component(account_id: UUID) -> str:
+    return f"{DEMO_EQUITY_READ_COMPONENT_PREFIX}{account_id}"
+
+
+def _read_state(session: Session, account_id: UUID, moment: datetime) -> ControlledRuntimeStatusRow:
+    """The account's durable demo equity read state (a runtime-status row).
+
+    ``request_count`` is the number of failed reads in a row, ``last_scan_at``
+    when that run of failures began, ``last_scan_reason`` the latest failure
+    reason, and ``last_delivery_at`` when ``demo_equity_unreadable`` last paged.
+    It survives a worker restart and is shared by every process.
+    """
+
+    component = _read_state_component(account_id)
+    row = session.get(ControlledRuntimeStatusRow, component, with_for_update=True)
+    if row is None:
+        row = ControlledRuntimeStatusRow(
+            component=component,
+            worker_id="demo_equity_read",
+            heartbeat_at=moment,
+            activation_state="ok",
+            market_source=DEMO_EQUITY_READ_MARKET_SOURCE,
+            request_count=0,
+        )
+        session.add(row)
+    return row
+
+
+def note_demo_equity_read_ok(session: Session, *, account_id: UUID, now: datetime) -> None:
+    """A usable demo equity reading ends a run of failed reads. The page cooldown stays."""
+
+    row = session.get(ControlledRuntimeStatusRow, _read_state_component(account_id))
+    if row is None or not row.request_count:
+        return
+    row.request_count = 0
+    row.last_scan_at = None
+    row.activation_state = "ok"
+    row.heartbeat_at = now.astimezone(UTC)
+
+
+def _paged_within_cooldown(row: ControlledRuntimeStatusRow, moment: datetime) -> bool:
+    sent = row.last_delivery_at
+    if not isinstance(sent, datetime):
+        return False
+    sent = sent if sent.tzinfo else sent.replace(tzinfo=UTC)
+    return moment - sent.astimezone(UTC) < DEMO_EQUITY_UNREADABLE_COOLDOWN
+
+
+def report_demo_equity_unreadable(
+    session: Session,
+    settings: Settings,
+    *,
+    organization_id: UUID,
+    account_id: UUID,
+    now: datetime,
+    reason: str,
+) -> bool:
+    """Make a failed demo equity read visible. Returns True when it queued a page.
+
+    With no reading there is nothing to judge, so this neither arms nor writes
+    a baseline. Entries stay blocked on their own: each one reads venue equity
+    again and refuses ``demo_equity_unverified``. It always logs and counts the
+    failure in the account's durable read state. It pages when today's baseline
+    is due (past the grace window) and still unset, saying until when the next
+    good reading can still carry the last reading from before 00:00 UTC, or when
+    ``DEMO_EQUITY_FAILED_READS_TO_PAGE`` reads in a row have failed, whatever the
+    baseline. The page cooldown is kept in the same row, so a restart or a second
+    process does not page again within the hour. The caller commits, which
+    stores the state and sends the page.
+    """
+
+    moment = now.astimezone(UTC)
+    day = moment.date()
+    midnight = datetime.combine(day, time(), UTC)
+    state = _read_state(session, account_id, moment)
+    if not state.request_count or state.last_scan_at is None:
+        state.last_scan_at = moment
+    state.request_count = (state.request_count or 0) + 1
+    state.last_scan_reason = reason[:64]
+    state.activation_state = "failing"
+    state.heartbeat_at = moment
+    accounting = session.scalar(
+        select(AccountRiskAccountingState).where(
+            AccountRiskAccountingState.organization_id == organization_id,
+            AccountRiskAccountingState.account_id == account_id,
+        )
+    )
+    baseline_day = None if accounting is None else accounting.demo_equity_baseline_date
+    last_at = None if accounting is None else accounting.demo_equity_last_at
+    carry = timedelta(seconds=settings.account_equity_stop_baseline_carry_seconds)
+    carry_until = None
+    if isinstance(last_at, datetime) and carry > timedelta(0):
+        read_at = (last_at if last_at.tzinfo else last_at.replace(tzinfo=UTC)).astimezone(UTC)
+        # Inclusive, as the carry itself is: a reading exactly at the cap still carries.
+        if read_at < midnight and read_at + carry >= moment:
+            carry_until = read_at + carry
+    grace = timedelta(seconds=settings.account_equity_stop_baseline_grace_seconds)
+    in_grace = moment - midnight <= grace
+    # A never-snapshotted account seeds its baseline from its first reading, and a
+    # clock behind the stored baseline's day is not a missing baseline.
+    baseline_overdue = baseline_day is not None and baseline_day < day and not in_grace
+    repeated = state.request_count >= DEMO_EQUITY_FAILED_READS_TO_PAGE
+    _logger.warning(
+        "demo_equity_unreadable",
+        organization_id=str(organization_id),
+        account_id=str(account_id),
+        reason=reason,
+        failed_reads=state.request_count,
+        baseline_overdue=baseline_overdue,
+        carry_until="" if carry_until is None else carry_until.isoformat(),
+    )
+    if not (baseline_overdue or repeated) or _paged_within_cooldown(state, moment):
+        return False
+    from app.services.paper_exit_monitor import ExitMonitorAlert
+    from app.services.safety_alerts import queue_safety_alert
+
+    since = state.last_scan_at
+    since_text = "" if since is None else f" since {since.astimezone(UTC):%H:%M} UTC"
+    message = (
+        f"Demo account equity could not be read ({state.request_count} checks in a row"
+        f"{since_text}), so the equity stop cannot be checked. New demo trades are "
+        "blocked until it can be read."
+    )
+    if baseline_overdue and carry_until is not None:
+        message += (
+            " Today's start-of-day baseline is not set. A good reading by "
+            f"{carry_until:%H:%M:%S} UTC takes the last reading from before midnight as "
+            "today's baseline. After that, the first good reading switches the kill switch "
+            "on as a missed snapshot, not a measured loss."
+        )
+    elif baseline_overdue:
+        message += (
+            " Today's start-of-day baseline is not set, and no reading from before "
+            "midnight is recent enough to stand in, so the first good reading switches the "
+            "kill switch on as a missed snapshot, not a measured loss."
+        )
+    state.last_delivery_at = moment
+    state.last_error_code = DEMO_EQUITY_UNREADABLE_CODE
+    queue_safety_alert(
+        session,
+        settings,
+        ExitMonitorAlert(
+            code=DEMO_EQUITY_UNREADABLE_CODE,
+            severity="critical",
+            message=message,
+            fields={
+                "reason": reason,
+                "organization_id": str(organization_id),
+                "account_id": str(account_id),
+                "dedup_key": f"{DEMO_EQUITY_UNREADABLE_CODE}:{account_id}",
+            },
+        ),
     )
     return True
 

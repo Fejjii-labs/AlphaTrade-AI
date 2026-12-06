@@ -56,7 +56,8 @@ execution, BloFin submission, or journal automation. Canonical read HTTP and the
   or a symbol never verified on Binance, is still a refusal.
 - Inside Binance's 60 second post-close admission window a scan that hits the switch is
   not rerun on Bybit (the two venues disagree on which bar is due); the next poll scans
-  on Bybit.
+  on Bybit. This holds for the SFP, D-line and Nested assemblies and for the first-slice
+  (CVD) assembler's own rerun.
 - The source returns to Binance once the gate is open, Binance lists the symbol and its
   status read is healthy. Watcher scans, the monitor and the exit monitor all ask.
 - Telegram: one switch message per failover and one switch-back message as its answer,

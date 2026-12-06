@@ -448,7 +448,11 @@ class Settings(BaseSettings):
     # equity reading before 00:00 UTC becomes that day's baseline if it is no
     # older than this, and the drawdown is judged against it. An older or
     # missing reading still arms the switch. 0 turns the carry-over off.
-    account_equity_stop_baseline_carry_seconds: int = Field(default=7200, ge=0, le=21600)
+    # 3600: the reading is taken at most one Watcher cycle before midnight and the
+    # late check at most one scan after it (the in-cycle rollover check), about 40
+    # minutes with the 19-minute cycles seen on 2026-12-05 (that day's gap was 28).
+    # Any equity gain between the reading and midnight is forgiven, so keep it short.
+    account_equity_stop_baseline_carry_seconds: int = Field(default=3600, ge=0, le=21600)
     # Stop equity is balance + all-time realized + unrealized of open
     # positions. An open position whose row was last written longer ago than
     # this is a stale mark, and the stop fails closed (cause equity_stale).
