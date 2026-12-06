@@ -151,7 +151,16 @@ class FirstSliceEvidenceAssembler:
         resistances: tuple[ManualResistanceEvidence, ...] = (),
         connection_id: UUID | None = None,
         setup_trigger_end: datetime | None = None,
+        rerun_after_switch: Callable[[], bool] | None = None,
     ) -> AssembledCanonicalEvidence:
+        """Assemble once; after a venue switch, once more on the secondary.
+
+        ``rerun_after_switch`` can refuse that second run (the Watcher refuses it
+        inside Binance's post-close admission window, where the two venues do
+        not agree on which bar is due); the switch error is then raised and the
+        next poll scans on the secondary.
+        """
+
         acquisition = ScanAcquisition(
             cutoff_at=evaluated_at or self._default_clock(),
             clock=self._default_clock
@@ -176,6 +185,7 @@ class FirstSliceEvidenceAssembler:
                     connection_id=connection_id,
                     setup_trigger_end=setup_trigger_end,
                 ),
+                rerun_after_switch=rerun_after_switch,
             )
         finally:
             self._diagnostics = diagnostics.items
@@ -189,6 +199,7 @@ class FirstSliceEvidenceAssembler:
         *,
         diagnostics: EvidenceDiagnostics,
         operation: Callable[[], AssembledCanonicalEvidence],
+        rerun_after_switch: Callable[[], bool] | None = None,
     ) -> AssembledCanonicalEvidence:
         for attempt in range(2):
             diagnostics.attempt = attempt + 1
@@ -207,6 +218,8 @@ class FirstSliceEvidenceAssembler:
                     reason=DiagnosticReason.SWITCH_REQUIRED,
                 )
                 if attempt == 1:
+                    raise
+                if rerun_after_switch is not None and not rerun_after_switch():
                     raise
         raise WrongSourceError("Perpetual evidence source switch did not settle.")
 

@@ -597,6 +597,58 @@ def test_the_factory_refuses_a_rerun_only_while_binance_is_settling() -> None:
     assert factory._same_bar_on_both_venues() is True
 
 
+def _switching_first_slice_assembler(monkeypatch: pytest.MonkeyPatch, runs: list[int]):
+    from app.evidence_pipeline.assembler import FirstSliceEvidenceAssembler
+    from app.market_contracts.adapters.replay import ReplayPerpetualSource
+
+    def switch(**_kwargs: object) -> object:
+        runs.append(1)
+        raise EvidenceSourceSwitchRequiredError("switch", instrument=None)
+
+    assembler = FirstSliceEvidenceAssembler(ReplayPerpetualSource(), replay=True)
+    monkeypatch.setattr(assembler, "_assemble_once", switch)
+    return assembler
+
+
+@pytest.mark.parametrize("allowed,runs_expected", [(False, 1), (True, 2), (None, 2)])
+def test_the_first_slice_assembler_reruns_only_when_allowed(
+    monkeypatch: pytest.MonkeyPatch, allowed: bool | None, runs_expected: int
+) -> None:
+    """Follow-up to L8: the first-slice (CVD) assembler has its own rerun after a switch."""
+
+    from tests.support.phase6_fusion import ORG_ID
+
+    runs: list[int] = []
+    assembler = _switching_first_slice_assembler(monkeypatch, runs)
+    rerun = None if allowed is None else (lambda: allowed)
+    with pytest.raises(EvidenceSourceSwitchRequiredError):
+        assembler.assemble(organization_id=ORG_ID, rerun_after_switch=rerun)
+    assert len(runs) == runs_expected  # no guard (other callers): unchanged, one rerun
+    assert any(row.failover_attempted for row in assembler.diagnostics)
+
+
+@pytest.mark.parametrize("allowed,runs_expected", [(False, 1), (True, 2)])
+def test_the_watcher_first_slice_cvd_path_has_the_admission_window_guard(
+    monkeypatch: pytest.MonkeyPatch, allowed: bool, runs_expected: int
+) -> None:
+    from app.evidence_pipeline.watcher_port import AssemblingWatcherScanEvidence
+    from app.watcher.errors import WatcherEvidenceUnavailableError
+    from tests.support.phase6_fusion import ORG_ID
+    from tests.test_live_evidence_pipeline import _evaluation_command, _non_placeholder_executable
+
+    runs: list[int] = []
+    executable = _non_placeholder_executable(ORG_ID)
+    port = AssemblingWatcherScanEvidence(
+        _switching_first_slice_assembler(monkeypatch, runs),
+        executable_resolver=lambda _command: executable,
+        rerun_after_switch=lambda: allowed,
+    )
+    with pytest.raises(WatcherEvidenceUnavailableError):
+        port.load(_evaluation_command(ORG_ID))
+    assert len(runs) == runs_expected
+    assert port.last_assembly() is None
+
+
 def test_the_exit_monitor_source_asks_to_return_to_binance() -> None:
     """L3."""
 
