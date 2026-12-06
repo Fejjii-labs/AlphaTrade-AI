@@ -116,6 +116,12 @@ def format_cancelled(views: Sequence[InstructionView]) -> str:
     return "Cancelled:\n" + "\n".join(f"- {_summary(view)}" for view in views)
 
 
+def format_too_late(views: Sequence[InstructionView]) -> str:
+    lines = [f"Too late to cancel, it already triggered: {_summary(view)}" for view in views]
+    lines.append("The trade is managed like any bot trade (Bot page, Journal).")
+    return "\n".join(lines)
+
+
 def format_expired(view: InstructionView) -> str:
     return f"Expired, nothing entered: {_summary(view)}"
 
