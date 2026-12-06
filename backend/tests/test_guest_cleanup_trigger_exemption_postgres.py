@@ -790,7 +790,12 @@ def test_downgrade_restores_the_strict_triggers_and_upgrade_applies_again(
                 delete_sandboxes(session, [expired])
             session.rollback()
         assert _run_cleanup(world) == "failed"
-        assert _row_counts(world.owner, expired) == before
+        # Rows in tables the downgrade dropped (later revisions, e.g. the seeded
+        # Telegram instruction samples) are gone with their table; every other
+        # row must still be there.
+        dropped = set(Base.metadata.tables) - set(inspect(world.owner).get_table_names())
+        kept = {name: count for name, count in before.items() if name not in dropped}
+        assert _row_counts(world.owner, expired) == kept
     finally:
         command.upgrade(world.config, "head")
         # Tables the re-upgrade created again (revisions after the parent) need the grant.
