@@ -40,6 +40,7 @@ from app.db.models import (
 )
 from app.db.position_exit_events import PositionExitEventRow
 from app.db.sfp_spotter import SfpSpotterDecisionRow
+from app.db.telegram_trade_instructions import TelegramTradeInstructionRow
 from app.db.watcher_watchlist import WatcherWatchlistRow
 from app.repositories.journal_trades import JournalTradeRepository
 from app.schemas.common import (
@@ -171,6 +172,7 @@ def test_every_area_is_non_empty(session: Session) -> None:
         TradeJournal,
         AgentMemoryNoteRow,
         SfpSpotterDecisionRow,
+        TelegramTradeInstructionRow,
         LessonCandidate,
         PaperValidationAlert,
         UserNotificationPreferences,
@@ -367,6 +369,8 @@ def test_alerts_have_no_external_channel_and_telegram_is_not_connected(session: 
         not prefs.telegram_enabled and not prefs.webhook_enabled and prefs.telegram_chat_id is None
     )
     for table in Base.metadata.sorted_tables:
+        if table.name == "telegram_trade_instructions":
+            continue  # sample instructions for the Bot page card, checked below
         if "telegram" in table.name and "organization_id" in table.c:
             assert (
                 session.scalar(
@@ -377,6 +381,22 @@ def test_alerts_have_no_external_channel_and_telegram_is_not_connected(session: 
     assert not any(
         row.telegram_queued or row.telegram_chat_id
         for row in session.scalars(select(SfpSpotterDecisionRow))
+    )
+    # The Telegram instruction samples are a labelled simulation: the sandbox's own
+    # placeholder bot id, no Telegram message, no venue order.
+    samples = list(
+        session.scalars(
+            select(TelegramTradeInstructionRow).where(
+                TelegramTradeInstructionRow.organization_id == org
+            )
+        )
+    )
+    assert samples and all(
+        row.bot_id.startswith("guest-")
+        and row.telegram_message_id is None
+        and row.execution_command_id is None
+        and row.venue_algo_id is None
+        for row in samples
     )
     assert all(
         a.delivery_status.value == "disabled" for a in session.scalars(select(PaperValidationAlert))
