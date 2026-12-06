@@ -258,7 +258,7 @@ def test_replayed_update_neither_arms_nor_replies_twice() -> None:
 def test_missing_stop_asks_and_arms_nothing() -> None:
     executor = FakeExecutor()
     world = _world(executor)
-    _send(world, "long ETH now")
+    _send(world, "long ETH 3180")
     assert executor.armed == []
     (row,) = world.store.rows.values()
     assert (row.state, row.fields["reason"]) == ("refused", "needs_stop")

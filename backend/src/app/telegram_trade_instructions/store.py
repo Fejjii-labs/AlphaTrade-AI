@@ -63,6 +63,16 @@ class InstructionStore:
                 session.commit()
             except IntegrityError:
                 session.rollback()
+                # Only the unique (bot, update) row is a replay; any other
+                # constraint failure is a real error and must not be hidden.
+                replay = session.scalar(
+                    select(TelegramTradeInstructionRow.id).where(
+                        TelegramTradeInstructionRow.bot_id == bot_id,
+                        TelegramTradeInstructionRow.telegram_update_id == update_id,
+                    )
+                )
+                if replay is None:
+                    raise
                 return None
             return row.id
 

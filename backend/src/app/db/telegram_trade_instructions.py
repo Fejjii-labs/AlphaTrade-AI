@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy import (
     JSON,
     BigInteger,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -51,6 +52,16 @@ TERMINAL_STATES = (
     STATE_FAILED,
     STATE_ANSWERED,
 )
+STATES = (
+    STATE_RECEIVED,
+    STATE_ARMED,
+    STATE_TRIGGERED,
+    STATE_ENTERED,
+    *TERMINAL_STATES,
+)
+OUTCOMES = ("pending", "instruction", "list", "cancel", "needs_input")
+STATE_CHECK = "state IN (" + ", ".join(f"'{s}'" for s in STATES) + ")"
+OUTCOME_CHECK = "outcome IN (" + ", ".join(f"'{o}'" for o in OUTCOMES) + ")"
 
 
 class TelegramTradeInstructionRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -59,6 +70,17 @@ class TelegramTradeInstructionRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UniqueConstraint(
             "bot_id", "telegram_update_id", name="uq_telegram_trade_instructions_update"
         ),
+        CheckConstraint(STATE_CHECK, name="ck_telegram_trade_instructions_state"),
+        CheckConstraint(OUTCOME_CHECK, name="ck_telegram_trade_instructions_outcome"),
+        CheckConstraint(
+            "side IS NULL OR side IN ('long', 'short')", name="ck_telegram_trade_instructions_side"
+        ),
+        CheckConstraint(
+            "kind IS NULL OR kind IN ('now', 'level')", name="ck_telegram_trade_instructions_kind"
+        ),
+        CheckConstraint(
+            "parser IN ('grammar', 'llm')", name="ck_telegram_trade_instructions_parser"
+        ),
         Index("ix_telegram_trade_instructions_org_state", "organization_id", "state"),
         Index("ix_telegram_trade_instructions_state_expiry", "state", "expires_at"),
     )
@@ -66,7 +88,9 @@ class TelegramTradeInstructionRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     organization_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
     )
-    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
     bot_id: Mapped[str] = mapped_column(String(64), nullable=False)
     telegram_update_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     telegram_message_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
