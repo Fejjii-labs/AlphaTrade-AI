@@ -116,6 +116,24 @@ Stage timers on every instruction (stored on the row and logged as one
 `telegram_instruction_latency` event): `received`, `parsed`, `validated`,
 `armed`, `order_sent`, `order_acknowledged`, `filled`.
 
+**R5 fast path** (`TELEGRAM_TRADE_FAST_PATH_ENABLED`, off by default): a
+background thread on its own demo client keeps the governed snapshot reads warm
+(account: positions, pending orders and TP/SL, USDT balance every 1.5 s, usable
+under 2 s; permissions, NET mode and margin mode every 15 s, usable under 30 s;
+contract terms, leverage-info and position tiers every 120 s, usable under
+300 s), and the demo WebSocket `books5` channel supplies the book when it is
+under 2 s old and deep enough for the risk-sized quantity (else one REST book
+read). The same checks build the same `DemoVenueSnapshot`; the send keeps the
+provider's 3 s reuse rule and 10 s POST staleness rule; any stale group or a
+check failing on warm reads takes the full read path, so refusals always come
+from a fresh read, and the claim's BLOCK stays final. A keep-warm GET every
+20 s keeps the order client's pooled connection open. Measured with a request
+counter: one POST per "now" message (was 11 GETs + 1 POST, plus 2 GETs for
+the risk budget). Cost while on: about 3 GETs per second on the demo account.
+In-process on the test database the entry took ~0.24 s to acknowledgement
+(snapshot 11 ms, claim ~125 ms, dispatch ~100 ms; venue simulated); on
+staging add one demo POST round trip (~0.3 s measured earlier).
+
 ### Deviation from the requested design: R1 is long polling, not a webhook
 
 The task asked for a webhook on the API service. Findings 1–3 make that

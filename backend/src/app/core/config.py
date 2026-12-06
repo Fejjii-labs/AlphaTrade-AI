@@ -259,6 +259,13 @@ class Settings(BaseSettings):
     # Seconds a getUpdates long poll is held open on the dedicated inbound thread.
     # 0 keeps the existing per-cycle poll (no extra thread).
     telegram_long_poll_seconds: int = Field(default=0, ge=0, le=50)
+    # Fast path for "now" trades: keep the governed demo reads warm on a background
+    # thread and take the book from the demo WebSocket, so a message costs one POST.
+    # Off by default. While on it reads the demo account (4 GETs) every
+    # telegram_trade_warm_account_seconds, plus settings every 15 s and contract
+    # terms every 120 s; stale reads fall back to the full read path.
+    telegram_trade_fast_path_enabled: bool = False
+    telegram_trade_warm_account_seconds: float = Field(default=1.5, ge=0.5, le=10)
     email_alerts_enabled: bool = False
 
     # Interactive provider voice stays unavailable without a verified finite

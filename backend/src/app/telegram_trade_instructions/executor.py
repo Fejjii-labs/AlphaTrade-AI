@@ -51,6 +51,7 @@ from app.telegram_trade_instructions.validation import (
     Refusal,
     risk_budget_usd,
 )
+from app.telegram_trade_instructions.warm_state import BookRows, WarmDemoState, WarmSnapshot
 
 logger = structlog.get_logger(__name__)
 
@@ -114,6 +115,9 @@ class GovernedDemoInstructionExecutor:
         self._try_trigger: TryTrigger | None = None
         # Met, between the pending pop and the row's armed -> triggered CAS.
         self._firing: set[UUID] = set()
+        # Fast path ("now" trades): warm governed reads and the WebSocket book.
+        self._warm: WarmDemoState | None = None
+        self._books: Callable[[str], BookRows | None] | None = None
 
     # ------------------------------------------------------------ wiring
 
@@ -126,6 +130,22 @@ class GovernedDemoInstructionExecutor:
         """Status updates after the reply (condition met, entered, skipped)."""
 
         self._on_event = on_event
+
+    def attach_warm(
+        self, warm: WarmDemoState, *, books: Callable[[str], BookRows | None] | None = None
+    ) -> None:
+        """Fast path: snapshot from warm reads, book from ``books`` (the demo WebSocket)."""
+
+        self._warm = warm
+        self._books = books
+
+    def keep_warm(self) -> None:
+        """One cheap public GET on the order client, so its pooled connection stays open."""
+
+        instrument = f"{self._settings.telegram_trade_coins[0].upper()}-USDT"
+        self._client().request(
+            "GET", "/api/v1/market/books", params={"instId": instrument, "size": "1"}
+        )
 
     def attach_trigger(self, try_trigger: TryTrigger) -> None:
         """The row's armed -> triggered compare-and-set, run before every level entry."""
@@ -150,12 +170,16 @@ class GovernedDemoInstructionExecutor:
         monitor = self._monitor
         feed = getattr(monitor, "feed", None)
         if feed is not None:
-            try:
-                reference: MarketReference = feed.reference(instrument)
+            for read in ("book_reference", "reference"):
+                method = getattr(feed, read, None)
+                if not callable(method):
+                    continue
+                try:
+                    reference: MarketReference = method(instrument)
+                except LookupError:
+                    continue
                 if reference.is_live:
                     return reference
-            except LookupError:
-                pass
         quote = self._client().request(
             "GET", "/api/v1/market/books", params={"instId": instrument, "size": "1"}
         )
@@ -177,7 +201,9 @@ class GovernedDemoInstructionExecutor:
             percent = None if config is None else Decimal(config.risk_per_trade_pct)
         if percent is None:
             return Refusal("risk_settings_missing", "The bot's risk per trade is not set.")
-        equity = self._equity_value()
+        equity = self._warm.equity() if self._warm is not None else None
+        if equity is None:
+            equity = self._equity_value()
         if equity is None:
             return Refusal("equity_unverified", "The demo balance could not be read.")
         return risk_budget_usd(risk, equity=equity, risk_per_trade_percent=percent)
@@ -328,13 +354,21 @@ class GovernedDemoInstructionExecutor:
                 return _refused("demo_risk_settings_missing")
             leverage, margin_mode = Decimal(config.leverage), str(config.margin_mode)
         provider = self._get_provider()
+        side = EntrySide.BUY if is_long else EntrySide.SELL
+        fast = self._fast_snapshot(
+            plan, side=side, leverage=leverage, margin_mode=margin_mode, risk_usd=risk_usd
+        )
         try:
-            snapshot = provider.snapshot(
-                symbol=f"{instruction.coin}USDT",
-                now=self._clock(),
-                side=EntrySide.BUY if is_long else EntrySide.SELL,
-                required_leverage=leverage,
-                margin_mode=margin_mode,
+            snapshot = (
+                fast.snapshot
+                if fast is not None
+                else provider.snapshot(
+                    symbol=f"{instruction.coin}USDT",
+                    now=self._clock(),
+                    side=side,
+                    required_leverage=leverage,
+                    margin_mode=margin_mode,
+                )
             )
         except Exception as exc:
             from app.providers.exchange.demo_preflight import (
@@ -349,6 +383,12 @@ class GovernedDemoInstructionExecutor:
                 message=f"Not sent: {preflight_message(diagnostics)}",
             )
         stages.mark("snapshot")
+        logger.info(
+            "telegram_instruction_snapshot",
+            source="full" if fast is None else f"warm_{fast.book_source}_book",
+            ms=stages.stages["snapshot"],
+            ages=None if self._warm is None else self._warm.ages(),
+        )
         final = self._final_targets(plan, entry=snapshot.price)
         request = OwnerPlanRequest(
             instruction_id=instruction_id,
@@ -378,6 +418,12 @@ class GovernedDemoInstructionExecutor:
         # one POST instead of a second full set of reads (latency route R5).
         sent = self._dispatch(command_id, semantic.revision_id, provider, snapshot)
         stages.mark("order_acknowledged")
+        logger.info(
+            "telegram_instruction_entry_timing",
+            snapshot_source="full" if fast is None else f"warm_{fast.book_source}_book",
+            sent=sent,
+            **stages.stages,
+        )
         if not sent:
             return ArmResult(
                 state="failed",
@@ -386,6 +432,51 @@ class GovernedDemoInstructionExecutor:
                 execution_command_id=command_id,
             )
         return ArmResult(state="entered", execution_command_id=command_id, plan=final)
+
+    def _fast_snapshot(
+        self,
+        plan: ArmedPlan,
+        *,
+        side: object,
+        leverage: Decimal,
+        margin_mode: str,
+        risk_usd: Decimal,
+    ) -> WarmSnapshot | None:
+        """Warm reads + WebSocket book, or ``None`` (stale, thin or refused: full path)."""
+
+        warm = self._warm
+        if warm is None:
+            return None
+        from app.schemas.trade_plan import EntrySide
+
+        assert isinstance(side, EntrySide)
+        instrument = plan.instruction.instrument
+        ws_book = None
+        if self._books is not None:
+            try:
+                ws_book = self._books(instrument)
+            except Exception:
+                ws_book = None
+        multiplier = warm.contract_multiplier(instrument)
+        distance = abs(plan.entry_reference - plan.stop)
+        needed = None if multiplier is None or distance <= 0 else risk_usd / (distance * multiplier)
+
+        def rest_book() -> BookRows:
+            rows = self._client().request(
+                "GET", "/api/v1/market/books", params={"instId": instrument, "size": "100"}
+            )
+            return rows, self._clock()
+
+        return warm.snapshot(
+            instrument=instrument,
+            side=side,
+            required_leverage=leverage,
+            margin_mode=margin_mode,
+            ws_book=ws_book,
+            rest_book=rest_book,
+            needed_contracts=needed,
+            now=self._clock(),
+        )
 
     def _final_targets(self, plan: ArmedPlan, *, entry: Decimal) -> ArmedPlan:
         """The message's TPs, or the next chart levels (bot ladder); one target without

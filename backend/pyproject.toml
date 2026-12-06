@@ -100,6 +100,7 @@ files = [
     "src/app/providers/exchange/governed_blofin.py",
     "src/app/providers/exchange/governed_blofin_exit.py",
     "src/app/providers/exchange/governed_blofin_partial_exits.py",
+    "src/app/providers/exchange/governed_blofin_warm.py",
     "src/app/schemas/autonomous_trading_settings.py",
     "src/app/schemas/risk.py",
     "src/app/services/autonomous_trading_guard.py",

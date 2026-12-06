@@ -150,5 +150,23 @@ def build_governed_executor(
     )
     monitors.append(monitor)
     executor.attach_monitor(monitor)
+    if settings.telegram_trade_fast_path_enabled:
+        from app.services.demo_data_mode import demo_data_mode_enabled
+        from app.telegram_trade_instructions.warm_state import WarmDemoState
+
+        instruments = tuple(f"{coin.upper()}-USDT" for coin in settings.telegram_trade_coins)
+        for instrument in instruments:
+            feed.subscribe_book(instrument)
+        # Its own provider and client: the warm reads never wait on the order
+        # client's throttle, and the order client is kept warm separately.
+        warm = WarmDemoState(
+            provider_factory=governed_demo_provider_factory(settings),
+            instruments=instruments,
+            flat_per_instrument=demo_data_mode_enabled(settings),
+            account_interval=settings.telegram_trade_warm_account_seconds,
+            keep_warm=executor.keep_warm,
+        )
+        executor.attach_warm(warm, books=feed.order_book)
+        warm.start()
     feed.start()
     return executor

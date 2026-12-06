@@ -231,6 +231,102 @@ def _tier_sizes(data: Any) -> tuple[tuple[Decimal, Decimal], ...]:
     return tuple(tiers)
 
 
+def demo_instrument_terms(
+    data: Any, *, symbol: str
+) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal]:
+    """(tick, lot, minimum, multiplier, maximum) of a live base-valued linear USDT perpetual."""
+
+    instrument = to_blofin_inst_id(symbol)
+    matches = [r for r in _rows(data) if r.get("instId") == instrument]
+    if len(matches) != 1 or matches[0].get("state") != "live":
+        raise ValueError("Demo instrument unavailable.")
+    row = matches[0]
+    if (
+        row.get("quoteCurrency") != "USDT"
+        or row.get("baseCurrency") != symbol.removesuffix("USDT")
+        or row.get("contractType") != "linear"
+    ):
+        raise ValueError("Only base-valued linear USDT contracts are supported.")
+    if row.get("instType") not in {"SWAP", "PERPETUAL"}:
+        raise ValueError("Demo perpetual instrument required.")
+    return (
+        venue_decimal(row.get("tickSize")),
+        venue_decimal(row.get("lotSize")),
+        venue_decimal(row.get("minSize")),
+        venue_decimal(row.get("contractValue")),
+        venue_decimal(row.get("maxMarketSize")),
+    )
+
+
+def demo_account_margin_mode(account_mode: Any, required: str | None) -> str:
+    """The account's margin mode as read; refuses an omitted or different mode (no mutation)."""
+
+    if not account_mode.supplied or account_mode.margin_mode not in {"cross", "isolated"}:
+        raise ValueError("Demo margin-mode omitted; no margin-mode mutation.")
+    observed = str(account_mode.margin_mode)
+    check_demo_margin_mode(observed, required)
+    return observed
+
+
+def check_demo_margin_mode(observed: str, required: str | None) -> None:
+    if required == "isolated" and observed != "isolated":
+        raise ValueError("Demo account margin mode is not isolated; no margin-mode mutation.")
+    if required == "cross" and observed != "cross":
+        raise ValueError("Demo account margin mode is not cross; no margin-mode mutation.")
+
+
+def check_demo_leverage(
+    leverage: Any, *, observed_mode: str, required_leverage: Decimal | None
+) -> None:
+    """Leverage-info must repeat the account's mode and, when required, the leverage."""
+
+    if not leverage.margin_mode_supplied:
+        raise ValueError("Demo leverage-info omitted margin mode; no margin-mode mutation.")
+    if leverage.margin_mode != observed_mode:
+        raise ValueError(
+            "Demo leverage-info margin mode does not match the account; no margin-mode mutation."
+        )
+    check_demo_required_leverage(leverage.leverage, required_leverage)
+
+
+def check_demo_required_leverage(observed: Decimal, required: Decimal | None) -> None:
+    if required is not None and observed != required:
+        if required == Decimal("1"):
+            raise ValueError("Demo account must already use leverage 1; no leverage mutation.")
+        raise ValueError(
+            "Demo account leverage does not match required leverage; no leverage mutation."
+        )
+
+
+def _other_market(row: object, instrument: str | None) -> bool:
+    return (
+        instrument is not None
+        and isinstance(row, dict)
+        and isinstance(row.get("instId"), str)
+        and row["instId"] != instrument
+    )
+
+
+def check_demo_flat_positions(positions: list[dict[str, Any]], instrument: str | None) -> None:
+    for position in positions:
+        if _other_market(position, instrument):
+            continue
+        quantity = Decimal(str(position.get("positions")))
+        if not quantity.is_finite() or quantity != 0:
+            raise ValueError("Demo position already open or unreadable; new entry refused.")
+
+
+def check_demo_no_pending(pending: list[dict[str, Any]], instrument: str | None) -> None:
+    if not all(_other_market(row, instrument) for row in pending):
+        raise ValueError("Demo pending orders or protection; new entry refused.")
+
+
+def demo_account_rows(data: Any) -> list[dict[str, Any]]:
+    """A complete account read (positions, pending orders); raises when it cannot prove absence."""
+
+    return _account_rows(data)
+
+
 def _positive(value: Any) -> Decimal:
     parsed = Decimal(str(value))
     if not parsed.is_finite() or parsed <= 0:
@@ -307,61 +403,26 @@ class GovernedBloFinDemoProvider:
                 raise ValueError("Governed demo requires the existing NET account mode.")
         with preflight_stage("instrument", "GET /api/v1/market/instruments"):
             instrument = to_blofin_inst_id(symbol)
-            rows = _rows(
+            tick, lot, minimum, multiplier, maximum = demo_instrument_terms(
                 self._client.request(
                     "GET", "/api/v1/market/instruments", params={"instId": instrument}
-                )
+                ),
+                symbol=symbol,
             )
-            matches = [r for r in rows if r.get("instId") == instrument]
-            if len(matches) != 1 or matches[0].get("state") != "live":
-                raise ValueError("Demo instrument unavailable.")
-            row = matches[0]
-            if (
-                row.get("quoteCurrency") != "USDT"
-                or row.get("baseCurrency") != symbol.removesuffix("USDT")
-                or row.get("contractType") != "linear"
-            ):
-                raise ValueError("Only base-valued linear USDT contracts are supported.")
-            if row.get("instType") not in {"SWAP", "PERPETUAL"}:
-                raise ValueError("Demo perpetual instrument required.")
-            tick = venue_decimal(row.get("tickSize"))
-            lot = venue_decimal(row.get("lotSize"))
-            minimum = venue_decimal(row.get("minSize"))
-            multiplier = venue_decimal(row.get("contractValue"))
-            maximum = venue_decimal(row.get("maxMarketSize"))
         with preflight_stage("margin_mode", "GET /api/v1/account/margin-mode"):
             # Read only. The only write is apply_configured_leverage, called separately.
-            account_mode = self._account.get_account_margin_mode()
-            if not account_mode.supplied or account_mode.margin_mode not in {"cross", "isolated"}:
-                raise ValueError("Demo margin-mode omitted; no margin-mode mutation.")
-            observed_mode = account_mode.margin_mode
-            if margin_mode == "isolated" and observed_mode != "isolated":
-                raise ValueError(
-                    "Demo account margin mode is not isolated; no margin-mode mutation."
-                )
-            if margin_mode == "cross" and observed_mode != "cross":
-                raise ValueError("Demo account margin mode is not cross; no margin-mode mutation.")
+            observed_mode = demo_account_margin_mode(
+                self._account.get_account_margin_mode(), margin_mode
+            )
         with preflight_stage("leverage", "GET /api/v1/account/batch-leverage-info"):
             # Ask with the mode the account endpoint reported. The payload must
             # repeat that mode. A missing field is not replaced by the request.
             leverage = self._account.get_leverage_info(
                 inst_id=instrument, margin_mode=observed_mode
             )
-            if not leverage.margin_mode_supplied:
-                raise ValueError("Demo leverage-info omitted margin mode; no margin-mode mutation.")
-            if leverage.margin_mode != observed_mode:
-                raise ValueError(
-                    "Demo leverage-info margin mode does not match the account; "
-                    "no margin-mode mutation."
-                )
-            if required_leverage is not None and leverage.leverage != required_leverage:
-                if required_leverage == Decimal("1"):
-                    raise ValueError(
-                        "Demo account must already use leverage 1; no leverage mutation."
-                    )
-                raise ValueError(
-                    "Demo account leverage does not match required leverage; no leverage mutation."
-                )
+            check_demo_leverage(
+                leverage, observed_mode=observed_mode, required_leverage=required_leverage
+            )
         with preflight_stage("position_tiers", "GET /api/v1/market/position-tiers"):
             tier_rows = self._client.request(
                 "GET",
@@ -422,24 +483,11 @@ class GovernedBloFinDemoProvider:
         the market flat.
         """
 
-        def other_market(row: object) -> bool:
-            return (
-                instrument is not None
-                and isinstance(row, dict)
-                and isinstance(row.get("instId"), str)
-                and row["instId"] != instrument
-            )
-
         with preflight_stage("positions", "GET /api/v1/account/positions"):
             positions = _account_rows(
                 self._client.request("GET", "/api/v1/account/positions", signed=True)
             )
-            for position in positions:
-                if other_market(position):
-                    continue
-                quantity = Decimal(str(position.get("positions")))
-                if not quantity.is_finite() or quantity != 0:
-                    raise ValueError("Demo position already open or unreadable; new entry refused.")
+            check_demo_flat_positions(positions, instrument)
         for stage, endpoint in (
             ("pending_orders", "orders-pending"),
             ("pending_protection", "orders-tpsl-pending"),
@@ -450,8 +498,7 @@ class GovernedBloFinDemoProvider:
                         "GET", f"/api/v1/trade/{endpoint}", params={"limit": "100"}, signed=True
                     )
                 )
-                if not all(other_market(row) for row in pending):
-                    raise ValueError("Demo pending orders or protection; new entry refused.")
+                check_demo_no_pending(pending, instrument)
 
     def apply_configured_leverage(
         self, *, symbol: str, leverage: Decimal, margin_mode: str

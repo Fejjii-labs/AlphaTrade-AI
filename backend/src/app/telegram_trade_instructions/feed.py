@@ -22,6 +22,12 @@ and the REST backfill supplies the closed candle instead.
 On subscribe and after every (re)connect the last ``BACKFILL_CANDLES`` closed
 candles are read once from the demo public REST endpoint
 (``GET /api/v1/market/candles``), so volume and ATR conditions work at once.
+
+Order books (fast path for "now" trades): ``subscribe_book`` adds the ``books5``
+channel (docs.blofin.com, WS Order Book Channel: 5 levels, a full snapshot on
+every push, ``data`` with ``asks``, ``bids`` as ``[price, size]`` and ``ts`` in
+ms). ``order_book`` returns the last push in the REST ``/market/books`` shape
+with its receive time while the socket is connected; the caller bounds its age.
 """
 
 from __future__ import annotations
@@ -48,6 +54,7 @@ DEMO_PUBLIC_WS_URL = "wss://demo-trading-openapi.blofin.com/ws/public"
 DEMO_PUBLIC_REST_URL = "https://demo-trading-openapi.blofin.com"
 BACKFILL_CANDLES = 30
 SOURCE = "blofin_demo_ws"
+BOOK_CHANNEL = "books5"
 _BACKOFF_SECONDS = (1.0, 2.0, 5.0, 10.0, 30.0)
 _MAX_CANDLES = 200
 
@@ -188,6 +195,8 @@ class BloFinCandleFeed:
         self._backfill = backfill if backfill is not None else _rest_backfill
         self._lock = threading.Lock()
         self._subscriptions: set[tuple[str, str]] = set()
+        self._book_subscriptions: set[str] = set()
+        self._order_books: dict[str, tuple[dict[str, object], datetime]] = {}
         self._book = CandleBook()
         self._last_seen: dict[tuple[str, str], datetime] = {}
         self._connection: FeedConnection | None = None
@@ -207,6 +216,47 @@ class BloFinCandleFeed:
         self.backfill(instrument, timeframe)
         if connection is not None:
             self._send(connection, _subscribe_message([(instrument, channel)]))
+
+    def subscribe_book(self, instrument: str) -> None:
+        """Keep the top 5 levels of this coin's demo order book (fast path)."""
+
+        with self._lock:
+            if instrument in self._book_subscriptions:
+                return
+            self._book_subscriptions.add(instrument)
+            connection = self._connection
+        if connection is not None:
+            self._send(connection, _subscribe_message([(instrument, BOOK_CHANNEL)]))
+
+    def order_book(self, instrument: str) -> tuple[list[dict[str, object]], datetime] | None:
+        """The last ``books5`` push as REST ``/market/books`` rows, with its receive time."""
+
+        with self._lock:
+            if not self._connected:
+                return None
+            stored = self._order_books.get(instrument)
+        if stored is None:
+            return None
+        row, received_at = stored
+        return [dict(row)], received_at
+
+    def book_reference(self, instrument: str) -> MarketReference:
+        """Mid price of the last ``books5`` push, live while under ``stale_after``."""
+
+        stored = self.order_book(instrument)
+        if stored is None:
+            raise LookupError(f"no {instrument} order book on the demo feed")
+        rows, received_at = stored
+        try:
+            asks, bids = rows[0]["asks"], rows[0]["bids"]
+            ask = Decimal(str(asks[0][0]))  # type: ignore[index]
+            bid = Decimal(str(bids[0][0]))  # type: ignore[index]
+        except (KeyError, IndexError, TypeError, InvalidOperation) as exc:
+            raise LookupError(f"unreadable {instrument} order book") from exc
+        live = (self._clock() - received_at).total_seconds() <= self._stale_after
+        return MarketReference(
+            price=(ask + bid) / 2, observed_at=received_at, source=SOURCE, is_live=live
+        )
 
     def backfill(self, instrument: str, timeframe: str) -> int:
         """Read recent closed candles once over REST; returns how many were added."""
@@ -315,11 +365,14 @@ class BloFinCandleFeed:
         self._set_connection(connection)
         with self._lock:
             self._book.drop_forming()
+            self._order_books.clear()  # a book from the dropped socket is not current
             subscriptions = sorted(self._subscriptions)
+            books = sorted(self._book_subscriptions)
         for instrument, timeframe in subscriptions:
             self.backfill(instrument, timeframe)
-        if subscriptions:
-            pairs = [(instrument, channel_for(tf)) for instrument, tf in subscriptions]
+        pairs = [(instrument, channel_for(tf)) for instrument, tf in subscriptions]
+        pairs += [(instrument, BOOK_CHANNEL) for instrument in books]
+        if pairs:
             self._send(connection, _subscribe_message(pairs))
         last_ping = time.monotonic()
         last_message = time.monotonic()
@@ -356,6 +409,9 @@ class BloFinCandleFeed:
             return []
         arg = message.get("arg")
         rows = message.get("data")
+        if isinstance(arg, dict) and arg.get("channel") == BOOK_CHANNEL:
+            self._apply_book(str(arg.get("instId", "")), rows)
+            return []
         if not isinstance(arg, dict) or not isinstance(rows, list):
             return []
         instrument = str(arg.get("instId", ""))
@@ -387,6 +443,23 @@ class BloFinCandleFeed:
             except Exception:
                 logger.warning("blofin_feed_on_update_failed", exc_info=True)
         return closed
+
+    def _apply_book(self, instrument: str, data: object) -> None:
+        row = data[0] if isinstance(data, list) and len(data) == 1 else data
+        if not instrument or not isinstance(row, dict):
+            return
+        asks, bids = row.get("asks"), row.get("bids")
+        if not isinstance(asks, list) or not isinstance(bids, list):
+            return
+        book: dict[str, object] = {
+            "instId": instrument,
+            # [price, size] like the REST book; extra fields, if any, are dropped.
+            "asks": [list(level[:2]) for level in asks if isinstance(level, list)],
+            "bids": [list(level[:2]) for level in bids if isinstance(level, list)],
+            "ts": row.get("ts"),
+        }
+        with self._lock:
+            self._order_books[instrument] = (book, self._clock())
 
     def _close_connection(self) -> None:
         """Close the dead socket before reconnecting, so no socket or thread leaks."""
