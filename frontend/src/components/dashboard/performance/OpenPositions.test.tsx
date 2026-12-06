@@ -9,7 +9,14 @@ import {
 } from "@/lib/api/dashboard-open-positions";
 import { expectNoIdentifiers } from "@/test/no-identifiers";
 
-import { OPEN_POSITIONS_REFRESH_MS, OpenPositions, formatDollars, formatTimeOpen } from "./OpenPositions";
+import {
+  OPEN_POSITIONS_MAX_BACKOFF_MS,
+  OPEN_POSITIONS_REFRESH_MS,
+  OpenPositions,
+  formatDollars,
+  formatTimeOpen,
+  priceSourceText,
+} from "./OpenPositions";
 
 vi.mock("@/lib/api/dashboard-open-positions", () => ({ openPositionsApi: { latest: vi.fn() } }));
 const latest = vi.mocked(openPositionsApi.latest);
@@ -92,7 +99,9 @@ describe("OpenPositions", () => {
     expect(first.getByTestId("open-position-pnl")).toHaveTextContent("+$9.00 · +15.00% · +1.80 R");
     expect(first.getByTestId("open-position-pnl")).toHaveClass("text-success");
     expect(rows[0]).toHaveTextContent("Stop (moved)100.5");
-    expect(rows[0]).toHaveTextContent("12.61% away$8.70 at risk from here");
+    // The stop sits above entry on this long: hitting it gives back profit, it risks no loss.
+    expect(rows[0]).toHaveTextContent("12.61% away$8.70 profit given back if stopped");
+    expect(first.getByTestId("open-position-price-source")).toHaveTextContent("Price · Market feed · 2 s ago");
     expect(rows[0]).toHaveTextContent("Taken so far+$5.00");
     expect(rows[0]).toHaveTextContent("TP1 · 110 · 30% of the position · filled, +$3.00");
     expect(rows[0]).toHaveTextContent(
@@ -117,6 +126,7 @@ describe("OpenPositions", () => {
     }
     expect(second.getByTestId("open-position-pnl")).toHaveTextContent("−$8.00 · −2.00%");
     expect(second.getByTestId("open-position-pnl")).toHaveClass("text-danger");
+    expect(second.getByTestId("open-position-price-source")).toHaveTextContent("Price · BloFin demo · 30 s ago");
     expect(second.queryByRole("link", { name: "Close now on the Bot page" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("open-positions-sample")).not.toBeInTheDocument();
     expectNoIdentifiers(screen.getByTestId("open-positions"));
@@ -147,6 +157,18 @@ describe("OpenPositions", () => {
     expect(row).not.toHaveTextContent("at risk from here");
     expect(within(row).getByTestId("open-position-bar").getAttribute("aria-label")).not.toContain("Now");
     expect(row).toHaveTextContent("TP3 · 130 · 20% of the position · +$6.00 if hit");
+  });
+
+  it("says 'at risk' for a stop on the loss side and flags a price already through the stop", async () => {
+    const atRisk = { ...bot, stop_price: "95", stop_moved: false, stop_distance_percent: "17.39", risk_from_here: "12.00" };
+    const through = { ...manual, stop_price: "203", stop_distance_percent: "-0.49", risk_from_here: "-2.00" };
+    latest.mockResolvedValue(view([atRisk, through]));
+    render(<OpenPositions now={NOW} />);
+    const rows = await screen.findAllByTestId("open-position");
+    expect(rows[0]).toHaveTextContent("17.39% away$12.00 at risk from here");
+    expect(within(rows[1]!).getByTestId("open-position-through-stop")).toHaveTextContent("Price is through the stop");
+    expect(rows[1]).not.toHaveTextContent("away");
+    expect(rows[1]).not.toHaveTextContent("at risk from here");
   });
 
   it("labels a guest demo's positions as sample data", async () => {
@@ -188,6 +210,21 @@ describe("OpenPositions", () => {
     await tick(OPEN_POSITIONS_REFRESH_MS);
     expect(screen.getByTestId("open-position-stale")).toBeInTheDocument();
     expect(screen.getByTestId("open-positions")).toHaveTextContent("Couldn't refresh. Prices are on hold.");
+    // Backs off: the next tries come after 30 s, then 60 s (the cap), not every 15 s.
+    expect(latest).toHaveBeenCalledTimes(2);
+    await tick(OPEN_POSITIONS_REFRESH_MS);
+    expect(latest).toHaveBeenCalledTimes(2);
+    await tick(OPEN_POSITIONS_REFRESH_MS);
+    expect(latest).toHaveBeenCalledTimes(3);
+    await tick(OPEN_POSITIONS_MAX_BACKOFF_MS - 1000);
+    expect(latest).toHaveBeenCalledTimes(3);
+    latest.mockResolvedValue(view([bot]));
+    await tick(1000);
+    expect(latest).toHaveBeenCalledTimes(4);
+    expect(screen.getByTestId("open-position-pnl")).toBeInTheDocument();
+    // A success returns to the normal cadence.
+    await tick(OPEN_POSITIONS_REFRESH_MS);
+    expect(latest).toHaveBeenCalledTimes(5);
   });
 
   it("hides itself from a member who is not the owner", async () => {
@@ -205,5 +242,10 @@ describe("OpenPositions", () => {
     expect(formatTimeOpen("2026-12-06T11:15:00Z", NOW)).toBe("45m");
     expect(formatTimeOpen("2026-12-04T08:00:00Z", NOW)).toBe("2d 4h");
     expect(formatTimeOpen(null, NOW)).toBeNull();
+    expect(priceSourceText({ value: "1", source: "sample", as_of: null, stale: false }, NOW)).toBe("Price · Sample price");
+    expect(priceSourceText({ value: "1", source: "blofin_demo_mark", as_of: "2026-12-06T11:50:00Z", stale: true }, NOW)).toBe(
+      "Price · BloFin demo · 10 min ago",
+    );
+    expect(priceSourceText({ value: null, source: null, as_of: null, stale: true }, NOW)).toBeNull();
   });
 });

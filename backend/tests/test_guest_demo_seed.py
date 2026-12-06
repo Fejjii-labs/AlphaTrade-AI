@@ -65,6 +65,10 @@ NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
 POSTGRES_ENV = "GUEST_SEED_POSTGRES_URL"
 
 
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
 def _settings(**overrides: object) -> Settings:
     values: dict[str, object] = {
         "environment": "local",
@@ -212,6 +216,28 @@ def test_bot_trades_have_reviews_stepped_exits_and_targets(session: Session) -> 
     assert families == {"D-line", "Nested", "SFP"}
     kinds = Counter(session.scalars(select(PositionExitEventRow.event_kind)))
     assert kinds["fill"] > 0 and kinds["stop_move"] > 0
+    # No exit or stop move is stamped after the seed time, open trades included.
+    times = [_utc(at) for at in session.scalars(select(PositionExitEventRow.occurred_at))]
+    assert max(times) <= NOW
+    open_entries = {
+        trade.execution_lifecycle_id: _utc(trade.entry_time)
+        for trade in session.scalars(
+            select(JournalTrade).where(
+                JournalTrade.organization_id == org,
+                JournalTrade.status == JournalTradeStatus.OPEN,
+            )
+        )
+    }
+    open_events = list(
+        session.scalars(
+            select(PositionExitEventRow).where(
+                PositionExitEventRow.execution_lifecycle_id.in_(open_entries)
+            )
+        )
+    )
+    assert open_events
+    for row in open_events:
+        assert open_entries[row.execution_lifecycle_id] < _utc(row.occurred_at) < NOW
     stepped = next(
         t for t in closed if t.exit_reason == "trailing_stop" or t.exit_reason == "take_profit"
     )

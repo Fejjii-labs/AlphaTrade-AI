@@ -156,10 +156,11 @@ def refresh_demo_account(
     response_model=DashboardOpenPositions,
     summary="Open positions with stop, targets and unrealized P&L (read-only, from saved data)",
     dependencies=[
-        # The dashboard polls this every 15 s while it is visible (240 an hour per tab).
+        # The dashboard polls this every 15 s while it is visible (240 an hour per tab) and
+        # backs off when refused; the limit leaves room for several open tabs.
         Depends(
             tenant_rate_limit_dependency(
-                "dashboard:open-positions", limit=720, window_seconds=3600, user_limit=720
+                "dashboard:open-positions", limit=1800, window_seconds=3600, user_limit=1800
             )
         )
     ],

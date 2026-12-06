@@ -435,7 +435,8 @@ def _first_partial(
 ) -> None:
     long = lane.direction == "long"
     tick = MARKETS[lane.symbol].tick
-    at = entry_time + timedelta(hours=1)
+    # Between the entry and the seed time, never after it: the trade is still open now.
+    at = entry_time + (ctx.now - entry_time) * 0.6
     first = FIRST_TARGET_R.get(lane.family, Decimal("1.0"))
     quantity = quantize(ex.size / 2, MARKETS[lane.symbol].size_step)
     ctx.session.add(

@@ -16,6 +16,20 @@ import { cn } from "@/lib/utils";
 
 /** Refresh cadence while the page is visible. */
 export const OPEN_POSITIONS_REFRESH_MS = 15_000;
+/** After failed refreshes the wait doubles up to this, and returns to normal on success. */
+export const OPEN_POSITIONS_MAX_BACKOFF_MS = 60_000;
+
+const PRICE_SOURCES = { market_feed: "Market feed", blofin_demo_mark: "BloFin demo", sample: "Sample price" } as const;
+
+/** "Price · BloFin demo · 12 s ago"; the source alone when the time is unknown. */
+export function priceSourceText(price: OpenPosition["price"], now: number): string | null {
+  if (!price.source) return null;
+  const at = price.as_of ? Date.parse(price.as_of) : NaN;
+  if (!Number.isFinite(at)) return `Price · ${PRICE_SOURCES[price.source]}`;
+  const seconds = Math.max(0, Math.round((now - at) / 1000));
+  const age = seconds < 60 ? `${seconds} s ago` : seconds < 3600 ? `${Math.floor(seconds / 60)} min ago` : `${Math.floor(seconds / 3600)} h ago`;
+  return `Price · ${PRICE_SOURCES[price.source]} · ${age}`;
+}
 
 const num = (value: string | null | undefined): number | null => {
   if (value === null || value === undefined || value === "") return null;
@@ -142,6 +156,12 @@ function PositionCard({ position, stale, now }: { position: OpenPosition; stale:
   const distance = stale ? null : num(position.stop_distance_percent);
   const risk = stale ? null : num(position.risk_from_here);
   const timeOpen = formatTimeOpen(position.opened_at, now);
+  const source = priceSourceText(position.price, now);
+  const entry = num(position.entry_price);
+  const stopPrice = num(position.stop_price);
+  // A stop at or beyond entry no longer risks money: hitting it gives back open profit.
+  const stopLocksEntry =
+    entry !== null && stopPrice !== null && (position.direction === "long" ? stopPrice >= entry : stopPrice <= entry);
   const headline = pnl ?? percent;
   return (
     <li className="rounded-control border border-border-subtle bg-surface-0 p-3" data-testid="open-position">
@@ -164,14 +184,25 @@ function PositionCard({ position, stale, now }: { position: OpenPosition; stale:
       </div>
       <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
         <Fact label="Entry">{formatPrice(position.entry_price)}</Fact>
-        <Fact label="Current price">{stale ? "—" : formatPrice(position.price.value)}</Fact>
+        <Fact label="Current price">
+          {stale ? "—" : formatPrice(position.price.value)}
+          {source ? (
+            <span className="block font-sans text-[11px] text-text-secondary" data-testid="open-position-price-source">{source}</span>
+          ) : null}
+        </Fact>
         <Fact label={position.stop_moved ? "Stop (moved)" : "Stop"}>
           {position.stop_price ? formatPrice(position.stop_price) : "None recorded"}
-          {distance !== null ? (
+          {distance !== null && distance < 0 ? (
+            <span className="block font-sans text-[11px] text-danger" data-testid="open-position-through-stop">
+              Price is through the stop
+            </span>
+          ) : distance !== null ? (
             <span className="block font-sans text-[11px] text-text-secondary">
-              {formatPercent(Math.abs(distance), 2, { alreadyPercent: true })} away
+              {formatPercent(distance, 2, { alreadyPercent: true })} away
               {risk !== null ? (
-                <span className="block">{formatDollars(Math.abs(risk)).slice(1)} at risk from here</span>
+                <span className="block">
+                  {formatDollars(Math.abs(risk)).slice(1)} {stopLocksEntry ? "profit given back if stopped" : "at risk from here"}
+                </span>
               ) : null}
             </span>
           ) : null}
@@ -210,7 +241,8 @@ type State = { data: DashboardOpenPositions | null; failed: boolean; hidden: boo
 
 /**
  * Open positions under the P&L calendar. Polls the saved-data endpoint every 15 s while
- * the page is visible; a failed refresh keeps the rows but withholds price figures.
+ * the page is visible; a failed refresh keeps the rows but withholds price figures, and
+ * the next tries wait longer (30 s, then 60 s) until one succeeds.
  */
 export function OpenPositions({ refreshKey = 0, now }: { refreshKey?: number; now?: number }) {
   const [state, setState] = useState<State>({ data: null, failed: false, hidden: false });
@@ -218,6 +250,7 @@ export function OpenPositions({ refreshKey = 0, now }: { refreshKey?: number; no
 
   useEffect(() => {
     let active = true;
+    let failures = 0;
     let controller: AbortController | null = null;
     const stop = () => {
       if (timer.current !== null) clearTimeout(timer.current);
@@ -230,16 +263,21 @@ export function OpenPositions({ refreshKey = 0, now }: { refreshKey?: number; no
       const mine = controller;
       try {
         const data = await openPositionsApi.latest(mine.signal);
-        if (active && mine === controller) setState({ data, failed: false, hidden: false });
+        if (!active || mine !== controller) return;
+        failures = 0;
+        setState({ data, failed: false, hidden: false });
       } catch (error) {
         if (!active || mine !== controller) return;
         // Not the owner: the section is not for this member.
         const hidden = error instanceof ApiError && error.status === 403;
         setState((current) => ({ data: current.data, failed: true, hidden }));
         if (hidden) return;
+        failures += 1;
       }
       if (active && mine === controller && document.visibilityState !== "hidden") {
-        timer.current = setTimeout(() => void load(), OPEN_POSITIONS_REFRESH_MS);
+        // Refused or failing (rate limit, server error, offline): 30 s, then 60 s.
+        const wait = Math.min(OPEN_POSITIONS_MAX_BACKOFF_MS, OPEN_POSITIONS_REFRESH_MS * 2 ** failures);
+        timer.current = setTimeout(() => void load(), wait);
       }
     };
     const onVisibility = () => {

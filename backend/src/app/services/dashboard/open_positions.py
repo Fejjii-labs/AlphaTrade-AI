@@ -345,7 +345,10 @@ def _decimal(value: object) -> Decimal | None:
 def _stored(value: object) -> Decimal | None:
     """A stored exit figure without float noise (SQLite keeps numerics as floats)."""
     amount = _decimal(value)
-    return None if amount is None else amount.quantize(_STORED).normalize()
+    if amount is None:
+        return None
+    # Trailing zeros dropped, but always plain digits: never "1E+2" for 100.
+    return Decimal(format(amount.quantize(_STORED).normalize(), "f"))
 
 
 def _money(value: Decimal | None) -> Decimal | None:

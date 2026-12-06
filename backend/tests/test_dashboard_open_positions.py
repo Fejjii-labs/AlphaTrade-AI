@@ -204,6 +204,7 @@ def test_partial_target_fills_and_a_moved_stop(env: Env, monkeypatch: pytest.Mon
     )
     _feed(monkeypatch, "115")
     [item] = _items(env)
+    assert item["stop_price"] == "100.5" and item["targets"][0]["price"] == "110"
     assert D(item["quantity"]) == D("0.6")
     assert D(item["realized_pnl"]) == D("5.00")
     assert D(item["unrealized_pnl"]) == D("9.00")  # 15 a coin on the 0.6 still open
@@ -219,6 +220,11 @@ def test_partial_target_fills_and_a_moved_stop(env: Env, monkeypatch: pytest.Mon
         D("2"),
     )
     assert (tp3["status"], tp3["realized_pnl"]) == ("open", None)
+
+
+def test_stored_figures_are_plain_decimals() -> None:
+    assert str(module._stored(D("100.000000000000000005"))) == "100"
+    assert str(module._stored(D("0.300000000000000004"))) == "0.3"
 
 
 def test_without_a_price_it_is_stale_and_no_pnl_is_given(env: Env) -> None:
