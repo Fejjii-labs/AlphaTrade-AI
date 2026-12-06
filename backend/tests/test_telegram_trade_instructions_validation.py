@@ -55,12 +55,14 @@ def _refusal(text: str, price: str = "3150", **ref: object) -> Refusal:
     return result
 
 
-def test_now_trade_uses_the_current_price_and_default_ladder() -> None:
+def test_now_trade_uses_the_current_price_and_standard_ladder() -> None:
     plan = _plan("long ETH now sl 3120")
     assert plan.entry_reference == D("3150")
     assert plan.trigger_direction is None
-    assert [t.price for t in plan.targets] == [D("3180"), D("3210"), D("3240")]
-    assert [t.r_multiple for t in plan.targets] == [D("1"), D("2"), D("3")]
+    assert plan.targets_source == "standard"
+    assert [t.price for t in plan.targets] == [D("3180"), D("3210")]
+    assert [t.r_multiple for t in plan.targets] == [D("1"), D("2")]
+    assert [t.fraction for t in plan.targets] == [D("0.15"), D("0.7")]
     assert sum(t.fraction for t in plan.targets) + plan.runner_fraction == 1
     assert plan.expires_at == datetime(2026, 12, 7, tzinfo=UTC)
 
@@ -68,13 +70,29 @@ def test_now_trade_uses_the_current_price_and_default_ladder() -> None:
 def test_level_direction_and_explicit_targets() -> None:
     breakout = _plan("long ETH @3180 sl 3120 tp 3240 3300")
     assert breakout.trigger_direction == "rises_to"
-    assert [t.fraction for t in breakout.targets] == [D("0.5"), D("0.5")]
-    assert breakout.runner_fraction == 0
+    assert breakout.targets_source == "explicit"
+    assert [t.fraction for t in breakout.targets] == [D("0.15"), D("0.7")]
+    assert breakout.runner_fraction == D("0.15")
     assert breakout.targets[0].r_multiple == 1
     pullback = _plan("long ETH @3100 sl 3050")
     assert pullback.trigger_direction == "falls_to"
     three = _plan("short ETH 3200 sl 3260 tp 3140 3080 3020")
-    assert [t.fraction for t in three.targets] == [D("0.33"), D("0.33"), D("0.34")]
+    assert [t.fraction for t in three.targets] == [D("0.15"), D("0.5"), D("0.2")]
+    single = _plan("short ETH 3200 sl 3260 tp 3140")
+    assert [t.fraction for t in single.targets] == [D("1")]
+    assert single.runner_fraction == 0
+
+
+def test_risk_fraction_is_bounded_in_validation_too() -> None:
+    from dataclasses import replace
+
+    from app.telegram_trade_instructions.contracts import RiskSpec
+
+    instruction = _instruction("long ETH now sl 3120")
+    for value in (D("1.5"), D("0"), D("-1")):
+        bad = replace(instruction, risk=RiskSpec(kind=RiskKind.R_FRACTION, value=value))
+        result = validate(bad, reference=_ref("3150"), now=NOW, limits=LIMITS)
+        assert isinstance(result, Refusal)
 
 
 @pytest.mark.parametrize(
@@ -133,8 +151,9 @@ def test_armed_message_has_dollars_next_to_r_and_no_ids() -> None:
     assert text.startswith("✅ Armed: ETH long")
     assert "when price rises to 3180" in text
     assert "Stop: 3120 (risk $50.00)" in text
-    assert "TP1: 3240 · 1.00R = +$25.00 on 50%" in text
-    assert "TP2: 3300 · 2.00R = +$50.00 on 50%" in text
+    assert "TP1: 3240 · 1.00R = +$7.50 on 15%" in text
+    assert "TP2: 3300 · 2.00R = +$70.00 on 70%" in text
+    assert "Runner: 15% after the last target" in text
     assert "Only if: volume slows" in text
     assert "Tap Cancel to undo." in text
     assert "-" not in text.split("\n")[0]

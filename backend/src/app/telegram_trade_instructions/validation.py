@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import ROUND_FLOOR, Decimal
+from decimal import Decimal
 
 from app.telegram_trade_instructions.contracts import (
     EntryKind,
@@ -19,11 +19,18 @@ from app.telegram_trade_instructions.contracts import (
     TradeInstruction,
 )
 
-# Default ladder when the message gives no take-profit: the bot's demo ladder
-# shape (TP1 15%, TP2 50%, TP3 20%, runner 15%) at 1R / 2R / 3R.
-DEFAULT_TARGET_R: tuple[Decimal, ...] = (Decimal("1"), Decimal("2"), Decimal("3"))
-DEFAULT_TARGET_FRACTIONS: tuple[Decimal, ...] = (Decimal("0.15"), Decimal("0.5"), Decimal("0.2"))
-DEFAULT_RUNNER_FRACTION = Decimal("0.15")
+# The bot's ladder sizes (``first_level_ladder_legs``): TP1 15%, then 50% + 20%
+# with a third level, or 70% with two; a 15% runner trails after the last target.
+# With no take-profit in the message the executor places TP2/TP3 at the next
+# support/resistance levels; this standard ladder (TP1 1R, TP2 = TP1 + 1R) is the
+# fallback when no level is found, and the reply says so.
+RUNNER_FRACTION = Decimal("0.15")
+LADDER_FRACTIONS: dict[int, tuple[Decimal, ...]] = {
+    1: (Decimal("1"),),
+    2: (Decimal("0.15"), Decimal("0.7")),
+    3: (Decimal("0.15"), Decimal("0.5"), Decimal("0.2")),
+}
+STANDARD_TARGET_R: tuple[Decimal, ...] = (Decimal("1"), Decimal("2"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +69,8 @@ class ArmedPlan:
     risk: RiskSpec
     expires_at: datetime
     reference: MarketReference
+    # ``explicit`` (the message's TPs), ``standard`` (no level found) or ``structure``.
+    targets_source: str = "explicit"
 
     @property
     def risk_per_unit(self) -> Decimal:
@@ -111,6 +120,9 @@ def validate(
     expires_at = _expiry(instruction, now=now, limits=limits)
     if isinstance(expires_at, Refusal):
         return expires_at
+    risk_refusal = _risk_refusal(instruction.risk)
+    if risk_refusal is not None:
+        return risk_refusal
     targets, runner = _targets(instruction, entry=entry)
     return ArmedPlan(
         instruction=instruction,
@@ -122,7 +134,33 @@ def validate(
         risk=instruction.risk,
         expires_at=expires_at,
         reference=reference,
+        targets_source="explicit" if instruction.targets else "standard",
     )
+
+
+def ladder_targets(
+    prices: tuple[Decimal, ...], *, entry: Decimal, stop: Decimal
+) -> tuple[tuple[PlannedTarget, ...], Decimal]:
+    """Targets at ``prices`` with the bot's ladder sizes; one price closes in full."""
+
+    risk = abs(entry - stop)
+    fractions = LADDER_FRACTIONS[len(prices)]
+    planned = tuple(
+        PlannedTarget(price=price, fraction=fraction, r_multiple=abs(price - entry) / risk)
+        for price, fraction in zip(prices, fractions, strict=True)
+    )
+    return planned, Decimal("0") if len(prices) == 1 else RUNNER_FRACTION
+
+
+def _risk_refusal(risk: RiskSpec) -> Refusal | None:
+    if risk.kind is RiskKind.DEFAULT:
+        return None
+    value = risk.value
+    if value is None or not value.is_finite() or value <= 0:
+        return Refusal("risk_invalid", "Risk must be above zero.")
+    if risk.kind is RiskKind.R_FRACTION and value > 1:
+        return Refusal("risk_above_configured", "Risk can be at most 1R (your normal risk).")
+    return None
 
 
 def risk_budget_usd(
@@ -137,6 +175,9 @@ def risk_budget_usd(
     configured = equity * risk_per_trade_percent / Decimal("100")
     if risk.kind is RiskKind.DEFAULT:
         return configured
+    refusal = _risk_refusal(risk)
+    if refusal is not None:
+        return refusal
     assert risk.value is not None
     if risk.kind is RiskKind.R_FRACTION:
         return configured * risk.value
@@ -203,22 +244,12 @@ def _expiry(
 def _targets(
     instruction: TradeInstruction, *, entry: Decimal
 ) -> tuple[tuple[PlannedTarget, ...], Decimal]:
+    if instruction.targets:
+        return ladder_targets(instruction.targets, entry=entry, stop=instruction.stop)
     risk = abs(entry - instruction.stop)
     sign = Decimal(1) if instruction.side is Side.LONG else Decimal(-1)
-    if not instruction.targets:
-        planned = tuple(
-            PlannedTarget(price=entry + sign * r * risk, fraction=fraction, r_multiple=r)
-            for r, fraction in zip(DEFAULT_TARGET_R, DEFAULT_TARGET_FRACTIONS, strict=True)
-        )
-        return planned, DEFAULT_RUNNER_FRACTION
-    count = len(instruction.targets)
-    share = (Decimal(1) / count).quantize(Decimal("0.01"), rounding=ROUND_FLOOR)
-    fractions = [share] * (count - 1) + [Decimal(1) - share * (count - 1)]
-    planned = tuple(
-        PlannedTarget(price=price, fraction=fraction, r_multiple=abs(price - entry) / risk)
-        for price, fraction in zip(instruction.targets, fractions, strict=True)
-    )
-    return planned, Decimal("0")
+    prices = tuple(entry + sign * r * risk for r in STANDARD_TARGET_R)
+    return ladder_targets(prices, entry=entry, stop=instruction.stop)
 
 
 def _percent(part: Decimal, whole: Decimal) -> Decimal:
