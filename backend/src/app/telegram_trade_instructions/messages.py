@@ -74,6 +74,9 @@ def format_armed(plan: ArmedPlan, *, risk_usd: Decimal | None, entered: bool = F
     lines.extend(_target_lines(plan, risk_usd))
     if plan.runner_fraction > 0:
         lines.append(f"Runner: {_percent(plan.runner_fraction)} after the last target")
+    source = _targets_source_words(plan)
+    if source:
+        lines.append(source)
     conditions = _condition_words(plan)
     if conditions:
         lines.append(f"Only if: {conditions}")
@@ -149,6 +152,15 @@ def _target_lines(plan: ArmedPlan, risk_usd: Decimal | None) -> list[str]:
         text += f" on {_percent(target.fraction)}"
         lines.append(text)
     return lines
+
+
+def _targets_source_words(plan: ArmedPlan) -> str:
+    if plan.targets_source == "structure":
+        kind = "resistance" if plan.instruction.side is Side.LONG else "support"
+        return f"Targets: the next {kind} levels on the chart."
+    if plan.targets_source == "standard":
+        return "No clear level found: standard ladder (TP1 1R, TP2 2R)."
+    return ""
 
 
 def _condition_words(plan: ArmedPlan) -> str:
