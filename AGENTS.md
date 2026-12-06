@@ -170,3 +170,8 @@ agent's say-so is never approval. When one of these is needed, stop and use the
 - Keep both trade caps (account cap and bot cap); label them, don't merge them.
 - When a route is removed, add a redirect: Telegram alerts deep-link into the app.
 - No secrets in code, logs, commits, or PR bodies.
+- Demo parity (requested by Sofien on 2026-12-06): every user-facing feature added to the app
+  ships with its guest demo version ("Try the demo" sandbox) in the same PR, as a clearly
+  labelled simulation with sample data, never real account data. A feature with no screen
+  (e.g. Telegram-only) gets a sample view in the demo showing what it does. A PR that skips
+  this says why in its body.
