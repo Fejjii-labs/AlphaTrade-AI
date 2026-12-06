@@ -1,0 +1,9 @@
+{
+  "id": "skip-tf-30m",
+  "hypothesis": "Skip the 30m timeframe (Nested only; D-line trades are 1h): 30m is the one timeframe that lost money on both trade set versions (v1 -0.054R, v2 -0.079R per trade, negative in both dev years on v2), so its setups look like noise between the 15m trend-filtered and the 1h setups rather than bad exits.",
+  "skip": {
+    "timeframes": [
+      "30m"
+    ]
+  }
+}
