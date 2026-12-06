@@ -27,6 +27,8 @@ import {
 } from "@/lib/research-lab/run-detail";
 import { cn } from "@/lib/utils";
 
+export const SAMPLE_CHART_NOTE = "Sample data: made-up prices and trades, to show how a comparison works.";
+
 export const GUEST_CHART_NOTE =
   "Charts are off in the demo: they need real market candles. The levels and results below are from the lab run.";
 
@@ -122,16 +124,19 @@ function WithCandles({
   trade,
   timeframe,
   window,
+  sampleCandles,
   children,
 }: {
   trade: RunTrade;
   timeframe: ChartTimeframe;
   window: TradeWindow;
+  sampleCandles: boolean;
   children: (candles: Candles | null) => React.ReactNode;
 }) {
   const { data, loading, error, reload } = useCandles(trade.symbol, timeframe, window);
-  // The route answers a demo workspace with made-up sample candles; never draw real levels on them.
-  if (data?.sample) return <>{children(null)}</>;
+  // The route answers a demo workspace with made-up sample candles; never draw real levels on
+  // them. Only the demo's sample run (made-up levels on those same candles) is drawn on them.
+  if (data?.sample && !sampleCandles) return <>{children(null)}</>;
   return <>{children({ loading, error, candles: data?.candles ?? null, reload: () => void reload() })}</>;
 }
 
@@ -143,12 +148,15 @@ export function TradeCompare({
   trade,
   candidateTitle,
   readOnly,
+  sampleCandles = false,
   onClose,
 }: {
   trade: RunTrade;
   candidateTitle: string;
   /** Guest demo: no candle read, no chart. */
   readOnly: boolean;
+  /** The demo's sample run: its made-up levels are drawn on the made-up sample candles. */
+  sampleCandles?: boolean;
   onClose: () => void;
 }) {
   const [timeframe, setTimeframe] = useState<ChartTimeframe>(() => defaultTimeframe(trade));
@@ -163,6 +171,11 @@ export function TradeCompare({
       {candles === null ? (
         <p className="rounded-control border border-border-subtle bg-surface-2 px-3 py-2 text-caption text-text-secondary" data-testid="trade-compare-guest-note">
           {GUEST_CHART_NOTE}
+        </p>
+      ) : null}
+      {sampleCandles ? (
+        <p className="rounded-control border border-border-subtle bg-surface-2 px-3 py-2 text-caption text-text-secondary" data-testid="trade-compare-sample-note">
+          {SAMPLE_CHART_NOTE}
         </p>
       ) : null}
       <div className="grid gap-6 md:grid-cols-2" data-testid="trade-compare-panels">
@@ -202,7 +215,7 @@ export function TradeCompare({
         {readOnly ? (
           panels(null)
         ) : (
-          <WithCandles trade={trade} timeframe={timeframe} window={window}>
+          <WithCandles trade={trade} timeframe={timeframe} window={window} sampleCandles={sampleCandles}>
             {panels}
           </WithCandles>
         )}

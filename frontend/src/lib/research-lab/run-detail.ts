@@ -69,6 +69,29 @@ export async function loadRunDetail(file: string, version?: string): Promise<Run
   return data;
 }
 
+/**
+ * The guest demo's sample run (backend/src/app/services/research_results_sample.py): made-up
+ * trades on the same made-up candles the candle route serves a demo workspace, so its charts can
+ * be drawn. Shown only in the demo; never mixed with real lab runs.
+ */
+export const SAMPLE_RUN_URL = "/research-lab/sample/sample-run.json";
+export const SAMPLE_RUN_TITLE = "Stop to break-even after TP1";
+
+export async function loadSampleRun(): Promise<RunDetailFile> {
+  let response: Response;
+  try {
+    response = await fetch(SAMPLE_RUN_URL);
+  } catch {
+    throw new Error("The sample run could not be loaded. Check your connection and retry.");
+  }
+  if (!response.ok) throw new Error("The sample run could not be loaded.");
+  const data = (await response.json()) as RunDetailFile;
+  if (data?.version !== 1 || data.set !== "sample" || !data.breakdowns) {
+    throw new Error("The sample run is in a format this page cannot read.");
+  }
+  return data;
+}
+
 /** "+1.25R" / "-0.40R" / "0.00R": two decimals for single trades. */
 export function formatTradeR(value: number): string {
   if (Math.abs(value) < 0.005) return "0.00R";

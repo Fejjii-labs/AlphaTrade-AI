@@ -19,6 +19,18 @@ Off by default (`GUEST_DEMO_ENABLED=false`); turning it on is a deliberate act o
   Qdrant they are stored un-indexed and no indexing job is queued (so the worker never calls OpenAI for a
   guest). Search over the seeded playbook is therefore empty in production-like config.
 
+Research (read-only, sample data only):
+- **Day review** shows a fixed sample day (`services/day_review_sample.py`) on seeded random-walk
+  candles; the candle route answers a guest with those candles, never an exchange read.
+- **Ideas** shows three made-up sample ideas (`services/research_ideas_sample.py`).
+- **Results** lists the real lab runs (public, static) without charts, plus a **Sample run (demo)**
+  section: made-up Nested trades on the same sample candles (BTC, ETH, ZEC, TAO, HYPE), replayed with
+  the current ladder and with the sample idea "Stop to break-even after TP1"
+  (`services/research_results_sample.py`, committed as
+  `frontend/public/research-lab/sample/sample-run.json`; regenerate with
+  `python -m app.services.research_results_sample --write`). Only this sample run is drawn on sample
+  candles; a real run's levels are never drawn on them.
+
 A guest can use the dashboard, Trades, Stats, journal, Strategies (read-only strategy brain), Risk
 settings, Knowledge (read-only while the agent is off), alerts (in-app) and Settings (account tabs minus
 security).

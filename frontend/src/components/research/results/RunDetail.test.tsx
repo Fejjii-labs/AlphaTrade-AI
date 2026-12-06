@@ -4,10 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ResearchLab, runHref } from "@/components/research/ResearchLab";
 import { type DayReviewCandles, researchDayReviewApi } from "@/lib/api/research-day-review";
 import { RESEARCH_LAB, type ResearchLabData, type ResearchRun } from "@/lib/research-lab";
-import type { RunDetailFile, RunTrade } from "@/lib/research-lab/run-detail";
+import { type RunDetailFile, type RunTrade, SAMPLE_RUN_URL } from "@/lib/research-lab/run-detail";
 
 import { HOLDOUT_DETAIL_NOTE, NEW_RUNS_NOTE, NO_DETAIL_NOTE } from "./RunDetail";
-import { GUEST_CHART_NOTE } from "./TradeCompare";
+import { GUEST_CHART_NOTE, SAMPLE_CHART_NOTE } from "./TradeCompare";
 
 // Lightweight Charts draws on canvas; jsdom has none.
 vi.mock("lightweight-charts", () => {
@@ -359,5 +359,63 @@ describe("Results: runs without trade detail, errors and guests", () => {
     const panel = await openTrade(/BTC long/);
     expect(await within(panel).findByTestId("trade-compare-guest-note")).toBeInTheDocument();
     expect(within(panel).queryByTestId("candle-chart")).not.toBeInTheDocument();
+  });
+});
+
+describe("Results: the demo's sample run", () => {
+  const SAMPLE_CANDLES: DayReviewCandles = { ...CANDLES, sample: true, source: "synthetic_sample" };
+
+  it("is shown to a guest only, above the real runs, and loads the sample file", async () => {
+    guest.isGuest = true;
+    fetchMock.mockResolvedValue(new Response(JSON.stringify(detail({ set: "sample", fingerprint: "sample" }))));
+    render(<ResearchLab data={lab([run()])} />);
+    const section = screen.getByTestId("research-sample-run");
+    expect(section).toHaveTextContent("Sample run (demo)");
+    expect(section).toHaveTextContent("Sample data");
+    await within(section).findByTestId("run-breakdown-by-coin");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![0]).toBe(SAMPLE_RUN_URL);
+  });
+
+  it("is not shown to the owner", () => {
+    render(<ResearchLab data={lab([run()])} />);
+    expect(screen.queryByTestId("research-sample-run")).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("draws its made-up levels on the made-up sample candles, labelled as sample data", async () => {
+    guest.isGuest = true;
+    fetchMock.mockResolvedValue(new Response(JSON.stringify(detail({ set: "sample", fingerprint: "sample" }))));
+    candles.mockResolvedValue(SAMPLE_CANDLES);
+    render(<ResearchLab data={lab([run()])} />);
+    const section = screen.getByTestId("research-sample-run");
+    fireEvent.click(await within(section).findByRole("button", { name: /BTC long/ }));
+    const panel = await within(section).findByTestId("trade-compare");
+    expect(within(panel).getByTestId("trade-compare-sample-note")).toHaveTextContent(SAMPLE_CHART_NOTE);
+    expect((await within(panel).findAllByTestId("candle-chart")).length).toBe(2);
+    expect(within(panel).queryByTestId("trade-compare-guest-note")).not.toBeInTheDocument();
+    expect(candles).toHaveBeenCalled();
+  });
+
+  it("refuses a file that is not the sample run", async () => {
+    guest.isGuest = true;
+    render(<ResearchLab data={lab([run()])} />);
+    const section = screen.getByTestId("research-sample-run");
+    expect(await within(section).findByText(/format this page cannot read/)).toBeInTheDocument();
+  });
+
+  it("still never draws a real run's levels on sample candles for a guest", async () => {
+    guest.isGuest = true;
+    fetchMock.mockImplementation(async (url: string) =>
+      new Response(JSON.stringify(url === SAMPLE_RUN_URL ? detail({ set: "sample", lists: null }) : detail())),
+    );
+    candles.mockResolvedValue(SAMPLE_CANDLES);
+    open();
+    const focused = screen.getByTestId("research-focused-run");
+    fireEvent.click(await within(focused).findByRole("button", { name: /BTC long/ }));
+    const panel = await within(focused).findByTestId("trade-compare");
+    expect(within(panel).getByTestId("trade-compare-guest-note")).toBeInTheDocument();
+    expect(within(panel).queryByTestId("candle-chart")).not.toBeInTheDocument();
+    expect(candles).not.toHaveBeenCalled();
   });
 });
