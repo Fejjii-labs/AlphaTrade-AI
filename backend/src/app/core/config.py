@@ -237,6 +237,20 @@ class Settings(BaseSettings):
     # always included. ``degraded_repeat``, clock skew, and ``arming_refused``
     # stay logs-only and cannot be listed here.
     telegram_safety_alert_allowlist: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    # Telegram trade instructions (docs/plans/2026-12-06-telegram-trade-instructions.md).
+    # Off by default. When on, instruction-shaped messages from the bound owner chat
+    # are parsed and answered by app.telegram_trade_instructions instead of the agent.
+    # BloFin DEMO only; nothing here can reach a live order path.
+    telegram_trade_instructions_enabled: bool = False
+    # Entry or trigger must sit within this percent of the current price.
+    telegram_trade_max_distance_percent: Decimal = Field(default=Decimal("8"), gt=0, le=25)
+    # Stop distance from the entry, at most this percent.
+    telegram_trade_max_stop_percent: Decimal = Field(default=Decimal("10"), gt=0, le=25)
+    # Longest expiry a message may set (hours). The default expiry is end of UTC day.
+    telegram_trade_max_expiry_hours: int = Field(default=72, ge=1, le=168)
+    # Seconds a getUpdates long poll is held open on the dedicated inbound thread.
+    # 0 keeps the existing per-cycle poll (no extra thread).
+    telegram_long_poll_seconds: int = Field(default=0, ge=0, le=50)
     email_alerts_enabled: bool = False
 
     # Interactive provider voice stays unavailable without a verified finite
