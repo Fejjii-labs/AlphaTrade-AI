@@ -1,0 +1,461 @@
+"""Handle trade instructions from the bound owner chat. No confirmation step.
+
+``TelegramPaperActivation`` has already checked the update comes from the bound
+recipient chat. Order of work for one message: claim the update row (a replay
+stops here), parse, validate, size, arm through the executor, reply. Every
+stage is timed. Without an executor nothing is armed and the reply says so.
+
+The executor is the only path to the venue and runs the existing governed
+BloFin DEMO claim (kill switch, epoch, risk caps, daily loss, one entry per
+coin); this module never sends an order itself.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Protocol
+from uuid import UUID
+
+import httpx
+import structlog
+
+from app.core.config import Settings
+from app.db.telegram_trade_instructions import (
+    OPEN_STATES,
+    STATE_ANSWERED,
+    STATE_ARMED,
+    STATE_CANCELLED,
+    STATE_ENTERED,
+    STATE_EXPIRED,
+    STATE_FAILED,
+    STATE_REFUSED,
+)
+from app.telegram_trade_instructions import messages
+from app.telegram_trade_instructions.contracts import (
+    CancelCommand,
+    ListCommand,
+    NeedsInput,
+    NotAnInstruction,
+    RiskSpec,
+    TradeInstruction,
+)
+from app.telegram_trade_instructions.parser import claims, parse
+from app.telegram_trade_instructions.store import InstructionStore
+from app.telegram_trade_instructions.validation import (
+    ArmedPlan,
+    InstructionLimits,
+    MarketReference,
+    Refusal,
+    validate,
+)
+
+logger = structlog.get_logger(__name__)
+
+
+class StageClock:
+    """Milliseconds since the update was received, per stage."""
+
+    def __init__(
+        self, started: float | None = None, *, clock: Callable[[], float] = time.monotonic
+    ):
+        self._clock = clock
+        self._start = clock() if started is None else started
+        self.stages: dict[str, int] = {}
+
+    def mark(self, stage: str) -> int:
+        elapsed = round((self._clock() - self._start) * 1000)
+        self.stages[stage] = elapsed
+        return elapsed
+
+
+@dataclass(frozen=True, slots=True)
+class ArmResult:
+    """What the executor did. ``state`` is ``armed``, ``entered``, ``refused`` or ``failed``."""
+
+    state: str
+    reason: str | None = None
+    message: str | None = None
+    venue_algo_id: str | None = None
+    execution_command_id: UUID | None = None
+
+
+class InstructionExecutor(Protocol):
+    """The governed BloFin DEMO path (phase 1b/1c). Refuses anything but the demo host."""
+
+    def reference(self, instrument: str) -> MarketReference: ...
+
+    def risk_budget(self, risk: RiskSpec) -> Decimal | Refusal: ...
+
+    def arm(
+        self, plan: ArmedPlan, *, instruction_id: UUID, risk_usd: Decimal, stages: StageClock
+    ) -> ArmResult: ...
+
+    def cancel(self, view: messages.InstructionView) -> bool:
+        """True once nothing rests on the venue for this instruction (read back)."""
+        ...
+
+
+class Replier(Protocol):
+    def send(self, *, text: str, keyboard: dict[str, object] | None = None) -> bool: ...
+
+    def answer_callback(self, *, callback_query_id: str, text: str) -> None: ...
+
+    def edit(self, *, message_id: str, text: str) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class InstructionRecipient:
+    organization_id: UUID
+    user_id: UUID
+    bot_id: str
+    chat_id: str
+
+
+@dataclass(slots=True)
+class _Reply:
+    text: str
+    keyboard: dict[str, object] | None = None
+    fields: dict[str, object] = field(default_factory=dict)
+
+
+class TradeInstructionInbound:
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        store: InstructionStore,
+        replier: Replier,
+        recipient: InstructionRecipient,
+        executor: InstructionExecutor | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._settings = settings
+        self._store = store
+        self._replier = replier
+        self._recipient = recipient
+        self._executor = executor
+        self._clock = clock
+
+    @property
+    def limits(self) -> InstructionLimits:
+        return InstructionLimits(
+            max_distance_percent=self._settings.telegram_trade_max_distance_percent,
+            max_stop_percent=self._settings.telegram_trade_max_stop_percent,
+            max_expiry=timedelta(hours=self._settings.telegram_trade_max_expiry_hours),
+        )
+
+    @property
+    def coins(self) -> frozenset[str]:
+        return frozenset(coin.upper() for coin in self._settings.telegram_trade_coins)
+
+    def claims_message(self, text: str) -> bool:
+        return claims(text, self.coins)
+
+    @staticmethod
+    def is_instruction_callback(data: str | None) -> bool:
+        return bool(data) and str(data).startswith(messages.CALLBACK_PREFIX)
+
+    def handle_message(
+        self,
+        *,
+        update_id: int,
+        message_id: str | None,
+        text: str,
+        received_monotonic: float | None = None,
+        sent_at_epoch: int | None = None,
+    ) -> bool:
+        """True when this handler owns the message (including a replay).
+
+        ``sent_at_epoch`` is Telegram's ``message.date`` (whole seconds): the
+        send-to-receive lag is recorded with one-second resolution.
+        """
+
+        stages = StageClock(received_monotonic)
+        outcome = parse(text, self.coins)
+        stages.mark("parsed")
+        if isinstance(outcome, NotAnInstruction):
+            return False
+        if sent_at_epoch is not None:
+            lag = self._clock().timestamp() - sent_at_epoch
+            stages.stages["telegram_to_received"] = max(0, round(lag * 1000))
+        recipient = self._recipient
+        instruction_id = self._store.claim_update(
+            organization_id=recipient.organization_id,
+            user_id=recipient.user_id,
+            bot_id=recipient.bot_id,
+            update_id=update_id,
+            message_id=message_id,
+            received_at=self._clock(),
+            raw_text=text,
+        )
+        if instruction_id is None:
+            logger.info("telegram_instruction_replayed", update_id=update_id)
+            return True
+        if isinstance(outcome, ListCommand):
+            reply = self._list()
+            self._store.record(instruction_id, outcome="list", state=STATE_ANSWERED)
+        elif isinstance(outcome, CancelCommand):
+            reply = self._cancel_command(outcome)
+            self._store.record(
+                instruction_id, outcome="cancel", state=STATE_ANSWERED, coin=outcome.coin
+            )
+        elif isinstance(outcome, NeedsInput):
+            reply = _Reply(messages.format_needs_input(outcome))
+            self._store.record(
+                instruction_id,
+                outcome="needs_input",
+                state=STATE_REFUSED,
+                reason=f"needs_{outcome.missing}"[:80],
+            )
+        else:
+            reply = self._instruction(instruction_id, outcome, stages)
+        self._replier.send(text=reply.text, keyboard=reply.keyboard)
+        stages.mark("replied")
+        self._store.add_latency(instruction_id, stages.stages)
+        logger.info("telegram_instruction_latency", **stages.stages)
+        return True
+
+    def handle_callback(self, *, message_id: str | None, callback_query_id: str, data: str) -> None:
+        instruction_id = messages.parse_cancel_callback(data)
+        view = (
+            None
+            if instruction_id is None
+            else self._store.view(instruction_id, organization_id=self._recipient.organization_id)
+        )
+        if view is None:
+            self._replier.answer_callback(callback_query_id=callback_query_id, text="Not found.")
+            return
+        if view.state not in OPEN_STATES:
+            self._replier.answer_callback(
+                callback_query_id=callback_query_id, text=f"Already {view.state}."
+            )
+            return
+        cancelled = self._cancel_one(view)
+        if not cancelled:
+            self._replier.answer_callback(
+                callback_query_id=callback_query_id,
+                text="Could not cancel on BloFin. Try again.",
+            )
+            return
+        self._replier.answer_callback(callback_query_id=callback_query_id, text="Cancelled.")
+        if message_id:
+            self._replier.edit(message_id=message_id, text=messages.format_cancelled([view]))
+
+    def sweep_expired(self) -> int:
+        """Expire open instructions past their expiry. Returns how many expired."""
+
+        now = self._clock()
+        expired = 0
+        for instruction_id, organization_id in self._store.due_expired(now=now):
+            if organization_id != self._recipient.organization_id:
+                continue
+            view = self._store.view(instruction_id, organization_id=organization_id)
+            if view is None or not self._venue_clear(view):
+                continue
+            if self._store.transition(
+                instruction_id,
+                organization_id=organization_id,
+                from_states=OPEN_STATES,
+                to_state=STATE_EXPIRED,
+                at=now,
+                reason="expired",
+                finished=True,
+            ):
+                expired += 1
+                self._replier.send(text=messages.format_expired(view))
+        return expired
+
+    def _list(self) -> _Reply:
+        views = self._store.open_views(self._recipient.organization_id)
+        return _Reply(messages.format_list(views))
+
+    def _cancel_command(self, command: CancelCommand) -> _Reply:
+        views = self._store.open_views(self._recipient.organization_id, coin=command.coin)
+        cancelled = [view for view in views if self._cancel_one(view)]
+        text = messages.format_cancelled(cancelled)
+        if len(cancelled) < len(views):
+            text += "\nSome could not be cancelled on BloFin. Try again."
+        return _Reply(text)
+
+    def _cancel_one(self, view: messages.InstructionView) -> bool:
+        if not self._venue_clear(view):
+            return False
+        return self._store.transition(
+            view.instruction_id,
+            organization_id=self._recipient.organization_id,
+            from_states=OPEN_STATES,
+            to_state=STATE_CANCELLED,
+            at=self._clock(),
+            reason="owner_cancelled",
+            finished=True,
+        )
+
+    def _venue_clear(self, view: messages.InstructionView) -> bool:
+        if self._executor is None:
+            return True
+        try:
+            return self._executor.cancel(view)
+        except Exception:
+            logger.warning("telegram_instruction_cancel_failed", exc_info=True)
+            return False
+
+    def _instruction(
+        self, instruction_id: UUID, instruction: TradeInstruction, stages: StageClock
+    ) -> _Reply:
+        base: dict[str, object] = {
+            "outcome": "instruction",
+            "parsed": instruction.to_payload(),
+            "coin": instruction.coin,
+            "side": instruction.side.value,
+            "kind": instruction.kind.value,
+            "level": instruction.level,
+            "stop": instruction.stop,
+        }
+        executor = self._executor
+        if executor is None or not self._settings.telegram_trade_instructions_enabled:
+            self._store.record(
+                instruction_id, state=STATE_REFUSED, reason="execution_unavailable", **base
+            )
+            return _Reply(messages.format_unavailable())
+        try:
+            reference = executor.reference(instruction.instrument)
+        except Exception:
+            logger.warning("telegram_instruction_price_unavailable", coin=instruction.coin)
+            return self._refuse(
+                instruction_id,
+                base,
+                Refusal(
+                    "price_unavailable", f"No current {instruction.coin} price on BloFin demo."
+                ),
+            )
+        plan = validate(instruction, reference=reference, now=self._clock(), limits=self.limits)
+        stages.mark("validated")
+        if isinstance(plan, Refusal):
+            return self._refuse(instruction_id, base, plan)
+        risk_usd = executor.risk_budget(plan.risk)
+        if isinstance(risk_usd, Refusal):
+            return self._refuse(instruction_id, base, risk_usd)
+        self._store.record(
+            instruction_id,
+            trigger_direction=plan.trigger_direction,
+            plan=_plan_payload(plan),
+            risk_usd=risk_usd,
+            expires_at=plan.expires_at,
+            **base,
+        )
+        try:
+            result = executor.arm(
+                plan, instruction_id=instruction_id, risk_usd=risk_usd, stages=stages
+            )
+        except Exception:
+            logger.error("telegram_instruction_arm_failed", exc_info=True)
+            result = ArmResult(state=STATE_FAILED, reason="executor_error")
+        stages.mark("armed")
+        return self._after_arm(instruction_id, plan, risk_usd, result)
+
+    def _after_arm(
+        self, instruction_id: UUID, plan: ArmedPlan, risk_usd: Decimal, result: ArmResult
+    ) -> _Reply:
+        now = self._clock()
+        if result.state in {STATE_ARMED, STATE_ENTERED}:
+            self._store.record(
+                instruction_id,
+                state=result.state,
+                armed_at=now,
+                venue_algo_id=result.venue_algo_id,
+                execution_command_id=result.execution_command_id,
+            )
+            entered = result.state == STATE_ENTERED
+            return _Reply(
+                messages.format_armed(plan, risk_usd=risk_usd, entered=entered),
+                keyboard=None if entered else messages.cancel_keyboard(instruction_id),
+            )
+        state = STATE_FAILED if result.state == STATE_FAILED else STATE_REFUSED
+        self._store.record(
+            instruction_id, state=state, reason=(result.reason or state)[:80], finished_at=now
+        )
+        text = result.message or "Nothing was sent."
+        return _Reply(f"Not armed: {text}")
+
+    def _refuse(self, instruction_id: UUID, base: dict[str, object], refusal: Refusal) -> _Reply:
+        self._store.record(
+            instruction_id,
+            state=STATE_REFUSED,
+            reason=refusal.reason[:80],
+            finished_at=self._clock(),
+            **base,
+        )
+        return _Reply(messages.format_refusal(refusal))
+
+
+def _plan_payload(plan: ArmedPlan) -> dict[str, object]:
+    return {
+        "entry_reference": str(plan.entry_reference),
+        "reference_price": str(plan.reference.price),
+        "reference_source": plan.reference.source,
+        "reference_observed_at": plan.reference.observed_at.isoformat(),
+        "targets": [
+            {"price": str(t.price), "fraction": str(t.fraction), "r": str(t.r_multiple)}
+            for t in plan.targets
+        ],
+        "runner_fraction": str(plan.runner_fraction),
+    }
+
+
+class BotApiReplier:
+    """Bot API calls for the bound chat over one keep-alive HTTP client.
+
+    Failures are logged without the token or chat id. Text is sent verbatim.
+    """
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        chat_id: str,
+        client: httpx.Client | None = None,
+    ) -> None:
+        from app.providers.alert_delivery.telegram import telegram_http_send_timeout_seconds
+
+        self._token = settings.telegram_bot_token.strip()
+        self._chat_id = chat_id
+        self._client = client or httpx.Client(
+            timeout=telegram_http_send_timeout_seconds(settings.telegram_timeout_seconds)
+        )
+
+    def send(self, *, text: str, keyboard: dict[str, object] | None = None) -> bool:
+        body: dict[str, object] = {"chat_id": self._chat_id, "text": text}
+        if keyboard is not None:
+            body["reply_markup"] = keyboard
+        return self._call("sendMessage", body)
+
+    def answer_callback(self, *, callback_query_id: str, text: str) -> None:
+        self._call("answerCallbackQuery", {"callback_query_id": callback_query_id, "text": text})
+
+    def edit(self, *, message_id: str, text: str) -> None:
+        self._call(
+            "editMessageText", {"chat_id": self._chat_id, "message_id": message_id, "text": text}
+        )
+
+    def _call(self, method: str, body: dict[str, object]) -> bool:
+        if not self._token:
+            return False
+        try:
+            response = self._client.post(
+                f"https://api.telegram.org/bot{self._token}/{method}", json=body
+            )
+        except Exception as exc:
+            logger.warning(
+                "telegram_instruction_reply_failed", method=method, error_class=type(exc).__name__
+            )
+            return False
+        if response.status_code >= 400:
+            logger.info(
+                "telegram_instruction_reply_refused", method=method, status=response.status_code
+            )
+            return False
+        return True
