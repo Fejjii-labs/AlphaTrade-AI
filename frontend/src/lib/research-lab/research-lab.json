@@ -1,6 +1,6 @@
 {
   "source": "research/lab/leaderboard.csv",
-  "updated": "2026-12-06T08:57:47Z",
+  "updated": "2026-12-06T22:33:24Z",
   "passRule": {
     "primarySlippageBps": 3,
     "slippageBps": [
@@ -38,6 +38,90 @@
     "baselineVersion": 2
   },
   "runs": [
+    {
+      "key": "54:filter-vol-max-67:dev",
+      "timestamp": "2026-12-06T22:33:24Z",
+      "title": "Filter vol max 67",
+      "hypothesis": "Skip signals taken when the last closed 1h ATR% is above the 67th percentile of the previous 720 hours (or unknown): in the dev v2 loser diagnostics the high-volatility third lost 16.7R while the middle third made 20.5R, so breaks in already-stretched volatility look like the entries that fail, while normal-volatility winners are kept.",
+      "set": "dev",
+      "setVersion": 2,
+      "baselineVersion": 2,
+      "slippageBps": 3,
+      "trades": 791,
+      "tradesTaken": 451,
+      "rPerTradeBase": 0.00536,
+      "rPerTradeCandidate": 0.02345,
+      "diff": 0.01809,
+      "ciLow": -0.04329,
+      "ciHigh": 0.07947,
+      "losersFixed": 217,
+      "winnersBroken": 123,
+      "periodsBetter": 1,
+      "periodsTotal": 2,
+      "passed": false,
+      "fingerprint": "e168457d",
+      "ideaIds": [],
+      "detail": {
+        "file": "725213da90db_dev.json",
+        "trades": true
+      }
+    },
+    {
+      "key": "53:skip-tf-30m:dev",
+      "timestamp": "2026-12-06T22:33:23Z",
+      "title": "Skip tf 30m",
+      "hypothesis": "Skip the 30m timeframe (Nested only; D-line trades are 1h): 30m is the one timeframe that lost money on both trade set versions (v1 -0.054R, v2 -0.079R per trade, negative in both dev years on v2), so its setups look like noise between the 15m trend-filtered and the 1h setups rather than bad exits.",
+      "set": "dev",
+      "setVersion": 2,
+      "baselineVersion": 2,
+      "slippageBps": 3,
+      "trades": 791,
+      "tradesTaken": 548,
+      "rPerTradeBase": 0.00536,
+      "rPerTradeCandidate": 0.02976,
+      "diff": 0.0244,
+      "ciLow": -0.02647,
+      "ciHigh": 0.07526,
+      "losersFixed": 154,
+      "winnersBroken": 89,
+      "periodsBetter": 2,
+      "periodsTotal": 2,
+      "passed": false,
+      "fingerprint": "59a9ecaf",
+      "ideaIds": [],
+      "detail": {
+        "file": "19c38f162284_dev.json",
+        "trades": true
+      }
+    },
+    {
+      "key": "52:skip-stage-n3-plus:dev",
+      "timestamp": "2026-12-06T22:33:22Z",
+      "title": "Skip stage n3 plus",
+      "hypothesis": "Skip Nested setups at stage N3 and later: a third or later nested pullback comes late in an extended move, and on dev v2 stage N3 lost 20.1R over 85 trades (negative in both years) while stage N2 broke even; D-line trades carry no stage and are unchanged.",
+      "set": "dev",
+      "setVersion": 2,
+      "baselineVersion": 2,
+      "slippageBps": 3,
+      "trades": 791,
+      "tradesTaken": 684,
+      "rPerTradeBase": 0.00536,
+      "rPerTradeCandidate": 0.02347,
+      "diff": 0.01811,
+      "ciLow": -0.01415,
+      "ciHigh": 0.05038,
+      "losersFixed": 70,
+      "winnersBroken": 37,
+      "periodsBetter": 2,
+      "periodsTotal": 2,
+      "passed": false,
+      "fingerprint": "84ceed00",
+      "ideaIds": [],
+      "detail": {
+        "file": "60ce294b6666_dev.json",
+        "trades": true
+      }
+    },
     {
       "key": "51:planned-reward-next-level:dev",
       "timestamp": "2026-12-06T08:57:47Z",
