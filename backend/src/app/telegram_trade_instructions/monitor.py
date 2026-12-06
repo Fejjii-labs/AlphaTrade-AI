@@ -87,8 +87,32 @@ class ConditionMonitor:
                 if watch.instrument == instrument
                 and timeframe in {"1m", watch.watched.conditions.close_timeframe}
             ]
+        self._settle(instrument, due, forming=None)
+
+    def on_candle_update(self, instrument: str, timeframe: str, candle: Candle) -> None:
+        """Feed callback on every push (``on_update``): plain levels only.
+
+        A level with no condition triggers on the touch itself, inside the
+        forming candle, within about one push (~1 s). Conditional levels wait
+        for the candle close (``on_candle_close``).
+        """
+
+        if timeframe != "1m":
+            return
+        with self._lock:
+            due = [
+                (identity, watch)
+                for identity, watch in self._watches.items()
+                if watch.instrument == instrument and not watch.watched.conditions.any
+            ]
+        if due:
+            self._settle(instrument, due, forming=candle)
+
+    def _settle(
+        self, instrument: str, due: list[tuple[UUID, _Watch]], *, forming: Candle | None
+    ) -> None:
         for identity, watch in due:
-            decision = self._decide(watch)
+            decision = self._decide(watch, forming=forming)
             with self._lock:
                 if identity not in self._watches:
                     continue  # cancelled or met on another close meanwhile
@@ -109,14 +133,23 @@ class ConditionMonitor:
             except Exception:
                 logger.error("telegram_instruction_condition_callback_failed", exc_info=True)
 
-    def _decide(self, watch: _Watch) -> Decision:
+    def _decide(self, watch: _Watch, *, forming: Candle | None = None) -> Decision:
         close_tf = watch.watched.conditions.close_timeframe
-        fresh = self._feed.is_fresh(watch.instrument, "1m") and (
-            close_tf is None or self._feed.is_fresh(watch.instrument, close_tf)
-        )
+        closed = self._feed.closed_candles(watch.instrument, "1m")
+        if forming is not None:
+            try:
+                fresh = self._feed.reference(watch.instrument).is_live
+            except LookupError:
+                fresh = False
+            candles = (*closed, forming)
+        else:
+            fresh = self._feed.is_fresh(watch.instrument, "1m") and (
+                close_tf is None or self._feed.is_fresh(watch.instrument, close_tf)
+            )
+            candles = closed
         return evaluate(
             watch.watched,
-            candles=self._feed.closed_candles(watch.instrument, "1m"),
+            candles=candles,
             close_candles=()
             if close_tf is None
             else self._feed.closed_candles(watch.instrument, close_tf),

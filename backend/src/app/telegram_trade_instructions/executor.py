@@ -31,7 +31,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
 from app.providers.exchange.blofin_client import BloFinClient
-from app.providers.exchange.governed_blofin import GovernedBloFinDemoProvider
+from app.providers.exchange.governed_blofin import (
+    DemoVenueSnapshot,
+    GovernedBloFinDemoProvider,
+)
 from app.telegram_trade_instructions.conditions import (
     Decision,
     WatchedInstruction,
@@ -314,7 +317,9 @@ class GovernedDemoInstructionExecutor:
         stages.mark("claimed")
         if blocked is not None or command_id is None:
             return _refused(blocked or "execution_blocked")
-        sent = self._dispatch(command_id, semantic.revision_id, provider)
+        # The snapshot just read is reused by the send (under 3 s, same checks):
+        # one POST instead of a second full set of reads (latency route R5).
+        sent = self._dispatch(command_id, semantic.revision_id, provider, snapshot)
         stages.mark("order_acknowledged")
         if not sent:
             return ArmResult(
@@ -423,7 +428,11 @@ class GovernedDemoInstructionExecutor:
         return result.command_id, None
 
     def _dispatch(
-        self, command_id: UUID, revision_id: UUID, provider: GovernedBloFinDemoProvider
+        self,
+        command_id: UUID,
+        revision_id: UUID,
+        provider: GovernedBloFinDemoProvider,
+        snapshot: DemoVenueSnapshot | None = None,
     ) -> bool:
         from app.db.models import TradePlanRevision as PlanRow
         from app.schemas.execution_protocol import VenueSubmitEffectState
@@ -458,6 +467,7 @@ class GovernedDemoInstructionExecutor:
                 provider=provider,
                 settings=self._settings,
                 plan=plan,
+                venue_snapshot=snapshot,
             )
             session.commit()
             return (
@@ -517,7 +527,7 @@ def governed_demo_provider_factory(
         from app.services.partial_exits.flags import BLOFIN_DEMO_VENUE, partial_exits_enabled
 
         provider = GovernedBloFinDemoProvider(
-            build_blofin_client(settings),
+            build_blofin_client(settings, keep_alive=True),
             partial_exits=partial_exits_enabled(settings, BLOFIN_DEMO_VENUE),
         )
         provider.flat_per_instrument = demo_data_mode_enabled(settings)

@@ -124,7 +124,10 @@ def build_governed_executor(
         provider_factory=governed_demo_provider_factory(settings),
     )
     monitors: list[ConditionMonitor] = []
-    feed = BloFinCandleFeed(on_close=lambda *closed: monitors[0].on_candle_close(*closed))
+    feed = BloFinCandleFeed(
+        on_close=lambda *closed: monitors[0].on_candle_close(*closed),
+        on_update=lambda *pushed: monitors[0].on_candle_update(*pushed),
+    )
     monitor = ConditionMonitor(
         feed, on_met=executor.on_condition_met, on_skip=executor.on_condition_skipped
     )

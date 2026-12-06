@@ -147,6 +147,31 @@ class DemoOrderEvidence:
     native_account_uid: str | None = None
 
 
+REUSED_SNAPSHOT_MAX_AGE_SECONDS = 3
+
+
+def _reusable_snapshot(
+    snapshot: DemoVenueSnapshot | None,
+    *,
+    plan: TradePlanRevision,
+    now: datetime,
+    required_leverage: Decimal | None,
+    margin_mode: str,
+) -> bool:
+    """A caller's snapshot of this plan's coin and side, read under 3 s ago."""
+
+    if snapshot is None:
+        return False
+    for observed in (snapshot.observed_at, snapshot.account_observed_at):
+        if not 0 <= (now - observed).total_seconds() < REUSED_SNAPSHOT_MAX_AGE_SECONDS:
+            return False
+    if snapshot.instrument != plan.execution_instrument or snapshot.book.side is not plan.side:
+        return False
+    if required_leverage is not None and snapshot.account_leverage != required_leverage:
+        return False
+    return snapshot.margin_mode == margin_mode
+
+
 def _rows(data: Any) -> list[dict[str, Any]]:
     if isinstance(data, dict):
         return [data]
@@ -627,9 +652,22 @@ class GovernedBloFinDemoProvider:
         return result
 
     def submit(
-        self, *, plan: TradePlanRevision, client_order_id: str, before_post: Callable[[], None]
+        self,
+        *,
+        plan: TradePlanRevision,
+        client_order_id: str,
+        before_post: Callable[[], None],
+        snapshot: DemoVenueSnapshot | None = None,
     ) -> str:
-        """One POST, with stop and target attached to the entry order."""
+        """One POST, with stop and target attached to the entry order.
+
+        ``snapshot``: a governed snapshot the caller read for this plan at most
+        ``REUSED_SNAPSHOT_MAX_AGE_SECONDS`` ago (Telegram "now" trades, latency
+        route R5). Every check below runs against it unchanged, and the POST
+        still requires it to be under 10 s old, the same staleness rule a fresh
+        read gets. Anything else (older, other coin or side, other leverage or
+        margin mode) reads a fresh snapshot as before.
+        """
         exits = plan.risk_and_exits
         ladder = (
             len(exits.targets) != 1
@@ -651,14 +689,22 @@ class GovernedBloFinDemoProvider:
         # was set and read back just before the claim, so any drift refuses; other
         # plans trade at the account's existing leverage.
         required_leverage, required_mode = demo_plan_leverage(plan)
-        snapshot = self.snapshot(
-            symbol=plan.execution_instrument.replace("-", ""),
+        if not _reusable_snapshot(
+            snapshot,
+            plan=plan,
             now=self._clock(),
-            side=plan.side,
-            quantity=plan.quantity.value,
             required_leverage=required_leverage,
             margin_mode=required_mode,
-        )
+        ):
+            snapshot = self.snapshot(
+                symbol=plan.execution_instrument.replace("-", ""),
+                now=self._clock(),
+                side=plan.side,
+                quantity=plan.quantity.value,
+                required_leverage=required_leverage,
+                margin_mode=required_mode,
+            )
+        assert snapshot is not None
         rules = plan.instrument_rules
         if (snapshot.tick, snapshot.lot, snapshot.minimum, snapshot.multiplier) != (
             rules.tick_size,

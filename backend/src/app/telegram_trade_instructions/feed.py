@@ -162,6 +162,7 @@ class BloFinCandleFeed:
         url: str = DEMO_PUBLIC_WS_URL,
         connect: Connect | None = None,
         on_close: OnClose | None = None,
+        on_update: OnClose | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         ping_seconds: float = 20.0,
         stale_after_seconds: float = 10.0,
@@ -174,6 +175,9 @@ class BloFinCandleFeed:
         self._url = url
         self._connect = connect or _websockets_connect
         self._on_close = on_close
+        # Every push with the newest candle (forming or closed): plain levels
+        # trigger within a push (~1 s) of the touch, not at the candle close.
+        self._on_update = on_update
         self._clock = clock
         self._ping = ping_seconds
         self._stale_after = stale_after_seconds
@@ -354,6 +358,7 @@ class BloFinCandleFeed:
             return []
         now = self._clock()
         closed: list[tuple[str, str, Candle]] = []
+        newest: Candle | None = None
         with self._lock:
             self._last_seen[(instrument, timeframe)] = now
             for row in rows:
@@ -361,6 +366,7 @@ class BloFinCandleFeed:
                 if parsed is None:
                     continue
                 candle, confirmed = parsed
+                newest = candle
                 for done in self._book.apply(instrument, timeframe, candle, confirmed):
                     closed.append((instrument, timeframe, done))
         if self._on_close is not None:
@@ -369,6 +375,11 @@ class BloFinCandleFeed:
                     self._on_close(*item)
                 except Exception:
                     logger.warning("blofin_feed_on_close_failed", exc_info=True)
+        if self._on_update is not None and newest is not None:
+            try:
+                self._on_update(instrument, timeframe, newest)
+            except Exception:
+                logger.warning("blofin_feed_on_update_failed", exc_info=True)
         return closed
 
     def _close_connection(self) -> None:

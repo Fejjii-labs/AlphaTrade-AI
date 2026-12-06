@@ -86,13 +86,21 @@ def _world(**settings_updates: object):
         **settings_updates,
     )
     venue = Venue(PRICE, leverage="10", margin_mode="isolated")
+    calls: list[str] = []
+
+    def counted(request: httpx.Request) -> httpx.Response:
+        calls.append(f"{request.method} {request.url.path}")
+        return venue.handle(request)
+
+    venue.calls = calls  # type: ignore[attr-defined]
     client = BloFinClient(
         base_url=settings.blofin_demo_rest_base_url,
         api_key="simulated-key",
         api_secret="simulated-secret",
         api_passphrase="simulated-pass",
-        transport=httpx.MockTransport(venue.handle),
+        transport=httpx.MockTransport(counted),
         sleeper=lambda _: None,
+        keep_alive=True,
     )
     provider = GovernedBloFinDemoProvider(client, clock=lambda: EVALUATED_AT)
     executor = GovernedDemoInstructionExecutor(
@@ -120,6 +128,7 @@ def test_now_trade_goes_through_claim_send_reconcile_and_journal() -> None:
     assert risk == Decimal("100")  # 1% of the 10,000 demo equity
     stages = StageClock()
     instruction_id = uuid4()
+    venue.calls.clear()  # type: ignore[attr-defined]
     result = executor.arm(
         _armed("long BTC now sl 59400"),
         instruction_id=instruction_id,
@@ -128,6 +137,11 @@ def test_now_trade_goes_through_claim_send_reconcile_and_journal() -> None:
     )
     assert result.state == "entered", result
     assert venue.post_count == 1
+    # Latency route R5: one governed read set, reused by the send, then one POST.
+    sent = venue.calls  # type: ignore[attr-defined]
+    assert sent[-1] == "POST /api/v1/trade/order"
+    assert sent.count("GET /api/v1/market/books") == 1, sent
+    assert len(sent) <= 12, sent
     assert venue.order is not None and venue.order["side"] == "buy"
     # Stepped exits are off in these settings: one full target with attached TP/SL.
     assert Decimal(venue.order["slTriggerPrice"]) == Decimal("59400")
