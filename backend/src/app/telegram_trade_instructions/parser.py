@@ -97,6 +97,7 @@ _COIN = re.compile(r"^[a-z][a-z0-9]{1,9}$")
 _DURATION = re.compile(r"^(\d{1,3})(m|min|mins|h|hr|hrs|d)$")
 
 # Clauses removed before the word walk. Order matters: longer phrases first.
+_RAW = re.compile(r"\b(?:instant|limit|raw|no\s+guards?)\b")
 _VOLUME = re.compile(
     r"\b(?:if\s+|when\s+|only\s+if\s+)?(?:the\s+)?(?:vol|volume)\s+(?:slows?|slowing|"
     r"drops?|dries\s+up|fades?)(?:\s+down)?\b"
@@ -200,6 +201,10 @@ def _parse_trade(text: str, coins: frozenset[str]) -> ParseOutcome:
         return NeedsInput("stop", "A stop is required. Add 'sl <price>'.")
     if conditions.close_timeframe == "invalid":
         return NeedsInput("conditions", "Candle closes work on 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h.")
+    if conditions.raw and conditions.any:
+        return NeedsInput("conditions", "'instant' means no conditions; drop one of them.")
+    if now and conditions.raw:
+        return NeedsInput("entry", "'instant' needs an entry price; 'now' is already instant.")
     if now and conditions.any:
         return NeedsInput("entry", "Conditions need an entry price, not 'now'.")
     if len(targets) > MAX_TARGETS:
@@ -293,6 +298,8 @@ def _coin(word: str, coins: frozenset[str]) -> str | None:
 
 
 def _conditions(text: str) -> tuple[Conditions, str]:
+    raw = bool(_RAW.search(text))
+    text = _RAW.sub(" ", text)
     volume = bool(_VOLUME.search(text))
     text = _VOLUME.sub(" ", text)
     spike = bool(_SPIKE.search(text))
@@ -312,6 +319,7 @@ def _conditions(text: str) -> tuple[Conditions, str]:
             no_spike=spike,
             close_timeframe=timeframe,
             close_direction=direction,
+            raw=raw,
         ),
         text,
     )
