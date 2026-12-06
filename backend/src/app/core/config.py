@@ -242,6 +242,10 @@ class Settings(BaseSettings):
     # are parsed and answered by app.telegram_trade_instructions instead of the agent.
     # BloFin DEMO only; nothing here can reach a live order path.
     telegram_trade_instructions_enabled: bool = False
+    # Phase 3: when the grammar cannot read an instruction-shaped message, ask the
+    # tier B model (LLM_TIER_B_MODEL) to fill the same structured instruction.
+    # Off by default (each fallback is one model call).
+    telegram_trade_llm_fallback_enabled: bool = False
     # Coins an instruction may name (base coin, USDT perpetual on BloFin demo).
     telegram_trade_coins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["BTC", "ETH", "SOL", "ZEC", "TAO", "HYPE"]
