@@ -120,7 +120,10 @@ def test_holdout_rows_never_get_a_file_even_when_a_result_exists(lab):
 
 
 def test_an_older_run_of_a_rerun_candidate_gets_no_file(lab):
-    row = dict(_rows(lab)[0], timestamp_utc="2026-12-09T00:00:00Z")  # a later re-run, result not stored
+    rows = _rows(lab)
+    # A candidate with exactly one run so far (later loops may re-run any candidate).
+    once = next(r for r in rows if sum(x["candidate_hash"] == r["candidate_hash"] for x in rows) == 1)
+    row = dict(once, timestamp_utc="2026-12-09T00:00:00Z")  # a later re-run, result not stored
     _append(lab, row)
     runs = [r for r in export_web.runs(str(lab)) if r["fingerprint"] == row["candidate_hash"][:8]]
     assert [r["detail"] is None for r in runs] == [True, False]  # newest first: the re-run has none
