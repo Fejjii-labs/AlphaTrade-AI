@@ -56745,7 +56745,8 @@
             "default": "CanonicalTradePlanContentV1",
             "enum": [
               "CanonicalTradePlanContentV1",
-              "ManualDemoTradePlanV1"
+              "ManualDemoTradePlanV1",
+              "OwnerInstructionTradePlanV1"
             ],
             "title": "Schema Version",
             "type": "string"
