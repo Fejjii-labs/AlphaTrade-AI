@@ -1,0 +1,192 @@
+"""Conditions for standing Telegram instructions, evaluated on closed candles. Pure.
+
+Conservative by design: missing data, a stale feed or too few candles never
+trigger. Defaults (parameters, see ``ConditionParameters``; plan section 6):
+
+- **volume slows**: mean volume of the last ``slow_recent=3`` closed candles is
+  below ``slow_ratio=0.6`` x the mean of the ``slow_baseline=20`` before them.
+- **no big pump / dump** (counter-trend guard): a short is blocked while the
+  close is more than ``spike_atr_multiple=2.5`` x ATR(14) above the lowest low of
+  the last ``spike_lookback=5`` candles (a pump); a long mirrors it (a dump).
+- **close beyond**: a closed candle of the stated timeframe closes beyond the
+  level in the stated direction.
+- The level must have been **reached** (high >= level when it rises to it,
+  low <= level when it falls to it) on a candle that closed after arming, and
+  the triggering close must still be within ``max_chase_r=0.5`` R of the level
+  on the stop's far side, so a late trigger never chases a move.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+
+from app.telegram_trade_instructions.contracts import Conditions, Side
+
+TIMEFRAME_SECONDS: dict[str, int] = {
+    "1m": 60,
+    "3m": 180,
+    "5m": 300,
+    "15m": 900,
+    "30m": 1800,
+    "1h": 3600,
+    "2h": 7200,
+    "4h": 14400,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Candle:
+    open_time: datetime
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: Decimal
+
+    def close_time(self, timeframe: str) -> datetime:
+        return self.open_time + timedelta(seconds=TIMEFRAME_SECONDS[timeframe])
+
+
+@dataclass(frozen=True, slots=True)
+class ConditionParameters:
+    slow_recent: int = 3
+    slow_baseline: int = 20
+    slow_ratio: Decimal = Decimal("0.6")
+    spike_lookback: int = 5
+    atr_period: int = 14
+    spike_atr_multiple: Decimal = Decimal("2.5")
+    max_chase_r: Decimal = Decimal("0.5")
+
+
+@dataclass(frozen=True, slots=True)
+class WatchedInstruction:
+    """What the evaluator needs from an armed standing instruction."""
+
+    side: Side
+    level: Decimal
+    stop: Decimal
+    trigger_direction: str  # "rises_to" | "falls_to"
+    conditions: Conditions
+    armed_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    met: bool
+    reason: str
+
+
+def volume_slows(candles: Sequence[Candle], params: ConditionParameters) -> bool | None:
+    """None when there are not enough closed candles to decide."""
+
+    need = params.slow_recent + params.slow_baseline
+    if len(candles) < need:
+        return None
+    window = candles[-need:]
+    baseline = window[: params.slow_baseline]
+    recent = window[params.slow_baseline :]
+    base_mean = sum((c.volume for c in baseline), Decimal(0)) / len(baseline)
+    recent_mean = sum((c.volume for c in recent), Decimal(0)) / len(recent)
+    if base_mean <= 0:
+        return None
+    return recent_mean < params.slow_ratio * base_mean
+
+
+def average_true_range(candles: Sequence[Candle], period: int) -> Decimal | None:
+    if len(candles) < period + 1:
+        return None
+    ranges: list[Decimal] = []
+    for previous, current in zip(candles[-period - 1 : -1], candles[-period:], strict=True):
+        ranges.append(
+            max(
+                current.high - current.low,
+                abs(current.high - previous.close),
+                abs(current.low - previous.close),
+            )
+        )
+    return sum(ranges, Decimal(0)) / period
+
+
+def spike_blocks(candles: Sequence[Candle], side: Side, params: ConditionParameters) -> bool | None:
+    """True while the latest move is a pump (short) or dump (long) beyond the ATR bound."""
+
+    atr = average_true_range(candles, params.atr_period)
+    if atr is None or atr <= 0 or len(candles) < params.spike_lookback:
+        return None
+    recent = candles[-params.spike_lookback :]
+    close = candles[-1].close
+    if side is Side.SHORT:
+        move = close - min(c.low for c in recent)
+    else:
+        move = max(c.high for c in recent) - close
+    return move > params.spike_atr_multiple * atr
+
+
+def level_reached(candle: Candle, *, level: Decimal, trigger_direction: str) -> bool:
+    if trigger_direction == "rises_to":
+        return candle.high >= level
+    return candle.low <= level
+
+
+def close_beyond(candle: Candle, *, level: Decimal, direction: str) -> bool:
+    return candle.close > level if direction == "above" else candle.close < level
+
+
+def evaluate(
+    watched: WatchedInstruction,
+    *,
+    candles: Sequence[Candle],
+    close_candles: Sequence[Candle] = (),
+    feed_fresh: bool,
+    params: ConditionParameters | None = None,
+) -> Decision:
+    """Decide on one candle close. ``candles`` are closed 1m candles, oldest first.
+
+    ``close_candles`` are closed candles of the instruction's close timeframe
+    when it has one. Every refusal names its reason; none triggers.
+    """
+
+    p = params or ConditionParameters()
+    if not feed_fresh:
+        return Decision(False, "feed_stale")
+    if not candles:
+        return Decision(False, "no_candles")
+    since_armed = [c for c in candles if c.open_time >= watched.armed_at]
+    if not any(
+        level_reached(c, level=watched.level, trigger_direction=watched.trigger_direction)
+        for c in since_armed
+    ):
+        return Decision(False, "level_not_reached")
+    last = candles[-1]
+    risk = abs(watched.level - watched.stop)
+    long = watched.side is Side.LONG
+    if (long and last.close <= watched.stop) or (not long and last.close >= watched.stop):
+        return Decision(False, "beyond_stop")
+    chase = (last.close - watched.level) if long else (watched.level - last.close)
+    if chase > p.max_chase_r * risk:
+        return Decision(False, "moved_away")
+    conditions = watched.conditions
+    if conditions.close_timeframe is not None:
+        closes = [c for c in close_candles if c.open_time >= watched.armed_at]
+        if not closes:
+            return Decision(False, "close_pending")
+        if not close_beyond(
+            closes[-1], level=watched.level, direction=conditions.close_direction or "above"
+        ):
+            return Decision(False, "close_not_beyond")
+    if conditions.volume_slows:
+        slows = volume_slows(candles, p)
+        if slows is None:
+            return Decision(False, "volume_history_short")
+        if not slows:
+            return Decision(False, "volume_not_slowing")
+    if conditions.no_spike:
+        blocked = spike_blocks(candles, watched.side, p)
+        if blocked is None:
+            return Decision(False, "atr_history_short")
+        if blocked:
+            return Decision(False, "spike_in_progress")
+    return Decision(True, "conditions_met")

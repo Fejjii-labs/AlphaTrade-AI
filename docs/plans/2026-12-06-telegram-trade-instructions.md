@@ -275,3 +275,15 @@ iterating; the full backend gate once at the merge-ready head
   inbound handler, demo-only composition gate) and `-intake` (controller hook,
   long-poll lane, projection wiring).
 - R1 uses long polling instead of a webhook (section 3).
+- Phase 2 (`-conditions`, stacked on `-intake`) ships ahead of phase 1b because
+  1b waits on decision D1. It adds the demo public WebSocket candle feed, the
+  condition evaluator and a monitor that calls back once per met instruction;
+  nothing starts the feed until the executor (1b) exists to act on a met
+  condition. The feed uses `websockets` (already installed through
+  `uvicorn[standard]`; no lockfile change). Section 6 defaults are implemented
+  as `ConditionParameters`; one more conservative rule was added: the
+  triggering close must still be within 0.5R of the level (no chasing) and on
+  the entry side of the stop.
+- Measured on the dev container (no network): parse 17–45 µs per message,
+  validation ~8 µs. Venue and Telegram latencies are not measured: no demo
+  credentials or Telegram calls are used by the agent.
