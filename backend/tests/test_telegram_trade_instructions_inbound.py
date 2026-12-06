@@ -766,3 +766,23 @@ def test_a_skip_on_one_replica_does_not_cancel_a_trigger_on_another() -> None:
     assert world.inbound.try_trigger(row.id)
     world.inbound.executor_event(row.id, ArmResult(state="skipped"), "stop_traded")
     assert row.state == "triggered"
+
+
+def test_the_parser_price_hint_comes_from_the_live_feed_only() -> None:
+    executor, monitor, _ = _level_executor()
+    assert executor.cached_price("SOL-USDT") is None  # no feed: no venue call either
+
+    class _Feed:
+        live = True
+
+        def reference(self, instrument: str) -> MarketReference:
+            if instrument != "SOL-USDT":
+                raise LookupError(instrument)
+            return MarketReference(price=D("182"), observed_at=NOW, source="ws", is_live=self.live)
+
+    feed = _Feed()
+    monitor.feed = feed  # type: ignore[attr-defined]
+    assert executor.cached_price("SOL-USDT") == D("182")
+    assert executor.cached_price("BTC-USDT") is None
+    feed.live = False
+    assert executor.cached_price("SOL-USDT") is None

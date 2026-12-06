@@ -134,6 +134,18 @@ class GovernedDemoInstructionExecutor:
 
     # ------------------------------------------------------------ InstructionExecutor
 
+    def cached_price(self, instrument: str) -> Decimal | None:
+        """The live feed's price with no venue call (the parser's ``185,190`` hint)."""
+
+        feed = getattr(self._monitor, "feed", None)
+        if feed is None:
+            return None
+        try:
+            reference: MarketReference = feed.reference(instrument)
+        except LookupError:
+            return None
+        return reference.price if reference.is_live else None
+
     def reference(self, instrument: str) -> MarketReference:
         monitor = self._monitor
         feed = getattr(monitor, "feed", None)
