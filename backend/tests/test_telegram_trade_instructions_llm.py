@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any, cast
 
+import pytest
+
 from app.core.config import Settings
 from app.core.prompt_registry import PromptRecord, load_prompt_record
-from app.telegram_trade_instructions.contracts import NeedsInput, Side, TradeInstruction
+from app.telegram_trade_instructions.contracts import (
+    NeedsInput,
+    NotAnInstruction,
+    RiskKind,
+    Side,
+    TradeInstruction,
+)
 from app.telegram_trade_instructions.inbound import TradeInstructionInbound
 from app.telegram_trade_instructions.llm_fallback import (
     LlmInstructionReader,
+    imperative,
     message_numbers,
 )
 from app.telegram_trade_instructions.parser import DEFAULT_COINS, parse
@@ -129,3 +139,92 @@ def test_inbound_records_parser_and_prompt_provenance() -> None:
     assert row.fields["prompt_sha256"] == prompt.sha256
     assert "llm" in row.latency
     assert replier.sent[-1][0].startswith("✅ Armed: BTC short")
+
+
+# --------------------------------------------------------------- second review (#649)
+
+
+def _read(**fields: object) -> object:
+    return _reader(_answer(**fields)).read(OWNER_MESSAGE, coins=DEFAULT_COINS).outcome
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"coin": "BTC sl 1 tp 2"},  # free text in a field is never spliced into grammar
+        {"coin": "ETH"},  # listed, but not the coin the owner wrote
+        {"coin": "PEPE"},
+        {"side": "long"},  # the message says short
+        {"stop": "99200 tp 1"},
+        {"stop": "9.92e4"},
+        {"stop": "-99200"},
+        {"level": "98500; long eth now"},
+        {"targets": ["97000 sl 1"]},
+        {"risk_usd": "50"},  # not written by the owner
+        {"risk_usd": "1e9"},
+        {"risk_r": "0.5", "risk_usd": "50"},
+        {"entry": "now", "level": None},  # no "now" word in the message
+        {"close_timeframe": "15m", "close_direction": None},
+    ],
+)
+def test_every_model_field_is_checked_on_its_own(fields: dict[str, object]) -> None:
+    assert isinstance(_read(**fields), NeedsInput)
+
+
+def test_checked_fields_build_the_instruction_directly() -> None:
+    message = "short btc when it reaches 98,500 risk 0.5R, stop 99,200, tp 97,000 in 4h"
+    answer = _answer(
+        coin="btc",
+        level="98,500",
+        stop="99,200",
+        targets=["97000"],
+        risk_r="0.5",
+        expiry_minutes=240,
+        volume_slows=False,
+        no_spike=False,
+    )
+    trade = _reader(answer).read(message, coins=DEFAULT_COINS).outcome
+    assert isinstance(trade, TradeInstruction)
+    assert (trade.coin, trade.level, trade.stop, trade.targets) == (
+        "BTC",
+        Decimal("98500"),
+        Decimal("99200"),
+        (Decimal("97000"),),
+    )
+    assert (trade.risk.kind, trade.risk.value) == (RiskKind.R_FRACTION, Decimal("0.5"))
+    assert trade.expiry.duration == timedelta(hours=4) and not trade.expiry.end_of_day
+    assert isinstance(
+        _reader(_answer(risk_r="2")).read(message, coins=DEFAULT_COINS).outcome, NeedsInput
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "should I short BTC when it reaches 98,500 if volume slows, stop 99,200",
+        "what do you think, short btc at 98,500 once volume dies down, stop 99,200",
+        "thinking of a btc short around 98,500 when volume fades with a stop at 99,200",
+        "short btc when it reaches 98,500 if the volume fades, stop 99,200 - worth it",
+    ],
+)
+def test_questions_and_thoughts_go_to_chat_not_to_the_model(text: str) -> None:
+    assert isinstance(parse(text), (NeedsInput, NotAnInstruction))
+    seen: list[tuple[str, PromptRecord]] = []
+    store = FakeStore()
+    inbound = TradeInstructionInbound(
+        settings=_settings(),
+        store=cast(InstructionStore, store),
+        replier=FakeReplier(),
+        recipient=RECIPIENT,
+        executor=cast(Any, FakeExecutor(price="98000")),
+        clock=Clock(),
+        llm=_reader(_answer(), seen),
+    )
+    assert inbound.handle_message(update_id=1, message_id="m", text=text) is False
+    assert seen == [] and store.rows == {}
+
+
+def test_an_order_reads_as_imperative() -> None:
+    assert imperative(OWNER_MESSAGE, DEFAULT_COINS)
+    assert not imperative("short btc 98,500 stop 99,200?", DEFAULT_COINS)
+    assert not imperative("btc looks heavy near 98,500", DEFAULT_COINS)  # no side

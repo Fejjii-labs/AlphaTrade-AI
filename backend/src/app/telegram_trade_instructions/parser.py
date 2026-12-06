@@ -20,6 +20,7 @@ Examples::
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -142,12 +143,39 @@ def claims(text: str, coins: frozenset[str] = DEFAULT_COINS) -> bool:
     )
 
 
-def parse(text: str, coins: frozenset[str] = DEFAULT_COINS) -> ParseOutcome:
+PriceOf = Callable[[str], Decimal | None]
+
+
+def message_sides(text: str) -> set[Side]:
+    """The sides the message names (``long``/``buy``, ``short``/``sell``)."""
+
+    return {_SIDES[word] for word in _normalize(text).split() if word in _SIDES}
+
+
+def message_coins(text: str, coins: frozenset[str] = DEFAULT_COINS) -> set[str]:
+    """The listed coins the message names (``btc``, ``BTCUSDT``, ``btc-perp``)."""
+
+    found = {_coin(word, coins) for word in _normalize(text).split()}
+    return {coin for coin in found if coin is not None}
+
+
+def parse(
+    text: str, coins: frozenset[str] = DEFAULT_COINS, price_of: PriceOf | None = None
+) -> ParseOutcome:
+    """``price_of(coin)``: a cached current price, used only to read ``98,500`` vs a list."""
+
     if not claims(text, coins):
         return NotAnInstruction()
     if len(text) > MAX_TEXT_LENGTH:
         return NeedsInput("unreadable", "That message is too long for an instruction.")
-    normalized = _normalize(text)
+    price = None
+    if price_of is not None:
+        coin = next(
+            (c for c in (_coin(w, coins) for w in _normalize(text).split()) if c is not None),
+            None,
+        )
+        price = None if coin is None else price_of(coin)
+    normalized = _normalize(text, price=price)
     words = normalized.split()
     head = words[0].lstrip("/")
     if head == "list":
@@ -157,13 +185,39 @@ def parse(text: str, coins: frozenset[str] = DEFAULT_COINS) -> ParseOutcome:
     return _parse_trade(normalized, coins)
 
 
-def _normalize(text: str) -> str:
-    lowered = text.strip().lower()
-    # Thousands separators: 98,500 -> 98500 (a comma between clauses stays a space).
-    lowered = re.sub(r"(?<=\d),(?=\d{3}(?:\D|$))", "", lowered)
+_GROUPED = re.compile(r"(?<![\d.])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])")
+
+
+def _normalize(text: str, *, price: Decimal | None = None) -> str:
+    lowered = _GROUPED.sub(lambda m: _grouped(m.group(0), price), text.strip().lower())
     lowered = lowered.replace("@", " @ ")
     lowered = re.sub(r"[,;:=]|(?<!s)/(?!usdt)", " ", lowered)
     return " ".join(lowered.split())
+
+
+def _grouped(token: str, price: Decimal | None) -> str:
+    """``98,500`` is a thousands separator or a list (``185,190,195``).
+
+    With a current price, the reading that lands within half to twice the price
+    wins (a list when every part does). Without one: two groups are a thousands
+    separator, three or more are a list. A wrong reading is still bounded by the
+    distance checks in validation.
+    """
+
+    joined = token.replace(",", "")
+    parts = token.split(",")
+    if price is not None and price > 0:
+
+        def near(value: str) -> bool:
+            return price / 2 <= Decimal(value) <= price * 2
+
+        if near(joined):
+            return joined
+        if all(near(part) for part in parts):
+            return " ".join(parts)
+    if len(parts) == 2:
+        return joined
+    return " ".join(parts)
 
 
 def _parse_cancel(rest: list[str], coins: frozenset[str]) -> ParseOutcome:

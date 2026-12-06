@@ -494,3 +494,32 @@ def test_plain_level_triggers_inside_the_forming_candle() -> None:
     assert met == []
     feed.handle_message(_push(26, "109.5"))  # forming, high 110.5: touched mid-candle
     assert met == [identity]
+
+
+def test_a_stop_traded_later_in_the_arming_minute_is_seen() -> None:
+    """Second review: the minute forming at arming was ignored; new extremes count."""
+
+    clock = _Clock(T0 + timedelta(minutes=25, seconds=40))
+    feed = BloFinCandleFeed(
+        connect=lambda url: FakeConnection([]), clock=clock, backfill=lambda i, t: []
+    )
+    feed._set_connection(FakeConnection([]))
+    skipped: list[str] = []
+    monitor = ConditionMonitor(
+        feed, on_met=lambda i, d: None, on_skip=lambda i, d: skipped.append(d.reason)
+    )
+    feed._on_close = monitor.on_candle_close
+    feed._on_update = monitor.on_candle_update
+    feed.handle_message(_push(25, "109"))  # forming at arming: high 110, low 108
+    armed = WatchedInstruction(
+        side=Side.SHORT,
+        level=D("111"),
+        stop=D("112"),
+        trigger_direction="rises_to",
+        conditions=Conditions(),
+        armed_at=T0 + timedelta(minutes=25, seconds=30),
+    )
+    monitor.watch(uuid4(), "ETH-USDT", armed)
+    # Later in that same minute price spikes through the stop (high 112.5).
+    feed.handle_message(_push(25, "111.5"))
+    assert skipped == ["stop_traded"]

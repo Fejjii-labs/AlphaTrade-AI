@@ -7,6 +7,7 @@ venue or Telegram IO.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -18,12 +19,27 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.telegram_trade_instructions import (
     OPEN_STATES,
+    STATE_ARMED,
     STATE_RECEIVED,
     TelegramTradeInstructionRow,
 )
 from app.telegram_trade_instructions.messages import InstructionView
 
 _MAX_RAW_TEXT = 4096
+
+
+@dataclass(frozen=True, slots=True)
+class ArmedRow:
+    """What is needed to resume watching an armed level instruction after a restart."""
+
+    instruction_id: UUID
+    parsed: dict[str, Any] | None
+    plan: dict[str, Any] | None
+    trigger_direction: str | None
+    expires_at: datetime
+    armed_at: datetime | None
+    risk_usd: Decimal | None
+    venue_algo_id: str | None
 
 
 class InstructionStore:
@@ -97,23 +113,27 @@ class InstructionStore:
         at: datetime,
         reason: str | None = None,
         finished: bool = False,
+        unexpired_at: datetime | None = None,
     ) -> bool:
-        """Compare-and-set the state; False when the row was not in ``from_states``."""
+        """Compare-and-set the state; False when the row was not in ``from_states``
+        (or, with ``unexpired_at``, had expired by then). One UPDATE: Postgres takes the
+        row lock, so two racing transitions cannot both succeed."""
 
         values: dict[str, Any] = {"state": to_state, "updated_at": at}
         if reason is not None:
             values["reason"] = reason[:80]
         if finished:
             values["finished_at"] = at
+        conditions = [
+            TelegramTradeInstructionRow.id == instruction_id,
+            TelegramTradeInstructionRow.organization_id == organization_id,
+            TelegramTradeInstructionRow.state.in_(tuple(from_states)),
+        ]
+        if unexpired_at is not None:
+            conditions.append(TelegramTradeInstructionRow.expires_at > unexpired_at)
         with self._factory() as session:
             result = session.execute(
-                update(TelegramTradeInstructionRow)
-                .where(
-                    TelegramTradeInstructionRow.id == instruction_id,
-                    TelegramTradeInstructionRow.organization_id == organization_id,
-                    TelegramTradeInstructionRow.state.in_(tuple(from_states)),
-                )
-                .values(**values)
+                update(TelegramTradeInstructionRow).where(*conditions).values(**values)
             )
             session.commit()
             return bool(getattr(result, "rowcount", 0))
@@ -145,6 +165,37 @@ class InstructionStore:
             if row is None or row.organization_id != organization_id or row.stop is None:
                 return None
             return _view(row)
+
+    def armed_rows(
+        self, organization_id: UUID, *, now: datetime, limit: int = 100
+    ) -> list[ArmedRow]:
+        """Armed, unexpired instructions of this organization (to resume watching)."""
+
+        query = (
+            select(TelegramTradeInstructionRow)
+            .where(
+                TelegramTradeInstructionRow.organization_id == organization_id,
+                TelegramTradeInstructionRow.state == STATE_ARMED,
+                TelegramTradeInstructionRow.expires_at > now,
+            )
+            .order_by(TelegramTradeInstructionRow.received_at)
+            .limit(limit)
+        )
+        with self._factory() as session:
+            return [
+                ArmedRow(
+                    instruction_id=row.id,
+                    parsed=row.parsed,
+                    plan=row.plan,
+                    trigger_direction=row.trigger_direction,
+                    expires_at=row.expires_at,
+                    armed_at=row.armed_at,
+                    risk_usd=row.risk_usd,
+                    venue_algo_id=row.venue_algo_id,
+                )
+                for row in session.scalars(query)
+                if row.expires_at is not None
+            ]
 
     def due_expired(self, *, now: datetime, limit: int = 50) -> list[tuple[UUID, UUID]]:
         """(instruction id, organization id) of open rows whose expiry has passed."""

@@ -18,6 +18,7 @@ from uuid import UUID
 import structlog
 
 from app.telegram_trade_instructions.conditions import (
+    ArmingExtremes,
     Candle,
     ConditionParameters,
     Decision,
@@ -54,14 +55,20 @@ class ConditionMonitor:
         self._lock = threading.Lock()
         self._watches: dict[UUID, _Watch] = {}
         self._last: dict[UUID, str] = {}
+        # The candle forming at arming (its high/low then) and any new extreme made
+        # after arming inside it: that minute's own high/low mix pre-arm prices.
+        self._arming: dict[UUID, tuple[Candle, ArmingExtremes]] = {}
 
     @property
     def feed(self) -> BloFinCandleFeed:
         return self._feed
 
     def watch(self, instruction_id: UUID, instrument: str, watched: WatchedInstruction) -> None:
+        forming = self._feed.latest_candle(instrument, "1m")
         with self._lock:
             self._watches[instruction_id] = _Watch(instrument, watched)
+            if forming is not None and forming.open_time < watched.armed_at:
+                self._arming[instruction_id] = (forming, ArmingExtremes())
         self._feed.subscribe(instrument, "1m")
         close_tf = watched.conditions.close_timeframe
         if close_tf is not None and close_tf != "1m":
@@ -71,6 +78,7 @@ class ConditionMonitor:
         with self._lock:
             self._watches.pop(instruction_id, None)
             self._last.pop(instruction_id, None)
+            self._arming.pop(instruction_id, None)
 
     def last_reason(self, instruction_id: UUID) -> str | None:
         with self._lock:
@@ -79,7 +87,8 @@ class ConditionMonitor:
     def on_candle_close(self, instrument: str, timeframe: str, candle: Candle) -> None:
         """Feed callback (``BloFinCandleFeed(on_close=...)``)."""
 
-        del candle
+        if timeframe == "1m":
+            self.note_arming_minute(instrument, candle)
         with self._lock:
             due = [
                 (identity, watch)
@@ -99,6 +108,7 @@ class ConditionMonitor:
 
         if timeframe != "1m":
             return
+        self.note_arming_minute(instrument, candle)
         with self._lock:
             due = [
                 (identity, watch)
@@ -112,7 +122,7 @@ class ConditionMonitor:
         self, instrument: str, due: list[tuple[UUID, _Watch]], *, forming: Candle | None
     ) -> None:
         for identity, watch in due:
-            decision = self._decide(watch, forming=forming)
+            decision = self._decide(identity, watch, forming=forming)
             with self._lock:
                 if identity not in self._watches:
                     continue  # cancelled or met on another close meanwhile
@@ -133,7 +143,24 @@ class ConditionMonitor:
             except Exception:
                 logger.error("telegram_instruction_condition_callback_failed", exc_info=True)
 
-    def _decide(self, watch: _Watch, *, forming: Candle | None = None) -> Decision:
+    def note_arming_minute(self, instrument: str, candle: Candle) -> None:
+        """Record highs/lows beyond what the arming-minute candle had when armed."""
+
+        with self._lock:
+            for identity, (base, seen) in list(self._arming.items()):
+                watch = self._watches.get(identity)
+                if watch is None or watch.instrument != instrument:
+                    continue
+                if candle.open_time != base.open_time:
+                    continue
+                high, low = seen.high, seen.low
+                if candle.high > base.high:
+                    high = candle.high if high is None else max(high, candle.high)
+                if candle.low < base.low:
+                    low = candle.low if low is None else min(low, candle.low)
+                self._arming[identity] = (base, ArmingExtremes(high=high, low=low))
+
+    def _decide(self, identity: UUID, watch: _Watch, *, forming: Candle | None = None) -> Decision:
         close_tf = watch.watched.conditions.close_timeframe
         closed = self._feed.closed_candles(watch.instrument, "1m")
         if forming is not None:
@@ -147,8 +174,11 @@ class ConditionMonitor:
                 close_tf is None or self._feed.is_fresh(watch.instrument, close_tf)
             )
             candles = closed
+        with self._lock:
+            arming = self._arming.get(identity)
         return evaluate(
             watch.watched,
+            arming=None if arming is None else arming[1],
             candles=candles,
             close_candles=()
             if close_tf is None

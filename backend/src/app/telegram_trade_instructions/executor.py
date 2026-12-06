@@ -75,6 +75,7 @@ _REFUSAL_WORDS = {
 }
 
 OnEvent = Callable[[UUID, ArmResult, str], None]
+TryTrigger = Callable[[UUID], bool]
 
 
 def refusal_words(code: str) -> str:
@@ -110,6 +111,9 @@ class GovernedDemoInstructionExecutor:
         self._pending: dict[UUID, _Pending] = {}
         self._monitor: object | None = None
         self._on_event: OnEvent | None = None
+        self._try_trigger: TryTrigger | None = None
+        # Met, between the pending pop and the row's armed -> triggered CAS.
+        self._firing: set[UUID] = set()
 
     # ------------------------------------------------------------ wiring
 
@@ -123,7 +127,24 @@ class GovernedDemoInstructionExecutor:
 
         self._on_event = on_event
 
+    def attach_trigger(self, try_trigger: TryTrigger) -> None:
+        """The row's armed -> triggered compare-and-set, run before every level entry."""
+
+        self._try_trigger = try_trigger
+
     # ------------------------------------------------------------ InstructionExecutor
+
+    def cached_price(self, instrument: str) -> Decimal | None:
+        """The live feed's price with no venue call (the parser's ``185,190`` hint)."""
+
+        feed = getattr(self._monitor, "feed", None)
+        if feed is None:
+            return None
+        try:
+            reference: MarketReference = feed.reference(instrument)
+        except LookupError:
+            return None
+        return reference.price if reference.is_live else None
 
     def reference(self, instrument: str) -> MarketReference:
         monitor = self._monitor
@@ -183,9 +204,26 @@ class GovernedDemoInstructionExecutor:
 
     # ------------------------------------------------------------ levels
 
+    def watching(self, instruction_id: UUID) -> bool:
+        with self._lock:
+            return instruction_id in self._pending or instruction_id in self._firing
+
+    def resume(
+        self, plan: ArmedPlan, *, instruction_id: UUID, risk_usd: Decimal, armed_at: datetime
+    ) -> bool:
+        """Watch an armed row again after a restart, with the guards it was armed with
+        and its original arming time (a stop traded meanwhile still skips it)."""
+
+        if _execution_refusal(self._settings) is not None or self._monitor is None:
+            return False
+        if self.watching(instruction_id):
+            return True
+        self._start_watch(plan, instruction_id=instruction_id, risk_usd=risk_usd, armed_at=armed_at)
+        logger.info("telegram_instruction_watch_resumed", coin=plan.instruction.coin)
+        return True
+
     def _watch(self, plan: ArmedPlan, *, instruction_id: UUID, risk_usd: Decimal) -> ArmResult:
-        monitor = self._monitor
-        if monitor is None:
+        if self._monitor is None:
             return ArmResult(
                 state="refused",
                 reason="feed_unavailable",
@@ -196,28 +234,47 @@ class GovernedDemoInstructionExecutor:
         conditions = watch_conditions(
             instruction.conditions, side=instruction.side, trigger_direction=plan.trigger_direction
         ) or replace(instruction.conditions, raw=False)
+        watched_plan = replace(plan, instruction=replace(instruction, conditions=conditions))
+        self._start_watch(
+            watched_plan, instruction_id=instruction_id, risk_usd=risk_usd, armed_at=self._clock()
+        )
+        return ArmResult(state="armed", plan=watched_plan)
+
+    def _start_watch(
+        self, plan: ArmedPlan, *, instruction_id: UUID, risk_usd: Decimal, armed_at: datetime
+    ) -> None:
+        monitor = self._monitor
+        instruction = plan.instruction
+        assert monitor is not None
+        assert instruction.level is not None and plan.trigger_direction is not None
         watched = WatchedInstruction(
             side=instruction.side,
             level=instruction.level,
             stop=instruction.stop,
             trigger_direction=plan.trigger_direction,
-            conditions=conditions,
-            armed_at=self._clock(),
+            conditions=instruction.conditions,
+            armed_at=armed_at,
         )
         with self._lock:
             self._pending[instruction_id] = _Pending(plan, risk_usd)
         self._levels_prewarm(instruction.instrument)
         monitor.watch(instruction_id, instruction.instrument, watched)  # type: ignore[attr-defined]
-        return ArmResult(
-            state="armed",
-            plan=replace(plan, instruction=replace(instruction, conditions=conditions)),
-        )
 
     def on_condition_met(self, instruction_id: UUID, decision: Decision) -> None:
         with self._lock:
             pending = self._pending.pop(instruction_id, None)
-        if pending is None:
-            return
+            if pending is None:
+                return
+            self._firing.add(instruction_id)
+        try:
+            # The row decides: armed -> triggered, or nothing is sent (cancelled,
+            # expired, or another replica or feed tick already triggered it).
+            if self._try_trigger is not None and not self._try_trigger(instruction_id):
+                logger.info("telegram_instruction_trigger_lost", coin=pending.plan.instruction.coin)
+                return
+        finally:
+            with self._lock:
+                self._firing.discard(instruction_id)
         stages = StageClock()
         result = self.enter_now(
             pending.plan, instruction_id=instruction_id, risk_usd=pending.risk_usd, stages=stages
@@ -231,7 +288,7 @@ class GovernedDemoInstructionExecutor:
         if self._on_event is not None:
             self._on_event(
                 instruction_id,
-                ArmResult(state="refused", reason=decision.reason),
+                ArmResult(state="skipped", reason=decision.reason),
                 decision.reason,
             )
 

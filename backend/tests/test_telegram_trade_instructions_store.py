@@ -157,3 +157,95 @@ def test_inbound_end_to_end_on_postgres(world: SimpleNamespace) -> None:
         assert armed.venue_algo_id == "algo-1"
         assert armed.parser == "grammar" and armed.prompt_sha256 is None
         assert {"parsed", "validated", "armed", "replied"} <= set(armed.latency_ms)
+
+
+def _armed_row(w: SimpleNamespace, update_id: int, *, expires_at: datetime) -> object:
+    identity = _claim(w, update_id)
+    w.store.record(
+        identity,
+        outcome="instruction",
+        state="armed",
+        coin="ETH",
+        side="long",
+        kind="level",
+        level=Decimal("3180"),
+        stop=Decimal("3120"),
+        trigger_direction="rises_to",
+        expires_at=expires_at,
+    )
+    return identity
+
+
+def test_trigger_cas_wins_once_under_concurrency_and_not_after_expiry(
+    world: SimpleNamespace,
+) -> None:
+    """Second review: armed -> triggered is one row-locked UPDATE; racers lose."""
+
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    identity = _armed_row(world, 31, expires_at=NOW + timedelta(hours=1))
+    barrier = Barrier(6)
+
+    def trigger(_: int) -> bool:
+        barrier.wait()
+        return bool(
+            world.store.transition(
+                identity,
+                organization_id=world.org,
+                from_states=("armed",),
+                to_state="triggered",
+                at=NOW,
+                unexpired_at=NOW,
+            )
+        )
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        assert sorted(pool.map(trigger, range(6))) == [False] * 5 + [True]
+    expired = _armed_row(world, 32, expires_at=NOW + timedelta(minutes=5))
+    later = NOW + timedelta(minutes=6)
+    assert not world.store.transition(
+        expired,
+        organization_id=world.org,
+        from_states=("armed",),
+        to_state="triggered",
+        at=later,
+        unexpired_at=later,
+    )
+    assert [row.instruction_id for row in world.store.armed_rows(world.org, now=NOW)] == [expired]
+    assert world.store.armed_rows(world.org, now=later) == []
+
+
+def test_an_armed_row_round_trips_into_the_same_plan(world: SimpleNamespace) -> None:
+    from app.telegram_trade_instructions.rehydrate import armed_plan_from_row
+
+    executor = FakeExecutor()
+    inbound = TradeInstructionInbound(
+        settings=_settings(),
+        store=world.store,
+        replier=FakeReplier(),
+        recipient=InstructionRecipient(
+            organization_id=world.org, user_id=world.user, bot_id="bot", chat_id="42"
+        ),
+        executor=executor,
+        clock=lambda: NOW,
+    )
+    assert inbound.handle_message(
+        update_id=41, message_id="m", text="short ETH @3180 sl 3220 tp 3100 risk 0.5R exp 4h"
+    )
+    (original,) = executor.armed
+    (row,) = world.store.armed_rows(world.org, now=NOW)
+    assert row.armed_at == NOW and row.risk_usd == Decimal("25")
+    plan = armed_plan_from_row(
+        parsed=row.parsed,
+        plan=row.plan,
+        trigger_direction=row.trigger_direction,
+        expires_at=row.expires_at,
+    )
+    assert plan.instruction == original.instruction
+    assert plan.targets == original.targets and plan.expires_at == original.expires_at
+    assert (plan.entry_reference, plan.stop, plan.risk) == (
+        original.entry_reference,
+        original.stop,
+        original.risk,
+    )
