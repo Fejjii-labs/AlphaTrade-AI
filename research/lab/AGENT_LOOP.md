@@ -127,6 +127,8 @@ holdout` of a dev-passer (rule 5).
    `set_sha12`) or one the journal says to avoid. Rows with set `ef7c37ad19a1` are the version 1
    record: an idea tried only there may be tried again on version 2, and counts against `N`.
    `results/trade_set_v2_dev.md` has the version 2 baseline per family, timeframe and coin.
+   `results/entry_targets_dev.md` has the four entry and target-placement candidates of 6 Dec
+   (none passed; `docs/strategies/entry_targets_2026-12-06.md`).
 2. **Hypothesis.** Write one sentence in plain words: what kind of losing trade the change should
    fix, and why it should not break winners. Base it on the diagnostics.
 3. **Candidate.** Create one file `candidates/<id>.json` following the schema in `README.md`.

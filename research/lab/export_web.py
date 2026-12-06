@@ -439,7 +439,10 @@ def runs(lab_dir: str) -> list[dict[str, Any]]:
                 "set": row["set"],
                 **row_versions(versions, row),
                 "slippageBps": int(row["slippage_bps"]),
-                "trades": int(row["trades_base"]),
+                # The slots the run was scored over: the trades of the set, plus the refused signals a
+                # candidate of the entry extension admits (none for every other run, where this is
+                # the number of baseline trades).
+                "trades": int(row["slots"]),
                 "tradesTaken": int(row["trades_cand"]),
                 "rPerTradeBase": _num(row["r_per_slot_base"]),
                 "rPerTradeCandidate": _num(row["r_per_slot_cand"]),
