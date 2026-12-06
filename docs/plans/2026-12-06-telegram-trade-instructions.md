@@ -223,7 +223,7 @@ Conservative defaults (settings, documented, parameters per instruction later):
 
 Phase 1 is split because of size and because D1 is a protocol change:
 
-- **PR 1a (this branch, `claude/telegram-trade-instructions`)**: this plan;
+- **PR 1a (three stacked PRs `-core`, `-store`, `-intake`; see Deviations)**:
   flag and settings; parser; validation; instruction store (new table,
   additive migration); list / cancel / expiry; Cancel callback; Telegram texts;
   latency stage timers; the inbound hook in `TelegramPaperActivation`; the
@@ -268,6 +268,10 @@ iterating; the full backend gate once at the merge-ready head
 
 ## Deviations
 
-- Plan and code share one branch/PR as the orchestrator asked; the plan PR is
-  opened as a draft first.
+- Phase 1a came to ~1,900 non-test lines, over the ~800 split threshold, so the
+  plan PR (`claude/telegram-trade-instructions`) stays docs-only and the code
+  is three stacked PRs: `-core` (contracts, parser, validation, Telegram texts;
+  pure, no IO), `-store` (flag and settings, table and migration, store,
+  inbound handler, demo-only composition gate) and `-intake` (controller hook,
+  long-poll lane, projection wiring).
 - R1 uses long polling instead of a webhook (section 3).
