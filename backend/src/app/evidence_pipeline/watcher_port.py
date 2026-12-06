@@ -329,6 +329,8 @@ class AssemblingWatcherScanEvidence:
                     policy=policy,
                     adapter_kind=EvidenceAdapterKind.WATCHER,
                     resistances=resistances,
+                    # The same admission-window guard as the OHLCV families above.
+                    rerun_after_switch=self._rerun_after_switch,
                 )
         except Exception as exc:
             diagnostic = diagnostic_from_exception(exc)

@@ -80,6 +80,7 @@ _KILL_SWITCH_SOURCES = frozenset(
         "drawdown",
         "account_equity_stop",
         "account_equity_stop_missed_snapshot",
+        "account_equity_stop_carried_baseline",
         "breaker",
         "fail_closed",
         "exit_monitor",
@@ -100,6 +101,7 @@ _COOLDOWN_SECONDS = {
     "kill_switch_activated": 900,
     "demo_trade_protection_failed": 900,  # re-sent every 15 min while it keeps failing
     "demo_reconcile_window_full": 3600,  # at most one page an hour while it stays full
+    "demo_equity_unreadable": 3600,  # per account and UTC day, while the baseline is overdue
     "exit_monitor_heartbeat_missing": 900,
     "exit_monitor_heartbeat_stale": 900,
     "worker_config_degraded": 6 * 3600,
@@ -125,6 +127,7 @@ TELEGRAM_SAFETY_MANDATORY_CODES: frozenset[str] = frozenset(
         "kill_switch_activated",
         "demo_trade_protection_failed",
         "demo_reconcile_window_full",
+        "demo_equity_unreadable",
         "blofin_live_key_refused",
         "backfill_loss",
         "stale_live_loss",
@@ -227,6 +230,7 @@ _HEADLINES: dict[str, str] = {
     "account_equity_stop_sweep_missing": "⚠️ Equity stop check is not running",
     "account_equity_stop_sweep_failed": "⚠️ Equity stop check failed",
     "account_equity_stop_orphan_breaker_rows": "⚠️ Equity stop records need a look",
+    "demo_equity_unreadable": "⚠️ Demo equity cannot be read",
     "worker_heartbeat_missing": "⚠️ The bot is not responding",
     "worker_heartbeat_stale": "⚠️ The bot is responding slowly",
     "exit_monitor_heartbeat_missing": "⚠️ The exit monitor is not responding",
@@ -253,6 +257,10 @@ _KILL_SWITCH_WHY: dict[str, str] = {
         "The start-of-day equity snapshot was missed and there was no recent reading to "
         "use instead. This is a missed snapshot, not a measured loss. Check that the "
         "worker is running before you turn it off."
+    ),
+    "account_equity_stop_carried_baseline": (
+        "The account equity stop was reached. The day's first check came late, so the loss "
+        "was measured from the last equity reading before 00:00 UTC."
     ),
     "breaker": "A safety breaker tripped.",
     "exit_monitor": "The exit monitor found a problem with an open trade.",
