@@ -1,5 +1,5 @@
 {
- "_comment": "Register of the lab's trade sets and configs. Maintainer only (AGENT_LOOP.md rule 1): agents never edit it. store.load_trade_set refuses a set whose SHA-256 is not the one registered here for the config's set_version; export_web.py labels every leaderboard row with the set and baseline version of its config_sha12. Counts only: no outcome of any set is stored here. History: README.md, 'Trade set history'.",
+ "_comment": "Register of the lab's trade sets and configs. Maintainer only (AGENT_LOOP.md rule 1): agents never edit it. store.load_trade_set refuses a set whose SHA-256 is not the one registered here for the config's set_version; export_web.py labels every leaderboard row with the set and baseline version of its config_sha12. Counts only: no outcome of any set is stored here. History: README.md, 'Trade set history'. From 2026-12-06 a set can carry companions (sets.<name>.companions, PREREG_entry_targets_2026-12-06.md): files built for exactly that set by build_entry.py, each with its own SHA-256, which store.load_companion checks the same way. The sets themselves and their fingerprints are unchanged.",
  "current_set_version": 2,
  "current_config": "70c8b0e23495",
  "superseded": [
@@ -94,6 +94,68 @@
        "nested_stage_below_minimum": 3078,
        "position_open_on_coin": 167
       }
+     },
+     "companions": {
+      "entry_detail": {
+       "file": "dev_v2_entry.json",
+       "sha256": "0482c9fc6b343288e57b3a8c8fd48ba91b23ac48bc0e4a5a18a3ccebb65cc8eb",
+       "built": "2026-12-06",
+       "prereg": "PREREG_entry_targets_2026-12-06.md",
+       "what": "Per trade id: the break level, the confirmation candle's close and the ladder's candidate levels (Nested) or structure extreme (D-line). Read only by a candidate that uses the entry extension.",
+       "trades": 791
+      },
+      "refused_planned_reward": {
+       "file": "dev_v2_refused_rr.json",
+       "sha256": "6f09cac1c2ff86a7b1f5553226c0a13414d14c552458cb1820c2ec2d6447de85",
+       "built": "2026-12-06",
+       "prereg": "PREREG_entry_targets_2026-12-06.md",
+       "what": "The signals that passed every entry rule of the set and were refused only by the live 1:1 planned-reward check. No result stored; the one-position rule is applied by run.py. Scored only for a candidate with planned_reward; the baseline never takes them.",
+       "trades": 1251,
+       "family": {
+        "nested": 1251
+       },
+       "timeframe": {
+        "15m": 567,
+        "1h": 244,
+        "30m": 440
+       },
+       "coin": {
+        "BTCUSDT": 335,
+        "ETHUSDT": 359,
+        "HYPEUSDT": 68,
+        "TAOUSDT": 256,
+        "ZECUSDT": 233
+       },
+       "period": {
+        "2023-11..2024-10": 548,
+        "2024-11..2025-10": 703
+       },
+       "tp1_to_tp2_gap": {
+        "0.3R_to_0.5R": 309,
+        "0.5R_to_1R": 233,
+        "1R_or_more": 5,
+        "under_0.3R": 704
+       },
+       "next_level": {
+        "check_passes_with_it": 364,
+        "check_still_fails": 488,
+        "none_beyond_tp2": 399
+       },
+       "live_check_refusals": {
+        "nested 15m": {
+         "fees": 34,
+         "reward_below_risk": 567
+        },
+        "nested 1h": {
+         "fees": 9,
+         "reward_below_risk": 244
+        },
+        "nested 30m": {
+         "fees": 20,
+         "reward_below_risk": 440
+        }
+       }
+      }
      }
     },
     "holdout": {
@@ -148,6 +210,68 @@
        "live_checks": 650,
        "nested_stage_below_minimum": 4542,
        "position_open_on_coin": 213
+      }
+     },
+     "companions": {
+      "entry_detail": {
+       "file": "holdout_v2_entry.json",
+       "sha256": "86271704a2710d23481cef16886c5fe7ee8a34541fdd074788dcb3c98b5db416",
+       "built": "2026-12-06",
+       "prereg": "PREREG_entry_targets_2026-12-06.md",
+       "what": "Per trade id: the break level, the confirmation candle's close and the ladder's candidate levels (Nested) or structure extreme (D-line). Read only by a candidate that uses the entry extension.",
+       "trades": 980
+      },
+      "refused_planned_reward": {
+       "file": "holdout_v2_refused_rr.json",
+       "sha256": "9471904bc3e1e15dd2b76d04c9dfe8843076482aff8331fdfbe04d07236b7b0d",
+       "built": "2026-12-06",
+       "prereg": "PREREG_entry_targets_2026-12-06.md",
+       "what": "The signals that passed every entry rule of the set and were refused only by the live 1:1 planned-reward check. No result stored; the one-position rule is applied by run.py. Scored only for a candidate with planned_reward; the baseline never takes them.",
+       "trades": 1701,
+       "family": {
+        "nested": 1701
+       },
+       "timeframe": {
+        "15m": 768,
+        "1h": 300,
+        "30m": 633
+       },
+       "coin": {
+        "BTCUSDT": 631,
+        "ETHUSDT": 594,
+        "ZECUSDT": 476
+       },
+       "period": {
+        "2020": 499,
+        "2021": 546,
+        "2022": 397,
+        "2023-01..2023-10": 259
+       },
+       "tp1_to_tp2_gap": {
+        "0.3R_to_0.5R": 464,
+        "0.5R_to_1R": 271,
+        "1R_or_more": 4,
+        "under_0.3R": 962
+       },
+       "next_level": {
+        "check_passes_with_it": 522,
+        "check_still_fails": 684,
+        "none_beyond_tp2": 495
+       },
+       "live_check_refusals": {
+        "nested 15m": {
+         "fees": 41,
+         "reward_below_risk": 768
+        },
+        "nested 1h": {
+         "fees": 1,
+         "reward_below_risk": 300
+        },
+        "nested 30m": {
+         "fees": 17,
+         "reward_below_risk": 633
+        }
+       }
       }
      }
     }

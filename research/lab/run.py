@@ -50,10 +50,11 @@ def assign_periods(trades: list[dict], periods: list[dict]) -> tuple[list[dict],
     return kept, labels, dropped
 
 
-def replay_all(trades, cand, data, slips, markets, baseline_rules=None):
+def replay_all(trades, cand, data, slips, markets, baseline_rules=None, set_rules=None):
     """results[slip] = list of replay dicts, one per trade (same order).
 
-    ``baseline_rules`` = ``config["baseline_rules"]`` (None = the flags stored on the trades).
+    ``baseline_rules`` = ``config["baseline_rules"]`` (None = the flags stored on the trades);
+    ``set_rules`` = ``config["trade_set_rules"]`` (read only by a retest entry).
     """
     out = {s: [] for s in slips}
     for t in trades:
@@ -61,14 +62,84 @@ def replay_all(trades, cand, data, slips, markets, baseline_rules=None):
         if sym not in markets:
             markets[sym] = Market.load(data, sym)
         for s in slips:
-            out[s].append(replay_trade(t, cand, markets[sym], s, baseline_rules))
+            out[s].append(replay_trade(t, cand, markets[sym], s, baseline_rules, set_rules))
     return out
 
 
-def score(trades, labels, base, new, slips) -> dict:
-    """levels[str(slip)] = stats.compare of the candidate against the baseline."""
+def attach_entry_detail(trades: list[dict], detail: dict) -> list[dict]:
+    """Copies of the trades with their entry detail under ``x`` (in memory; the set is untouched).
+
+    Every historical trade must have one: the side file was built for exactly this set. Live demo
+    trades have none and the entry rules leave them alone.
+    """
+    out = []
+    for t in trades:
+        x = detail.get(t["id"])
+        if x is None and t.get("source") == "hist":
+            raise store.LabError(f"no entry detail for trade {t['id']}: the side file does not cover the set")
+        out.append({**t, "x": x} if x is not None else t)
+    return out
+
+
+def admit_refused(trades, labels, base, new, refused, refused_labels, base_ref, new_ref, slips):
+    """Add the refused trades a candidate admits, under one position per coin.
+
+    PREREG_entry_targets_2026-12-06.md. ``refused`` = the companion set inside the periods;
+    ``base_ref`` / ``new_ref`` = its replays (the baseline never takes a refused trade). A refused
+    trade is a slot only when the candidate admits it (its replay is not ``not_admitted``). Per coin, in entry order
+    (a set trade before a refused one at the same time): an admitted trade is not taken while any
+    position the candidate holds on the coin is open; a set trade is not taken while an admitted
+    trade is open (live could not have opened it). Exit times are the candidate's own at each
+    slippage level. Returns (trades, labels, base, new, kinds, counts).
+    """
+    keep = [k for k in range(len(refused)) if new_ref[slips[0]][k]["reason"] != "not_admitted"]
+    all_trades = [*trades, *(refused[k] for k in keep)]
+    all_labels = [*labels, *(refused_labels[k] for k in keep)]
+    kinds = ["set"] * len(trades) + ["admitted"] * len(keep)
+    out_base = {s: [*base[s], *(base_ref[s][k] for k in keep)] for s in slips}
+    out_new = {}
+    order = sorted(range(len(all_trades)),
+                   key=lambda i: (all_trades[i]["symbol"], all_trades[i]["entry_ms"], kinds[i] != "set", i))
+    counts = {}
+    for s in slips:
+        res = [*new[s], *(new_ref[s][k] for k in keep)]
+        busy_any: dict = {}
+        busy_admitted: dict = {}
+        blocked = displaced = 0
+        for i in order:
+            t, r = all_trades[i], res[i]
+            if not r["taken"]:
+                continue
+            sym = t["symbol"]
+            if kinds[i] == "set":
+                if t["entry_ms"] < busy_admitted.get(sym, 0):
+                    res[i] = {"taken": False, "reason": "position_open_admitted_trade", "r": 0.0,
+                              "exit_ms": None, "hits": 0, "mfe_r": 0.0}
+                    displaced += 1
+                    continue
+            elif t["entry_ms"] < busy_any.get(sym, 0):
+                res[i] = {"taken": False, "reason": "position_open_on_coin", "r": 0.0,
+                          "exit_ms": None, "hits": 0, "mfe_r": 0.0}
+                blocked += 1
+                continue
+            else:
+                busy_admitted[sym] = max(busy_admitted.get(sym, 0), r["exit_ms"])
+            busy_any[sym] = max(busy_any.get(sym, 0), r["exit_ms"])
+        out_new[s] = res
+        counts[str(s)] = {"admitted_taken": sum(1 for i, r in enumerate(res) if kinds[i] == "admitted" and r["taken"]),
+                          "admitted_blocked_by_open_position": blocked, "set_trades_displaced": displaced}
+    return all_trades, all_labels, out_base, out_new, kinds, counts
+
+
+def score(trades, labels, base, new, slips, kinds=None) -> dict:
+    """levels[str(slip)] = stats.compare of the candidate against the baseline.
+
+    ``kinds`` (a candidate that admits refused trades only): "set" / "admitted" per slot, as ``by_slot``.
+    """
     groups = {"period": labels, "coin": [t["symbol"] for t in trades],
               "family": [t["family"] for t in trades], "timeframe": [t["tf"] for t in trades]}
+    if kinds is not None:
+        groups["slot"] = kinds
     levels = {}
     for s in slips:
         b, c = base[s], new[s]
@@ -120,9 +191,28 @@ def run(candidate_path, set_name, data, config_path=None, leaderboard=None, out_
     slips, primary = config["slippage_bps"], config["primary_slippage_bps"]
     markets: dict = {}
     rules = config.get("baseline_rules")
-    base = replay_all(trades, BASELINE, data, slips, markets, rules)
-    new = replay_all(trades, cand, data, slips, markets, rules)
-    levels = score(trades, labels, base, new, slips)
+    set_rules = config.get("trade_set_rules")
+    extension = None
+    if schema.needs_entry_detail(cand):  # PREREG_entry_targets_2026-12-06.md: the registered side file
+        side, side_sha = store.load_companion(data, set_name, config, "entry_detail", set_sha, register)
+        trades = attach_entry_detail(trades, side["trades"])
+        extension = {"entry_detail_sha256": side_sha}
+    base = replay_all(trades, BASELINE, data, slips, markets, rules, set_rules)
+    new = replay_all(trades, cand, data, slips, markets, rules, set_rules)
+    kinds = None
+    if schema.admits_refused(cand):  # the trades the live planned-reward check refused
+        comp, comp_sha = store.load_companion(data, set_name, config, "refused_planned_reward", set_sha,
+                                              register)
+        refused, refused_labels, _ = assign_periods(comp["trades"], periods)
+        base_ref = replay_all(refused, BASELINE, data, slips, markets, rules, set_rules)
+        new_ref = replay_all(refused, cand, data, slips, markets, rules, set_rules)
+        set_slots = len(trades)
+        trades, labels, base, new, kinds, counts = admit_refused(
+            trades, labels, base, new, refused, refused_labels, base_ref, new_ref, slips)
+        extension.update({"refused_sha256": comp_sha, "refused_trades": len(refused),
+                          "set_slots": set_slots, "admitted_slots": len(trades) - set_slots,
+                          "by_slippage": counts})
+    levels = score(trades, labels, base, new, slips, kinds)
     prim = levels[str(primary)]
     report_only = {p["name"] for p in periods if p.get("report_only")}
     rule = config["pass_rule"]["dev" if set_name == "dev" else "holdout"]
@@ -140,6 +230,8 @@ def run(candidate_path, set_name, data, config_path=None, leaderboard=None, out_
         "pass_rule": rule, "passed": passed, "fail_reasons": fails, "not_taken_reasons": reasons,
         "periods_better": better, "periods_scored": len(scored), "levels": levels,
     }
+    if extension is not None:  # only a candidate that uses the entry extension carries this block
+        result["extension"] = extension
     after = [*rows, {"set": set_name, "candidate_hash": chash, "set_sha12": set_sha[:12]}]
     dev = {(r["candidate_hash"], r["set_sha12"]) for r in after if r["set"] == "dev"}
     # A candidate re-run on another trade set is another trial (it is another look at the data).
@@ -219,8 +311,23 @@ def markdown(r: dict) -> str:
             f"{p['skipped_winners']['count']} winners ({f(p['skipped_winners']['delta_r'], 1)}R); "
             f"reasons: {r['not_taken_reasons'] or 'none'}",
             f"- trade count change: {p['trade_count_change']:+d}", ""]
+    ext = r.get("extension")
+    if ext:  # PREREG_entry_targets_2026-12-06.md
+        out += [f"Entry extension: entry detail `{ext['entry_detail_sha256'][:12]}`."]
+        if "refused_sha256" in ext:
+            c = ext["by_slippage"][str(r["primary_slippage_bps"])]
+            out += [f"Refused by the live planned-reward check: {ext['refused_trades']} signals (companion set "
+                    f"`{ext['refused_sha256'][:12]}`). The candidate admits {ext['admitted_slots']}; "
+                    f"{c['admitted_taken']} are taken, {c['admitted_blocked_by_open_position']} find a position "
+                    f"already open on the coin, and {c['set_trades_displaced']} trades of the set are not taken "
+                    "because an admitted trade is open. The slots are the "
+                    f"{ext['set_slots']} trades of the set plus the {ext['admitted_slots']} admitted ones "
+                    "(the baseline takes none of them: 0 R)."]
+        out.append("")
     for key, title in (("by_period", "Period"), ("by_coin", "Coin"), ("by_family", "Family"),
-                       ("by_timeframe", "Timeframe")):
+                       ("by_timeframe", "Timeframe"), ("by_slot", "Slot")):
+        if key not in p:
+            continue
         out += [f"| {title} | trades | base R/trade | cand R/trade | diff/trade | diff net R | count change |",
                 "|---|---|---|---|---|---|---|"]
         for lab, v in p[key].items():

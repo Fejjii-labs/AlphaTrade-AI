@@ -95,6 +95,57 @@ def load_trade_set(data: str, set_name: str, config: dict, register: str | None 
         return json.load(handle), actual
 
 
+COMPANIONS = ("entry_detail", "refused_planned_reward")
+
+
+def registered_companion(set_version: int, set_name: str, kind: str, register: str | None = None) -> dict | None:
+    """The register entry of one companion file of a set (``sets.<name>.companions.<kind>``)."""
+    entry = registered_set(set_version, set_name, register)
+    return ((entry or {}).get("companions") or {}).get(kind)
+
+
+def load_companion(data: str, set_name: str, config: dict, kind: str, set_sha: str,
+                   register: str | None = None) -> tuple[dict, str]:
+    """A companion file of a trade set (PREREG_entry_targets_2026-12-06.md), verified like a set.
+
+    ``kind``: ``entry_detail`` (per-trade break level, confirmation close and ladder levels, keyed
+    by trade id) or ``refused_planned_reward`` (the signals the live 1:1 planned-reward check
+    refused, as trades). The file must match ``manifest.json``, be the one registered in
+    ``trade_sets.json`` for this set version, and say it was built for exactly the set being run
+    (``set_sha``). A companion is never run without the register: a config with no
+    ``set_version`` is refused. Call it only after the set itself was loaded, so the holdout lock
+    has already been checked.
+    """
+    if kind not in COMPANIONS:
+        raise LabError(f"unknown companion {kind!r}")
+    version = config["sets"][set_name].get("set_version")
+    if version is None:
+        raise LabError("the entry extension needs a registered set version (config version 3 or later)")
+    entry = registered_companion(int(version), set_name, kind, register)
+    if not entry or not entry.get("sha256") or not entry.get("file"):
+        raise LabError(f"{kind} of set version {version} {set_name!r} has no fingerprint in trade_sets.json. "
+                       "Refusing to run.")
+    folder = os.path.join(data, "trades")
+    path = os.path.join(folder, entry["file"])
+    manifest_path = os.path.join(folder, "manifest.json")
+    if not os.path.exists(path):
+        raise LabError(f"companion file missing: {path} (build it with build_entry.py)")
+    with open(manifest_path) as handle:
+        manifest = json.load(handle)
+    actual = sha256_file(path)
+    if manifest.get(entry["file"]) != actual:
+        raise LabError(f"{entry['file']} does not match the manifest: the file was edited. Refusing to run.")
+    if entry["sha256"] != actual:
+        raise LabError(f"{entry['file']} ({actual[:12]}) is not the registered {kind} of set version "
+                       f"{version} ({entry['sha256'][:12]}, trade_sets.json). Rebuild it as AGENT_LOOP.md "
+                       "says; do not edit the register. Refusing to run.")
+    with open(path) as handle:
+        payload = json.load(handle)
+    if payload.get("kind") != kind or payload.get("for_set_sha256") != set_sha:
+        raise LabError(f"{entry['file']} was not built for this trade set ({set_sha[:12]}). Refusing to run.")
+    return payload, actual
+
+
 def run_key(cand_hash: str, config_sha: str) -> str:
     """12 hex digits naming one candidate under one config (config version 2 and later)."""
     return hashlib.sha256(f"{cand_hash}:{config_sha[:12]}".encode()).hexdigest()[:12]
