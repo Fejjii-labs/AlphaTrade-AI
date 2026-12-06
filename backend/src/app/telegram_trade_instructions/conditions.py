@@ -14,6 +14,20 @@ trigger. Defaults (parameters, see ``ConditionParameters``; plan section 6):
   low <= level when it falls to it) on a candle that closed after arming, and
   the triggering close must still be within ``max_chase_r=0.5`` R of the level
   on the stop's far side, so a late trigger never chases a move.
+- **Stop traded** (terminal): any candle since arming that traded through the
+  stop invalidates the instruction, even if price came back.
+- **Sliced through** (terminal; owner decision 6 Dec): a candle since arming
+  that closes beyond the level, against the trade, by more than
+  ``slice_close_atr=0.3`` x ATR(14), or a candle that crosses the level with a
+  range of at least ``slice_range_atr=1.5`` x ATR and volume of at least
+  ``slice_volume_ratio=1.5`` x the prior 20-candle average. Price went through
+  the level "like a hot knife through butter": no trade, the owner is told why.
+
+Default guards (owner decision 6 Dec): a level that trades against the move
+into it (a short when price rises to it, a long when it falls to it) is watched
+with ``volume_slows`` and ``no_spike`` on, plus the slice-through rule, unless
+the message says ``instant`` / ``limit``. A level that trades with the move (a
+breakout) with no stated condition rests on BloFin as a plain trigger order.
 """
 
 from __future__ import annotations
@@ -59,6 +73,9 @@ class ConditionParameters:
     atr_period: int = 14
     spike_atr_multiple: Decimal = Decimal("2.5")
     max_chase_r: Decimal = Decimal("0.5")
+    slice_close_atr: Decimal = Decimal("0.3")
+    slice_range_atr: Decimal = Decimal("1.5")
+    slice_volume_ratio: Decimal = Decimal("1.5")
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +94,73 @@ class WatchedInstruction:
 class Decision:
     met: bool
     reason: str
+    # Terminal: the instruction is skipped for good (stop traded, sliced through).
+    terminal: bool = False
+
+
+def counter_move(side: Side, trigger_direction: str) -> bool:
+    """A short as price rises into the level, or a long as it falls into it."""
+
+    return (side is Side.SHORT and trigger_direction == "rises_to") or (
+        side is Side.LONG and trigger_direction == "falls_to"
+    )
+
+
+def watch_conditions(
+    conditions: Conditions, *, side: Side, trigger_direction: str
+) -> Conditions | None:
+    """Conditions to watch on our feed, or None for a plain BloFin trigger order."""
+
+    if conditions.raw:
+        return None
+    if counter_move(side, trigger_direction):
+        return Conditions(
+            volume_slows=True,
+            no_spike=True,
+            close_timeframe=conditions.close_timeframe,
+            close_direction=conditions.close_direction,
+        )
+    return conditions if conditions.any else None
+
+
+def stop_traded(candles: Sequence[Candle], *, side: Side, stop: Decimal, since: datetime) -> bool:
+    for candle in candles:
+        if candle.open_time < since:
+            continue
+        if (side is Side.LONG and candle.low <= stop) or (
+            side is Side.SHORT and candle.high >= stop
+        ):
+            return True
+    return False
+
+
+def sliced_through(
+    candles: Sequence[Candle],
+    *,
+    side: Side,
+    level: Decimal,
+    since: datetime,
+    params: ConditionParameters,
+) -> bool | None:
+    """True when a candle since arming cut through the level against the trade."""
+
+    atr = average_true_range(candles, params.atr_period)
+    if atr is None or atr <= 0:
+        return None
+    against = Decimal(1) if side is Side.SHORT else Decimal(-1)  # short: above is against
+    for index, candle in enumerate(candles):
+        if candle.open_time < since:
+            continue
+        beyond = (candle.close - level) * against
+        if beyond > params.slice_close_atr * atr:
+            return True
+        crossed = candle.low <= level <= candle.high
+        prior = candles[max(0, index - params.slow_baseline) : index]
+        if crossed and prior and candle.high - candle.low >= params.slice_range_atr * atr:
+            average = sum((c.volume for c in prior), Decimal(0)) / len(prior)
+            if average > 0 and candle.volume >= params.slice_volume_ratio * average:
+                return True
+    return False
 
 
 def volume_slows(candles: Sequence[Candle], params: ConditionParameters) -> bool | None:
@@ -154,6 +238,14 @@ def evaluate(
         return Decision(False, "feed_stale")
     if not candles:
         return Decision(False, "no_candles")
+    if stop_traded(candles, side=watched.side, stop=watched.stop, since=watched.armed_at):
+        return Decision(False, "stop_traded", terminal=True)
+    if counter_move(watched.side, watched.trigger_direction):
+        sliced = sliced_through(
+            candles, side=watched.side, level=watched.level, since=watched.armed_at, params=p
+        )
+        if sliced:
+            return Decision(False, "sliced_through", terminal=True)
     since_armed = [c for c in candles if c.open_time >= watched.armed_at]
     if not any(
         level_reached(c, level=watched.level, trigger_direction=watched.trigger_direction)
@@ -163,8 +255,6 @@ def evaluate(
     last = candles[-1]
     risk = abs(watched.level - watched.stop)
     long = watched.side is Side.LONG
-    if (long and last.close <= watched.stop) or (not long and last.close >= watched.stop):
-        return Decision(False, "beyond_stop")
     chase = (last.close - watched.level) if long else (watched.level - last.close)
     if chase > p.max_chase_r * risk:
         return Decision(False, "moved_away")

@@ -29,6 +29,7 @@ from app.telegram_trade_instructions.feed import BloFinCandleFeed
 logger = structlog.get_logger(__name__)
 
 OnMet = Callable[[UUID, Decision], None]
+OnSkip = Callable[[UUID, Decision], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,10 +44,12 @@ class ConditionMonitor:
         feed: BloFinCandleFeed,
         *,
         on_met: OnMet,
+        on_skip: OnSkip | None = None,
         params: ConditionParameters | None = None,
     ) -> None:
         self._feed = feed
         self._on_met = on_met
+        self._on_skip = on_skip
         self._params = params or ConditionParameters()
         self._lock = threading.Lock()
         self._watches: dict[UUID, _Watch] = {}
@@ -86,14 +89,21 @@ class ConditionMonitor:
                 if identity not in self._watches:
                     continue  # cancelled or met on another close meanwhile
                 self._last[identity] = decision.reason
-                if not decision.met:
+                if not decision.met and not decision.terminal:
                     continue
                 del self._watches[identity]
-            logger.info("telegram_instruction_condition_met", instrument=instrument)
+            callback = self._on_met if decision.met else self._on_skip
+            logger.info(
+                "telegram_instruction_condition_decided",
+                instrument=instrument,
+                reason=decision.reason,
+            )
+            if callback is None:
+                continue
             try:
-                self._on_met(identity, decision)
+                callback(identity, decision)
             except Exception:
-                logger.error("telegram_instruction_on_met_failed", exc_info=True)
+                logger.error("telegram_instruction_condition_callback_failed", exc_info=True)
 
     def _decide(self, watch: _Watch) -> Decision:
         close_tf = watch.watched.conditions.close_timeframe

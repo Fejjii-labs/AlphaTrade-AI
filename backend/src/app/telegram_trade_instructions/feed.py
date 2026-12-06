@@ -15,7 +15,13 @@ plus a grace. A stale coin never triggers.
 Candle rows (docs.blofin.com, WS Candlesticks Channel): ``[ts, open, high, low,
 close, vol, volCurrency, volCurrencyQuote, confirm]``; ``ts`` is the opening
 time in ms and ``confirm`` is ``1`` once the candle is complete. A candle also
-counts as closed when a newer one starts.
+counts as closed when a newer one starts, except a candle left forming when the
+socket dropped: its last push may be missing, so it is discarded on reconnect
+and the REST backfill supplies the closed candle instead.
+
+On subscribe and after every (re)connect the last ``BACKFILL_CANDLES`` closed
+candles are read once from the demo public REST endpoint
+(``GET /api/v1/market/candles``), so volume and ATR conditions work at once.
 """
 
 from __future__ import annotations
@@ -39,6 +45,8 @@ from app.telegram_trade_instructions.validation import MarketReference
 logger = structlog.get_logger(__name__)
 
 DEMO_PUBLIC_WS_URL = "wss://demo-trading-openapi.blofin.com/ws/public"
+DEMO_PUBLIC_REST_URL = "https://demo-trading-openapi.blofin.com"
+BACKFILL_CANDLES = 30
 SOURCE = "blofin_demo_ws"
 _BACKOFF_SECONDS = (1.0, 2.0, 5.0, 10.0, 30.0)
 _MAX_CANDLES = 200
@@ -53,6 +61,7 @@ class FeedConnection(Protocol):
 
 
 Connect = Callable[[str], FeedConnection]
+Backfill = Callable[[str, str], list[object]]
 OnClose = Callable[[str, str, Candle], None]
 
 
@@ -130,6 +139,11 @@ class CandleBook:
             self._forming[key] = candle
         return newly
 
+    def drop_forming(self) -> None:
+        """Forget candles left forming when the socket dropped (last push unknown)."""
+
+        self._forming.clear()
+
     def closed(self, instrument: str, timeframe: str) -> tuple[Candle, ...]:
         return tuple(self._closed.get((instrument, timeframe), ()))
 
@@ -154,6 +168,7 @@ class BloFinCandleFeed:
         dead_after_seconds: float = 35.0,
         close_grace_seconds: float = 5.0,
         sleeper: Callable[[float], None] | None = None,
+        backfill: Backfill | None = None,
     ) -> None:
         assert_demo_host(url)  # public data still comes from the demo venue only
         self._url = url
@@ -166,6 +181,7 @@ class BloFinCandleFeed:
         self._grace = close_grace_seconds
         self._stop = threading.Event()
         self._sleep = sleeper or self._stop.wait
+        self._backfill = backfill if backfill is not None else _rest_backfill
         self._lock = threading.Lock()
         self._subscriptions: set[tuple[str, str]] = set()
         self._book = CandleBook()
@@ -184,8 +200,25 @@ class BloFinCandleFeed:
                 return
             self._subscriptions.add((instrument, timeframe))
             connection = self._connection
+        self.backfill(instrument, timeframe)
         if connection is not None:
             self._send(connection, _subscribe_message([(instrument, channel)]))
+
+    def backfill(self, instrument: str, timeframe: str) -> int:
+        """Read recent closed candles once over REST; returns how many were added."""
+
+        try:
+            rows = self._backfill(instrument, timeframe)
+        except Exception as exc:
+            logger.warning("blofin_feed_backfill_failed", error_class=type(exc).__name__)
+            return 0
+        parsed = [item for item in (parse_candle_row(row) for row in rows) if item is not None]
+        added = 0
+        with self._lock:
+            for candle, confirmed in sorted(parsed, key=lambda item: item[0].open_time):
+                if confirmed:
+                    added += len(self._book.apply(instrument, timeframe, candle, True))
+        return added
 
     def unsubscribe(self, instrument: str, timeframe: str = "1m") -> None:
         with self._lock:
@@ -256,7 +289,7 @@ class BloFinCandleFeed:
                 self.run_session()
             except Exception as exc:
                 logger.warning("blofin_feed_disconnected", error_class=type(exc).__name__)
-            self._set_connection(None)
+            self._close_connection()
             if self._stop.is_set():
                 break
             self.reconnects += 1
@@ -271,7 +304,10 @@ class BloFinCandleFeed:
         connection = self._connect(self._url)
         self._set_connection(connection)
         with self._lock:
+            self._book.drop_forming()
             subscriptions = sorted(self._subscriptions)
+        for instrument, timeframe in subscriptions:
+            self.backfill(instrument, timeframe)
         if subscriptions:
             pairs = [(instrument, channel_for(tf)) for instrument, tf in subscriptions]
             self._send(connection, _subscribe_message(pairs))
@@ -335,6 +371,16 @@ class BloFinCandleFeed:
                     logger.warning("blofin_feed_on_close_failed", exc_info=True)
         return closed
 
+    def _close_connection(self) -> None:
+        """Close the dead socket before reconnecting, so no socket or thread leaks."""
+
+        with self._lock:
+            connection = self._connection
+        self._set_connection(None)
+        if connection is not None:
+            with contextlib.suppress(Exception):
+                connection.close()
+
     def _set_connection(self, connection: FeedConnection | None) -> None:
         with self._lock:
             self._connection = connection
@@ -353,6 +399,24 @@ def _arg(instrument: str, channel: str) -> dict[str, str]:
 
 def _subscribe_message(pairs: list[tuple[str, str]]) -> str:
     return json.dumps({"op": "subscribe", "args": [_arg(i, c) for i, c in pairs]})
+
+
+def _rest_backfill(instrument: str, timeframe: str) -> list[object]:
+    """Public candles from the demo host (no key). One GET per subscription."""
+
+    import httpx
+
+    assert_demo_host(DEMO_PUBLIC_REST_URL)
+    bar = channel_for(timeframe)[len("candle") :]
+    response = httpx.get(
+        f"{DEMO_PUBLIC_REST_URL}/api/v1/market/candles",
+        params={"instId": instrument, "bar": bar, "limit": str(BACKFILL_CANDLES)},
+        timeout=5.0,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    data = payload.get("data") if isinstance(payload, dict) else None
+    return list(data) if isinstance(data, list) else []
 
 
 def _websockets_connect(url: str) -> FeedConnection:

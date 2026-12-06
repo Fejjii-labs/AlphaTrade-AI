@@ -56,12 +56,15 @@ class Conditions:
     (for a short) or a dump (for a long) larger than a multiple of ATR.
     ``close_timeframe``/``close_direction``: wait for a closed candle of that
     timeframe beyond the level.
+    ``raw`` (``instant`` / ``limit`` in the message): rest the plain trigger order
+    on BloFin with no guards, for the fastest fill.
     """
 
     volume_slows: bool = False
     no_spike: bool = False
     close_timeframe: str | None = None
     close_direction: str | None = None  # "above" | "below"
+    raw: bool = False
 
     @property
     def any(self) -> bool:
@@ -108,6 +111,7 @@ class TradeInstruction:
                 "no_spike": self.conditions.no_spike,
                 "close_timeframe": self.conditions.close_timeframe,
                 "close_direction": self.conditions.close_direction,
+                "raw": self.conditions.raw,
             },
         }
 

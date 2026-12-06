@@ -115,7 +115,58 @@ def test_no_chasing_and_no_entry_beyond_the_stop() -> None:
     dropped = [*reached, _candle(26, "107")]  # 3 below the level, limit 0.5R = 2
     assert evaluate(_watched(), candles=dropped, feed_fresh=True).reason == "moved_away"
     blown = [*reached, _candle(26, "115", high="116")]
-    assert evaluate(_watched(), candles=blown, feed_fresh=True).reason == "beyond_stop"
+    decision = evaluate(_watched(), candles=blown, feed_fresh=True)
+    assert (decision.reason, decision.terminal) == ("stop_traded", True)
+
+
+def test_a_wick_through_the_stop_then_recovery_still_invalidates() -> None:
+    """Review D5: any candle since arming through the stop, not only the last close."""
+
+    reached = [*_flat(25, close="109"), _candle(25, "109", high="114.5")]  # wick over 114
+    recovered = [*reached, _candle(26, "109.5")]
+    decision = evaluate(_watched(), candles=recovered, feed_fresh=True)
+    assert (decision.met, decision.reason, decision.terminal) == (False, "stop_traded", True)
+
+
+def test_slice_through_the_level_skips_a_counter_move_trade() -> None:
+    calm = _flat(25, close="108")  # ATR 2
+    # Short at 110 as price rises into it; a candle closes 1 above (> 0.3 ATR): sliced.
+    sliced = [*calm, _candle(25, "111", high="111.5", low="109")]
+    decision = evaluate(_watched(), candles=sliced, feed_fresh=True)
+    assert (decision.reason, decision.terminal) == ("sliced_through", True)
+    # A wide, heavy candle across the level that closes back below it also slices.
+    heavy = [*calm, _candle(25, "109.5", high="111", low="107.5", volume="200")]
+    assert evaluate(_watched(), candles=heavy, feed_fresh=True).reason == "sliced_through"
+    # A plain touch with ordinary volume does not.
+    touch = [*calm, _candle(25, "109.5", high="110.2", low="108.5")]
+    assert evaluate(_watched(), candles=touch, feed_fresh=True).met
+
+
+def test_default_guards_only_for_counter_move_levels_and_never_for_instant() -> None:
+    from app.telegram_trade_instructions.conditions import counter_move, watch_conditions
+
+    plain = Conditions()
+    assert counter_move(Side.SHORT, "rises_to") and counter_move(Side.LONG, "falls_to")
+    assert not counter_move(Side.LONG, "rises_to")
+    guarded = watch_conditions(plain, side=Side.SHORT, trigger_direction="rises_to")
+    assert guarded is not None and guarded.volume_slows and guarded.no_spike
+    assert watch_conditions(plain, side=Side.LONG, trigger_direction="rises_to") is None
+    raw = Conditions(raw=True)
+    assert watch_conditions(raw, side=Side.SHORT, trigger_direction="rises_to") is None
+    stated = Conditions(volume_slows=True)
+    assert watch_conditions(stated, side=Side.LONG, trigger_direction="rises_to") == stated
+
+
+def test_instant_keyword_parses_to_a_raw_level_order() -> None:
+    from app.telegram_trade_instructions.contracts import TradeInstruction
+    from app.telegram_trade_instructions.parser import parse
+
+    trade = parse("short BTC 98500 sl 99200 instant")
+    assert isinstance(trade, TradeInstruction) and trade.conditions.raw
+    limit = parse("long ETH @3100 sl 3050 limit")
+    assert isinstance(limit, TradeInstruction) and limit.conditions.raw
+    assert parse("short BTC 98500 sl 99200 instant if vol slows").missing == "conditions"  # type: ignore[union-attr]
+    assert parse("long ETH now sl 3100 instant").missing == "entry"  # type: ignore[union-attr]
 
 
 def test_volume_and_spike_conditions_gate_the_trigger() -> None:
@@ -250,6 +301,7 @@ def test_session_subscribes_pings_and_applies_pushes() -> None:
         ]
     )
     feed = BloFinCandleFeed(
+        backfill=lambda instrument, timeframe: [],
         connect=lambda url: connection,
         on_close=lambda *item: closed.append(item),
         clock=clock,
@@ -276,7 +328,9 @@ def test_session_subscribes_pings_and_applies_pushes() -> None:
 
 def test_freshness_goes_stale_without_messages_or_on_disconnect() -> None:
     clock = _Clock(T0 + timedelta(minutes=2, seconds=1))
-    feed = BloFinCandleFeed(connect=lambda url: FakeConnection([]), clock=clock)
+    feed = BloFinCandleFeed(
+        connect=lambda url: FakeConnection([]), clock=clock, backfill=lambda i, t: []
+    )
     feed._set_connection(FakeConnection([]))
     feed.handle_message(_push(1, "101", confirm="1"))
     assert feed.is_fresh("ETH-USDT")
@@ -293,7 +347,9 @@ def test_freshness_goes_stale_without_messages_or_on_disconnect() -> None:
 
 def test_last_closed_candle_too_old_is_stale() -> None:
     clock = _Clock(T0 + timedelta(minutes=4))
-    feed = BloFinCandleFeed(connect=lambda url: FakeConnection([]), clock=clock)
+    feed = BloFinCandleFeed(
+        connect=lambda url: FakeConnection([]), clock=clock, backfill=lambda i, t: []
+    )
     feed._set_connection(FakeConnection([]))
     feed.handle_message(_push(1, "101", confirm="1"))  # closed at T0+2m, now T0+4m
     assert not feed.is_fresh("ETH-USDT")
@@ -310,7 +366,7 @@ def test_run_reconnects_with_backoff_and_resubscribes() -> None:
             raise ConnectionError("down")
         return connections.pop(0)
 
-    feed = BloFinCandleFeed(connect=connect, sleeper=waits.append)
+    feed = BloFinCandleFeed(connect=connect, sleeper=waits.append, backfill=lambda i, t: [])
     feed.subscribe("BTC-USDT", "5m")
     first, second = connections
     feed.run()
@@ -321,11 +377,40 @@ def test_run_reconnects_with_backoff_and_resubscribes() -> None:
             {"channel": "candle5m", "instId": "BTC-USDT"}
         ]
     assert not feed.connected
+    # Review D6: every dead connection is closed before the next connect.
+    assert first.closed and second.closed
+
+
+def test_reconnect_drops_the_stale_forming_candle_and_backfills() -> None:
+    clock = _Clock(T0 + timedelta(minutes=3, seconds=1))
+    backfills: list[tuple[str, str]] = []
+    rows = [_row(1, "101", confirm="1"), _row(0, "100", confirm="1"), _row(2, "102")]
+
+    def backfill(instrument: str, timeframe: str) -> list[object]:
+        backfills.append((instrument, timeframe))
+        return list(rows)
+
+    pushes = [_push(1, "100.5")]  # minute 1 still forming when the socket dies
+    feed = BloFinCandleFeed(
+        connect=lambda url: FakeConnection(list(pushes)), clock=clock, backfill=backfill
+    )
+    feed.subscribe("ETH-USDT")
+    assert [c.close for c in feed.closed_candles("ETH-USDT")] == [D("100"), D("101")]
+    with pytest.raises(ConnectionError):
+        feed.run_session()
+    # Reconnect: the forming minute-1 push is dropped; a newer push must not close it.
+    pushes[:] = [_push(2, "102.5")]
+    with pytest.raises(ConnectionError):
+        feed.run_session()
+    assert [c.close for c in feed.closed_candles("ETH-USDT")] == [D("100"), D("101")]
+    assert backfills == [("ETH-USDT", "1m")] * 3
 
 
 def test_dead_socket_is_detected() -> None:
     feed = BloFinCandleFeed(
-        connect=lambda url: FakeConnection([TimeoutError()] * 5), dead_after_seconds=0.0
+        connect=lambda url: FakeConnection([TimeoutError()] * 5),
+        dead_after_seconds=0.0,
+        backfill=lambda i, t: [],
     )
     with pytest.raises(ConnectionError, match="dead-socket"):
         feed.run_session()
@@ -334,9 +419,31 @@ def test_dead_socket_is_detected() -> None:
 # ---------------------------------------------------------------- monitor
 
 
+def test_monitor_reports_a_terminal_skip_once() -> None:
+    clock = _Clock(T0 + timedelta(minutes=27, seconds=1))
+    feed = BloFinCandleFeed(
+        connect=lambda url: FakeConnection([]), clock=clock, backfill=lambda i, t: []
+    )
+    feed._set_connection(FakeConnection([]))
+    met: list[object] = []
+    skipped: list[tuple[object, Decision]] = []
+    monitor = ConditionMonitor(
+        feed, on_met=lambda i, d: met.append(i), on_skip=lambda i, d: skipped.append((i, d))
+    )
+    feed._on_close = monitor.on_candle_close
+    identity = uuid4()
+    monitor.watch(identity, "ETH-USDT", _watched())
+    through = _push(26, "113", confirm="1").replace('"114"', '"114.5"')
+    feed.handle_message(through)
+    feed.handle_message(_push(27, "109", confirm="1"))
+    assert met == [] and [(i, d.reason) for i, d in skipped] == [(identity, "stop_traded")]
+
+
 def test_monitor_fires_once_and_only_on_a_fresh_feed() -> None:
     clock = _Clock(T0 + timedelta(minutes=27, seconds=1))
-    feed = BloFinCandleFeed(connect=lambda url: FakeConnection([]), clock=clock)
+    feed = BloFinCandleFeed(
+        connect=lambda url: FakeConnection([]), clock=clock, backfill=lambda i, t: []
+    )
     met: list[tuple[object, Decision]] = []
     monitor = ConditionMonitor(feed, on_met=lambda identity, d: met.append((identity, d)))
     feed._on_close = monitor.on_candle_close
