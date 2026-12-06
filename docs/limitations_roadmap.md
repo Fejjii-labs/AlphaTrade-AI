@@ -1,58 +1,25 @@
 # Limitations and roadmap
 
-Refreshed October 24, 2026 against main `df09c22d` in [Fejjii-labs/AlphaTrade-AI](https://github.com/Fejjii-labs/AlphaTrade-AI); rows below marked (Oct 7) are the original baseline. Original baseline: main `b58beda`, October 7, 2026. “Implemented” means source exists; “accepted” needs evidence for the relevant runtime and release. Current status records supplied supervising evidence and unknowns.
+Updated 6 December 2026.
 
-## Current boundaries
+## Honest limits today
 
-| Area | Implemented foundation | Limit or outstanding acceptance |
-| --- | --- | --- |
-| Paper lifecycle | Approved strategy/evidence → Candidate → risk/plan authority → paper fill → Journal/attribution. | User reports a historical Nested/internal-paper fill and Journal; full CI #783 is pending at check, and all strategy/symbol paths are not established. |
-| Nested strategy | Supported compiled structural family and canonical paper continuation. | Supported timeframes/source constraints apply; a generic NL strategy is not automatically executable. |
-| SFP | Structural detection/research lifecycle, reusable immutable receipts and frontend surface. | Existing structural research support does not provide an authorized SFP execution plan or trade-return promotion evidence. Fresh live recovery after the candle-finalization fix remains pending. |
-| Journal | Canonical lineage and preservation of approved plan targets. | Repair/acceptance for existing affected Journal targets remains pending. Deployment does not rewrite old rows automatically. |
-| Binance REST finalization | The application guards/compares eligible REST candles and versions the application policy without rewriting v1 history. | This is not a provider finality guarantee; bounded fresh SFP acceptance remains pending. |
-| BloFin demo | Demo account context, separately governed dispatch and native evidence reads; an owner-confirmed BTC MARKET test with one full target. | Account sync succeeded in supplied evidence; native order/fill/protection acceptance is pending. No LIMIT entry, manual exit, complete exit/PnL/funding reconciliation or repeat-entry release in the manual capability. |
-| Agent | Model conversation, scoped reads, structured proposals and explicit confirmation. | Models can err; bounded context/retrieval and provenance do not establish perfect answers. |
-| Retrieval | Knowledge indexing/search; default Agent bounded lexical SQL retrieval. | No default vector lookup on every Agent turn; ranking/citation is not truth. SQL/vector commit consistency has external-store limits. |
-| Learning/behavior | Journal review, deterministic analytics/attribution and governed version promotion. | No silent online training, automatic strategy self-modification or proven behavior/performance improvement. Samples and strategy-specific support constrain conclusions. |
-| Screenshots | Authentic watermarked fixtures and older local captures. | Several show historical UI. No image proves current hosted completeness, live balance or trading results. |
-| Operations/security | Hosted fail-closed provider policy, roles, scoped records, audit and release procedures. | Deployment/health/restore/device/security assurance require actual evidence. No certification/pentest/comprehensive readiness claim. |
-| Billing | Provider/usage/quota scaffold; charging disabled by default. | Live subscription/payment acceptance is not established by this documentation task. |
-
-Real-money execution is permanently refused by the inspected source. It cannot be enabled as an ordinary feature flag or Agent command. Demo and paper performance do not guarantee real-world results.
-
-## Open items as of October 24, 2026
-
-| Item | Reference |
+| Area | Where it stands |
 | --- | --- |
-| Demo daily trade cap is a lifetime count | [#318](https://github.com/Fejjii-labs/AlphaTrade-AI/issues/318) |
-| Proposal Postgres tests never ran in CI | — |
-| Pre-existing red full backend suite (18 failures) | [#316](https://github.com/Fejjii-labs/AlphaTrade-AI/issues/316) |
-| Abandoned GETs can occupy all 8 API threads | Griller review of #321 |
-| AT014 staging test orgs keep active kill switches | staging DB `kill_switch_states` |
-| Autonomous paper loop armed on staging; first automatic trade not yet observed | `/health/paper-worker` |
-| SFP / Nested 1-2 tuning with the owner | — |
-| UI walkthrough → prioritized fix list | — |
-| Bybit failover not observed | `/providers/status` |
+| **Bot results** | The bot trades a **demo account only**. It is net positive so far, but the sample is small and does not prove an edge yet. |
+| **Real money** | The bot cannot trade real money. My real account is read through a separate read-only client, and the bot can never place an order there. |
+| **Research** | 31 rule ideas tested, 0 passed. The locked holdout data has never been opened, because no idea has earned it yet. |
+| **Strategies** | Three families (Nested continuation, D-line, SFP) on 5 markets. Two fast Nested timeframes failed their unseen-data test and are being rebuilt. |
+| **AI agent** | Advice only: the model has no tools, and any action is a draft I confirm. Like any model, it can be wrong. |
+| **Demo app** | Each visitor gets a private sandbox with synthetic sample data for 24 hours. The agent chat is switched off there for security and cost reasons, and the research lab is view-only. |
+| **Market data** | Uses public exchange data, with a backup source if the main one blocks requests. Data outages can still pause the bot, and it then skips rather than guesses. |
 
-## Priority: finish current evidence (Oct 7)
+## What's next
 
-1. Complete bounded fresh SFP recovery acceptance on the intended deployed policy/SHA while preserving historical receipts.
-2. Complete and verify the separately supervised existing Journal target repair without inventing/backdating outcomes.
-3. If explicitly authorized, complete governed BloFin demo protection/fill/restart acceptance; keep actual demo exposure supervision separate from internal paper checks.
-4. Read the existing full acceptance CI #783 result on `b58beda`, then finish the relevant exact-SHA release/product acceptance gates. A focused CI pass, page loading report or one paper event is insufficient.
-5. Record observed model/provider/hosting versions and device acceptance instead of promoting defaults or fixture results to runtime facts.
+1. **Better entries.** Most losing trades never reach the first target, so entry rules are the research focus.
+2. **Rebuild the fast Nested timeframes** from hand-marked charts, then re-test them on unseen data.
+3. **More demo evidence** for every strategy before any change in how much it trades.
+4. **Telegram trade instructions** (planned, not built yet): tell the bot to take a trade at my levels, with volume and momentum checks.
+5. **Real money for the bot**, only once the stats validate each strategy, and only with my approval.
 
-These are documentation priorities, not authorization to deploy, repair databases, arm services or place orders.
-
-## Product direction beyond the foundation
-
-| Direction | What exists already | Still planned or incomplete |
-| --- | --- | --- |
-| Personal trading assistant | Stored conversations, selected strategy context, Journal and knowledge reads. | Richer continuous context and evaluated long-term assistance. |
-| Behavior learning | Review/attribution, coaching and governed proposals. | Validated continuous behavior support and demonstrated improvement; no online model-training claim. |
-| Wider orchestration | Typed tools, Strategy Brain, Watcher, supervised worker and explicit authority handoffs. | Broader cross-workspace agent behavior with proved end-to-end acceptance; no unbounded model controller. |
-| Additional strategies | Nested and SFP plus legacy research/backtest tools. | More canonically compiled/evaluated strategy families and their separate evidence/execution support. |
-| Evaluation/observability | Offline regressions, deterministic analytics, audit/logs and optional RED metrics. | Wider model-quality, reliability, restore and statistical validation; distributed tracing is not established by a configured key. |
-
-Design PDFs and redesign blueprints express intent. Exact-base handoffs express development evidence. Current code/configuration defines implemented behavior; deployed acceptance requires its own dated evidence. [Architecture](architecture.md) · Interview material · Testing.
+The bot trades a demo account. Not financial advice.

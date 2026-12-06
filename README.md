@@ -12,7 +12,9 @@
 <img alt="Research: pre-registered, unseen data" src="https://img.shields.io/badge/research-pre--registered%20%7C%20unseen%20data-64748B">
 </p>
 
-<p align="center"><b>An AI trading copilot I designed, built and run end to end.<br>An autonomous bot trades my strategies, my real trades are mirrored read-only, and an AI agent learns how I trade.</b></p>
+<p align="center"><b>An AI trading copilot I designed, built and run end to end.<br>An autonomous bot trades my strategies on a demo account, my real trades are mirrored read-only, an AI agent learns how I trade,<br>and a nightly research lab tests every new rule idea before it can reach the bot.</b></p>
+
+<p align="center"><b>31</b> rule ideas tested &nbsp;·&nbsp; <b>0</b> passed so far &nbsp;·&nbsp; locked unseen data <b>never opened</b> &nbsp;·&nbsp; <b>44,000+</b> backtested setups</p>
 
 > [!NOTE]
 > This is the **public showcase** of AlphaTrade AI. The source code is private. **Code access is available on request** for interviews and technical reviews: reach out on LinkedIn.
@@ -43,11 +45,21 @@ I used to trade on gut feeling. Early wins, then the market took them back. The 
 | 💡 **Insight** | Guesswork | The journal showed that a few over-sized, high-leverage trades caused almost all my losses, while the rest of my trading was positive. Those trades are now **flagged automatically**, and the agent warns me before similar positions |
 | 🔬 **Strategy decisions** | Based on the last few trades | Tested on **44,000+ historical setups**. New ideas are **pre-registered** and judged on **data they never saw**. A **nightly AI research loop** looks for improvements, and nothing changes without my approval |
 
-**Results so far:** the bot is net positive on demo, with 9 closed trades since 25 Nov 2026. That is a small sample. The bot trades real money only after the stats validate each strategy.
+**Results so far:** the bot is net positive on demo so far. That is a small sample. The bot trades real money only after the stats validate each strategy.
 
 ## How it works
 
-1. **Watch.** A separate trading worker scans 5 markets on several timeframes, 24/7, and confirms setups on closed candles.
+```mermaid
+flowchart LR
+  W["👀 Watch<br/>5 markets, 24/7"] --> C{"✅ Check<br/>every rule and<br/>risk limit"}
+  C -->|a check fails| S["⏭️ Skip<br/>reason recorded"]
+  C -->|all pass| T["🧪 Demo trade<br/>entry + stop together"]
+  T --> X["🎯 Laddered exits<br/>TP1 · TP2 · TP3 · runner"]
+  X --> N["📲 Telegram<br/>every fill and stop move"]
+  N --> R["📓 Review<br/>journal + analytics"]
+```
+
+1. **Watch.** A separate trading worker scans 5 markets on several timeframes, 24/7, and confirms setups on closed candles. If the main market-data source blocks requests, it switches to a backup source on its own.
 2. **Check.** Every strategy rule and risk limit is checked. A failed check means a skip, with the reason recorded.
 3. **Trade.** On the demo account, the entry and the stop are placed together. Profits are taken in steps, with a trailing runner.
 4. **Mirror.** My real-money trades are read through a separate read-only client and journaled next to the bot's, kept apart.
@@ -101,6 +113,7 @@ flowchart LR
 - 46 strategy versions from three families: D-line breakouts, Nested trend continuation and SFP (swing failure).
 - The entry and the stop are placed together. Profits are taken in steps, with a trailing runner.
 - Take-profit orders **rest on the exchange**, so a quick wick fills them. A backup stop is held there too.
+- **Close now / Close all** buttons let me exit a demo trade by hand at any time.
 - Strategies, markets, timeframes and settings change **in the app**, with no code and no redeploy.
 
 **✋ Real-money trades, mirrored read-only**
@@ -140,6 +153,18 @@ flowchart LR
 | ![Agent memory: my rules and preferences](screenshots/04-agent-memory.png) | ![Telegram alerts with per-message switches](screenshots/05-telegram-alerts.png) |
 | **Agent memory:** my rules, read in every conversation | **Telegram:** real-time alerts, each one switchable |
 
+## Research lab in the app
+
+The research lab is part of the app, not a script on my laptop. It has three tabs.
+
+| | |
+| --- | --- |
+| 📊 **Day review** | Every setup the bot spotted that day, on interactive charts (15m, 30m, 1h, 4h). For each one: the trade the rules would have placed, the replayed result in R, or the reason it was skipped. I mark each one **Good call** or **Bot was wrong** |
+| 💡 **Ideas** | I describe a rule change in plain words. An AI drafts a precise, testable version, I confirm it, and the lab tests it that night |
+| ⚖️ **Results** | Every test, with charts of the same trade under the current rules and under the idea, the losing trades it saved, the winning trades it broke, and breakdowns by market, period and timeframe. An idea that passes gets an **"Ask to apply to the bot"** request. Nothing goes live without my approval |
+
+<sub>In the demo, the research lab is view-only and shows synthetic sample data.</sub>
+
 ## How I test strategies
 
 - **Real code, real costs.** Backtests replay the bot's own strategy code, with fees and slippage, on 44,000+ historical setups (2023–2026). Settings are chosen on two years and judged on a blind year.
@@ -160,15 +185,40 @@ flowchart LR
 | 🧾 **Tamper-evident leaderboard** | Every run is logged, pass or fail, with a fingerprint of the exact rules and data used, so failed ideas cannot quietly disappear |
 | 🔍 **Failure analysis** | Each idea reports which losing trades it saves and which winning trades it breaks |
 
+### The nightly research loop
+
 ```mermaid
 flowchart LR
-  A["🤖 AI agent<br/>proposes a small rule change"] --> H["🔬 Fixed harness<br/>2 years of trades"]
-  H -->|fails| L["📋 Logged on<br/>the leaderboard"]
-  H -->|passes| U["🔒 Confirmed once<br/>on unseen 2020–2023 data"]
-  U --> M["✅ My approval"]
-  M --> D["🧪 Demo trading"]
+  I["💡 Idea<br/>from me or the AI agent"] --> P["📝 Pre-registered<br/>hypothesis + pass rule<br/>written first"]
+  P --> H["🔬 Two-year test<br/>2023-11 to 2025-10<br/>after costs"]
+  H -->|fails| L["📋 Leaderboard<br/>every run logged"]
+  H -->|passes| U["🔒 Locked holdout<br/>2020-01 to 2023-10<br/>used once"]
   U -->|fails| L
+  U -->|passes| M["✅ My approval"]
+  M --> D["🧪 Demo trading"]
 ```
+
+**The pass rules are fixed in advance.**
+- **Two-year test:** after fees and 3 bps slippage, an idea must add at least **+0.05R per trade** and beat the live rules in **both** yearly periods.
+- **Locked holdout:** only for ideas that pass. It needs +0.05R per trade, the **whole 95% interval above zero**, and better results in **3 of 4** periods. Each idea gets one try.
+
+### Research results so far
+
+| Ideas tested | Runs | Passed | Locked holdout opened |
+| :---: | :---: | :---: | :---: |
+| **31** | **52** | **0** | **Never** |
+
+![Every idea tested so far: gain per trade vs the live rules with 95% intervals, none above the +0.05R pass line](docs/research/research-results.svg)
+<sub>Real results from the lab's leaderboard (development set, 3 bps slippage, latest run per idea), as of 6 Dec 2026.</sub>
+
+> [!TIP]
+> **Honest negatives: what failed, and what it taught me**
+> - **Break-even after the first target** made results worse, not better.
+> - **Runner variants** (different trails, time stops, bigger or smaller legs) and **five stop-after-TP1 variants** all failed.
+> - **Structure-based stops** were rarely usable: a usable swing existed at only 26 of 427 first-target fills.
+> - **The lesson:** about 7 in 10 losing Nested trades never reach the first target. The exits are not the weak point, so the work moved to **entries**.
+>
+> A rule I can't prove stays out of the bot. Rejecting ideas is the system working.
 
 ## How it's built
 
@@ -178,9 +228,10 @@ flowchart LR
 | **Reviews and tests** | Every change gets an adversarial AI review and CI gates: lint, type checks on safety modules, unit, integration and end-to-end tests. 10,000+ automated tests in total |
 | **AI evals** | Custom evals for answer quality, RAG retrieval (pass thresholds: recall@3 ≥ 0.80, MRR ≥ 0.70) and guardrails |
 | **Audits** | Independent code and safety audits. The latest, on 1 Dec 2026, found 0 critical issues, and the top items were fixed within a day |
-| **Safety** | **The bot can never trade real money.** That is refused in five independent layers. My real account is reached only through a separate client that can read, never trade |
+| **Safety** | **The bot can never trade real money.** That is refused in five independent layers. My real account is reached only through a separate client that can read, never trade. An account-level daily loss stop and a kill switch sit on top |
+| **Data protection** | Trade history is append-only, protected in the database itself. A migration guard fails CI if a schema change would drop data. Each demo visitor gets an isolated sandbox that is cleaned up automatically. Two-factor sign-in |
 | **Reliability** | 24/7 health monitoring with Telegram paging and automatic recovery. Only one worker can trade at a time |
-| **Traceability** | Every trade is linked from market data to setup, plan, order, fills and review. Every AI answer is tied to a versioned prompt |
+| **Traceability** | Every trade is linked from market data to setup, plan, order, fills and review. Every AI system prompt is versioned and fingerprinted (SHA-256), so each answer can be traced to the exact instructions it got |
 
 ## Tech stack
 
@@ -196,6 +247,7 @@ flowchart LR
 ## What's next
 
 - **Better entries.** The research loop showed most losing trades never reach the first target, so entries come first.
+- **Planned, not built yet:** telling the bot from Telegram to take a trade at my levels, with volume and momentum checks.
 - **Rebuild the fast Nested timeframes** from my hand-marked charts, then re-test them on unseen data.
 - **More demo evidence** for each strategy, and smarter runner exits, tested the same way before they go live.
 - **Real money for the bot**, only once the stats validate each strategy.
