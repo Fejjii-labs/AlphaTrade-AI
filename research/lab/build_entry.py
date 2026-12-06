@@ -33,7 +33,7 @@ bot's own detectors and compares every signal with the stored one):
 - the planned-reward check: ``backend/src/app/services/planned_reward_risk.py`` lines 56
   (the worst edge of the entry zone), 81-96 (full-position risk, size-weighted reward, the runner
   counts zero) and 115 (reward >= risk), called for every demo entry at
-  ``backend/src/app/services/governed_blofin_demo.py`` line 1688, for every plan at
+  ``backend/src/app/services/governed_blofin_demo.py`` line 1690, for every plan at
   ``backend/src/app/services/canonical_trade_plan.py`` line 282, and in the paper loop at
   ``backend/src/app/services/automated_paper_loop.py`` lines 512-515 (there for SFP, which records
   the skip); the lab's copy is ``research/backtests/bt3y_common.live_checks``
