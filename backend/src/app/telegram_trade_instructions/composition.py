@@ -91,8 +91,22 @@ def build_trade_instruction_inbound(
     ):
         logger.warning("telegram_instructions_executor_refused", reason="organization_mismatch")
         executor = None
+    llm = None
+    if settings.telegram_trade_llm_fallback_enabled:
+        from app.telegram_trade_instructions.llm_fallback import (
+            LlmInstructionReader,
+            router_completer,
+        )
+
+        llm = LlmInstructionReader(
+            settings,
+            complete=router_completer(
+                settings, session_factory, organization_id=organization_id, user_id=user_id
+            ),
+        )
     inbound = TradeInstructionInbound(
         settings=settings,
+        llm=llm,
         store=InstructionStore(session_factory),
         replier=BotApiReplier(settings, chat_id=chat_id),
         recipient=InstructionRecipient(

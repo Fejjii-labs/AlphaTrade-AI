@@ -43,6 +43,7 @@ from app.telegram_trade_instructions.contracts import (
     RiskSpec,
     TradeInstruction,
 )
+from app.telegram_trade_instructions.llm_fallback import LlmInstructionReader
 from app.telegram_trade_instructions.parser import claims, parse
 from app.telegram_trade_instructions.store import InstructionStore
 from app.telegram_trade_instructions.validation import (
@@ -135,6 +136,7 @@ class TradeInstructionInbound:
         recipient: InstructionRecipient,
         executor: InstructionExecutor | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        llm: LlmInstructionReader | None = None,
     ) -> None:
         self._settings = settings
         self._store = store
@@ -142,6 +144,7 @@ class TradeInstructionInbound:
         self._recipient = recipient
         self._executor = executor
         self._clock = clock
+        self._llm = llm
 
     @property
     def limits(self) -> InstructionLimits:
@@ -185,6 +188,15 @@ class TradeInstructionInbound:
         if sent_at_epoch is not None:
             lag = self._clock().timestamp() - sent_at_epoch
             stages.stages["telegram_to_received"] = max(0, round(lag * 1000))
+        llm_read = None
+        if (
+            isinstance(outcome, NeedsInput)
+            and outcome.missing == "unreadable"
+            and self._llm is not None
+        ):
+            llm_read = self._llm.read(text, coins=self.coins)
+            outcome = llm_read.outcome
+            stages.mark("llm")
         recipient = self._recipient
         instruction_id = self._store.claim_update(
             organization_id=recipient.organization_id,
@@ -194,10 +206,19 @@ class TradeInstructionInbound:
             message_id=message_id,
             received_at=self._clock(),
             raw_text=text,
+            parser="grammar" if llm_read is None else "llm",
         )
         if instruction_id is None:
             logger.info("telegram_instruction_replayed", update_id=update_id)
             return True
+        if llm_read is not None:
+            # Prompt provenance: the exact system prompt the model was given.
+            self._store.record(
+                instruction_id,
+                prompt_id=llm_read.prompt.id,
+                prompt_version=str(llm_read.prompt.version),
+                prompt_sha256=llm_read.prompt.sha256,
+            )
         if isinstance(outcome, ListCommand):
             reply = self._list()
             self._store.record(instruction_id, outcome="list", state=STATE_ANSWERED)
@@ -214,8 +235,16 @@ class TradeInstructionInbound:
                 state=STATE_REFUSED,
                 reason=f"needs_{outcome.missing}"[:80],
             )
-        else:
+        elif isinstance(outcome, TradeInstruction):
             reply = self._instruction(instruction_id, outcome, stages)
+        else:  # the LLM fallback never turns a claimed message back into chat
+            reply = _Reply(messages.format_needs_input(NeedsInput("unreadable")))
+            self._store.record(
+                instruction_id,
+                outcome="needs_input",
+                state=STATE_REFUSED,
+                reason="needs_unreadable",
+            )
         self._replier.send(text=reply.text, keyboard=reply.keyboard)
         stages.mark("replied")
         self._store.add_latency(instruction_id, stages.stages)
