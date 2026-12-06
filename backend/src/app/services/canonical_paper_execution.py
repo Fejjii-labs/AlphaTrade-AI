@@ -18,14 +18,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 from uuid import UUID
 
 import structlog
-
-if TYPE_CHECKING:
-    from app.services.risk_policy.profile import PolicyKind
-
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -68,12 +64,18 @@ from app.services.canonical_execution_learning import (
 from app.services.canonical_trade_plan_errors import CanonicalTradePlanNotFoundError
 from app.services.execution_claim import ExecutionClaimHooks, PaperPlanClaimService
 from app.services.journal_lifecycle_projector import JournalLifecycleProjector
+from app.services.owner_instruction_plans import (
+    OWNER_INSTRUCTION_LABEL,
+    OwnerPlanEnvelope,
+    is_owner_instruction,
+)
 from app.services.paper_close_economics import (
     ExitFillInput,
     PaperCloseEconomics,
     paper_close_pnl,
     paper_close_pnl_from_fills,
 )
+from app.services.risk_policy.profile import PolicyKind
 from app.services.safety_epoch import SafetyEpochService
 from app.signal_fusion.enums import CandidateState
 
@@ -155,7 +157,11 @@ class CanonicalPaperExecutionService:
         demo_native_tpsl_id: str | None = None,
     ) -> None:
         with self._runtime.bind_session(self._session):
-            envelope = self._runtime.plans.get_scoped(
+            from app.services.owner_instruction_plans import load_plan_envelope
+
+            envelope = load_plan_envelope(
+                self._session,
+                self._runtime,
                 revision_id,
                 organization_id=organization_id,
                 user_id=user_id,
@@ -196,9 +202,9 @@ class CanonicalPaperExecutionService:
             )
             # Phase 1 paper claims do not create legacy Order rows. Command
             # identity is execution_lifecycle_id; linked_order_id stays unset.
-            payload["lineage"] = _lineage_payload(envelope, command_id, self._runtime).model_dump(
-                mode="json", exclude_none=True
-            )
+            payload["lineage"] = demo_lineage_payload(
+                envelope, command_id, self._runtime
+            ).model_dump(mode="json", exclude_none=True)
             if (
                 envelope.plan.risk_and_exits.margin_assumption_id == "paper-profile-isolated"
                 and fill.weighted_price is not None
@@ -258,17 +264,19 @@ class CanonicalPaperExecutionService:
                 organization_id=organization_id,
                 user_id=user_id,
             )
-            attribute_canonical_paper_event(
-                session=self._session,
-                projector=self._projector,
-                runtime=self._runtime,
-                settings=self._settings,
-                envelope=envelope,
-                event=event,
-                projection=projection,
-                organization_id=organization_id,
-                user_id=user_id,
-            )
+            if not isinstance(envelope, OwnerPlanEnvelope):
+                # Learning attribution needs Candidate lineage; an owner trade has none.
+                attribute_canonical_paper_event(
+                    session=self._session,
+                    projector=self._projector,
+                    runtime=self._runtime,
+                    settings=self._settings,
+                    envelope=envelope,
+                    event=event,
+                    projection=projection,
+                    organization_id=organization_id,
+                    user_id=user_id,
+                )
 
     def close_filled_plan(self, request: ClosePaperPlanRequest) -> ClosePaperPlanResult:
         """Project a paper CLOSE for one filled canonical plan.
@@ -1067,10 +1075,36 @@ def _instrument_payload(plan: TradePlanRevision) -> dict[str, object]:
         ),
         "leverage": str(plan.risk_and_exits.leverage),
         "linked_proposal_id": str(plan.plan_id),
-        "strategy_version_id": str(plan.strategy_version_id),
+        # An owner instruction has no strategy version; its id is only a label.
+        **(
+            {"strategy_label": OWNER_INSTRUCTION_LABEL, "thesis": OWNER_INSTRUCTION_THESIS}
+            if is_owner_instruction(plan)
+            else {"strategy_version_id": str(plan.strategy_version_id)}
+        ),
         # SFP forward test: the Journal shows the per-family risk percent.
         **({"notes": sfp_risk_note(family)} if family is not None else {}),
     }
+
+
+OWNER_INSTRUCTION_THESIS = "Owner trade instruction from Telegram (BloFin demo)."
+
+
+def demo_lineage_payload(
+    envelope: CanonicalTradePlanRevision | OwnerPlanEnvelope,
+    execution_lifecycle_id: UUID,
+    runtime: ProductionCanonicalRuntime,
+) -> JournalLineagePayload:
+    """Canonical lineage, or for an owner instruction only the plan and lifecycle."""
+
+    if isinstance(envelope, OwnerPlanEnvelope):
+        return JournalLineagePayload(
+            organization_id=envelope.plan.organization_id,
+            account_id=envelope.plan.account_id,
+            execution_lifecycle_id=execution_lifecycle_id,
+            trade_plan_revision_id=envelope.plan.revision_id,
+            trade_plan_content_hash=envelope.plan.content_hash,
+        )
+    return _lineage_payload(envelope, execution_lifecycle_id, runtime)
 
 
 def _lineage_payload(

@@ -120,6 +120,10 @@ def format_expired(view: InstructionView) -> str:
     return f"Expired, nothing entered: {_summary(view)}"
 
 
+def summary(view: InstructionView) -> str:
+    return _summary(view)
+
+
 def _summary(view: InstructionView) -> str:
     if view.kind == "now":
         entry = "now"

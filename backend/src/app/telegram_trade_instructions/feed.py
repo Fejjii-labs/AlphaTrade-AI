@@ -404,13 +404,19 @@ def _subscribe_message(pairs: list[tuple[str, str]]) -> str:
 def _rest_backfill(instrument: str, timeframe: str) -> list[object]:
     """Public candles from the demo host (no key). One GET per subscription."""
 
+    return public_candles(instrument, timeframe, BACKFILL_CANDLES)
+
+
+def public_candles(instrument: str, timeframe: str, limit: int) -> list[object]:
+    """``GET /api/v1/market/candles`` on the demo host; rows newest first."""
+
     import httpx
 
     assert_demo_host(DEMO_PUBLIC_REST_URL)
     bar = channel_for(timeframe)[len("candle") :]
     response = httpx.get(
         f"{DEMO_PUBLIC_REST_URL}/api/v1/market/candles",
-        params={"instId": instrument, "bar": bar, "limit": str(BACKFILL_CANDLES)},
+        params={"instId": instrument, "bar": bar, "limit": str(limit)},
         timeout=5.0,
     )
     response.raise_for_status()

@@ -81,6 +81,9 @@ class ArmResult:
     message: str | None = None
     venue_algo_id: str | None = None
     execution_command_id: UUID | None = None
+    # The plan as finally sent or watched (structure take-profits, guards), when it
+    # differs from the validated one; the reply shows this one.
+    plan: ArmedPlan | None = None
 
 
 class InstructionExecutor(Protocol):
@@ -361,11 +364,14 @@ class TradeInstructionInbound:
         self, instruction_id: UUID, plan: ArmedPlan, risk_usd: Decimal, result: ArmResult
     ) -> _Reply:
         now = self._clock()
+        if result.plan is not None:
+            plan = result.plan
         if result.state in {STATE_ARMED, STATE_ENTERED}:
             self._store.record(
                 instruction_id,
                 state=result.state,
                 armed_at=now,
+                plan=_plan_payload(plan),
                 venue_algo_id=result.venue_algo_id,
                 execution_command_id=result.execution_command_id,
             )
@@ -381,6 +387,41 @@ class TradeInstructionInbound:
         text = result.message or "Nothing was sent."
         return _Reply(f"Not armed: {text}")
 
+    def executor_event(self, instruction_id: UUID, result: ArmResult, reason: str) -> None:
+        """A watched instruction's condition was met (entered or refused) or it was skipped."""
+
+        view = self._store.view(instruction_id, organization_id=self._recipient.organization_id)
+        if view is None:
+            return
+        now = self._clock()
+        summary = messages.summary(view)
+        if result.state == STATE_ENTERED:
+            moved = self._store.transition(
+                instruction_id,
+                organization_id=self._recipient.organization_id,
+                from_states=OPEN_STATES,
+                to_state=STATE_ENTERED,
+                at=now,
+                reason=reason,
+            )
+            if moved:
+                self._store.record(instruction_id, execution_command_id=result.execution_command_id)
+                self._replier.send(text=f"✅ Entered: {summary}\nCondition met: {_words(reason)}.")
+            return
+        terminal = STATE_FAILED if result.state == STATE_FAILED else STATE_CANCELLED
+        moved = self._store.transition(
+            instruction_id,
+            organization_id=self._recipient.organization_id,
+            from_states=OPEN_STATES,
+            to_state=terminal,
+            at=now,
+            reason=result.reason or reason,
+            finished=True,
+        )
+        if moved:
+            why = result.message or f"Skipped: {_words(result.reason or reason)}."
+            self._replier.send(text=f"{why}\n{summary}")
+
     def _refuse(self, instruction_id: UUID, base: dict[str, object], refusal: Refusal) -> _Reply:
         self._store.record(
             instruction_id,
@@ -390,6 +431,17 @@ class TradeInstructionInbound:
             **base,
         )
         return _Reply(messages.format_refusal(refusal))
+
+
+_REASON_WORDS = {
+    "conditions_met": "price reached your level and the conditions held",
+    "sliced_through": "price cut straight through the level (no exhaustion), so no trade",
+    "stop_traded": "price traded through your stop before an entry, so no trade",
+}
+
+
+def _words(reason: str) -> str:
+    return _REASON_WORDS.get(reason, reason.replace("_", " "))
 
 
 def _plan_payload(plan: ArmedPlan) -> dict[str, object]:
@@ -403,6 +455,8 @@ def _plan_payload(plan: ArmedPlan) -> dict[str, object]:
             for t in plan.targets
         ],
         "runner_fraction": str(plan.runner_fraction),
+        "targets_source": plan.targets_source,
+        "conditions": plan.instruction.to_payload()["conditions"],
     }
 
 

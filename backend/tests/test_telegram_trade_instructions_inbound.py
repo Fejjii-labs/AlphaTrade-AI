@@ -364,25 +364,19 @@ def test_expiry_sweep() -> None:
 
 
 def _demo_settings(**overrides: object) -> Settings:
+    """The governed demo worker arm (staging) plus the instructions flag."""
+
+    from tests.test_governed_blofin_demo import demo_settings
+
     values: dict[str, object] = {
-        "_env_file": None,
-        "environment": "local",
-        "execution_mode": "paper",
-        "enable_real_trading": False,
-        "exchange_mode": "paper_exchange_demo",
-        "blofin_demo_enabled": True,
-        "blofin_api_key": "simulated-key",
-        "blofin_api_secret": "simulated-secret",
-        "blofin_api_passphrase": "simulated-pass",
-        "blofin_demo_rest_base_url": "https://demo-trading-openapi.blofin.com",
         "governed_blofin_demo_organization_id": str(ORG),
         "governed_blofin_demo_user_id": str(USER),
-        "governed_blofin_demo_account_id": str(uuid4()),
         "telegram_trade_instructions_enabled": True,
         "telegram_bot_token": "123456:simulated-token-value",
     }
     values.update(overrides)
-    return Settings(**values)  # type: ignore[arg-type]
+    account = str(values.pop("governed_blofin_demo_account_id", uuid4()))
+    return demo_settings(account, **values)
 
 
 def test_execution_gate_is_demo_only() -> None:
@@ -395,6 +389,9 @@ def test_execution_gate_is_demo_only() -> None:
     )
     assert execution_refusal(_demo_settings(governed_blofin_demo_account_id="")) == (
         "governed_demo_account_unpinned"
+    )
+    assert execution_refusal(_demo_settings(governed_blofin_demo_enabled=False)) == (
+        "governed_demo_worker_disarmed"
     )
     # Settings refuse a production host outright; a drifted copy is refused here too.
     drifted = _demo_settings().model_copy(
@@ -483,3 +480,101 @@ def test_plan_payload_survives_replace() -> None:
     with pytest.raises(AttributeError):
         plan.stop = D("1")  # type: ignore[misc]
     assert replace(plan, stop=D("3100")).stop == D("3100")
+
+
+class _FakeMonitor:
+    def __init__(self) -> None:
+        self.watched: dict[UUID, object] = {}
+        self.forgotten: list[UUID] = []
+
+    def watch(self, instruction_id: UUID, instrument: str, watched: object) -> None:
+        self.watched[instruction_id] = watched
+
+    def forget(self, instruction_id: UUID) -> None:
+        self.forgotten.append(instruction_id)
+
+
+def _level_executor() -> tuple[Any, _FakeMonitor, list[tuple[UUID, ArmResult, str]]]:
+    from app.telegram_trade_instructions.executor import GovernedDemoInstructionExecutor
+    from app.telegram_trade_instructions.levels import StructureLevels
+
+    executor = GovernedDemoInstructionExecutor(
+        settings=_demo_settings(),
+        session_factory=cast(Any, None),
+        provider_factory=cast(Any, None),
+        levels=StructureLevels(fetch=lambda *_: []),
+        clock=lambda: NOW,
+    )
+    monitor = _FakeMonitor()
+    events: list[tuple[UUID, ArmResult, str]] = []
+    executor.attach_monitor(monitor)
+    executor.attach_events(lambda i, r, reason: events.append((i, r, reason)))
+    return executor, monitor, events
+
+
+def _armed_level(text: str) -> ArmedPlan:
+    from app.telegram_trade_instructions.parser import parse
+    from app.telegram_trade_instructions.validation import InstructionLimits, validate
+
+    parsed = parse(text)
+    reference = MarketReference(price=D("3150"), observed_at=NOW, source="t", is_live=True)
+    limits = InstructionLimits(D("8"), D("10"), timedelta(hours=72))
+    plan = validate(parsed, reference=reference, now=NOW, limits=limits)  # type: ignore[arg-type]
+    assert isinstance(plan, ArmedPlan)
+    return plan
+
+
+def test_counter_move_level_is_watched_with_guards_and_enters_when_met() -> None:
+    from app.telegram_trade_instructions.conditions import Decision
+
+    executor, monitor, events = _level_executor()
+    identity = uuid4()
+    # Short as price rises to 3180: exhaustion guards by default.
+    result = executor.arm(
+        _armed_level("short ETH @3180 sl 3220"),
+        instruction_id=identity,
+        risk_usd=D("50"),
+        stages=StageClock(),
+    )
+    assert result.state == "armed"
+    watched = monitor.watched[identity]
+    assert watched.conditions.volume_slows and watched.conditions.no_spike  # type: ignore[attr-defined]
+    entered: list[UUID] = []
+
+    def fake_enter(plan: ArmedPlan, **kw: Any) -> ArmResult:
+        entered.append(kw["instruction_id"])
+        return ArmResult(state="entered")
+
+    executor.enter_now = fake_enter
+    executor.on_condition_met(identity, Decision(True, "conditions_met"))
+    executor.on_condition_met(identity, Decision(True, "conditions_met"))  # once only
+    assert entered == [identity]
+    assert [(i, r.state) for i, r, _ in events] == [(identity, "entered")]
+
+
+def test_instant_breakout_level_has_no_guards_and_skips_are_reported() -> None:
+    from app.telegram_trade_instructions.conditions import Decision
+
+    executor, monitor, events = _level_executor()
+    identity = uuid4()
+    executor.arm(
+        _armed_level("long ETH @3180 sl 3120 instant"),
+        instruction_id=identity,
+        risk_usd=D("50"),
+        stages=StageClock(),
+    )
+    watched = monitor.watched[identity]
+    assert not watched.conditions.any  # type: ignore[attr-defined]
+    executor.on_condition_skipped(identity, Decision(False, "sliced_through", terminal=True))
+    assert [(r.state, reason) for _, r, reason in events] == [("refused", "sliced_through")]
+
+
+def test_executor_event_updates_the_row_and_tells_the_owner() -> None:
+    world = _world(FakeExecutor())
+    _send(world, "short ETH @3180 sl 3220")
+    (row,) = world.store.rows.values()
+    world.inbound.executor_event(row.id, ArmResult(state="refused"), "sliced_through")
+    assert row.state == "cancelled"
+    assert "cut straight through the level" in world.replier.sent[-1][0]
+    world.inbound.executor_event(row.id, ArmResult(state="entered"), "conditions_met")
+    assert row.state == "cancelled"  # terminal: nothing reopens

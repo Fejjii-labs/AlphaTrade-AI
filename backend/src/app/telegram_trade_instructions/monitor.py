@@ -55,6 +55,10 @@ class ConditionMonitor:
         self._watches: dict[UUID, _Watch] = {}
         self._last: dict[UUID, str] = {}
 
+    @property
+    def feed(self) -> BloFinCandleFeed:
+        return self._feed
+
     def watch(self, instruction_id: UUID, instrument: str, watched: WatchedInstruction) -> None:
         with self._lock:
             self._watches[instruction_id] = _Watch(instrument, watched)

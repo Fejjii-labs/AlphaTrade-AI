@@ -158,6 +158,7 @@ def build_controlled_scan_hook(
             user_id=recipient.user_id,
             bot_id=recipient.bot_id,
             chat_id=recipient.chat_id,
+            build_executor=True,
         ),
     )
     controller.arm()

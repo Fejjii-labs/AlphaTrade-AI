@@ -51,6 +51,15 @@ def execution_refusal(settings: Settings) -> str | None:
         and settings.governed_blofin_demo_account_id
     ):
         return "governed_demo_account_unpinned"
+    from app.core.execution_credentials import (
+        blofin_execution_authorized,
+        governed_demo_worker_access_requested,
+    )
+
+    if not (
+        governed_demo_worker_access_requested(settings) and blofin_execution_authorized(settings)
+    ):
+        return "governed_demo_worker_disarmed"
     return None
 
 
@@ -63,6 +72,7 @@ def build_trade_instruction_inbound(
     bot_id: str,
     chat_id: str,
     executor: InstructionExecutor | None = None,
+    build_executor: bool = False,
 ) -> TradeInstructionInbound | None:
     if not settings.telegram_trade_instructions_enabled:
         return None
@@ -70,6 +80,8 @@ def build_trade_instruction_inbound(
         logger.warning("telegram_instructions_no_bot_token")
         return None
     refusal = execution_refusal(settings)
+    if executor is None and build_executor and refusal is None:
+        executor = build_governed_executor(settings, session_factory)
     if executor is not None and refusal is not None:
         logger.warning("telegram_instructions_executor_refused", reason=refusal)
         executor = None
@@ -79,7 +91,7 @@ def build_trade_instruction_inbound(
     ):
         logger.warning("telegram_instructions_executor_refused", reason="organization_mismatch")
         executor = None
-    return TradeInstructionInbound(
+    inbound = TradeInstructionInbound(
         settings=settings,
         store=InstructionStore(session_factory),
         replier=BotApiReplier(settings, chat_id=chat_id),
@@ -88,3 +100,35 @@ def build_trade_instruction_inbound(
         ),
         executor=executor,
     )
+    attach = getattr(executor, "attach_events", None)
+    if callable(attach):
+        attach(inbound.executor_event)
+    return inbound
+
+
+def build_governed_executor(
+    settings: Settings, session_factory: sessionmaker[Session]
+) -> InstructionExecutor:
+    """The governed demo executor with its candle feed and condition monitor (started)."""
+
+    from app.telegram_trade_instructions.executor import (
+        GovernedDemoInstructionExecutor,
+        governed_demo_provider_factory,
+    )
+    from app.telegram_trade_instructions.feed import BloFinCandleFeed
+    from app.telegram_trade_instructions.monitor import ConditionMonitor
+
+    executor = GovernedDemoInstructionExecutor(
+        settings=settings,
+        session_factory=session_factory,
+        provider_factory=governed_demo_provider_factory(settings),
+    )
+    monitors: list[ConditionMonitor] = []
+    feed = BloFinCandleFeed(on_close=lambda *closed: monitors[0].on_candle_close(*closed))
+    monitor = ConditionMonitor(
+        feed, on_met=executor.on_condition_met, on_skip=executor.on_condition_skipped
+    )
+    monitors.append(monitor)
+    executor.attach_monitor(monitor)
+    feed.start()
+    return executor
