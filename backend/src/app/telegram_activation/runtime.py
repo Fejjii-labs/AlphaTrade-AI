@@ -134,6 +134,9 @@ class TelegramPaperRuntime:
         self._lane: threading.Thread | None = None
         self._lane_ok = threading.Event()
         self._deliver_lock = threading.Lock()
+        self._lane_counts_lock = threading.Lock()
+        self._lane_applied = 0
+        self._lane_rejected = 0
 
     @property
     def posture(self) -> str:
@@ -151,6 +154,7 @@ class TelegramPaperRuntime:
         return (
             self._posture == "projection"
             and self._controller is not None
+            and self._settings.telegram_trade_instructions_enabled
             and self._settings.telegram_long_poll_seconds > 0
         )
 
@@ -170,7 +174,7 @@ class TelegramPaperRuntime:
                 self._stop.wait(1.0)
                 continue
             try:
-                poll = self._controller.poll_once(limit=20)
+                poll = self._controller.poll_once(limit=20, gate=self._lane_gate)
             except Exception as exc:
                 logger.warning(
                     "telegram_inbound_lane_error",
@@ -179,8 +183,36 @@ class TelegramPaperRuntime:
                 )
                 self._stop.wait(2.0)
                 continue
+            with self._lane_counts_lock:
+                self._lane_applied += poll.applied
+                self._lane_rejected += poll.rejected
             if poll.applied or poll.rejected:
                 self._deliver()
+
+    def _lane_gate(self) -> bool:
+        """Re-check the lease and kill switch for each fetched batch before applying it."""
+
+        try:
+            held = try_acquire_runtime_lease(
+                self._session_factory,
+                component=TELEGRAM_COMPONENT,
+                owner=self._worker_id,
+                now=self._clock.now(),
+                ttl_seconds=_LEASE_TTL_SECONDS,
+            )
+        except Exception:
+            held = False
+        if not held or self._kill_switch_active():
+            self._lane_ok.clear()
+            return False
+        return True
+
+    def _take_lane_counts(self) -> tuple[int, int]:
+        with self._lane_counts_lock:
+            counts = (self._lane_applied, self._lane_rejected)
+            self._lane_applied = 0
+            self._lane_rejected = 0
+        return counts
 
     def _deliver(self) -> list[DeliveryAttempt]:
         assert self._controller is not None
@@ -262,7 +294,8 @@ class TelegramPaperRuntime:
         except Exception:
             logger.warning("telegram_instruction_sweep_failed", worker_id=self._worker_id)
         if self.inbound_lane_enabled:
-            return delivered, 0, 0, last_error
+            applied, rejected = self._take_lane_counts()
+            return delivered, applied, rejected, last_error
         poll = self._controller.poll_once(limit=20)
         return delivered, poll.applied, poll.rejected, last_error
 

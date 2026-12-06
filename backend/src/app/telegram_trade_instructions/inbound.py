@@ -148,9 +148,12 @@ class TradeInstructionInbound:
             max_expiry=timedelta(hours=self._settings.telegram_trade_max_expiry_hours),
         )
 
-    @staticmethod
-    def claims_message(text: str) -> bool:
-        return claims(text)
+    @property
+    def coins(self) -> frozenset[str]:
+        return frozenset(coin.upper() for coin in self._settings.telegram_trade_coins)
+
+    def claims_message(self, text: str) -> bool:
+        return claims(text, self.coins)
 
     @staticmethod
     def is_instruction_callback(data: str | None) -> bool:
@@ -172,7 +175,7 @@ class TradeInstructionInbound:
         """
 
         stages = StageClock(received_monotonic)
-        outcome = parse(text)
+        outcome = parse(text, self.coins)
         stages.mark("parsed")
         if isinstance(outcome, NotAnInstruction):
             return False

@@ -165,6 +165,40 @@ class TelegramSecurityProtocol:
                 details={"body_size": str(inbound.body_size)},
             )
 
+    def verify_bound_sender(
+        self,
+        *,
+        bot_id: str,
+        telegram_user_id: str,
+        chat_id: str,
+        inbound: TelegramInboundUpdate,
+    ) -> TelegramBinding:
+        """Fresh active-binding, rate and size check for a button press with no nonce.
+
+        Used by Telegram trade instructions for their Cancel button. Messages use
+        ``receive_private_message``; this is the same binding and rate rule.
+        """
+        self.assert_inbound_update_allowed(inbound=inbound)
+        self._rate.check_callback(bot_id=bot_id, telegram_user_id=telegram_user_id, chat_id=chat_id)
+        binding = self._store.get_active_binding_for_telegram_user(
+            bot_id=bot_id, telegram_user_id=telegram_user_id
+        )
+        reason: TelegramSecurityReason | None = None
+        if binding is None:
+            reason = TelegramSecurityReason.BINDING_NOT_FOUND
+        elif binding.revoked_at is not None or binding.state is BindingState.REVOKED:
+            reason = TelegramSecurityReason.BINDING_REVOKED
+        elif binding.chat_id != chat_id:
+            reason = TelegramSecurityReason.CROSS_CHAT
+        elif binding.bot_id != bot_id:
+            reason = TelegramSecurityReason.CROSS_BOT
+        if reason is not None or binding is None:
+            raise TelegramSecurityError(
+                "Telegram sender is not an active binding.",
+                reason=reason or TelegramSecurityReason.BINDING_NOT_FOUND,
+            )
+        return binding
+
     def start_enrollment(
         self,
         *,

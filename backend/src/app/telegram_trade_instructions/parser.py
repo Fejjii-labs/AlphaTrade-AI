@@ -1,9 +1,11 @@
 """Deterministic fast-path grammar for Telegram trade instructions (no LLM).
 
-Claims a message only when its first word is a command or side word
-(``long/short/buy/sell/when/if/cancel/list``); questions and chat go to the
-agent unchanged. A claimed message either parses into an exact instruction or
-returns ``NeedsInput`` naming the missing piece; it never guesses a price.
+Claims a message only when it names one side (long/buy or short/sell), a coin
+on the bot's list and at least one number, or is exactly ``list``, ``cancel
+<coin>`` or ``cancel all``. Questions (a trailing ``?``) and everything else go
+to the agent unchanged. A claimed message either parses into an exact
+instruction or returns ``NeedsInput`` naming the missing piece; it never
+guesses a price.
 
 Examples::
 
@@ -41,8 +43,10 @@ MAX_TEXT_LENGTH = 300
 MAX_TARGETS = 3
 
 _SIDES = {"long": Side.LONG, "buy": Side.LONG, "short": Side.SHORT, "sell": Side.SHORT}
-_CLAIM_WORDS = frozenset({*_SIDES, "when", "if", "cancel", "list"})
-_LIST_WORDS = frozenset({"list", "ls", "open", "orders", "instructions", "status"})
+# The bot's coins (watchlist defaults and the market watcher's symbols). Callers
+# pass the configured list (``TELEGRAM_TRADE_COINS``); this is the fallback.
+DEFAULT_COINS: frozenset[str] = frozenset({"BTC", "ETH", "SOL", "ZEC", "TAO", "HYPE"})
+_COIN_SUFFIXES = ("usdt-perp", "usdtperp", "-usdt", "/usdt", "usdt", "-perp", "perp", ".p")
 _NOW_WORDS = frozenset({"now", "market", "mkt"})
 _LEVEL_WORDS = frozenset({"@", "at", "hits", "hit", "reaches", "reach", "touches", "touch", "to"})
 _STOP_WORDS = frozenset({"sl", "stop", "stoploss", "stop-loss", "s/l", "invalidation"})
@@ -89,7 +93,7 @@ _KEYWORDS = (
 )
 
 _NUMBER = re.compile(r"^\$?(\d+(?:\.\d+)?)(k)?\$?$")
-_COIN = re.compile(r"^([a-z][a-z0-9]{1,9})(?:-?usdt|/usdt|usdt)?$")
+_COIN = re.compile(r"^[a-z][a-z0-9]{1,9}$")
 _DURATION = re.compile(r"^(\d{1,3})(m|min|mins|h|hr|hrs|d)$")
 
 # Clauses removed before the word walk. Order matters: longer phrases first.
@@ -115,15 +119,30 @@ _EXPIRY = re.compile(
 )
 
 
-def claims(text: str) -> bool:
-    """True when the message is addressed to the instruction handler."""
+def claims(text: str, coins: frozenset[str] = DEFAULT_COINS) -> bool:
+    """True only for an exact command or a side + known coin + number message."""
 
-    words = _normalize(text).split()
-    return bool(words) and words[0].lstrip("/") in _CLAIM_WORDS
+    if text.strip().endswith("?"):
+        return False
+    words = [
+        word.lstrip("/") if i == 0 else word for i, word in enumerate(_normalize(text).split())
+    ]
+    if not words:
+        return False
+    if words == ["list"]:
+        return True
+    if len(words) == 2 and words[0] == "cancel":
+        return words[1] == "all" or _coin(words[1], coins) is not None
+    sides = {_SIDES[word] for word in words if word in _SIDES}
+    return (
+        len(sides) == 1
+        and any(_coin(word, coins) is not None for word in words)
+        and any(_number(word) is not None for word in words)
+    )
 
 
-def parse(text: str) -> ParseOutcome:
-    if not claims(text):
+def parse(text: str, coins: frozenset[str] = DEFAULT_COINS) -> ParseOutcome:
+    if not claims(text, coins):
         return NotAnInstruction()
     if len(text) > MAX_TEXT_LENGTH:
         return NeedsInput("unreadable", "That message is too long for an instruction.")
@@ -131,10 +150,10 @@ def parse(text: str) -> ParseOutcome:
     words = normalized.split()
     head = words[0].lstrip("/")
     if head == "list":
-        return ListCommand() if len(words) == 1 else NeedsInput("unreadable")
+        return ListCommand()
     if head == "cancel":
-        return _parse_cancel(words[1:])
-    return _parse_trade(normalized)
+        return _parse_cancel(words[1:], coins)
+    return _parse_trade(normalized, coins)
 
 
 def _normalize(text: str) -> str:
@@ -146,18 +165,18 @@ def _normalize(text: str) -> str:
     return " ".join(lowered.split())
 
 
-def _parse_cancel(rest: list[str]) -> ParseOutcome:
+def _parse_cancel(rest: list[str], coins: frozenset[str]) -> ParseOutcome:
     if len(rest) != 1:
         return NeedsInput("coin", "Say 'cancel ETH' or 'cancel all'.")
     if rest[0] == "all":
         return CancelCommand(coin=None)
-    coin = _coin(rest[0])
+    coin = _coin(rest[0], coins)
     if coin is None:
         return NeedsInput("coin", "Say 'cancel ETH' or 'cancel all'.")
     return CancelCommand(coin=coin)
 
 
-def _parse_trade(text: str) -> ParseOutcome:
+def _parse_trade(text: str, coins: frozenset[str]) -> ParseOutcome:
     conditions, text = _conditions(text)
     risk, text = _risk(text)
     if isinstance(risk, NeedsInput):
@@ -165,7 +184,7 @@ def _parse_trade(text: str) -> ParseOutcome:
     expiry, text = _expiry(text)
     if isinstance(expiry, NeedsInput):
         return expiry
-    walked = _walk(text.split())
+    walked = _walk(text.split(), coins)
     if isinstance(walked, NeedsInput):
         return walked
     side, coin, now, level, stop, targets = walked
@@ -201,7 +220,7 @@ def _parse_trade(text: str) -> ParseOutcome:
 _Walked = tuple[Side | None, str | None, bool, Decimal | None, Decimal | None, list[Decimal]]
 
 
-def _walk(words: list[str]) -> _Walked | NeedsInput:
+def _walk(words: list[str], coins: frozenset[str]) -> _Walked | NeedsInput:
     side: Side | None = None
     coin: str | None = None
     now = False
@@ -239,7 +258,7 @@ def _walk(words: list[str]) -> _Walked | NeedsInput:
                 return NeedsInput("unreadable", f"I couldn't place the number {word}.")
         elif word in _FILLER:
             continue
-        elif coin is None and (parsed := _coin(word)) is not None:
+        elif coin is None and (parsed := _coin(word, coins)) is not None:
             coin = parsed
         else:
             return NeedsInput("unreadable", f"I didn't understand '{word[:20]}'.")
@@ -259,14 +278,18 @@ def _number(word: str) -> Decimal | None:
     return value if value.is_finite() and value > 0 else None
 
 
-def _coin(word: str) -> str | None:
-    match = _COIN.match(word)
-    if match is None or word in _KEYWORDS:
+def _coin(word: str, coins: frozenset[str]) -> str | None:
+    """``btc``, ``BTCUSDT``, ``btc-usdt``, ``btc/usdt``, ``btc-perp`` -> ``BTC`` if listed."""
+
+    base = word
+    for suffix in _COIN_SUFFIXES:
+        if base.endswith(suffix) and len(base) > len(suffix):
+            base = base[: -len(suffix)]
+            break
+    if _COIN.match(base) is None or base in _KEYWORDS:
         return None
-    base = match.group(1)
-    if base in _KEYWORDS or base.isdigit():
-        return None
-    return base.upper()
+    upper = base.upper()
+    return upper if upper in coins else None
 
 
 def _conditions(text: str) -> tuple[Conditions, str]:

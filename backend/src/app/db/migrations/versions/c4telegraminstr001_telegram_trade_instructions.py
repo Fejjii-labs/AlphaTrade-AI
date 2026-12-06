@@ -25,6 +25,24 @@ depends_on: str | Sequence[str] | None = None
 
 _TABLE = "telegram_trade_instructions"
 _PRICE = sa.Numeric(38, 18)
+# Literal copies (a migration must not import the model): states and outcomes.
+_STATES = (
+    "received",
+    "armed",
+    "triggered",
+    "entered",
+    "closed",
+    "cancelled",
+    "expired",
+    "refused",
+    "failed",
+    "answered",
+)
+_OUTCOMES = ("pending", "instruction", "list", "cancel", "needs_input")
+
+
+def _in(column: str, values: tuple[str, ...]) -> str:
+    return f"{column} IN (" + ", ".join(f"'{value}'" for value in values) + ")"
 
 
 def upgrade() -> None:
@@ -77,6 +95,25 @@ def upgrade() -> None:
             ["organizations.id"],
             name="fk_telegram_trade_instructions_organization_id_organizations",
             ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["user_id"],
+            ["users.id"],
+            name="fk_telegram_trade_instructions_user_id_users",
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint(_in("state", _STATES), name="ck_telegram_trade_instructions_state"),
+        sa.CheckConstraint(
+            _in("outcome", _OUTCOMES), name="ck_telegram_trade_instructions_outcome"
+        ),
+        sa.CheckConstraint(
+            "side IS NULL OR side IN ('long', 'short')", name="ck_telegram_trade_instructions_side"
+        ),
+        sa.CheckConstraint(
+            "kind IS NULL OR kind IN ('now', 'level')", name="ck_telegram_trade_instructions_kind"
+        ),
+        sa.CheckConstraint(
+            "parser IN ('grammar', 'llm')", name="ck_telegram_trade_instructions_parser"
         ),
         sa.PrimaryKeyConstraint("id", name="pk_telegram_trade_instructions"),
         sa.UniqueConstraint(

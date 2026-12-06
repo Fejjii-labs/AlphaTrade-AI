@@ -16,11 +16,12 @@ from app.telegram_activation.intake import (
     parse_telegram_update,
 )
 from app.telegram_activation.runtime import TelegramPaperRuntime
-from app.telegram_paper_agent.errors import PaperTelegramTenantError
+from app.telegram_paper_agent.errors import PaperTelegramDisabledError, PaperTelegramTenantError
 from app.telegram_security.clock import FrozenClock
-from app.telegram_security.contracts import ChatType
+from app.telegram_security.contracts import BindingState, ChatType
 from app.telegram_trade_instructions.inbound import TradeInstructionInbound
 from app.telegram_trade_instructions.messages import cancel_callback_data
+from app.telegram_trade_instructions.parser import claims
 from tests.support.phase5_market import EVALUATED_AT
 from tests.support.telegram_security import BOT, CHAT
 from tests.test_telegram_paper_activation import _FakeSpotter, _spotter_update, _world
@@ -34,8 +35,11 @@ class _FakeInstructions:
         self.callbacks: list[str] = []
         self.fail = fail
 
-    claims_message = staticmethod(TradeInstructionInbound.claims_message)
     is_instruction_callback = staticmethod(TradeInstructionInbound.is_instruction_callback)
+
+    @staticmethod
+    def claims_message(text: str) -> bool:
+        return claims(text)
 
     def handle_message(
         self, *, update_id: int, message_id: str | None, text: str, sent_at_epoch: int | None
@@ -52,27 +56,29 @@ class _FakeInstructions:
         return 0
 
 
-def _message(update_id: int, text: str, *, chat: str = CHAT) -> ParsedTelegramUpdate:
+def _message(
+    update_id: int, text: str, *, chat: str = CHAT, user: str = "tg-user-1"
+) -> ParsedTelegramUpdate:
     return ParsedTelegramUpdate(
         update_id=update_id,
         body_size=64,
         kind="message",
         chat_type=ChatType.PRIVATE,
         chat_id=chat,
-        telegram_user_id="tg-user-1",
+        telegram_user_id=user,
         message_id=f"m-{update_id}",
         text=text,
     )
 
 
-def _callback(update_id: int, data: str) -> ParsedTelegramUpdate:
+def _callback(update_id: int, data: str, *, user: str = "tg-user-1") -> ParsedTelegramUpdate:
     return ParsedTelegramUpdate(
         update_id=update_id,
         body_size=64,
         kind="callback_query",
         chat_type=ChatType.PRIVATE,
         chat_id=CHAT,
-        telegram_user_id="tg-user-1",
+        telegram_user_id=user,
         callback_query_id="cb",
         callback_data=data,
         reply_to_message_id="900",
@@ -114,6 +120,54 @@ def test_instructions_bypass_the_agent_and_chat_still_reaches_it(
     assert (result.applied, result.rejected) == (4, 2)
     cursor = world.controller.cursor_store.get_cursor(bot_id=BOT)
     assert cursor is not None and cursor.last_update_id == 36
+
+
+def test_revoked_or_foreign_sender_never_reaches_the_handler() -> None:
+    """Review D3: a fresh binding lookup per update, not the recipient loaded at startup."""
+
+    cancel = cancel_callback_data(uuid4())
+    world = _world(
+        updates=(
+            _message(61, "long ETH now sl 3120 tp 3300", user="someone-else"),
+            _callback(62, cancel, user="someone-else"),
+        )
+    )
+    instructions = _FakeInstructions()
+    world.controller._trade_instructions = instructions  # type: ignore[assignment]
+    world.controller.arm()
+    result = world.controller.poll_once()
+    assert (result.applied, result.rejected) == (0, 2)
+    assert instructions.messages == [] and instructions.callbacks == []
+    binding = world.protocol.store.get_active_binding_for_chat(bot_id=BOT, chat_id=CHAT)
+    assert binding is not None
+    world.protocol.store.save_binding(
+        binding.model_copy(update={"state": BindingState.REVOKED, "revoked_at": world.clock.now()})
+    )
+    world.source._updates = (_message(63, "long ETH now sl 3120 tp 3300"),)  # type: ignore[union-attr]
+    result = world.controller.poll_once()
+    assert (result.applied, result.rejected) == (0, 1)
+    assert instructions.messages == []
+
+
+def test_disabled_agent_keeps_the_instruction_for_retry() -> None:
+    world = _world(updates=(_message(71, "long ETH now sl 3120 tp 3300"),))
+    world.controller._trade_instructions = _FakeInstructions()  # type: ignore[assignment]
+    world.controller.arm()
+    world.agent._enabled = False
+    with pytest.raises(PaperTelegramDisabledError):
+        world.controller.poll_once()
+    assert world.controller.cursor_store.get_cursor(bot_id=BOT) is None
+
+
+def test_gate_defers_a_batch_without_applying_or_advancing() -> None:
+    world = _world(updates=(_message(81, "long ETH now sl 3120 tp 3300"),))
+    instructions = _FakeInstructions()
+    world.controller._trade_instructions = instructions  # type: ignore[assignment]
+    world.controller.arm()
+    result = world.controller.poll_once(gate=lambda: False)
+    assert (result.fetched, result.deferred, result.applied) == (1, 1, 0)
+    assert instructions.messages == []
+    assert world.controller.cursor_store.get_cursor(bot_id=BOT) is None
 
 
 def test_handler_failure_rejects_the_update_and_moves_on(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -194,8 +248,12 @@ class _LaneController:
         self.sweeps = 0
         self._stop = runtime_stop
 
-    def poll_once(self, *, limit: int = 20) -> PollResult:
+    gates = 0
+
+    def poll_once(self, *, limit: int = 20, gate: Any = None) -> PollResult:
         self.polls += 1
+        if gate is not None and gate():
+            self.gates += 1
         if self.polls >= 2:
             self._stop.set()
         return PollResult(fetched=1, applied=1)
@@ -209,8 +267,13 @@ class _LaneController:
         return 0
 
 
-def _runtime(long_poll: int) -> TelegramPaperRuntime:
-    settings = Settings(_env_file=None, environment="local", telegram_long_poll_seconds=long_poll)  # type: ignore[call-arg]
+def _runtime(long_poll: int, *, enabled: bool = True) -> TelegramPaperRuntime:
+    settings = Settings(  # type: ignore[call-arg]
+        _env_file=None,
+        environment="local",
+        telegram_long_poll_seconds=long_poll,
+        telegram_trade_instructions_enabled=enabled,
+    )
     return TelegramPaperRuntime(
         settings=settings,
         session_factory=cast(Any, object()),
@@ -226,14 +289,37 @@ def test_lane_polls_only_when_cleared_and_delivers_replies() -> None:
     assert runtime.inbound_lane_enabled
     fake = _LaneController(runtime._stop)
     runtime._controller = cast(Any, fake)
+    runtime._lane_gate = lambda: True  # type: ignore[method-assign]
     runtime._lane_ok.set()
     runtime._inbound_lane()
     assert fake.polls == 2 and fake.delivers == 2
-    # The cycle delivers and sweeps but leaves polling to the lane.
+    assert fake.gates == 2
+    # The cycle delivers and sweeps, reports the lane's counts once, never polls.
     runtime._stop.clear()
     delivered, applied, rejected, _ = runtime._projection_pass()
-    assert (delivered, applied, rejected) == (0, 0, 0)
-    assert fake.polls == 2 and fake.sweeps == 1
+    assert (delivered, applied, rejected) == (0, 2, 0)
+    assert runtime._projection_pass()[1] == 0
+    assert fake.polls == 2 and fake.sweeps == 2
+
+
+def test_lane_gate_closes_on_kill_switch_or_lost_lease(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.telegram_activation.runtime as runtime_module
+
+    runtime = _runtime(20)
+    runtime._lane_ok.set()
+    monkeypatch.setattr(runtime_module, "try_acquire_runtime_lease", lambda *a, **k: True)
+    monkeypatch.setattr(runtime, "_kill_switch_active", lambda: False)
+    assert runtime._lane_gate() and runtime._lane_ok.is_set()
+    monkeypatch.setattr(runtime, "_kill_switch_active", lambda: True)
+    assert not runtime._lane_gate() and not runtime._lane_ok.is_set()
+    runtime._lane_ok.set()
+    monkeypatch.setattr(runtime, "_kill_switch_active", lambda: False)
+    monkeypatch.setattr(runtime_module, "try_acquire_runtime_lease", lambda *a, **k: False)
+    assert not runtime._lane_gate() and not runtime._lane_ok.is_set()
+
+
+def test_lane_needs_the_instructions_flag() -> None:
+    assert not _runtime(20, enabled=False).inbound_lane_enabled
 
 
 def test_lane_is_off_by_default() -> None:

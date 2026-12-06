@@ -242,6 +242,10 @@ class Settings(BaseSettings):
     # are parsed and answered by app.telegram_trade_instructions instead of the agent.
     # BloFin DEMO only; nothing here can reach a live order path.
     telegram_trade_instructions_enabled: bool = False
+    # Coins an instruction may name (base coin, USDT perpetual on BloFin demo).
+    telegram_trade_coins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["BTC", "ETH", "SOL", "ZEC", "TAO", "HYPE"]
+    )
     # Entry or trigger must sit within this percent of the current price.
     telegram_trade_max_distance_percent: Decimal = Field(default=Decimal("8"), gt=0, le=25)
     # Stop distance from the entry, at most this percent.
@@ -1237,6 +1241,19 @@ class Settings(BaseSettings):
     def _normalize_log_level(cls, value: object) -> object:
         if isinstance(value, str):
             return value.upper()
+        return value
+
+    @field_validator("telegram_trade_coins", mode="before")
+    @classmethod
+    def _split_telegram_trade_coins(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = value.split(",")
+        if isinstance(value, list):
+            coins = [str(item).strip().upper() for item in value if str(item).strip()]
+            for coin in coins:
+                if not coin.isalnum() or not 2 <= len(coin) <= 10:
+                    raise ValueError(f"TELEGRAM_TRADE_COINS has an invalid coin: {coin!r}")
+            return coins
         return value
 
     @field_validator("telegram_inbound_mode", mode="before")

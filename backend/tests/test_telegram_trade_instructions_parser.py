@@ -155,22 +155,17 @@ def test_commands() -> None:
 @pytest.mark.parametrize(
     ("text", "missing"),
     [
-        ("long ETH now", "stop"),
         ("long ETH 3180", "stop"),
-        ("long now sl 3120", "coin"),
         ("long ETH sl 3120", "entry"),
         ("long ETH now @3180 sl 3120", "entry"),
         ("long ETH now sl 3120 risk 2R", "risk"),
         ("long ETH now sl 3120 tp 1 2 3 4", "targets"),
         ("long ETH now sl 3120 sl 3100", "stop"),
-        ("long eth short @3180 sl 3120", "side"),
         ("long ETH now sl 3120 if vol slows", "entry"),
         ("long ETH @3180 sl 3120 on 7m close above", "conditions"),
         ("when BTC reaches 98,500 short, so we don't catch a falling knife", "unreadable"),
-        ("cancel", "coin"),
-        ("cancel eth btc", "coin"),
-        ("list everything", "unreadable"),
-        ("long " + "x" * 400, "unreadable"),
+        ("long ETH 3180 sl 3120 " + "x " * 150, "unreadable"),
+        ("long ETH 3180 sl 3120 with pepe", "unreadable"),
     ],
 )
 def test_incomplete_or_unreadable_messages_arm_nothing(text: str, missing: str) -> None:
@@ -188,6 +183,21 @@ def test_incomplete_or_unreadable_messages_arm_nothing(text: str, missing: str) 
         "",
         "   ",
         "explain the last trade",
+        # Review D1: questions and chat that start with a command or side word.
+        "when is the next FOMC meeting?",
+        "If BTC dumps should I close?",
+        "Buy the dip?",
+        "list my positions",
+        "long story short, BTC broke 100k",
+        "cancel that",
+        "cancel",
+        "cancel eth btc",
+        "list everything",
+        "long ETH now",
+        "long now sl 3120",
+        "long eth short @3180 sl 3120",
+        "should I long ETH at 3180?",
+        "long PEPE now sl 0.001",
     ],
 )
 def test_chat_is_not_claimed(text: str) -> None:
@@ -196,8 +206,24 @@ def test_chat_is_not_claimed(text: str) -> None:
 
 
 def test_zero_and_negative_prices_are_not_numbers() -> None:
-    result = parse("long eth now sl 0")
+    assert isinstance(parse("long eth now sl 0"), NotAnInstruction)
+    result = parse("long eth now sl 0 tp 3200")
     assert isinstance(result, NeedsInput)
+
+
+@pytest.mark.parametrize(
+    "word", ["btc", "BTCUSDT", "btc-usdt", "btc/usdt", "btcusdt-perp", "btc-perp", "BTC.P"]
+)
+def test_coin_suffixes_normalize_to_the_base_coin(word: str) -> None:
+    trade = _trade(f"long {word} now sl 90000")
+    assert trade.coin == "BTC" and trade.instrument == "BTC-USDT"
+
+
+def test_only_listed_coins_are_accepted() -> None:
+    listed = frozenset({"DOGE"})
+    assert isinstance(parse("long doge now sl 0.1", coins=listed), TradeInstruction)
+    assert isinstance(parse("long btc now sl 90000", coins=listed), NotAnInstruction)
+    assert parse("cancel doge", coins=listed) == CancelCommand(coin="DOGE")
 
 
 def test_payload_is_json_safe() -> None:

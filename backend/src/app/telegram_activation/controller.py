@@ -37,6 +37,7 @@ from app.telegram_security.clock import Clock
 from app.telegram_security.contracts import (
     ActionNonce,
     ActionPayload,
+    ActionReceiptState,
     CallbackIdentity,
     DeliveryAttempt,
     MessageIdentity,
@@ -166,7 +167,7 @@ class TelegramPaperActivation:
             limit=limit,
         )
 
-    def poll_once(self, *, limit: int = 20) -> PollResult:
+    def poll_once(self, *, limit: int = 20, gate: Callable[[], bool] | None = None) -> PollResult:
         self._require_armed()
         if self._settings.telegram_inbound_mode is not TelegramInboundMode.POLLING:
             raise TelegramActivationError(
@@ -181,6 +182,10 @@ class TelegramPaperActivation:
         cursor = self._cursors.get_cursor(bot_id=self._recipient.bot_id)
         offset = None if cursor is None else cursor.last_update_id + 1
         batch = self._source.fetch(offset=offset, limit=limit)
+        if batch and gate is not None and not gate():
+            # Lease or kill switch changed while the long poll was held: apply
+            # nothing and keep the cursor, so the batch is fetched again later.
+            return PollResult(fetched=len(batch), deferred=len(batch))
         result = PollResult(fetched=len(batch))
         for update in batch:
             disposition = self._consume(update)
@@ -339,30 +344,85 @@ class TelegramPaperActivation:
         handler = self._trade_instructions
         if handler is None:
             return None
+        if update.kind == "callback_query":
+            if not handler.is_instruction_callback(update.callback_data):
+                return None
+        elif update.kind != "message" or not handler.claims_message(update.text):
+            return None
+        if not self._agent.enabled:
+            # Agent-wide state, not a bad update: keep the cursor so it is retried.
+            raise PaperTelegramDisabledError()
+        refused = self._instruction_sender_refusal(update)
+        if refused == "replayed":
+            self._advance(update.update_id)
+            self._audit("inbound_replayed", reason="trade_instruction")
+            return "replayed"
+        if refused is not None:
+            self._reject_update(update, reason=refused)
+            return "rejected"
         try:
             if update.kind == "callback_query":
-                if not handler.is_instruction_callback(update.callback_data):
-                    return None
                 handler.handle_callback(
                     message_id=update.reply_to_message_id,
                     callback_query_id=update.callback_query_id or "",
                     data=update.callback_data or "",
                 )
-            elif update.kind == "message" and handler.claims_message(update.text):
+            else:
                 handler.handle_message(
                     update_id=update.update_id,
                     message_id=update.message_id,
                     text=update.text,
                     sent_at_epoch=update.sent_at_epoch,
                 )
-            else:
-                return None
         except Exception:
             self._reject_update(update, reason="trade_instruction_failed")
             return "rejected"
         self._advance(update.update_id)
         self._audit("inbound_applied", reason="trade_instruction")
         return "applied"
+
+    def _instruction_sender_refusal(self, update: ParsedTelegramUpdate) -> str | None:
+        """The agent path's checks, fresh per update: active binding, rate, size.
+
+        A message goes through ``receive_private_message`` (binding lookup, rate
+        limit, replay receipt); a Cancel press through ``verify_bound_sender``.
+        Either way the binding must belong to the bound recipient's organization.
+        Rate limiting raises ``TelegramRateLimitedError`` so the update is deferred.
+        """
+
+        protocol = self._agent.protocol
+        try:
+            if update.kind == "message":
+                outcome = protocol.receive_private_message(
+                    identity=_message_identity(self._recipient.bot_id, update),
+                    inbound=TelegramInboundUpdate(
+                        update_type="message", body_size=update.body_size
+                    ),
+                    text=update.text,
+                )
+                if outcome.replayed:
+                    return "replayed"
+                receipt = outcome.receipt
+                if receipt.state is not ActionReceiptState.APPLIED:
+                    return receipt.reason_code or "sender_refused"
+                organization_id = receipt.organization_id
+            else:
+                binding = protocol.verify_bound_sender(
+                    bot_id=self._recipient.bot_id,
+                    telegram_user_id=update.telegram_user_id,
+                    chat_id=update.chat_id,
+                    inbound=TelegramInboundUpdate(
+                        update_type="callback_query", body_size=update.body_size
+                    ),
+                )
+                organization_id = binding.organization_id
+        except TelegramRateLimitedError:
+            raise
+        except TelegramSecurityError as exc:
+            return exc.reason.value
+        if organization_id != self._recipient.organization_id:
+            return "cross_organization"
+        return None
 
     def _payload_for_callback(self, update: ParsedTelegramUpdate) -> ActionPayload:
         token = update.callback_data or ""

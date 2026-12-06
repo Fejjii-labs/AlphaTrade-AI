@@ -40,6 +40,7 @@ def world() -> Iterator[SimpleNamespace]:
     w = SimpleNamespace(factory=sessionmaker(bind=engine), org=uuid4(), user=uuid4())
     with w.factory() as session:
         session.add(models.Organization(id=w.org, name="Synthetic org"))
+        session.add(models.User(id=w.user, email=f"{w.user.hex}@example.com", hashed_password="x"))
         session.commit()
     w.store = InstructionStore(w.factory)
     yield w
@@ -56,6 +57,25 @@ def _claim(w: SimpleNamespace, update_id: int) -> object:
         received_at=NOW,
         raw_text="long ETH now sl 3120",
     )
+
+
+def test_state_side_and_user_are_constrained(world: SimpleNamespace) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    identity = _claim(world, 5)
+    for bad in ({"state": "bogus"}, {"side": "up"}, {"kind": "later"}, {"outcome": "x"}):
+        with pytest.raises(IntegrityError):
+            world.store.record(identity, **bad)
+    with pytest.raises(IntegrityError):
+        world.store.claim_update(
+            organization_id=world.org,
+            user_id=uuid4(),
+            bot_id="bot",
+            update_id=6,
+            message_id="m",
+            received_at=NOW,
+            raw_text="list",
+        )
 
 
 def test_unique_update_makes_replays_a_no_op(world: SimpleNamespace) -> None:
