@@ -1,6 +1,6 @@
 {
   "source": "research/lab/leaderboard.csv",
-  "updated": "2026-12-05T18:48:06Z",
+  "updated": "2026-12-05T22:06:30Z",
   "passRule": {
     "primarySlippageBps": 3,
     "slippageBps": [
@@ -38,6 +38,90 @@
     "baselineVersion": 2
   },
   "runs": [
+    {
+      "key": "47:tp-fixed-075-15-3:dev",
+      "timestamp": "2026-12-05T22:06:30Z",
+      "title": "TP fixed 075 15 3",
+      "hypothesis": "The first-level ladder often puts TP2 only a little beyond TP1 (and the 1:1 planned reward check then decides on that level), so a fixed ladder of TP1 0.75R, TP2 1.5R, TP3 3R with the baseline fractions 15/50/20 should bank more on trades that reach 1.5R and fade, while winners that run past 3R keep the 15% runner.",
+      "set": "dev",
+      "setVersion": 2,
+      "baselineVersion": 2,
+      "slippageBps": 3,
+      "trades": 791,
+      "tradesTaken": 791,
+      "rPerTradeBase": 0.00536,
+      "rPerTradeCandidate": -0.03075,
+      "diff": -0.03611,
+      "ciLow": -0.0756,
+      "ciHigh": 0.00338,
+      "losersFixed": 109,
+      "winnersBroken": 161,
+      "periodsBetter": 0,
+      "periodsTotal": 2,
+      "passed": false,
+      "fingerprint": "cedda95e",
+      "ideaIds": [],
+      "detail": {
+        "file": "31ae6e2adc14_dev.json",
+        "trades": true
+      }
+    },
+    {
+      "key": "46:tp-swing-1h-bounded:dev",
+      "timestamp": "2026-12-05T22:06:29Z",
+      "title": "TP swing 1h bounded",
+      "hypothesis": "Taking profit at the nearest 1h swing level (between 0.75R and 3R) captures the move before price reverses at resistance or support.",
+      "set": "dev",
+      "setVersion": 2,
+      "baselineVersion": 2,
+      "slippageBps": 3,
+      "trades": 791,
+      "tradesTaken": 622,
+      "rPerTradeBase": 0.00536,
+      "rPerTradeCandidate": -0.00955,
+      "diff": -0.01491,
+      "ciLow": -0.08934,
+      "ciHigh": 0.05952,
+      "losersFixed": 152,
+      "winnersBroken": 148,
+      "periodsBetter": 0,
+      "periodsTotal": 2,
+      "passed": false,
+      "fingerprint": "51d3284f",
+      "ideaIds": [],
+      "detail": {
+        "file": "8c642537fd91_dev.json",
+        "trades": true
+      }
+    },
+    {
+      "key": "45:filter-opposing-level-1r:dev",
+      "timestamp": "2026-12-05T22:06:28Z",
+      "title": "Filter opposing level 1R",
+      "hypothesis": "A trade whose first target is blocked by a 4h swing level closer than 1R rarely reaches TP1, so skipping those trades removes losers.",
+      "set": "dev",
+      "setVersion": 2,
+      "baselineVersion": 2,
+      "slippageBps": 3,
+      "trades": 791,
+      "tradesTaken": 365,
+      "rPerTradeBase": 0.00536,
+      "rPerTradeCandidate": 0.03289,
+      "diff": 0.02753,
+      "ciLow": -0.04191,
+      "ciHigh": 0.09698,
+      "losersFixed": 273,
+      "winnersBroken": 153,
+      "periodsBetter": 1,
+      "periodsTotal": 2,
+      "passed": false,
+      "fingerprint": "e94b33ed",
+      "ideaIds": [],
+      "detail": {
+        "file": "59e7f840c989_dev.json",
+        "trades": true
+      }
+    },
     {
       "key": "44:stop-struct-no-be-swing-from-tp2:dev",
       "timestamp": "2026-12-05T18:48:06Z",
