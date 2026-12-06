@@ -232,3 +232,18 @@ def test_payload_is_json_safe() -> None:
     assert payload["targets"] == ["3260"]
     assert payload["expiry"] == {"end_of_day": False, "seconds": 14400}
     assert payload["risk"] == {"kind": "r_fraction", "value": "0.5"}
+
+
+def test_comma_lists_are_not_merged_into_one_number() -> None:
+    """Review: ``tp 185,190,195`` is three targets, ``98,500`` one price."""
+
+    three = _trade("long sol @182 sl 176 tp 185,190,195")
+    assert three.targets == (D("185"), D("190"), D("195"))
+    assert _trade("short btc 98,500 sl 99,200").level == D("98500")
+    # Two groups are ambiguous; the cached price decides.
+    near = parse("long sol @182 sl 176 tp 185,190", price_of=lambda coin: D("182"))
+    assert isinstance(near, TradeInstruction) and near.targets == (D("185"), D("190"))
+    far = parse("short btc 98,500 sl 99,200", price_of=lambda coin: D("98000"))
+    assert isinstance(far, TradeInstruction) and far.stop == D("99200")
+    unknown = parse("long sol @182 sl 176 tp 185,190")
+    assert isinstance(unknown, TradeInstruction) and unknown.targets == (D("185190"),)
