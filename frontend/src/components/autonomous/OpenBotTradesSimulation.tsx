@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+// Deliberately no "@/lib/api" import: the simulation makes no request (a test checks this file).
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -29,7 +30,7 @@ type Pending = { kind: "one"; trade: SimTrade } | { kind: "all" };
 
 const STATUS_TEXT: Record<SimStatus, string | null> = {
   open: null,
-  closing: "Closing: waiting for the next bot cycle",
+  closing: "Closing: waiting for the next bot cycle (simulation)",
   closed: "Closed at market by the bot (simulation)",
 };
 
@@ -37,13 +38,26 @@ export function OpenBotTradesSimulation() {
   const [trades, setTrades] = useState<SimTrade[]>(SAMPLE_TRADES);
   const [pending, setPending] = useState<Pending | null>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const firstClose = useRef<HTMLButtonElement>(null);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
 
   const close = (ids: string[]) => {
     const set = (status: SimStatus) =>
       setTrades((list) => list.map((t) => (ids.includes(t.id) && t.status !== "closed" ? { ...t, status } : t)));
     set("closing");
-    timers.current.push(setTimeout(() => set("closed"), SIMULATED_CYCLE_MS));
+    timers.current.push(
+      setTimeout(
+        () => setTrades((list) => list.map((t) => (ids.includes(t.id) && t.status === "closing" ? { ...t, status: "closed" } : t))),
+        SIMULATED_CYCLE_MS,
+      ),
+    );
+  };
+
+  const reset = () => {
+    timers.current.forEach(clearTimeout);
+    timers.current = [];
+    setTrades(SAMPLE_TRADES);
+    requestAnimationFrame(() => firstClose.current?.focus());
   };
 
   const confirm = () => {
@@ -53,6 +67,7 @@ export function OpenBotTradesSimulation() {
   };
 
   const anyOpen = trades.some((t) => t.status === "open");
+  const allClosed = trades.every((t) => t.status === "closed");
   return (
     <Card id="open-bot-trades" className="scroll-mt-4" data-testid="open-bot-trades-simulation">
       <CardHeader>
@@ -69,13 +84,12 @@ export function OpenBotTradesSimulation() {
                   <p className="text-text-primary">
                     {trade.coin} · {trade.side} <span className="text-text-muted">· {trade.strategy} · {trade.openR} open</span>
                   </p>
-                  {status ? (
-                    <p className="text-xs text-text-muted" data-testid={`sim-status-${trade.id}`}>
-                      {status}
-                    </p>
-                  ) : null}
+                  <p role="status" className="text-xs text-text-muted" data-testid={`sim-status-${trade.id}`}>
+                    {status}
+                  </p>
                 </div>
                 <Button
+                  ref={trade.id === SAMPLE_TRADES[0]!.id ? firstClose : undefined}
                   type="button"
                   variant="outline"
                   size="sm"
@@ -100,8 +114,8 @@ export function OpenBotTradesSimulation() {
           >
             Close all bot trades
           </Button>
-          {!anyOpen ? (
-            <Button type="button" variant="ghost" size="sm" data-testid="sim-reset" onClick={() => setTrades(SAMPLE_TRADES)}>
+          {allClosed ? (
+            <Button type="button" variant="ghost" size="sm" data-testid="sim-reset" onClick={reset}>
               Reset the sample
             </Button>
           ) : null}

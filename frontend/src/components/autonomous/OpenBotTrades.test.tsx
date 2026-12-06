@@ -1,6 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { api } from "@/lib/api";
 import type { DemoCloseTrade, DemoCloseTradesView } from "@/lib/api/types";
 
@@ -43,6 +46,7 @@ describe("OpenBotTrades", () => {
     const list = vi.spyOn(api.autonomous, "demoTrades").mockResolvedValue(view([trade("a")]));
     const one = vi.spyOn(api.autonomous, "closeDemoTrade");
     const all = vi.spyOn(api.autonomous, "closeAllDemoTrades");
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
     auth.organization = { id: "org", is_guest_sandbox: true };
     vi.useFakeTimers();
     try {
@@ -76,6 +80,36 @@ describe("OpenBotTrades", () => {
     expect(list).not.toHaveBeenCalled();
     expect(one).not.toHaveBeenCalled();
     expect(all).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("the simulation imports no API client", () => {
+    const source = readFileSync(join(__dirname, "OpenBotTradesSimulation.tsx"), "utf8");
+    expect(source).not.toMatch(/from "@\/lib\/api/);
+    expect(source).not.toMatch(/\bfetch\(/);
+  });
+
+  it("offers reset only once every sample trade is closed, and a reset mid-cycle cannot be overtaken", () => {
+    auth.organization = { id: "org", is_guest_sandbox: true };
+    vi.useFakeTimers();
+    try {
+      render(<OpenBotTrades />);
+      fireEvent.click(screen.getByTestId("close-all-bot-trades"));
+      fireEvent.click(within(screen.getByTestId("close-now-confirm")).getByTestId("close-now-confirm-confirm"));
+      expect(screen.queryByTestId("sim-reset")).not.toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(SIMULATED_CYCLE_MS));
+      fireEvent.click(screen.getByTestId("sim-reset"));
+      act(() => vi.advanceTimersByTime(SIMULATED_CYCLE_MS * 2));
+      expect(screen.getByTestId("close-now-sim-btc")).toBeEnabled();
+      expect(screen.getByTestId("close-now-sim-tao")).toBeEnabled();
+
+      // A trade closed on its own, then reset while the other is still closing: nothing jumps.
+      fireEvent.click(screen.getByTestId("close-now-sim-btc"));
+      fireEvent.click(within(screen.getByTestId("close-now-confirm")).getByTestId("close-now-confirm-confirm"));
+      expect(screen.queryByTestId("sim-reset")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("asks for confirmation, then requests the close of one trade", async () => {
