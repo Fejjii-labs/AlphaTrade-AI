@@ -11,7 +11,11 @@ import json
 
 SCHEMA_VERSION = 1
 TOP = {"schema", "id", "hypothesis", "tp", "legs", "stop", "filters", "skip", "enforce_live_checks",
-       "tp1_shift"}
+       "tp1_shift",
+       # PREREG_entry_targets_2026-12-06.md (the entry extension; each is absent unless used)
+       "tp2_min_gap_r", "admit_refused", "entry", "planned_reward"}
+ENTRY_BEYOND = {"skip", "retest"}  # what happens to a trade that closed too far past its break level
+PLANNED_REWARD_REFERENCES = {"next_level"}
 TP_MODES = {"baseline", "fixed_r", "swing"}
 STOP_MODES = {"baseline", "none", "be_after_tp1", "minus_half_r_after_tp1", "be_at_r", "structure",
               "runner",
@@ -264,7 +268,78 @@ def normalize(raw: dict) -> dict:
         if mode != "baseline" or legs is not None or out_stop.get("fractions") is not None:
             raise CandidateError("tp1_shift needs the baseline ladder (no tp, legs or stop.fractions)")
         out["tp1_shift"] = _num(raw["tp1_shift"], "tp1_shift", 0.01, 0.5)
+    _entry_extension(raw, out)
     return out
+
+
+def _entry_extension(raw: dict, out: dict) -> None:
+    """PREREG_entry_targets_2026-12-06.md: three options that read the per-trade entry detail.
+
+    ``tp2_min_gap_r``: a ladder level less than this many R beyond TP1 is not used as TP2; the next
+    level is. With ``"admit_refused": true`` the rule is applied as live would apply it, before the
+    1:1 planned-reward check: a signal that check refused (the registered companion set) is taken
+    when its ladder under the rule passes the live checks. ``entry``: ``{"max_break_distance_r": 0.5, "beyond": "skip"}`` skips a trade whose
+    confirmation candle closed more than that many R past the break level;
+    ``"beyond": "retest", "retest_bars": 4`` replaces its market entry by a limit at the break
+    level, filled only when price trades back to it within that many trigger candles (else no
+    trade). ``planned_reward``: ``{"reference": "next_level"}`` admits the trades the live 1:1
+    planned-reward check refused (the registered companion set) when the check passes with the
+    next level in place of the first one; the trade keeps its first-level ladder.
+
+    Each needs the trade's own (baseline) ladder, so none combines with ``tp``, ``legs``,
+    ``tp1_shift`` or ``stop.fractions``, and they do not combine with each other. A key is in the
+    normalized candidate only when used, so every earlier candidate hash stays unchanged.
+    """
+    used = [k for k in ("tp2_min_gap_r", "entry", "planned_reward") if raw.get(k) is not None]
+    admit = raw.get("admit_refused", False)
+    if not isinstance(admit, bool):
+        raise CandidateError("admit_refused must be true or false")
+    if admit and used != ["tp2_min_gap_r"]:
+        raise CandidateError("admit_refused is only valid with tp2_min_gap_r (planned_reward always admits)")
+    if not used:
+        return
+    if len(used) > 1:
+        raise CandidateError(f"{used} do not combine: one entry-extension option per candidate")
+    if (out["tp"]["mode"] != "baseline" or out["legs"] is not None or "tp1_shift" in out
+            or out["stop"].get("fractions") is not None):
+        raise CandidateError(f"{used[0]} needs the baseline ladder (no tp, legs, tp1_shift or stop.fractions)")
+    if used[0] == "tp2_min_gap_r":
+        out["tp2_min_gap_r"] = _num(raw["tp2_min_gap_r"], "tp2_min_gap_r", 0.05, 5)
+        if admit:
+            out["admit_refused"] = True
+    elif used[0] == "entry":
+        entry = raw["entry"]
+        _keys(entry, {"max_break_distance_r", "beyond", "retest_bars"}, "entry")
+        beyond = entry.get("beyond")
+        if beyond not in ENTRY_BEYOND:
+            raise CandidateError(f"entry.beyond must be one of {sorted(ENTRY_BEYOND)}")
+        block = {"max_break_distance_r": _num(entry.get("max_break_distance_r"),
+                                              "entry.max_break_distance_r", 0.05, 5),
+                 "beyond": beyond}
+        bars = entry.get("retest_bars")
+        if beyond == "retest":
+            if isinstance(bars, bool) or not isinstance(bars, int) or not 1 <= bars <= 24:
+                raise CandidateError("entry.retest_bars must be an integer 1-24")
+            block["retest_bars"] = bars
+        elif bars is not None:
+            raise CandidateError("entry.retest_bars is only valid with entry.beyond = retest")
+        out["entry"] = block
+    else:
+        planned = raw["planned_reward"]
+        _keys(planned, {"reference"}, "planned_reward")
+        if planned.get("reference") not in PLANNED_REWARD_REFERENCES:
+            raise CandidateError(f"planned_reward.reference must be one of {sorted(PLANNED_REWARD_REFERENCES)}")
+        out["planned_reward"] = {"reference": planned["reference"]}
+
+
+def needs_entry_detail(cand: dict) -> bool:
+    """True when the candidate reads the per-trade entry detail (the registered side file)."""
+    return any(k in cand for k in ("tp2_min_gap_r", "entry", "planned_reward"))
+
+
+def admits_refused(cand: dict) -> bool:
+    """True when the candidate scores the registered "refused by planned reward" companion set."""
+    return "planned_reward" in cand or bool(cand.get("admit_refused"))
 
 
 def candidate_hash(cand: dict) -> str:

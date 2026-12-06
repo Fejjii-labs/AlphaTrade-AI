@@ -123,7 +123,7 @@ function Breakdowns({ file }: { file: RunDetailFile }) {
         <BreakdownBars title="By timeframe" rows={timeframe} max={max} labelOf={(label) => label} />
       </div>
       <p className="text-caption text-text-muted">
-        Change in R per trade (candidate minus current rules) over the {file.trades} trades of the set, after costs at{" "}
+        Change in R per trade (candidate minus current rules) over the {file.trades} trades scored (the trades of the set plus any extra signals the idea lets in), after costs at{" "}
         {file.slippageBps} bps slippage. Bars to the right are better, to the left worse; the three charts share one scale.
       </p>
     </div>

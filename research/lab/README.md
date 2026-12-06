@@ -27,6 +27,9 @@ python -I research/lab/run.py --candidate research/lab/candidates/<file>.json --
 | `trade_set_v2_report.py` | Dev v1 against dev v2: trade counts, the baseline per family, timeframe and coin, and the re-test table (`results/trade_set_v2_dev.md`). Never opens the holdout. |
 | `dline_window_check.py` | Counts how many dev D-line trades the live scan window (256 trigger candles) reproduces. Report only. |
 | `signals.py` | Trade sets, step 1: raw signals from the bot's own detectors (Nested 15m/30m/1h, D-line 1h). Needs the backend on the path. |
+| `entry_detail.py` | Entry extension, step 1 (`PREREG_entry_targets_2026-12-06.md`): what the bot's detector saw at each signal (break level, confirmation close, structure prices), checked against the stored signal. Needs the backend on the path. Writes `<data>/signal_detail/`. |
+| `build_entry.py` | Entry extension, step 2: the two companion files of a set, `<set>_entry.json` (entry detail per trade id) and `<set>_refused_rr.json` (the signals the live 1:1 planned-reward check refused). It repeats the set build and writes nothing unless the registered fingerprint is reproduced. Counts only. Maintainer only. |
+| `entry_targets_report.py` | The comparison table of the 6 Dec entry and target candidates from their stored dev results (`results/entry_targets_dev.md`). Never opens the holdout. |
 | `build_trades.py` | Trade sets, step 2: builds `<data>/trades/dev_v2.json` / `holdout_v2.json`, `manifest.json` and a counts-only `<set>_build.json`, with the entry rules in `config.json` `trade_set_rules`. Maintainer only. |
 | `export_live.py` | Exports live demo trades from the journal. Run by the owner against a DB URL. |
 | `export_web.py` | Writes the web app's Research lab data (`frontend/src/lib/research-lab/research-lab.json`) from `leaderboard.csv`, `config.json` and `candidates/`, and one small per-run file for the Results comparison charts (`frontend/public/research-lab/runs/<key12>_<set>.json`, the name of the stored result: breakdowns from the stored result, trade lists from the detail file; nothing for the holdout). Run after every run; `backend/tests/test_research_lab_web_export.py` fails when it is stale. |
@@ -47,6 +50,9 @@ python -I research/lab/run.py --candidate research/lab/candidates/<file>.json --
 <dir>/funding/    <SYMBOL>-fundingRate-<YYYY-MM>.csv            (optional; funding is then included)
 <dir>/signals/    written by signals.py
 <dir>/trades/     dev_v2.json, holdout_v2.json, manifest.json   written by build_trades.py
+<dir>/signal_detail/   written by entry_detail.py (the entry extension)
+<dir>/trades/     dev_v2_entry.json, dev_v2_refused_rr.json, holdout_v2_entry.json,
+                  holdout_v2_refused_rr.json                     written by build_entry.py
 ```
 
 Build the sets (maintainer, once; from `backend/` so that `app` imports):
@@ -112,6 +118,37 @@ docstring) and merges the file with `build_trades.py --set dev --live live_trade
   fingerprint and counts are known (`trade_sets.json`). It is opened by `run.py --set holdout`
   only, once per candidate that passed dev under the current config.
 
+## Companion files of the sets (the entry extension, 2026-12-06)
+
+Owner-approved (`PREREG_entry_targets_2026-12-06.md`; report
+`docs/strategies/entry_targets_2026-12-06.md`). The sets above are unchanged: same files, same
+fingerprints, same config. Two more files sit next to each set, built for exactly that set and
+registered in `trade_sets.json` under `sets.<name>.companions` with their own SHA-256:
+
+| File | Fingerprint (12) | What it holds |
+|---|---|---|
+| `dev_v2_entry.json` | `0482c9fc6b34` | Per trade id of dev v2 (791): `break` (the level the confirmation candle closed beyond), `close` (that candle's close); Nested also `levels` (the measured move and the 4x-chart swings the ladder is built from, before the 1:1 check) and `anchor`; D-line `extreme` (the structure extreme) and `attempt`. |
+| `dev_v2_refused_rr.json` | `6f09cac1c2ff` | 1,251 Nested signals (15m 567, 30m 440, 1h 244) that passed every entry rule of the set and were refused only by the live 1:1 planned-reward check, as trades with their first-level ladder and the same detail. No result is stored. 704 of them have a TP2 less than 0.3R beyond TP1. |
+| `holdout_v2_entry.json` | `86271704a271` | The same for holdout v2 (980). Never read outside `run.py --set holdout`. |
+| `holdout_v2_refused_rr.json` | `9471904bc3e1` | 1,701 signals. Locked with the holdout. |
+
+- A run reads them only when its candidate uses one of the four entry-extension keys (schema table
+  below). Every other candidate runs exactly as before; the files need not exist for it.
+- `store.load_companion` refuses a file that does not match the manifest, is not the registered
+  one, or was not built for the set being run. It is called after the set is loaded, so the
+  holdout lock comes first.
+- The baseline never takes a refused signal. A candidate that admits them (`planned_reward`, or
+  `tp2_min_gap_r` with `admit_refused`) gets one more slot per admitted signal, with 0 R on the
+  baseline side. One position per coin is applied in entry order with the candidate's own exits:
+  an admitted trade is not taken while a position is open on the coin, and a trade of the set is
+  not taken while an admitted trade is open (`run.admit_refused`). The leaderboard row keeps the
+  fingerprint of the set; the result file carries the companion fingerprints (`extension`) and
+  the admitted trades on their own (`by_slot`).
+- Where the values come from: the bot's own detectors (`entry_detail.py`) and the lab's copy of
+  the live checks; `build_entry.py` cites the live file and line of each, and
+  `tests/test_entry_extension.py` fails when one of those lines moves or the lab's planned-reward
+  check and first-level ladder stop agreeing with the live functions.
+
 ## Trade set history
 
 A set is fixed once built. A new set version is an owner decision: new files, new fingerprints,
@@ -169,6 +206,14 @@ only (not `id` or `hypothesis`).
 | `filters.min_opposing_level_r` | `{"tf":"trade\|1h\|4h","min_r":1.0}`: skip when the nearest confirmed swing level ahead is closer than `min_r` R |
 | `skip` | lists to exclude: `symbols`, `families` (`nested`, `dline`, `live`), `timeframes`, `directions` (`long`, `short`), `stages` |
 | `enforce_live_checks` | default `true`: a changed ladder must pass the live pre-trade checks, else the trade is skipped |
+| `tp2_min_gap_r` | entry extension. A number of R (0.05-5): a ladder level less than that beyond TP1 is not used as TP2; the next level is (TP1 + 1R when none is left). With `"admit_refused": true` the rule is applied before the 1:1 check, as live would: a refused signal is taken when the rule changes its ladder and the new ladder passes the live checks |
+| `entry` | entry extension. `{"max_break_distance_r": 0.5, "beyond": "skip"}`: skip a trade whose confirmation candle closed more than that many R past the break level. `{"max_break_distance_r": 0.5, "beyond": "retest", "retest_bars": 4}`: for such a trade, a limit entry at the break level that rests for `retest_bars` trigger candles (1-24); no fill = no trade; the ladder is rebuilt from the fill, the maker fee and no slippage apply to the entry, R is measured on the new risk |
+| `planned_reward` | entry extension. `{"reference": "next_level"}`: a signal the live 1:1 check refused is taken, with its first-level ladder unchanged, when the check passes with the next level in place of the first-level TP2 |
+
+The three entry-extension options need the trade's own ladder (no `tp`, `legs`, `tp1_shift` or
+`stop.fractions`) and do not combine with each other. A key is in the normalized candidate only
+when used, so the hash of every earlier candidate is unchanged. They do not apply to live demo
+trades (those have no entry detail).
 
 ## How it is scored
 

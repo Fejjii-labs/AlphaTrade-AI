@@ -1,0 +1,1 @@
+{"id":"planned-reward-next-level","hypothesis":"The 1:1 planned-reward check refuses signals whose first-level TP2 sits close even when the next level gives the plan room, so judging the check on the next level while keeping the first level as TP2 should admit trades that are worth taking and leave every trade of the set unchanged.","planned_reward":{"reference":"next_level"}}

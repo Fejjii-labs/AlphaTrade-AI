@@ -304,3 +304,32 @@ Note: Win rate rises 37.2% -> 41.7% but net R falls 28.5R; capping TP2 at 1.5R c
 
 (Holdout trials so far: 0. Dev trials: 43 = 27 distinct candidates; 17 on dev v2.)
 Harness note (not fixed; agents do not edit tests): after these runs `research/lab/tests/test_export_web_runs.py::test_an_older_run_of_a_rerun_candidate_gets_no_file` fails (187 of 188 lab and export tests pass). It copies the real `leaderboard.csv` and assumes the candidate in its first row, `filter-opposing-level-1r`, has exactly one earlier run. Tonight's legitimate v2 re-run gives it a second stored run (`[True, False, False]` against `[True, False]`). The test passes on `main`. The owner or maintainer should decide whether the test should pin its own fixture row.
+
+## 2026-12-06 entry and target-placement ideas on dev v2 (pre-registered: PREREG_entry_targets_2026-12-06.md)
+Owner brief (Sofien, 6 Dec): extend the lab so it can test entry and target-placement ideas, then test the three ideas the 5 Dec loop could not express. Harness extension (maintainer work, owner-approved): a registered side file with the break level, confirmation close and ladder levels of every trade (`0482c9fc6b34`), and a registered companion set of the 1,251 dev signals the live 1:1 planned-reward check refused (`6f09cac1c2ff`). Dev v2 `ceb1939b66e6`, holdout v2 `481647ac3bc4` and config `70c8b0e23495` are unchanged; the 17 stored dev v2 results were reproduced exactly before any run. Four candidates, fixed numbers, one run each. Owner ideas from the app: none (these came by brief, so no idea links).
+
+## 2026-12-06 tp2-gap-03r (41c766095b07)
+Hypothesis: see candidates/tp2-gap-03r.json (a level less than 0.3R beyond TP1 is not used as TP2; applied before the 1:1 check, so refused signals whose new ladder passes are taken)
+Dev: -0.008 R per trade [-0.048, +0.032] over 1,202 slots, periods better 0/2, passed no; trades 791->944 (411 refused signals admitted: 245 taken, 166 blocked by an open position; 92 set trades displaced)
+Holdout: not run (did not pass dev)
+Note: Only 10 of the 791 set trades have a TP2 under 0.3R beyond TP1 (the 1:1 check already refuses the others); moving their TP2 gave +5.7R on those 10 (3 winners better, 3 worse), too few to read. The 245 admitted trades lost 19.7R (-0.08R each) and max drawdown rose from 37.5R to 65.6R. The close-TP2 signals are not good trades with a bad ladder; avoid admitting them.
+
+## 2026-12-06 entry-far-skip-05r (2f973a6a867c)
+Hypothesis: see candidates/entry-far-skip-05r.json (skip a trade whose confirmation candle closed more than 0.5R past the break level)
+Dev: -0.012 R per trade [-0.034, +0.011], periods better 1/2, passed no; trades 791->745, losers skipped 24 (+24.9R), winners skipped 22 (-34.2R)
+Holdout: not run (did not pass dev)
+Note: The 46 stretched entries are better than the average trade, not worse (net +9.3R, about +0.20R each against +0.005R for all). Nested pays (-11.7R on 38 trades); D-line gains a little (+2.4R on 8). An entry-distance cap at 0.5R points the wrong way; avoid.
+
+## 2026-12-06 entry-far-retest-05r-n4 (f84c0327a98f)
+Hypothesis: see candidates/entry-far-retest-05r-n4.json (for the same trades, a limit at the break level that fills only on a retest within 4 candles)
+Dev: -0.013 R per trade [-0.035, +0.009], periods better 1/2, passed no; trades 791->748 (of 46: 36 never retested, 7 failed the entry rules at the tighter stop, 3 traded)
+Holdout: not run (did not pass dev)
+Note: In practice the same as skipping: strong breaks rarely come back within 4 candles, and when they do the stop is usually too close to the level (4 failed the live pre-trade checks, 3 the D-line 1.5% stop rule). The 3 retest trades changed nothing measurable. Avoid.
+
+## 2026-12-06 planned-reward-next-level (53fc45819ede)
+Hypothesis: see candidates/planned-reward-next-level.json (take a refused signal when the 1:1 check passes on the next level; TP2 stays at the first level)
+Dev: -0.028 R per trade [-0.060, +0.004] over 1,155 slots, periods better 0/2, passed no; trades 791->937 (364 admitted: 214 taken, 150 blocked; 68 set trades displaced)
+Holdout: not run (did not pass dev)
+Note: The 214 admitted trades lost 31.3R (-0.15R each; admitted slots -0.086 [-0.168, -0.004]); the set trades barely moved (-1.1R). Worse than the gap rule because TP2 stays at the close level. The 1:1 check is refusing trades that lose: keep it as it is.
+
+(Holdout trials so far: 0. Dev trials: 47 = 31 distinct candidates; 21 on dev v2.)

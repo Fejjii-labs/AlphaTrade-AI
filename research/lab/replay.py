@@ -28,9 +28,10 @@ sys.path.insert(0, os.path.join(HERE, "..", "backtests"))
 
 import numpy as np  # noqa: E402
 from bt3y_common import (  # noqa: E402
-    MIN, TAKER, TF_MIN, TICK, Minutes, atr_series, ema, live_checks, load_funding, load_np,
+    MAKER, MIN, TAKER, TF_MIN, TICK, Minutes, atr_series, ema, live_checks, load_funding, load_np,
     pivot_levels,
 )
+from bt3y_simulate import ladder_for  # noqa: E402
 
 TRAIL = 5
 VOL_WINDOW = 720  # closed 1h bars (30 days) for the volatility percentile
@@ -51,6 +52,9 @@ TIME_STOP_BARS = 12  # time_stop: closed trigger candles without a new best pric
 EXT_FILE = "nested_ext.json"  # <data>/trades/: trade id -> 1.618 extension price (nested_ext.py)
 # PREREG_stop_after_tp1_2026-12-04.md; fixed numbers, not candidate parameters
 TP2_EXIT_BARS = 12  # tp2_time_exit: closed trigger candles after the TP1 candle without TP2
+# PREREG_entry_targets_2026-12-06.md (the entry extension); the live rules a rebuilt ladder follows
+NESTED_TP1_R = 0.75  # live: GOVERNED_DEMO_LADDER_TP1_R on staging, as build_trades.py
+DLINE_TP1_SHARE = 0.5  # live: DlineLiveParameters.tp1_distance_fraction (dline/live.py:84)
 
 
 def minutes_from_arrays(t0: int, o, h, low, c) -> Minutes:
@@ -327,7 +331,8 @@ def trail_swing_stop(mk: Market, tf: str, sign: int, ms: int, close_px: float) -
 def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: float,
              ladder, *, stop_mode: str, x: float = 1.0, trail: int = TRAIL, slip_bps: float = 0.0,
              structure: dict | None = None, runner: dict | None = None,
-             ext_price: float | None = None, tp2_exit: bool = False):
+             ext_price: float | None = None, tp2_exit: bool = False,
+             limit_entry: bool = False):
     """One trade on 1-minute bars. Returns dict(r, net_r, fund_r, exit_ms, hits, fills) or None.
 
     stop_mode: none | be_after_tp1 | minus_half_r_after_tp1 | be_at_r (break-even once price
@@ -346,20 +351,25 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
     remain); ``tp2_exit`` (with any stop_mode): after TP1, if TP2 has not filled by the close of
     the 12th closed trigger candle after the TP1 candle, the rest closes at the next candle's
     open (a market exit, slipped like a stop).
+    PREREG_entry_targets_2026-12-06: ``limit_entry`` = the entry is a resting limit order filled
+    inside the minute of ``entry_ms``: no entry slippage, the maker fee on the entry, and in that
+    first minute only the stop can fill (the minute's high and low may have come before the fill;
+    a target counts from the next minute that reaches it).
     """
     M, bars = mk.M, mk.bars[tf]
     risk = (entry - stop) * sign
     if risk <= 0:
         return None
     slip = slip_bps / 10_000
-    entry_fill = entry * (1 + sign * slip)
+    entry_fill = entry if limit_entry else entry * (1 + sign * slip)
     targets = [(float(p), float(f)) for p, f in ladder]
-    remaining, pnl, fees = 1.0, 0.0, entry_fill * TAKER
+    remaining, pnl, fees = 1.0, 0.0, entry_fill * (MAKER if limit_entry else TAKER)
     S, hits, fills = stop, 0, []
     be_level = entry_fill * (1 + sign * 2 * TAKER)  # entry plus the round-trip fee per unit
     neg_level = entry - sign * 0.5 * risk
     trigger = entry + sign * x * risk if stop_mode == "be_at_r" else None
     cur = M.index(entry_ms)
+    first_minute = cur if limit_entry else -1
     lo_arr, hi_arr, o_arr = M.l, M.h, M.o
     if stop_mode == "structure":
         prices = [p for p, _ in targets]
@@ -499,6 +509,9 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
         if stopped(j):
             close(remaining, stop_price(j), j, True)
             break
+        if j == first_minute:  # the fill minute of a limit entry: only the stop can fill
+            cur = j + 1
+            continue
         fav = hi_arr[j] if sign > 0 else lo_arr[j]
         new_hits = 0
         while targets and (fav - targets[0][0]) * sign >= 0:
@@ -607,6 +620,107 @@ def simulate(mk: Market, tf: str, sign: int, entry_ms: int, entry: float, stop: 
             "timed_out": timed_out}
 
 
+# ----------------------------------------------------------------------------- entry extension
+# PREREG_entry_targets_2026-12-06.md. Every rule here reads ``trade["x"]``: the entry detail of
+# the trade (the registered side file, attached in memory by run.py; never part of the set).
+
+
+def break_distance_r(trade: dict) -> float | None:
+    """How far past the break level the confirmation candle closed, in R of the trade.
+
+    (close - break level) in the trade's direction, over the trade's own risk (entry to stop).
+    None for a trade without entry detail (a live demo trade): the entry rules leave it alone.
+    """
+    x = trade.get("x")
+    if not x:
+        return None
+    sign = trade["sign"]
+    return (x["close"] - x["break"]) * sign / ((trade["entry"] - trade["stop"]) * sign)
+
+
+def _tick_toward_entry(price: float, tick: float, sign: int) -> float:
+    """Round to the tick toward the entry side, as the D-line detector rounds its targets."""
+    steps = np.floor(price / tick + 1e-9) if sign > 0 else np.ceil(price / tick - 1e-9)
+    return round(float(steps) * tick, 10)
+
+
+def rebuilt_ladder(trade: dict, entry: float, min_gap_r: float = 0.0, skip_first: bool = False,
+                   set_rules: dict | None = None):
+    """The family's live ladder rebuilt from the trade's stored levels. A list, or a reason (str).
+
+    Nested (live ``automated_paper_loop.first_level_ladder_legs``, as ``build_trades.py`` builds
+    it): TP1 15% at 0.75R from ``entry``; TP2 50% at the first stored level beyond TP1; TP3 20% at
+    the next one (TP2 70% without one); TP2 = TP1 + 1R when no level is left.
+    - ``min_gap_r``: a level less than this many R beyond TP1 is not a level (the TP2 gap rule).
+    - ``skip_first``: the levels up to and including the first-level TP2 are not levels (the
+      reference ladder of the planned-reward check); "no_next_level" when none is left.
+    D-line (``dline/live.py`` ``plan``): TP2 and TP3 stay at the stored structure prices; TP1 is
+    recomputed halfway from ``entry`` to the structure extreme, so a new ``entry`` moves it.
+    ``min_gap_r``: when TP2 is closer than that to TP1 and a TP3 exists, TP3 takes TP2's place.
+    With ``set_rules`` (``config.json`` ``trade_set_rules``) a D-line rebuilt at another entry
+    must still pass the build's own entry rules (reward to TP2, minimum stop distance).
+    With the trade's own entry and no option this returns the stored ladder (tests pin it).
+    """
+    x, sign, stop = trade["x"], trade["sign"], trade["stop"]
+    risk = (entry - stop) * sign
+    if risk <= 0:
+        return "bad_geometry"
+    tick = TICK[trade["symbol"]]
+    if trade["family"] == "nested":
+        tp1 = entry + sign * NESTED_TP1_R * risk
+        levels = [float(p) for p in x["levels"]]
+        if min_gap_r:
+            levels = [p for p in levels if (p - tp1) * sign >= min_gap_r * risk]
+        if skip_first:
+            tp2 = ladder_for(sign, entry, stop, tp1, levels, [], tick)[1][0]
+            levels = [p for p in levels if (round(p / tick) * tick - tp2) * sign > tick]
+            if not levels:
+                return "no_next_level"
+        return [(float(p), float(f)) for p, f in ladder_for(sign, entry, stop, tp1, levels, [], tick)]
+    base = [(float(p), float(f)) for p, f in trade["ladder"]]
+    if entry != trade["entry"]:
+        tp1 = _tick_toward_entry(entry + DLINE_TP1_SHARE * (x["extreme"] - entry), tick, sign)
+        tp2 = base[1][0]
+        if not (tp1 - entry) * sign > 0 or not (tp2 - tp1) * sign > 0:
+            return "targets_not_ordered"
+        fam = (set_rules or {}).get("dline")
+        if fam:
+            if (tp2 - entry) * sign < fam["min_reward_risk_tp2"] * risk:
+                return "dline_reward_risk_below_minimum"
+            if risk * 100 < entry * fam["min_stop_distance_percent"]:
+                return "dline_stop_too_close_for_fees"
+        base = [(tp1, base[0][1]), *base[1:]]
+    if min_gap_r and len(base) == 3 and (base[1][0] - base[0][0]) * sign < min_gap_r * risk:
+        base = [base[0], (base[2][0], round(base[1][1] + base[2][1], 10))]
+    if skip_first:
+        if len(base) < 3:
+            return "no_next_level"
+        base = [base[0], (base[2][0], round(base[1][1] + base[2][1], 10))]
+    return base
+
+
+def retest_fill(mk: Market, trade: dict, bars: int) -> tuple[int, float] | None:
+    """(fill time ms, fill price) of a limit entry at the break level, or None when not filled.
+
+    The limit rests from the market-entry time (the next candle's open) for ``bars`` trigger
+    candles. It fills in the first 1-minute bar that trades back to the level, at the level, or at
+    that minute's open when the open is already through it ("limit fills never beat the open",
+    live ``dline/live.py`` ``simulate_split_entry``, line 555).
+    """
+    M, sign, limit = mk.M, trade["sign"], float(trade["x"]["break"])
+    a = M.index(trade["entry_ms"])
+    b = min(M.n, M.index(trade["entry_ms"] + bars * TF_MIN[trade["tf"]] * MIN))
+    if a >= b:
+        return None
+    hit = (M.l[a:b] <= limit) if sign > 0 else (M.h[a:b] >= limit)
+    k = int(hit.argmax())
+    if not hit[k]:
+        return None
+    o = float(M.o[a + k])
+    price = min(o, limit) if sign > 0 else max(o, limit)
+    return M.t0 + (a + k) * MIN, float(price)
+
+
 def shift_tp1(ladder: list[tuple[float, float]], shift: float) -> list[tuple[float, float]]:
     """tp1_shift: move ``shift`` of the position from the TP2 leg to the TP1 leg (same prices).
 
@@ -631,17 +745,60 @@ def baseline_stop_mode(trade: dict, rules: dict | None = None) -> str:
 
 
 def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float,
-                 baseline_rules: dict | None = None) -> dict:
+                 baseline_rules: dict | None = None, set_rules: dict | None = None) -> dict:
     """Replay under ``cand``. Result: dict(taken, reason, r, exit_ms, hits). Skipped: r = 0.
 
     ``baseline_rules``: see ``baseline_stop_mode`` (what "baseline" means for the stop).
+    ``set_rules`` = ``config.json`` ``trade_set_rules``: read only by a retest entry
+    (``rebuilt_ladder``). The entry extension (PREREG_entry_targets_2026-12-06.md) acts only when
+    the candidate carries one of its keys; a trade refused by the live planned-reward check (a
+    companion-set trade, ``trade["refused"]``) is taken only by a candidate that admits it: a
+    ``planned_reward`` candidate whose reference ladder passes the live checks, or a
+    ``tp2_min_gap_r`` candidate with ``admit_refused`` whose changed ladder passes them
+    (``not_admitted`` otherwise).
     """
+    def skipped(why: str) -> dict:
+        return {"taken": False, "reason": why, "r": 0.0, "exit_ms": None, "hits": 0, "mfe_r": 0.0}
+
+    needs_new_ladder = False  # a refused trade under the gap rule: only its changed ladder can admit it
+    if trade.get("refused"):
+        if "planned_reward" in cand:
+            ref = rebuilt_ladder(trade, trade["entry"], skip_first=True)
+            if isinstance(ref, str) or live_checks(trade["sign"], trade["entry"], trade["stop"], ref) is not None:
+                return skipped("not_admitted")
+        elif cand.get("admit_refused"):
+            needs_new_ladder = True
+        else:
+            return skipped("refused_planned_reward")
     reason = skip_reason(trade, cand, mk)
     if reason:
         return {"taken": False, "reason": reason, "r": 0.0, "exit_ms": None, "hits": 0, "mfe_r": 0.0}
     changed_ladder = cand["tp"]["mode"] != "baseline" or cand["legs"] is not None
     ladder = candidate_ladder(trade, cand, mk) if changed_ladder else [
         (float(p), float(f)) for p, f in trade["ladder"]]
+    entry_ms, entry, limit_entry = trade["entry_ms"], trade["entry"], False
+    if trade.get("x"):  # the entry extension; a trade without entry detail is left alone
+        ent = cand.get("entry")
+        if ent and break_distance_r(trade) > ent["max_break_distance_r"]:
+            if ent["beyond"] == "skip":
+                return skipped("entry_far_from_break")
+            fill = retest_fill(mk, trade, ent["retest_bars"])
+            if fill is None:
+                return skipped("retest_not_filled")
+            entry_ms, entry = fill
+            rebuilt = rebuilt_ladder(trade, entry, set_rules=set_rules)
+            if isinstance(rebuilt, str):
+                return skipped(rebuilt)
+            ladder, limit_entry, changed_ladder = rebuilt, True, True
+        if cand.get("tp2_min_gap_r"):
+            rebuilt = rebuilt_ladder(trade, entry, min_gap_r=cand["tp2_min_gap_r"])
+            if isinstance(rebuilt, str):
+                return skipped(rebuilt)
+            if rebuilt != ladder:
+                ladder, changed_ladder = rebuilt, True
+    if needs_new_ladder and (not changed_ladder or live_checks(
+            trade["sign"], entry, trade["stop"], ladder) is not None):
+        return skipped("not_admitted")
     st = cand["stop"]
     if (st["mode"] == "runner" and st.get("fractions") is not None
             and trade.get("family") in st["families"]):  # runner fractions for the families in scope
@@ -652,7 +809,7 @@ def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float,
         ladder = shift_tp1(ladder, cand["tp1_shift"])
         changed_ladder = True
     if changed_ladder and cand["enforce_live_checks"] and live_checks(
-            trade["sign"], trade["entry"], trade["stop"], ladder) is not None:
+            trade["sign"], entry, trade["stop"], ladder) is not None:
         return {"taken": False, "reason": "live_checks", "r": 0.0, "exit_ms": None, "hits": 0, "mfe_r": 0.0}
     mode, structure, runner = cand["stop"]["mode"], None, None
     if mode in ("structure", "runner"):
@@ -666,13 +823,17 @@ def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float,
     if tp2_exit:
         mode = "baseline"
     mode = baseline_stop_mode(trade, baseline_rules) if mode == "baseline" else mode
-    res = simulate(mk, trade["tf"], trade["sign"], trade["entry_ms"], trade["entry"], trade["stop"],
+    res = simulate(mk, trade["tf"], trade["sign"], entry_ms, entry, trade["stop"],
                    ladder, stop_mode=mode, x=cand["stop"].get("x", 1.0),
                    trail=trade.get("trail", TRAIL), slip_bps=slip_bps, structure=structure,
                    runner=runner, tp2_exit=tp2_exit,
-                   ext_price=mk.ext.get(trade.get("id")) if runner and runner.get("ext_half") else None)
+                   ext_price=mk.ext.get(trade.get("id")) if runner and runner.get("ext_half") else None,
+                   limit_entry=limit_entry)
     if res is None:
         return {"taken": False, "reason": "bad_geometry", "r": 0.0, "exit_ms": None, "hits": 0, "mfe_r": 0.0}
-    return {"taken": True, "reason": None, "r": res["r"], "exit_ms": res["exit_ms"],
-            "hits": res["hits"], "mfe_r": res["mfe_r"],
-            "ladder": ladder, "fills": res["fills"]}  # display only (detail.py); never scored
+    out = {"taken": True, "reason": None, "r": res["r"], "exit_ms": res["exit_ms"],
+           "hits": res["hits"], "mfe_r": res["mfe_r"],
+           "ladder": ladder, "fills": res["fills"]}  # display only (detail.py); never scored
+    if limit_entry:  # display and reports only: where and when the limit filled
+        out["entry"], out["entry_ms"] = entry, entry_ms
+    return out

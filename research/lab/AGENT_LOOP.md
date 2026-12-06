@@ -50,6 +50,26 @@ The fingerprint must be the one registered in `trade_sets.json` (dev v2: `ceb193
 gives the same set; `run.py` refuses to run when it does not. If it does not match, stop and
 report: do not edit `trade_sets.json`, `config.json` or the set.
 
+A candidate that uses an entry-extension option ("Entry and target options" below) also needs the
+companion files of the set. They are built once per `DATA` folder, after step 3:
+
+```bash
+# 4. what the detector saw at each signal: every coin x (nested 15m, nested 30m, nested 1h, dline 1h);
+#    Nested takes seconds, D-line up to 15 minutes per coin
+PYTHONPATH=src .venv/bin/python ../research/lab/entry_detail.py $D $D BTCUSDT nested 15m
+# ... the other 19
+# 5. the companion files; the line printed must show the registered fingerprints
+python -I ../research/lab/build_entry.py --data $D --set dev   # entry detail 0482c9fc6b34, refused 6f09cac1c2ff
+```
+
+`build_entry.py` repeats the set build and refuses to write unless it reproduces the registered
+set; `run.py` refuses a companion file whose fingerprint is not the one in `trade_sets.json`. If
+either does not match, stop and report. For the holdout the same two steps run with the holdout
+signals and `--set holdout` (entry detail `86271704a271`, refused `9471904bc3e1`). These two
+holdout files were built and registered once on 2026-12-06 (counts and fingerprints only); rebuild
+them only after a candidate that needs them has passed dev. They print counts and fingerprints only, and the same
+"never open the file" rule covers `holdout_v2_entry.json` and `holdout_v2_refused_rr.json`.
+
 The holdout set (already registered: `481647ac3bc4...`, 980 trades, locked) is rebuilt in a new
 `DATA` folder **only when a candidate has passed dev**, the same way with the holdout period: candles from `2020-01` for BTC, ETH and ZEC into the same folders (steps 1 with
 `BTCUSDT,ETHUSDT,ZECUSDT ... 2020-01 2025-12-01`), signals for those three coins over the eight
@@ -63,10 +83,12 @@ holdout` of a dev-passer (rule 5).
 
 1. **Never edit** `run.py`, `replay.py`, `schema.py`, `stats.py`, `store.py`, `losers.py`,
    `detail.py`, `backfill_detail.py`,
-   `signals.py`, `build_trades.py`, `export_live.py`, `export_web.py`, `trade_set_v2_report.py`,
+   `signals.py`, `build_trades.py`, `entry_detail.py`, `build_entry.py`, `entry_targets_report.py`,
+   `export_live.py`, `export_web.py`, `trade_set_v2_report.py`,
    `config.json`, `trade_sets.json` (the register of set fingerprints), the trade
-   sets or manifest in `DATA`, `tests/`, any row already in `leaderboard.csv`, or any existing
-   file in `results/` (`results/V1_RECORD.sha256` pins the version 1 record). The pass rule is
+   sets, their companion files or the manifest in `DATA`, `tests/`, any row already in `leaderboard.csv`, or any existing
+   file in `results/` (`results/V1_RECORD.sha256` pins the version 1 record,
+   `results/RESULTS_BEFORE_ENTRY_EXTENSION.sha256` every file up to 5 Dec 2026). The pass rule is
    fixed. If you think the harness is wrong, write that in the journal and stop; do not fix it
    yourself. Only the owner changes `config.json` (README, "Config history"); after such a change
    earlier rows stay as they are and a candidate needs a new dev run under the current config
@@ -106,6 +128,8 @@ holdout` of a dev-passer (rule 5).
    `set_sha12`) or one the journal says to avoid. Rows with set `ef7c37ad19a1` are the version 1
    record: an idea tried only there may be tried again on version 2, and counts against `N`.
    `results/trade_set_v2_dev.md` has the version 2 baseline per family, timeframe and coin.
+   `results/entry_targets_dev.md` has the four entry and target-placement candidates of 6 Dec
+   (none passed; `docs/strategies/entry_targets_2026-12-06.md`).
 2. **Hypothesis.** Write one sentence in plain words: what kind of losing trade the change should
    fix, and why it should not break winners. Base it on the diagnostics.
 3. **Candidate.** Create one file `candidates/<id>.json` following the schema in `README.md`.
@@ -122,6 +146,40 @@ holdout` of a dev-passer (rule 5).
    Include the holdout trial count from the report.
 7. **Repeat** from step 1 until you have created `N` candidates, or stop earlier when the
    diagnostics suggest nothing new. Then commit (below).
+
+## Entry and target options (the entry extension, from 6 Dec 2026)
+
+Until 5 Dec the lab could only change exits and filter trades. It can now also test where the
+entry and TP2 sit, with four candidate keys (README, "Candidate schema"; the first use is
+`PREREG_entry_targets_2026-12-06.md`, report `docs/strategies/entry_targets_2026-12-06.md`):
+
+| Key | What it tests |
+|---|---|
+| `"tp2_min_gap_r": 0.3` | A ladder level less than 0.3R beyond TP1 is not used as TP2; the next level is. |
+| `"tp2_min_gap_r": 0.3, "admit_refused": true` | The same rule applied before the 1:1 planned-reward check, as live would apply it: signals that check refused are taken when their new ladder passes. |
+| `"entry": {"max_break_distance_r": 0.5, "beyond": "skip"}` | Skip a trade whose confirmation candle closed more than 0.5R past the break level. |
+| `"entry": {"max_break_distance_r": 0.5, "beyond": "retest", "retest_bars": 4}` | For such a trade: a limit entry at the break level that fills only if price retests it within 4 trigger candles, otherwise no trade. |
+| `"planned_reward": {"reference": "next_level"}` | Take the signals the 1:1 check refused when the check passes on the next level; TP2 stays at the first level. |
+
+How to use them:
+
+- They are ordinary candidates: one key per candidate, fixed numbers written before the run,
+  counted against `N`, no sweeping (rule 4). A second threshold of the same key is a second
+  candidate. Read the 6 Dec report first: the numbers used there are already on the leaderboard.
+- They need the companion files in `DATA` ("Building DATA", steps 4 and 5). If `run.py` says
+  `companion file missing` or `not the registered ...`, report it; do not build, copy or edit a
+  companion file by hand and do not touch `trade_sets.json`.
+- Each key needs the trade's own ladder, so it does not combine with `tp`, `legs`, `tp1_shift`
+  or `stop.fractions`, nor with another of these keys. Stop rules, filters and `skip` combine.
+- A candidate that admits refused signals has more slots than 791: every admitted signal is a
+  slot with 0 R on the baseline side, and the bar is +0.05R per trade over all slots. The report
+  has a `Slot` table (trades of the set against admitted trades) and says how many admitted
+  trades were taken, blocked by an open position, or displaced a trade of the set.
+- An owner idea that fits one of these keys with its confirmed numbers is expressible. An entry
+  idea that needs something else (another entry price, a retest of another level, a filter on a
+  value the entry detail does not hold) is still `not_expressible`: do not approximate it.
+- The holdout rules do not change: the companion files of the holdout are read only inside the
+  one `run.py --set holdout` of a dev-passer.
 
 ## Owner ideas
 

@@ -1,0 +1,1 @@
+{"id":"entry-far-skip-05r","hypothesis":"A confirmation candle that closes more than 0.5R past the break level leaves a late, stretched entry, so skipping those trades should remove more losers than winners while every other trade stays exactly as it is.","entry":{"max_break_distance_r":0.5,"beyond":"skip"}}
