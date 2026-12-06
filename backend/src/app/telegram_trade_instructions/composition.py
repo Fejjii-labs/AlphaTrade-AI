@@ -117,6 +117,9 @@ def build_trade_instruction_inbound(
     attach = getattr(executor, "attach_events", None)
     if callable(attach):
         attach(inbound.executor_event)
+    attach_trigger = getattr(executor, "attach_trigger", None)
+    if callable(attach_trigger):
+        attach_trigger(inbound.try_trigger)
     return inbound
 
 
