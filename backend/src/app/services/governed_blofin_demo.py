@@ -133,6 +133,7 @@ from app.services.demo_risk_v2 import (
     demo_stop_sized_contracts,
     enforce_demo_equity_stop,
     family_risk_payload,
+    note_demo_equity_read_ok,
     plan_family_risk_percent,
     report_demo_equity_unreadable,
     sfp_risk_note,
@@ -3184,6 +3185,11 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         if not valid_demo_equity(equity):
             self._report_demo_equity_unreadable(session, "equity_unusable")
             return
+        note_demo_equity_read_ok(
+            session,
+            account_id=UUID(self._settings.governed_blofin_demo_account_id),
+            now=self._clock.now(),
+        )
         self._check_demo_equity(
             session,
             UUID(self._settings.governed_blofin_demo_organization_id),

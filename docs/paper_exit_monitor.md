@@ -248,10 +248,17 @@ It is checked in each Watcher cycle's reconcile, and once more inside a
 cycle as soon as a scan ends on a new UTC day. When the demo equity read fails
 (an error, or no usable equity), nothing is judged and nothing arms: each demo
 entry reads equity again and is refused `demo_equity_unverified`. The worker
-logs `demo_equity_unreadable`, and once today's baseline is overdue (past the
-grace window) it pages `demo_equity_unreadable` (mandatory, hourly per account
-and day), saying until when a good reading can still carry the last reading
-from before midnight. A row that was never
+logs `demo_equity_unreadable` and counts the failure in a durable per-account
+runtime-status row (`demo_equity_read:<account_id>`); a usable reading resets
+the count. It pages `demo_equity_unreadable` (mandatory) when today's baseline
+is overdue (past the grace window), saying until when a good reading can still
+carry the last reading from before midnight (inclusive of the cap, as the carry
+is), or after 3 failed reads in a row whatever the baseline. The one-hour page
+cooldown is kept in that row, so a worker restart or a second process does not
+page again within the hour. This differs from the paper stop on purpose: the
+paper sweep reads stop equity from the database, and an unreadable reading
+there arms the switch (`equity_unreadable`); a demo read is a venue call that
+can fail transiently, so it never arms, and entries are refused instead. A row that was never
 snapshotted (`day_start_on` NULL) seeds its baseline without tripping. The audit row is
 `kill_switch_triggered` with `resource_type=account_equity_stop` and
 `reason=ACCOUNT_DAILY_DRAWDOWN`, carrying cause, baseline, equity, drawdown

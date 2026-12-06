@@ -4955,9 +4955,13 @@ See docs/trendpulse_screening_contract.md and verification handoff.
     `account_equity_stop_carried_baseline`; trip audit rows and the stored
     kill-switch reason carry the same fields.
   - Unreadable demo equity: nothing is judged and nothing arms; each demo entry
-    re-reads equity and is refused `demo_equity_unverified`. Once the day's
-    baseline is overdue the worker pages `demo_equity_unreadable` (mandatory,
-    hourly) with the time until which a good reading can still carry.
+    re-reads equity and is refused `demo_equity_unverified`. The worker pages
+    `demo_equity_unreadable` (mandatory) once the day's baseline is overdue,
+    with the time until which a good reading can still carry, or after 3
+    failed reads in a row whatever the baseline. The failure count and the
+    one-hour page cooldown live in a durable runtime-status row per account.
+    The paper stop still arms on unreadable equity (a database read); the
+    demo stop does not (a venue call that can fail transiently).
 - **Alternatives considered:** A wider grace window (rejected: inside grace
   the baseline is the current reading, so it would forgive more of a loss
   made just after midnight). Arming on an unreadable demo read (rejected: it

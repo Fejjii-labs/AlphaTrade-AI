@@ -101,7 +101,7 @@ _COOLDOWN_SECONDS = {
     "kill_switch_activated": 900,
     "demo_trade_protection_failed": 900,  # re-sent every 15 min while it keeps failing
     "demo_reconcile_window_full": 3600,  # at most one page an hour while it stays full
-    "demo_equity_unreadable": 3600,  # per account and UTC day, while the baseline is overdue
+    "demo_equity_unreadable": 3600,  # per account; also kept durably in demo_risk_v2
     "exit_monitor_heartbeat_missing": 900,
     "exit_monitor_heartbeat_stale": 900,
     "worker_config_degraded": 6 * 3600,
