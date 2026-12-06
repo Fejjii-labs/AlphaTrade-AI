@@ -232,6 +232,12 @@ class BloFinCandleFeed:
         with self._lock:
             return self._book.closed(instrument, timeframe)
 
+    def latest_candle(self, instrument: str, timeframe: str = "1m") -> Candle | None:
+        """The candle forming now (or the last closed one), as last pushed."""
+
+        with self._lock:
+            return self._book.latest(instrument, timeframe)
+
     def is_fresh(self, instrument: str, timeframe: str = "1m") -> bool:
         now = self._clock()
         with self._lock:

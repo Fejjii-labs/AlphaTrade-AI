@@ -91,6 +91,18 @@ class WatchedInstruction:
 
 
 @dataclass(frozen=True, slots=True)
+class ArmingExtremes:
+    """New highs/lows made after arming inside the minute that was forming at arming.
+
+    That candle's own high and low include prices from before arming, so they are
+    not used; only extremes beyond the values it had at arming count.
+    """
+
+    high: Decimal | None = None
+    low: Decimal | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Decision:
     met: bool
     reason: str
@@ -209,6 +221,18 @@ def spike_blocks(candles: Sequence[Candle], side: Side, params: ConditionParamet
     return move > params.spike_atr_multiple * atr
 
 
+def _arming_stop_traded(watched: WatchedInstruction, arming: ArmingExtremes) -> bool:
+    if watched.side is Side.LONG:
+        return arming.low is not None and arming.low <= watched.stop
+    return arming.high is not None and arming.high >= watched.stop
+
+
+def _arming_level_reached(watched: WatchedInstruction, arming: ArmingExtremes) -> bool:
+    if watched.trigger_direction == "rises_to":
+        return arming.high is not None and arming.high >= watched.level
+    return arming.low is not None and arming.low <= watched.level
+
+
 def level_reached(candle: Candle, *, level: Decimal, trigger_direction: str) -> bool:
     if trigger_direction == "rises_to":
         return candle.high >= level
@@ -226,6 +250,7 @@ def evaluate(
     close_candles: Sequence[Candle] = (),
     feed_fresh: bool,
     params: ConditionParameters | None = None,
+    arming: ArmingExtremes | None = None,
 ) -> Decision:
     """Decide on one candle close. ``candles`` are closed 1m candles, oldest first.
 
@@ -238,7 +263,9 @@ def evaluate(
         return Decision(False, "feed_stale")
     if not candles:
         return Decision(False, "no_candles")
-    if stop_traded(candles, side=watched.side, stop=watched.stop, since=watched.armed_at):
+    if stop_traded(candles, side=watched.side, stop=watched.stop, since=watched.armed_at) or (
+        arming is not None and _arming_stop_traded(watched, arming)
+    ):
         return Decision(False, "stop_traded", terminal=True)
     if counter_move(watched.side, watched.trigger_direction):
         sliced = sliced_through(
@@ -250,7 +277,7 @@ def evaluate(
     if not any(
         level_reached(c, level=watched.level, trigger_direction=watched.trigger_direction)
         for c in since_armed
-    ):
+    ) and not (arming is not None and _arming_level_reached(watched, arming)):
         return Decision(False, "level_not_reached")
     last = candles[-1]
     risk = abs(watched.level - watched.stop)
