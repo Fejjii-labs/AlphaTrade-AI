@@ -65,7 +65,7 @@ def load_plan_envelope(
     row = session.get(PlanRow, revision_id)
     if (
         row is not None
-        and row.plan_authority == OWNER_INSTRUCTION_AUTHORITY
+        and getattr(row, "plan_authority", None) == OWNER_INSTRUCTION_AUTHORITY
         and row.organization_id == organization_id
         and row.user_id == user_id
     ):

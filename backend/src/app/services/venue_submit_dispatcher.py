@@ -362,11 +362,14 @@ class VenueSubmitDispatcher:
             post_may_start = True
 
         try:
+            # The reused snapshot is passed only when given, so every existing
+            # caller (and provider) sees exactly the call it saw before.
+            reuse = {} if venue_snapshot is None else {"snapshot": venue_snapshot}
             provider.submit(
                 plan=plan,
                 client_order_id=snapshot.client_order_id,
                 before_post=before_post,
-                snapshot=venue_snapshot,
+                **reuse,
             )
         except Exception as exc:
             if not post_may_start:
