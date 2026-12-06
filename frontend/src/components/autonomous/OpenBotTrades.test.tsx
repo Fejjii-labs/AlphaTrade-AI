@@ -1,10 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api";
 import type { DemoCloseTrade, DemoCloseTradesView } from "@/lib/api/types";
 
 import { OpenBotTrades, closeStatusText } from "./OpenBotTrades";
+import { CLOSE_SIMULATION_NOTE, SIMULATED_CYCLE_MS } from "./OpenBotTradesSimulation";
 
 const auth = { membershipRole: "owner" as string | null, organization: { id: "org" } as Record<string, unknown> };
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => auth }));
@@ -31,16 +32,50 @@ afterEach(() => {
 });
 
 describe("OpenBotTrades", () => {
-  it("is hidden for a guest and for a member who is not the owner", () => {
+  it("is hidden for a member who is not the owner", () => {
     const list = vi.spyOn(api.autonomous, "demoTrades").mockResolvedValue(view([trade("a")]));
-    auth.organization = { id: "org", is_guest_sandbox: true };
-    const { container, unmount } = render(<OpenBotTrades />);
-    expect(container).toBeEmptyDOMElement();
-    unmount();
-    auth.organization = { id: "org" };
     auth.membershipRole = "trader";
     expect(render(<OpenBotTrades />).container).toBeEmptyDOMElement();
     expect(list).not.toHaveBeenCalled();
+  });
+
+  it("shows a guest a labelled simulation on sample trades and never calls the API", async () => {
+    const list = vi.spyOn(api.autonomous, "demoTrades").mockResolvedValue(view([trade("a")]));
+    const one = vi.spyOn(api.autonomous, "closeDemoTrade");
+    const all = vi.spyOn(api.autonomous, "closeAllDemoTrades");
+    auth.organization = { id: "org", is_guest_sandbox: true };
+    vi.useFakeTimers();
+    try {
+      render(<OpenBotTrades />);
+      const card = screen.getByTestId("open-bot-trades-simulation");
+      expect(card).toHaveTextContent("Open bot trades (sample)");
+      expect(card).toHaveTextContent(CLOSE_SIMULATION_NOTE);
+      expect(screen.queryByTestId("open-bot-trades")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId("close-now-sim-btc"));
+      const dialog = screen.getByTestId("close-now-confirm");
+      expect(dialog).toHaveTextContent("Close BTC long now?");
+      expect(dialog).toHaveTextContent("nothing is sent");
+      fireEvent.click(within(dialog).getByTestId("close-now-confirm-confirm"));
+      expect(screen.getByTestId("sim-status-sim-btc")).toHaveTextContent("Closing: waiting for the next bot cycle");
+      expect(screen.getByTestId("close-now-sim-btc")).toBeDisabled();
+      act(() => vi.advanceTimersByTime(SIMULATED_CYCLE_MS));
+      expect(screen.getByTestId("sim-status-sim-btc")).toHaveTextContent("(simulation)");
+
+      fireEvent.click(screen.getByTestId("close-all-bot-trades"));
+      fireEvent.click(within(screen.getByTestId("close-now-confirm")).getByTestId("close-now-confirm-confirm"));
+      act(() => vi.advanceTimersByTime(SIMULATED_CYCLE_MS));
+      expect(screen.getByTestId("sim-status-sim-tao")).toHaveTextContent("(simulation)");
+      expect(screen.getByTestId("close-all-bot-trades")).toBeDisabled();
+
+      fireEvent.click(screen.getByTestId("sim-reset"));
+      expect(screen.getByTestId("close-now-sim-btc")).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(list).not.toHaveBeenCalled();
+    expect(one).not.toHaveBeenCalled();
+    expect(all).not.toHaveBeenCalled();
   });
 
   it("asks for confirmation, then requests the close of one trade", async () => {
