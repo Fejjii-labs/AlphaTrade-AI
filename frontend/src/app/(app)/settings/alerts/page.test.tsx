@@ -48,10 +48,12 @@ describe("Settings > Alerts", () => {
     expect(preview).toHaveTextContent("Sample data");
     expect(preview).toHaveTextContent("Nothing is sent from the demo");
     const messages = screen.getAllByTestId("telegram-sample-message");
-    expect(messages).toHaveLength(4);
+    expect(messages).toHaveLength(7);
     expect(messages[0]).toHaveTextContent("Demo trade opened");
     expect(messages[1]).toHaveTextContent(/TP1 hit.*\+\$[0-9.]+ \(\+[0-9.]+R\)/);
     expect(messages[1]).toHaveTextContent("Stop moved to break-even");
-    expect(messages[3]).toHaveTextContent("Demo trade closed");
+    expect(messages[3]).toHaveTextContent("Stop moved");
+    expect(messages[5]).toHaveTextContent("Runner closed at the trailing stop");
+    expect(messages[6]).toHaveTextContent("Demo trade closed");
   });
 });

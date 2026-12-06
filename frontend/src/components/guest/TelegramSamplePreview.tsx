@@ -9,7 +9,7 @@ import samples from "@/lib/guest-demo/telegram-samples.json";
  * Separate from the Bot page's "Telegram instructions" sample, which shows messages the owner
  * sends to the bot; this shows the trade updates the bot sends to the owner.
  */
-export type TelegramSample = { kind: "opened" | "update" | "closed"; at: string; text: string };
+export type TelegramSample = { kind: "opened" | "target" | "stop" | "runner" | "closed"; at: string; text: string };
 
 export const TELEGRAM_SAMPLES = samples as TelegramSample[];
 
@@ -19,7 +19,9 @@ export const TELEGRAM_SAMPLE_INTRO =
 
 const KIND_LABEL: Record<TelegramSample["kind"], string> = {
   opened: "Trade opened",
-  update: "Target filled",
+  target: "Take-profit filled",
+  stop: "Stop moved",
+  runner: "Runner closed",
   closed: "Trade closed",
 };
 

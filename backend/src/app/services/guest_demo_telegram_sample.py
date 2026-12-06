@@ -1,10 +1,12 @@
 """Sample Telegram trade messages for the guest demo (made-up trade, real message format).
 
 One fictional demo trade, HYPE long (Nested Continuation 1h), told through the messages the
-bot sends: trade opened, TP1 hit with the stop moved to break-even, TP2 hit, and the trade
-closed. Each text comes from the formatter the live bot uses, so the demo shows the real
-layout ($ next to every R). Nothing here reads the database, an exchange or Telegram, and
-nothing is sent. The output is identical on every call.
+bot sends: trade opened, TP1 hit with the stop moved to break-even, TP2 hit, the stop
+trailing, the runner closing at the trailing stop, and the trade closed. The updates are
+chosen by the live ``ladder_update`` (break-even level from the live planner, trailing moves
+only past the live message threshold) and each text comes from the formatter the live bot
+uses, so the demo shows the real layout ($ next to every R). Nothing here reads the
+database, an exchange or Telegram, and nothing is sent. The output is identical on every call.
 
 Write the committed copy with ``python -m app.services.guest_demo_telegram_sample --write``;
 ``tests/test_guest_demo_telegram_sample.py`` fails when it is stale.
@@ -20,18 +22,23 @@ from pathlib import Path
 from typing import Any
 
 from app.schemas.common import TradeDirection
-from app.services.demo_ladder_telegram import LadderUpdate, format_demo_ladder_update_text
+from app.services.demo_ladder_telegram import (
+    LadderUpdate,
+    format_demo_ladder_update_text,
+    ladder_update,
+    messaged_stop_move_keys,
+)
 from app.services.demo_trade_telegram import (
     format_demo_trade_closed_text,
     format_demo_trade_opened_text,
 )
 from app.services.partial_exits.ladder import ExitLadder, ExitLeg
 from app.services.partial_exits.position import (
-    BREAKEVEN_MOVE_KEY,
     ExitFill,
     PositionExitState,
     StopMove,
     open_position_state,
+    plan_breakeven_move,
     rebuild_position_state,
 )
 
@@ -49,6 +56,9 @@ _RUNNER = Decimal("16")
 _OPENED = datetime(2026, 11, 28, 9, 0, tzinfo=UTC)
 _TP1_AT = _OPENED + timedelta(minutes=95)
 _TP2_AT = _OPENED + timedelta(hours=6, minutes=10)
+_TRAIL_1_AT = _OPENED + timedelta(hours=8)
+_TRAIL_1 = Decimal("31.75")
+_TRAIL_2_AT = _OPENED + timedelta(hours=10, minutes=15)
 _CLOSED = _OPENED + timedelta(hours=11, minutes=40)
 _RUNNER_EXIT = Decimal("32.55")
 
@@ -78,24 +88,53 @@ def _fill(order: int, at: datetime) -> ExitFill:
     return ExitFill(f"tp{order}", "target", order, qty, price, at)
 
 
-def _update_texts() -> tuple[str, str]:
-    base = _opened_state()
-    tp1 = _fill(1, _TP1_AT)
-    breakeven = StopMove(BREAKEVEN_MOVE_KEY, "breakeven", _STOP, _ENTRY, _TP1_AT, True)
-    after_tp1 = rebuild_position_state(base, fills=(tp1,), stop_moves=(breakeven,))
-    tp2 = _fill(2, _TP2_AT)
-    after_tp2 = rebuild_position_state(after_tp1, fills=(tp2,), stop_moves=())
-    kwargs: dict[str, Any] = {"symbol": _SYMBOL, "strategy": _STRATEGY, "timeframe": _TIMEFRAME}
-    first = LadderUpdate(fills=(tp1,), stop_move=breakeven, state=after_tp1, event_keys=())
-    second = LadderUpdate(fills=(tp2,), stop_move=None, state=after_tp2, event_keys=())
-    return (
-        format_demo_ladder_update_text(first, **kwargs),
-        format_demo_ladder_update_text(second, **kwargs),
+def _trail(key: str, previous: Decimal, new: Decimal, at: datetime) -> StopMove:
+    return StopMove(key, "trail", previous, new, at, True)
+
+
+def _step(
+    state: PositionExitState, fills: tuple[ExitFill, ...], moves: tuple[StopMove, ...]
+) -> tuple[PositionExitState, LadderUpdate | None]:
+    """One bot cycle: record the fills and stop moves, then the live update selection."""
+
+    after = rebuild_position_state(state, fills=fills, stop_moves=moves)
+    update = ladder_update(
+        before_fill_ids=frozenset(f.fill_id for f in state.fills),
+        before_move_keys=frozenset(messaged_stop_move_keys(state)),
+        after=after,
     )
+    return after, update
+
+
+def _ladder_messages() -> list[tuple[str, datetime, str]]:
+    """TP1 + break-even, TP2, two trailing moves and the runner exit, as the bot words them."""
+
+    kwargs: dict[str, Any] = {"symbol": _SYMBOL, "strategy": _STRATEGY, "timeframe": _TIMEFRAME}
+    state = _opened_state()
+    tp1 = _fill(1, _TP1_AT)
+    with_tp1 = rebuild_position_state(state, fills=(tp1,), stop_moves=())
+    breakeven = plan_breakeven_move(with_tp1)  # the live level: entry plus costs, on the tick
+    assert breakeven is not None
+    first_trail = _trail("trail:1", breakeven.new_stop, _TRAIL_1, _TRAIL_1_AT)
+    second_trail = _trail("trail:2", _TRAIL_1, _RUNNER_EXIT, _TRAIL_2_AT)
+    runner = ExitFill("runner", "runner_stop", None, _RUNNER, _RUNNER_EXIT, _CLOSED)
+    steps: list[tuple[str, datetime, tuple[ExitFill, ...], tuple[StopMove, ...]]] = [
+        ("target", _TP1_AT, (tp1,), (breakeven,)),
+        ("target", _TP2_AT, (_fill(2, _TP2_AT),), ()),
+        ("stop", _TRAIL_1_AT, (), (first_trail,)),
+        ("stop", _TRAIL_2_AT, (), (second_trail,)),
+        ("runner", _CLOSED, (runner,), ()),
+    ]
+    out: list[tuple[str, datetime, str]] = []
+    for kind, at, fills, moves in steps:
+        state, update = _step(state, fills, moves)
+        assert update is not None, kind
+        out.append((kind, at, format_demo_ladder_update_text(update, **kwargs)))
+    return out
 
 
 def telegram_samples() -> list[dict[str, str]]:
-    """The four messages, oldest first: ``kind``, ``at`` (ISO UTC) and ``text``."""
+    """The messages, oldest first: ``kind``, ``at`` (ISO UTC) and ``text``."""
 
     targets = [{"label": f"TP{i}", "price": str(p)} for i, (p, _q) in enumerate(_TARGETS, 1)]
     opened = format_demo_trade_opened_text(
@@ -110,8 +149,7 @@ def telegram_samples() -> list[dict[str, str]]:
         opened_at=_OPENED,
         target_quantities=[qty for _p, qty in _TARGETS],
     )
-    tp1, tp2 = _update_texts()
-    # The whole trade's net exit price: the size-weighted average of the three exits.
+    # The whole trade's exit price: the size-weighted average of the three exits.
     average_exit = (
         sum((price * qty for price, qty in _TARGETS), Decimal(0)) + _RUNNER_EXIT * _RUNNER
     ) / _QTY
@@ -120,7 +158,8 @@ def telegram_samples() -> list[dict[str, str]]:
         strategy=_STRATEGY,
         timeframe=_TIMEFRAME,
         direction=_LONG,
-        exit_reason="trailing_stop",
+        # As the governed demo close records it: the take-profit fills, then the stop.
+        exit_reason="verified_blofin_demo_sl_tp",
         entry_price=_ENTRY,
         exit_price=average_exit.quantize(Decimal("0.001")),
         stop_price=_STOP,
@@ -131,8 +170,7 @@ def telegram_samples() -> list[dict[str, str]]:
     )
     return [
         {"kind": "opened", "at": _OPENED.isoformat(), "text": opened},
-        {"kind": "update", "at": _TP1_AT.isoformat(), "text": tp1},
-        {"kind": "update", "at": _TP2_AT.isoformat(), "text": tp2},
+        *({"kind": k, "at": at.isoformat(), "text": t} for k, at, t in _ladder_messages()),
         {"kind": "closed", "at": _CLOSED.isoformat(), "text": closed},
     ]
 

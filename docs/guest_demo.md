@@ -19,10 +19,12 @@ Off by default (`GUEST_DEMO_ENABLED=false`); turning it on is a deliberate act o
   Qdrant they are stored un-indexed and no indexing job is queued (so the worker never calls OpenAI for a
   guest). Search over the seeded playbook is therefore empty in production-like config.
 
-Telegram (sample only): Settings > Alerts shows a guest four sample messages for one made-up trade
-(opened, TP1 hit with the stop moved to break-even, TP2 hit, closed), written by the live formatters
+Telegram (sample only): Settings > Alerts shows a guest the sample messages for one made-up trade
+(opened, TP1 hit with the stop moved to break-even, TP2 hit, two trailing-stop moves, runner closed,
+trade closed), chosen by the live `ladder_update` and written by the live formatters
 (`services/guest_demo_telegram_sample.py`, committed as `frontend/src/lib/guest-demo/telegram-samples.json`;
-regenerate with `python -m app.services.guest_demo_telegram_sample --write`). Nothing is sent. The Bot
+regenerate with `python -m app.services.guest_demo_telegram_sample --write`; a change to the formatters
+or `partial_exits/` selects its staleness test in focused CI). Nothing is sent. The Bot
 page's "Telegram instructions" sample is separate: it shows messages the owner sends to the bot.
 
 A guest can use the dashboard, Trades, Stats, journal, Strategies (read-only strategy brain), Risk
