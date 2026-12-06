@@ -50,6 +50,8 @@ ACCOUNT_DAILY_DRAWDOWN = "ACCOUNT_DAILY_DRAWDOWN"
 KILL_SWITCH_SOURCE = "account_equity_stop"
 # Armed because the day's snapshot was missed, with no recent reading to carry.
 MISSED_SNAPSHOT_KILL_SWITCH_SOURCE = "account_equity_stop_missed_snapshot"
+# Armed by a real breach measured against a baseline carried from before 00:00 UTC.
+CARRIED_BASELINE_KILL_SWITCH_SOURCE = "account_equity_stop_carried_baseline"
 _MISSED_SNAPSHOT_CAUSES = frozenset({"baseline_missing", "baseline_stale"})
 
 # Runtime-status rows: the sweep heartbeat, and the alert dedupe ledger.
@@ -92,6 +94,11 @@ class EquityStopVerdict:
     # ``baseline`` is the last reading before 00:00 UTC, carried into ``day``
     # because its own snapshot came after the grace window.
     carried: bool = False
+    # When today's baseline was missing past grace: the last usable reading
+    # before 00:00 UTC, when it was read and its age at this check, whether it
+    # was carried or too old to carry. None when there was no such reading.
+    prior_reading_at: datetime | None = None
+    prior_reading_age_seconds: int | None = None
 
 
 def _valid_money(value: object) -> Decimal | None:
@@ -116,6 +123,19 @@ def _carried_baseline(
     if read_at >= datetime.combine(moment.date(), time(), UTC) or moment - read_at > window:
         return None
     return value
+
+
+def _prior_reading(
+    last_equity: object, last_equity_at: object, *, moment: datetime
+) -> tuple[datetime | None, int | None]:
+    """When the last usable reading before today's 00:00 UTC was taken, and its age."""
+
+    if _valid_money(last_equity) is None or not isinstance(last_equity_at, datetime):
+        return None, None
+    read_at = _aware(last_equity_at)
+    if read_at >= datetime.combine(moment.date(), time(), UTC):
+        return None, None
+    return read_at, int((moment - read_at).total_seconds())
 
 
 def reading_is_newer(now: datetime, last_equity_at: object) -> bool:
@@ -170,14 +190,18 @@ def evaluate_equity_stop(
         in_grace = moment - datetime.combine(day, time(), UTC) <= grace
         if first_sight or in_grace:
             return EquityStopVerdict(False, None, day, current, current, Decimal("0"), current)
+        prior_at, prior_age = _prior_reading(last_equity, last_equity_at, moment=moment)
         carried = _carried_baseline(last_equity, last_equity_at, moment=moment, window=carry_window)
         if carried is None:
             stale = baseline_day is not None and baseline_day != day
             cause: TripCause = "baseline_stale" if stale else "baseline_missing"
-            return EquityStopVerdict(True, cause, day, None, current, None, current)
+            return EquityStopVerdict(
+                True, cause, day, None, current, None, current, False, prior_at, prior_age
+            )
         start = carried
     else:
         carried = None
+        prior_at, prior_age = None, None
     drawdown = (start - current) / start * Decimal("100")
     floor = start * (Decimal("1") - threshold_percent / Decimal("100"))
     breached = current <= floor if trip_at_threshold else current < floor
@@ -190,26 +214,84 @@ def evaluate_equity_stop(
         drawdown,
         carried,
         carried is not None,
+        prior_at if carried is not None else None,
+        prior_age if carried is not None else None,
     )
 
 
-def log_baseline_carried(
-    verdict: EquityStopVerdict, *, organization_id: UUID, account_id: UUID, read_at: object
+def baseline_trace(verdict: EquityStopVerdict, *, carry_seconds: int) -> dict[str, str]:
+    """Where today's baseline came from, for the audit row, the log and the stored reason.
+
+    ``baseline_source`` is ``carried`` (the last reading before 00:00 UTC stood
+    in for a late snapshot), ``missed`` (no reading recent enough to stand in),
+    or ``snapshot`` (the day's own snapshot).
+    """
+
+    if verdict.carried:
+        source = "carried"
+    elif verdict.cause in _MISSED_SNAPSHOT_CAUSES:
+        source = "missed"
+    else:
+        source = "snapshot"
+    read_at = verdict.prior_reading_at
+    age = verdict.prior_reading_age_seconds
+    return {
+        "baseline_source": source,
+        "last_reading_at": "" if read_at is None else read_at.isoformat(),
+        "last_reading_age_seconds": "" if age is None else str(age),
+        "carry_cap_seconds": str(int(carry_seconds)),
+    }
+
+
+def record_baseline_carried(
+    session: Session,
+    verdict: EquityStopVerdict,
+    *,
+    organization_id: UUID,
+    user_id: UUID,
+    account_id: UUID,
+    carry_seconds: int,
 ) -> None:
-    """Say that a late day's baseline came from the last reading before midnight."""
+    """Log and audit that a late day's baseline came from the last reading before midnight.
+
+    One ``account_equity_stop_baseline`` audit row per carry. The carried value
+    becomes the day's stored baseline, so this happens once per account and day.
+    """
 
     if not verdict.carried:
         return
+    from app.schemas.audit import AuditRecordCreate
+    from app.schemas.common import ActorType, AuditEventType, AuditResult, AuditSeverity
+    from app.services.audit_service import AuditService
+
+    metadata = {
+        "action": "equity_stop_baseline_carried",
+        "account_id": str(account_id),
+        "day": verdict.day.isoformat(),
+        "baseline": _text(verdict.baseline),
+        "equity": _text(verdict.equity),
+        "drawdown_percent": _text(verdict.drawdown_percent, "0.0001"),
+        "tripped": "true" if verdict.trip else "false",
+        **baseline_trace(verdict, carry_seconds=carry_seconds),
+    }
+    request_id = uuid.uuid4().hex
+    AuditService(session).record(
+        AuditRecordCreate(
+            request_id=request_id,
+            trace_id=request_id,
+            event_type=AuditEventType.RISK_WARNING,
+            resource_type="account_equity_stop_baseline",
+            actor_type=ActorType.SYSTEM,
+            result=AuditResult.WARNING,
+            severity=AuditSeverity.MEDIUM,
+            user_id=user_id,
+            organization_id=organization_id,
+            resource_id=str(account_id),
+            metadata=metadata,
+        )
+    )
     logger.warning(
-        "account_equity_stop_baseline_carried",
-        organization_id=str(organization_id),
-        account_id=str(account_id),
-        day=verdict.day.isoformat(),
-        baseline=_text(verdict.baseline),
-        equity=_text(verdict.equity),
-        drawdown_percent=_text(verdict.drawdown_percent, "0.0001"),
-        reading_at=_aware(read_at).isoformat() if isinstance(read_at, datetime) else "",
-        tripped=verdict.trip,
+        "account_equity_stop_baseline_carried", organization_id=str(organization_id), **metadata
     )
 
 
@@ -274,8 +356,13 @@ def enforce_account_equity_stop(
         row.day_start_equity = verdict.new_baseline
         row.day_start_on = verdict.day
         row.day_start_balance = _valid_money(balance)
-    log_baseline_carried(
-        verdict, organization_id=organization_id, account_id=account_id, read_at=read_at
+    record_baseline_carried(
+        session,
+        verdict,
+        organization_id=organization_id,
+        user_id=user_id,
+        account_id=account_id,
+        carry_seconds=int(resolved.account_equity_stop_baseline_carry_seconds),
     )
     if (
         record_reading
@@ -735,6 +822,9 @@ def _arm(
     from app.services.audit_service import AuditService
     from app.services.risk.kill_switch import KillSwitchService
 
+    trace = baseline_trace(
+        verdict, carry_seconds=int(settings.account_equity_stop_baseline_carry_seconds)
+    )
     metadata = {
         "reason": ACCOUNT_DAILY_DRAWDOWN,
         "cause": verdict.cause or "",
@@ -744,6 +834,7 @@ def _arm(
         "drawdown_percent": _text(verdict.drawdown_percent, "0.0001"),
         "threshold_percent": _text(threshold_percent, "0.0001"),
         "account_id": str(account_id),
+        **trace,
     }
     request_id = uuid.uuid4().hex
     audit = AuditService(session)
@@ -762,24 +853,42 @@ def _arm(
             metadata=metadata,
         )
     )
-    missed = verdict.cause in _MISSED_SNAPSHOT_CAUSES
     reason = (
         f"{ACCOUNT_DAILY_DRAWDOWN} ({verdict.cause}): baseline={metadata['baseline']} "
         f"equity={metadata['equity']} drawdown_pct={metadata['drawdown_percent']} "
         f"threshold_pct={metadata['threshold_percent']} day={metadata['day']}. "
-        + (
-            "The start-of-day snapshot was missed and no recent reading could stand in; "
-            "this is not a measured loss. "
-            if missed
-            else ""
-        )
+        + _baseline_sentence(trace)
         + "New entries stay blocked until a human deactivates the kill switch."
     )
+    source = {
+        "carried": CARRIED_BASELINE_KILL_SWITCH_SOURCE,
+        "missed": MISSED_SNAPSHOT_KILL_SWITCH_SOURCE,
+    }.get(trace["baseline_source"], KILL_SWITCH_SOURCE)
     KillSwitchService(session, audit, settings).activate(
         organization_id=organization_id,
         actor_user_id=user_id,
         payload=KillSwitchMutationRequest(confirm=True, reason=reason),
         actor_type=ActorType.SYSTEM,
-        source=MISSED_SNAPSHOT_KILL_SWITCH_SOURCE if missed else KILL_SWITCH_SOURCE,
+        source=source,
     )
     logger.warning("account_equity_stop_tripped", **metadata)
+
+
+def _baseline_sentence(trace: dict[str, str]) -> str:
+    """One sentence for the stored kill-switch reason on a carried or missed baseline."""
+
+    read_at = trace["last_reading_at"]
+    seen = (
+        f"last reading before 00:00 UTC {read_at}, "
+        f"{trace['last_reading_age_seconds']} s old, cap {trace['carry_cap_seconds']} s"
+    )
+    if trace["baseline_source"] == "carried":
+        return f"Today's baseline was carried ({seen}). "
+    if trace["baseline_source"] != "missed":
+        return ""
+    if not read_at:
+        seen = f"no usable reading before 00:00 UTC, cap {trace['carry_cap_seconds']} s"
+    return (
+        f"The start-of-day snapshot was missed and no recent reading could stand in ({seen}); "
+        "this is not a measured loss. "
+    )

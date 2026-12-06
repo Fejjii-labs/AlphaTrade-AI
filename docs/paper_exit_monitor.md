@@ -229,19 +229,34 @@ with no recent reading to carry (`baseline_stale`). Each sweep stores its
 reading as the account's last one. When the first check of a UTC day comes
 after the grace window, the last reading before 00:00 UTC becomes that day's
 baseline if it is at most `ACCOUNT_EQUITY_STOP_BASELINE_CARRY_SECONDS`
-(default 7200, 0 turns this off) old, and the drawdown is judged against it
-as usual; the log line is `account_equity_stop_baseline_carried`. The paper
+(default 3600, 0 turns this off) old, and the drawdown is judged against it
+as usual. Each carry writes a `risk_warning` audit row
+(`resource_type=account_equity_stop_baseline`,
+`action=equity_stop_baseline_carried`) and the log line
+`account_equity_stop_baseline_carried`, both with `baseline_source=carried`,
+`last_reading_at`, `last_reading_age_seconds` and `carry_cap_seconds`. A breach
+on that check arms with kill-switch source
+`account_equity_stop_carried_baseline`, and the stored reason names the
+reading. The paper
 sweep does not carry across a `default_account_balance` edit. An older or
 missing reading still arms the switch; that page and the stored reason say
 it was a missed snapshot, not a measured loss (kill-switch source
-`account_equity_stop_missed_snapshot`). The governed demo stop
+`account_equity_stop_missed_snapshot`), and the reason gives the last reading's
+time and age, or says there was none. The governed demo stop
 (`demo_risk_v2.py`, venue equity, `daily_stop_pct`) follows the same rules.
 It is checked in each Watcher cycle's reconcile, and once more inside a
-cycle as soon as a scan ends on a new UTC day. A row that was never
+cycle as soon as a scan ends on a new UTC day. When the demo equity read fails
+(an error, or no usable equity), nothing is judged and nothing arms: each demo
+entry reads equity again and is refused `demo_equity_unverified`. The worker
+logs `demo_equity_unreadable`, and once today's baseline is overdue (past the
+grace window) it pages `demo_equity_unreadable` (mandatory, hourly per account
+and day), saying until when a good reading can still carry the last reading
+from before midnight. A row that was never
 snapshotted (`day_start_on` NULL) seeds its baseline without tripping. The audit row is
 `kill_switch_triggered` with `resource_type=account_equity_stop` and
 `reason=ACCOUNT_DAILY_DRAWDOWN`, carrying cause, baseline, equity, drawdown
-and threshold percents. The switch arms at most once per UTC day, is armed
+and threshold percents, and `baseline_source`, `last_reading_at`,
+`last_reading_age_seconds` and `carry_cap_seconds`. The switch arms at most once per UTC day, is armed
 as the system, and only a human deactivation clears it.
 
 The automated paper loop also refuses new entries (`breaker_active`) while
@@ -270,7 +285,7 @@ entries. The streak and daily-lock notes above only move those figures.
 | --- | --- | --- |
 | `account_equity_stop_threshold_percent` | `ACCOUNT_EQUITY_STOP_THRESHOLD_PERCENT` | `10` |
 | `account_equity_stop_baseline_grace_seconds` | `ACCOUNT_EQUITY_STOP_BASELINE_GRACE_SECONDS` | `900` |
-| `account_equity_stop_baseline_carry_seconds` | `ACCOUNT_EQUITY_STOP_BASELINE_CARRY_SECONDS` | `7200` |
+| `account_equity_stop_baseline_carry_seconds` | `ACCOUNT_EQUITY_STOP_BASELINE_CARRY_SECONDS` | `3600` |
 | `account_equity_stop_mark_max_age_seconds` | `ACCOUNT_EQUITY_STOP_MARK_MAX_AGE_SECONDS` | `900` |
 | `account_equity_stop_sweep_stale_after_seconds` | `ACCOUNT_EQUITY_STOP_SWEEP_STALE_AFTER_SECONDS` | `900` |
 
