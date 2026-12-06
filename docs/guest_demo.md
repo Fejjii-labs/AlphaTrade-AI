@@ -11,6 +11,10 @@ Off by default (`GUEST_DEMO_ENABLED=false`); turning it on is a deliberate act o
 - About 100 fictional journal trades over the last 60 days on BTC, ETH, ZEC, TAO and HYPE: bot trades
   for D-line, Nested and SFP (partial take-profits, stop moves, post-trade reviews), manual trades, and a
   sample "Real money" account (including two liquidations and one full-margin loss).
+- Three open sample positions for the dashboard's "Open positions" section: a bot long in profit after
+  TP1 with its stop moved to entry, a bot short slightly negative, and one hand-placed trade. Their
+  current price is made up by `services/dashboard/open_positions.py`; no real price, snapshot or account
+  row is read for a guest, and the section is labelled "Sample data · not a real account".
 - Strategies with versions and rules (all **disabled**), risk settings with both caps (account cap and
   bot cap), a watchlist, journal notes, lessons, alerts settings (Telegram shown as not connected),
   agent memory notes, a trading profile and Take / Skip ratings, and a short sample playbook in Knowledge.

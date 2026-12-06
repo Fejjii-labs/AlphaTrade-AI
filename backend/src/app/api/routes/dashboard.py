@@ -24,12 +24,14 @@ from app.daily_review.service import daily_window
 from app.schemas.common import MembershipRole
 from app.schemas.dashboard import DashboardSummary
 from app.schemas.dashboard_demo_account import DashboardDemoAccount
+from app.schemas.dashboard_open_positions import DashboardOpenPositions
 from app.security.guest import forbid_guest_sandbox
 from app.security.rate_limit import tenant_rate_limit_dependency
 from app.security.rbac import OwnerDep, ReaderDep
 from app.services.dashboard.demo_account import demo_account_active, preserved_demo_account
 from app.services.dashboard.demo_activity_performance import present_demo_account
 from app.services.dashboard.demo_performance import attach_demo_performance
+from app.services.dashboard.open_positions import open_positions
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -147,6 +149,32 @@ def refresh_demo_account(
         settings=settings,
         tenant=tenant,
     )
+
+
+@router.get(
+    "/open-positions",
+    response_model=DashboardOpenPositions,
+    summary="Open positions with stop, targets and unrealized P&L (read-only, from saved data)",
+    dependencies=[
+        # The dashboard polls this every 15 s while it is visible (240 an hour per tab).
+        Depends(
+            tenant_rate_limit_dependency(
+                "dashboard:open-positions", limit=720, window_seconds=3600, user_limit=720
+            )
+        )
+    ],
+)
+def dashboard_open_positions(
+    tenant: OwnerDep, settings: SettingsDep, session: SessionDep, response: Response
+) -> DashboardOpenPositions:
+    """Owner only. A guest sandbox gets its own sample trades, never a real account's."""
+    response.headers["Cache-Control"] = "private, no-store"
+    demo_marks = (
+        not tenant.is_guest_sandbox
+        and demo_account_active(settings)
+        and _demo_account_scope(settings, tenant.organization_id)
+    )
+    return open_positions(session, settings, tenant, demo_marks=demo_marks)
 
 
 @router.get(

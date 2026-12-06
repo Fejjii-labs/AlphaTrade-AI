@@ -400,7 +400,7 @@ def _stop_move(
 def _open_trades(
     ctx: SeedContext, rng: random.Random, handles: dict[str, StrategyHandle]
 ) -> list[BotTrade]:
-    """Two open bot trades; one has already taken TP1 and moved its stop to breakeven."""
+    """Two open bot trades; the long has taken TP1 and moved its stop to breakeven."""
     out: list[BotTrade] = []
     for number, (key, hours) in enumerate((("dl_btc", 3.0), ("ne_eth", 0.8))):
         lane = next(item for item in LANES if item.key == key)
@@ -424,7 +424,7 @@ def _open_trades(
         trade.entry_price, trade.entry_time, trade.size = ex.entry, entry_time, ex.size
         trade.created_at = trade.updated_at = entry_time
         ctx.session.add(trade)
-        if number == 0:
+        if lane.direction == "long":
             _first_partial(ctx, lifecycle, ex, lane, entry_time)
         out.append(BotTrade(trade.id, lane, None, entry_time, None, False))
     return out

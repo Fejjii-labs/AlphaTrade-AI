@@ -144,8 +144,51 @@ def seed_hand_trades(ctx: SeedContext, handles: dict[str, StrategyHandle]) -> di
             number += 1
         counts["paper" if batch.exchange == PAPER_VENUE else "demo"] += batch.count
     counts["real_money"] = _seed_real_money(ctx, rng, handles)
+    ctx.session.add(_open_hand_trade(ctx, handles))
+    counts["demo"] += 1
     ctx.session.flush()
     return counts
+
+
+def _open_hand_trade(ctx: SeedContext, handles: dict[str, StrategyHandle]) -> JournalTrade:
+    """One open hand-placed demo trade, for the dashboard's open positions (sample data)."""
+    rng = ctx.rng("hand-open")  # its own stream: the closed rows above stay as they were
+    entry_time = ctx.now - timedelta(hours=5)
+    ex = execute(
+        symbol="HYPEUSDT",
+        direction="long",
+        timeframe="1h",
+        entry=price_at("HYPEUSDT", 0.2, rng),
+        risk_amount=Decimal("60"),
+        legs=[],
+        rng=rng,
+    )
+    trade = _closed_row(
+        ctx,
+        ex,
+        "HYPEUSDT",
+        "long",
+        "1h",
+        JournalTradeSource.BLOFIN_DEMO_MANUAL,
+        DEMO_VENUE,
+        entry_time,
+        entry_time,
+        ("hand", "open"),
+    )
+    trade.status, trade.result = JournalTradeStatus.OPEN, TradeResult.OPEN
+    trade.exit_price = trade.exit_time = trade.fees = trade.gross_pnl = trade.net_pnl = None
+    trade.planned_targets = [
+        {"price": str(ex.entry + 2 * ex.risk_per_unit), "size_fraction": 1.0, "label": "TP1"}
+    ]
+    trade.entry_method = JournalEntryMethod.MANUAL
+    trade.user_strategy_id = handles["manual"].strategy_id
+    trade.strategy_version_id = handles["manual"].version_for(0)
+    trade.strategy_label = MANUAL_LABEL
+    trade.leverage = Decimal("10")
+    trade.tags = ["manual"]
+    trade.thesis = "Hand-placed position (fictional sample data)."
+    trade.external_ref = "blofin-demo-guest-open"
+    return trade
 
 
 def _lane(key: str | None, rng: random.Random) -> tuple[str, str, str, Lane | None]:

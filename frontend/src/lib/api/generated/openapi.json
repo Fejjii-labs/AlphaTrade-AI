@@ -10804,6 +10804,34 @@
         "title": "DashboardDemoAccount",
         "type": "object"
       },
+      "DashboardOpenPositions": {
+        "additionalProperties": false,
+        "properties": {
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OpenPosition"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "sample": {
+            "default": false,
+            "description": "True in a guest demo: sample positions, sample prices.",
+            "title": "Sample",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "generated_at"
+        ],
+        "title": "DashboardOpenPositions",
+        "type": "object"
+      },
       "DashboardSafetyStatus": {
         "additionalProperties": false,
         "properties": {
@@ -35445,6 +35473,194 @@
         "title": "OpenPaperTradesSummary",
         "type": "object"
       },
+      "OpenPosition": {
+        "additionalProperties": false,
+        "properties": {
+          "can_close": {
+            "default": false,
+            "description": "True when the Bot page offers 'Close now' for this trade.",
+            "title": "Can Close",
+            "type": "boolean"
+          },
+          "direction": {
+            "enum": [
+              "long",
+              "short"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "entry_price": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Entry Price",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "bot",
+              "manual"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "opened_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opened At"
+          },
+          "price": {
+            "$ref": "#/components/schemas/OpenPositionPrice"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Coins still open.",
+            "title": "Quantity"
+          },
+          "realized_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "$ from partial exits so far.",
+            "title": "Realized Pnl"
+          },
+          "risk_from_here": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "$ lost from the current price if the stop is hit.",
+            "title": "Risk From Here"
+          },
+          "stop_distance_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Distance Percent"
+          },
+          "stop_moved": {
+            "default": false,
+            "title": "Stop Moved",
+            "type": "boolean"
+          },
+          "stop_price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Current stop, after any move.",
+            "title": "Stop Price"
+          },
+          "strategy": {
+            "description": "'Nested', 'D-line', 'SFP', ... or 'Manual'.",
+            "title": "Strategy",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/OpenPositionTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "trade_id": {
+            "description": "Journal trade; used for the row key and Journal link.",
+            "format": "uuid",
+            "title": "Trade Id",
+            "type": "string"
+          },
+          "unrealized_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "$ on what is still open.",
+            "title": "Unrealized Pnl"
+          },
+          "unrealized_pnl_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Price move from entry in the trade's favour, in percent.",
+            "title": "Unrealized Pnl Percent"
+          },
+          "unrealized_r": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Unrealized $ divided by the $ risked at entry (first stop).",
+            "title": "Unrealized R"
+          }
+        },
+        "required": [
+          "trade_id",
+          "symbol",
+          "direction",
+          "strategy",
+          "kind",
+          "entry_price",
+          "price"
+        ],
+        "title": "OpenPosition",
+        "type": "object"
+      },
       "OpenPositionInput": {
         "additionalProperties": false,
         "properties": {
@@ -35506,6 +35722,137 @@
           "leverage"
         ],
         "title": "OpenPositionInput",
+        "type": "object"
+      },
+      "OpenPositionPrice": {
+        "additionalProperties": false,
+        "description": "Current price with where it came from and whether it is fresh enough to use.",
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "market_feed",
+                  "blofin_demo_mark",
+                  "sample"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "stale": {
+            "default": true,
+            "description": "True: no fresh price, so no price-based figure is given.",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "title": "OpenPositionPrice",
+        "type": "object"
+      },
+      "OpenPositionTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "description": "'TP1', 'TP2', ... or 'Runner'.",
+            "title": "Label",
+            "type": "string"
+          },
+          "pnl_if_hit": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "$ for the part still open, if this target fills. Before fees.",
+            "title": "Pnl If Hit"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None for a trailing runner.",
+            "title": "Price"
+          },
+          "realized_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "$ already taken at this target. Before fees.",
+            "title": "Realized Pnl"
+          },
+          "size_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of the opening size.",
+            "title": "Size Percent"
+          },
+          "status": {
+            "default": "open",
+            "enum": [
+              "open",
+              "partial",
+              "filled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "OpenPositionTarget",
         "type": "object"
       },
       "OrderBookObservation": {
@@ -70669,6 +71016,33 @@
           }
         ],
         "summary": "Fetch and save BloFin demo balances and positions",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/dashboard/open-positions": {
+      "get": {
+        "description": "Owner only. A guest sandbox gets its own sample trades, never a real account's.",
+        "operationId": "dashboard_open_positions_dashboard_open_positions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardOpenPositions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Open positions with stop, targets and unrealized P&L (read-only, from saved data)",
         "tags": [
           "dashboard"
         ]
