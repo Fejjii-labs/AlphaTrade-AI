@@ -23,6 +23,10 @@ A guest can use the dashboard, Trades, Stats, journal, Strategies (read-only str
 settings, Knowledge (read-only while the agent is off), alerts (in-app) and Settings (account tabs minus
 security).
 
+On the Bot page a guest sees "Open bot trades (sample)": a local simulation of "Close now" and "Close
+all bot trades" on two made-up trades (`components/autonomous/OpenBotTradesSimulation.tsx`). It makes
+no request; the real list and close routes stay owner-only and are refused for guests server-side.
+
 **The AI agent is off in the demo** (owner decision, 2026-12-03: jailbreak attempts and model cost).
 With `GUEST_DEMO_AGENT_ENABLED=false` (the default) the global gate refuses, with 403
 `guest_demo_agent_disabled`, every guest write under `/agent`, `/chat`, `/conversations` and

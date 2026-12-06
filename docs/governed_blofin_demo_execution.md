@@ -324,7 +324,8 @@ Closing a bot ladder position by hand on BloFin puts a closing order without the
 id on the coin: the step holds (`unexplained_order`), the kill switch arms and the journal exit
 stays held. "Close now" makes the bot close it with its own order instead.
 
-- Bot page, owner only (never a guest, never a trader member): "Open bot trades" lists the open
+- Bot page, owner only (never a trader member; a guest sees only a local simulation on two sample
+  trades, `OpenBotTradesSimulation.tsx`, which makes no request): "Open bot trades" lists the open
   ladder trades of the configured governed demo account, each with "Close now", plus "Close all
   bot trades". Each asks for confirmation. API: `GET /autonomous/demo-trades`,
   `POST /autonomous/demo-trades/{command_id}/close`, `POST /autonomous/demo-trades/close-all`.
