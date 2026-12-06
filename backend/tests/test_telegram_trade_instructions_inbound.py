@@ -578,3 +578,32 @@ def test_executor_event_updates_the_row_and_tells_the_owner() -> None:
     assert "cut straight through the level" in world.replier.sent[-1][0]
     world.inbound.executor_event(row.id, ArmResult(state="entered"), "conditions_met")
     assert row.state == "cancelled"  # terminal: nothing reopens
+
+
+def test_cancel_after_a_trigger_is_reported_too_late_not_undone() -> None:
+    """Second review: cancel/expiry CAS from armed only; a trigger that won stays."""
+
+    world = _world(FakeExecutor())
+    _send(world, "long ETH @3180 sl 3120", update_id=1)
+    (row,) = world.store.rows.values()
+    assert world.inbound.try_trigger(row.id) is True
+    assert world.inbound.try_trigger(row.id) is False  # fires once only
+    _send(world, "cancel eth", update_id=2)
+    assert world.replier.sent[-1][0].startswith("Too late to cancel, it already triggered")
+    assert row.state == "triggered"
+    world.inbound.handle_callback(
+        message_id="9", callback_query_id="cb", data=cancel_callback_data(row.id)
+    )
+    assert world.replier.answers[-1] == "Too late: it already triggered."
+    world.clock.now = NOW + timedelta(days=2)
+    assert world.inbound.sweep_expired() == 0
+    assert row.state == "triggered"
+
+
+def test_trigger_loses_to_an_earlier_cancel() -> None:
+    world = _world(FakeExecutor())
+    _send(world, "long ETH @3180 sl 3120", update_id=1)
+    (row,) = world.store.rows.values()
+    _send(world, "cancel eth", update_id=2)
+    assert row.state == "cancelled"
+    assert world.inbound.try_trigger(row.id) is False

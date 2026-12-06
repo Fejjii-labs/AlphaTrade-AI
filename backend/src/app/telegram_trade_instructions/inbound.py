@@ -33,6 +33,7 @@ from app.db.telegram_trade_instructions import (
     STATE_EXPIRED,
     STATE_FAILED,
     STATE_REFUSED,
+    STATE_TRIGGERED,
 )
 from app.telegram_trade_instructions import messages
 from app.telegram_trade_instructions.contracts import (
@@ -125,6 +126,11 @@ class _Reply:
     fields: dict[str, object] = field(default_factory=dict)
 
 
+_CANCELLED = "cancelled"
+_TOO_LATE = "too_late"
+_VENUE_FAILED = "venue_failed"
+
+
 class TradeInstructionInbound:
     def __init__(
         self,
@@ -155,6 +161,18 @@ class TradeInstructionInbound:
     def coins(self) -> frozenset[str]:
         return frozenset(coin.upper() for coin in self._settings.telegram_trade_coins)
 
+    def _price_hint(self, coin: str) -> Decimal | None:
+        """A cached price (no venue call) to read ``185,190`` vs ``98,500``."""
+
+        cached = getattr(self._executor, "cached_price", None)
+        if not callable(cached):
+            return None
+        try:
+            value = cached(f"{coin}-USDT")
+        except Exception:
+            return None
+        return value if isinstance(value, Decimal) else None
+
     def claims_message(self, text: str) -> bool:
         return claims(text, self.coins)
 
@@ -178,7 +196,7 @@ class TradeInstructionInbound:
         """
 
         stages = StageClock(received_monotonic)
-        outcome = parse(text, self.coins)
+        outcome = parse(text, self.coins, price_of=self._price_hint)
         stages.mark("parsed")
         if isinstance(outcome, NotAnInstruction):
             return False
@@ -237,16 +255,35 @@ class TradeInstructionInbound:
                 callback_query_id=callback_query_id, text=f"Already {view.state}."
             )
             return
-        cancelled = self._cancel_one(view)
-        if not cancelled:
+        outcome = self._cancel_one(view)
+        if outcome == _VENUE_FAILED:
             self._replier.answer_callback(
                 callback_query_id=callback_query_id,
                 text="Could not cancel on BloFin. Try again.",
             )
             return
+        if outcome == _TOO_LATE:
+            self._replier.answer_callback(
+                callback_query_id=callback_query_id, text="Too late: it already triggered."
+            )
+            self._replier.send(text=messages.format_too_late([view]))
+            return
         self._replier.answer_callback(callback_query_id=callback_query_id, text="Cancelled.")
         if message_id:
             self._replier.edit(message_id=message_id, text=messages.format_cancelled([view]))
+
+    def try_trigger(self, instruction_id: UUID) -> bool:
+        """Compare-and-set armed -> triggered before an entry; False when cancelled,
+        expired or already triggered meanwhile (the entry must then not be sent)."""
+
+        return self._store.transition(
+            instruction_id,
+            organization_id=self._recipient.organization_id,
+            from_states=(STATE_ARMED,),
+            to_state=STATE_TRIGGERED,
+            at=self._clock(),
+            reason="triggered",
+        )
 
     def sweep_expired(self) -> int:
         """Expire open instructions past their expiry. Returns how many expired."""
@@ -259,10 +296,11 @@ class TradeInstructionInbound:
             view = self._store.view(instruction_id, organization_id=organization_id)
             if view is None or not self._venue_clear(view):
                 continue
+            # Armed only: a trigger that won the race keeps its entry.
             if self._store.transition(
                 instruction_id,
                 organization_id=organization_id,
-                from_states=OPEN_STATES,
+                from_states=(STATE_ARMED,),
                 to_state=STATE_EXPIRED,
                 at=now,
                 reason="expired",
@@ -278,24 +316,33 @@ class TradeInstructionInbound:
 
     def _cancel_command(self, command: CancelCommand) -> _Reply:
         views = self._store.open_views(self._recipient.organization_id, coin=command.coin)
-        cancelled = [view for view in views if self._cancel_one(view)]
-        text = messages.format_cancelled(cancelled)
-        if len(cancelled) < len(views):
+        outcomes = [(view, self._cancel_one(view)) for view in views]
+        cancelled = [view for view, outcome in outcomes if outcome == _CANCELLED]
+        too_late = [view for view, outcome in outcomes if outcome == _TOO_LATE]
+        text = messages.format_cancelled(cancelled) if cancelled or not too_late else ""
+        if too_late:
+            text = (text + "\n" if text else "") + messages.format_too_late(too_late)
+        if any(outcome == _VENUE_FAILED for _, outcome in outcomes):
             text += "\nSome could not be cancelled on BloFin. Try again."
         return _Reply(text)
 
-    def _cancel_one(self, view: messages.InstructionView) -> bool:
+    def _cancel_one(self, view: messages.InstructionView) -> str:
+        """Cancel from armed only. A trigger that won the race is reported, not undone."""
+
+        if view.state != STATE_ARMED:
+            return _TOO_LATE
         if not self._venue_clear(view):
-            return False
-        return self._store.transition(
+            return _VENUE_FAILED
+        moved = self._store.transition(
             view.instruction_id,
             organization_id=self._recipient.organization_id,
-            from_states=OPEN_STATES,
+            from_states=(STATE_ARMED,),
             to_state=STATE_CANCELLED,
             at=self._clock(),
             reason="owner_cancelled",
             finished=True,
         )
+        return _CANCELLED if moved else _TOO_LATE
 
     def _venue_clear(self, view: messages.InstructionView) -> bool:
         if self._executor is None:
