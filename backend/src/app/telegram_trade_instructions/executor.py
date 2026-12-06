@@ -1,0 +1,536 @@
+"""The only path from a Telegram instruction to an order: the governed BloFin DEMO path.
+
+"Now": one fresh governed demo snapshot, the owner plan (bot sizing and
+refusals), owner approval on channel TELEGRAM, the unchanged
+``PaperPlanClaimService`` (kill switch, safety epoch, demo risk v2 caps, daily
+loss, one entry per coin; its BLOCK is final), then the governed dispatcher's
+single POST. The governed loop then reconciles the fill, runs the ladder,
+backup stop and journal and pages TP/stop/close like any bot trade.
+
+Levels: watched on the demo WebSocket feed (``ConditionMonitor``) and entered
+the same way the moment the level and its conditions are met. A plain
+with-the-move level rests on BloFin as a trigger order once that route is wired
+(phase 1c); until then it is watched too.
+
+Every call re-checks ``execution_refusal`` (demo host only, paper mode, real
+trading off, pinned demo account). Nothing here can reach a live venue.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from uuid import UUID
+
+import structlog
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.core.config import Settings
+from app.providers.exchange.blofin_client import BloFinClient
+from app.providers.exchange.governed_blofin import (
+    DemoVenueSnapshot,
+    GovernedBloFinDemoProvider,
+)
+from app.telegram_trade_instructions.conditions import (
+    Decision,
+    WatchedInstruction,
+    watch_conditions,
+)
+from app.telegram_trade_instructions.contracts import EntryKind, RiskSpec, Side
+from app.telegram_trade_instructions.inbound import ArmResult, StageClock
+from app.telegram_trade_instructions.levels import StructureLevels
+from app.telegram_trade_instructions.messages import InstructionView
+from app.telegram_trade_instructions.validation import (
+    ArmedPlan,
+    MarketReference,
+    PlannedTarget,
+    Refusal,
+    risk_budget_usd,
+)
+
+logger = structlog.get_logger(__name__)
+
+_EQUITY_TTL_SECONDS = 30.0
+# Plain words for the claim and planner refusal codes the owner is most likely to see.
+_REFUSAL_WORDS = {
+    "safety_epoch_blocking": "the kill switch or a safety hold is on",
+    "demo_account_already_claimed": "a demo position or order is already open for that coin",
+    "insufficient_daily_loss_allocation": "the daily loss limit is reached",
+    "demo_depth_exceeds_risk_limit": "the size would risk more than allowed",
+    "demo_risk_grade_blocked": "the bot's risk settings block ungraded entries",
+    "demo_risk_settings_changed": "the bot's leverage settings changed; try again",
+    "demo_risk_model_v2_disabled": "demo risk model v2 is off",
+    "demo_equity_unverified": "the demo balance could not be read",
+    "demo_fees_exceed_risk_limit": "the stop is too close for fees",
+    "demo_margin_exceeds_available": "not enough demo margin",
+    "demo_size_below_minimum": "the size is below BloFin's minimum",
+    "planned_reward_risk_below_minimum": "the targets give less than 1:1 reward to risk",
+    "demo_price_invalidates_setup": "the price is already beyond the stop",
+    "demo_quote_stale": "the demo price is stale",
+    "demo_quote_depth_insufficient": "not enough demo order book depth",
+}
+
+OnEvent = Callable[[UUID, ArmResult, str], None]
+
+
+def refusal_words(code: str) -> str:
+    return _REFUSAL_WORDS.get(code, "a safety check refused it")
+
+
+@dataclass(slots=True)
+class _Pending:
+    plan: ArmedPlan
+    risk_usd: Decimal
+
+
+class GovernedDemoInstructionExecutor:
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        session_factory: sessionmaker[Session],
+        provider_factory: Callable[[], GovernedBloFinDemoProvider],
+        levels: StructureLevels | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._settings = settings
+        self._factory = session_factory
+        self._provider_factory = provider_factory
+        self._provider: GovernedBloFinDemoProvider | None = None
+        self._levels = levels or StructureLevels()
+        self._clock = clock
+        self._monotonic = monotonic
+        self._equity: tuple[float, Decimal] | None = None
+        self._lock = threading.Lock()
+        self._pending: dict[UUID, _Pending] = {}
+        self._monitor: object | None = None
+        self._on_event: OnEvent | None = None
+
+    # ------------------------------------------------------------ wiring
+
+    def attach_monitor(self, monitor: object) -> None:
+        """A ``ConditionMonitor`` built with ``on_met=self.on_condition_met``."""
+
+        self._monitor = monitor
+
+    def attach_events(self, on_event: OnEvent) -> None:
+        """Status updates after the reply (condition met, entered, skipped)."""
+
+        self._on_event = on_event
+
+    # ------------------------------------------------------------ InstructionExecutor
+
+    def reference(self, instrument: str) -> MarketReference:
+        monitor = self._monitor
+        feed = getattr(monitor, "feed", None)
+        if feed is not None:
+            try:
+                reference: MarketReference = feed.reference(instrument)
+                if reference.is_live:
+                    return reference
+            except LookupError:
+                pass
+        quote = self._client().request(
+            "GET", "/api/v1/market/books", params={"instId": instrument, "size": "1"}
+        )
+        row = quote[0] if isinstance(quote, list) and quote else quote
+        asks = row.get("asks") if isinstance(row, dict) else None
+        bids = row.get("bids") if isinstance(row, dict) else None
+        if not asks or not bids:
+            raise LookupError(f"no demo book for {instrument}")
+        mid = (Decimal(str(asks[0][0])) + Decimal(str(bids[0][0]))) / 2
+        return MarketReference(
+            price=mid, observed_at=self._clock(), source="blofin_demo_book", is_live=True
+        )
+
+    def risk_budget(self, risk: RiskSpec) -> Decimal | Refusal:
+        from app.db.models import BotRiskSettings
+
+        with self._factory() as session:
+            config = session.get(BotRiskSettings, 1)
+            percent = None if config is None else Decimal(config.risk_per_trade_pct)
+        if percent is None:
+            return Refusal("risk_settings_missing", "The bot's risk per trade is not set.")
+        equity = self._equity_value()
+        if equity is None:
+            return Refusal("equity_unverified", "The demo balance could not be read.")
+        return risk_budget_usd(risk, equity=equity, risk_per_trade_percent=percent)
+
+    def arm(
+        self, plan: ArmedPlan, *, instruction_id: UUID, risk_usd: Decimal, stages: StageClock
+    ) -> ArmResult:
+        refusal = _execution_refusal(self._settings)
+        if refusal is not None:
+            return ArmResult(state="refused", reason=refusal, message="Telegram trading is off.")
+        if plan.instruction.kind is EntryKind.NOW:
+            return self.enter_now(
+                plan, instruction_id=instruction_id, risk_usd=risk_usd, stages=stages
+            )
+        return self._watch(plan, instruction_id=instruction_id, risk_usd=risk_usd)
+
+    def cancel(self, view: InstructionView) -> bool:
+        with self._lock:
+            self._pending.pop(view.instruction_id, None)
+        forget = getattr(self._monitor, "forget", None)
+        if callable(forget):
+            forget(view.instruction_id)
+        return True
+
+    # ------------------------------------------------------------ levels
+
+    def _watch(self, plan: ArmedPlan, *, instruction_id: UUID, risk_usd: Decimal) -> ArmResult:
+        monitor = self._monitor
+        if monitor is None:
+            return ArmResult(
+                state="refused",
+                reason="feed_unavailable",
+                message="Level instructions need the live demo price feed, which is off.",
+            )
+        instruction = plan.instruction
+        assert instruction.level is not None and plan.trigger_direction is not None
+        conditions = watch_conditions(
+            instruction.conditions, side=instruction.side, trigger_direction=plan.trigger_direction
+        ) or replace(instruction.conditions, raw=False)
+        watched = WatchedInstruction(
+            side=instruction.side,
+            level=instruction.level,
+            stop=instruction.stop,
+            trigger_direction=plan.trigger_direction,
+            conditions=conditions,
+            armed_at=self._clock(),
+        )
+        with self._lock:
+            self._pending[instruction_id] = _Pending(plan, risk_usd)
+        self._levels_prewarm(instruction.instrument)
+        monitor.watch(instruction_id, instruction.instrument, watched)  # type: ignore[attr-defined]
+        return ArmResult(
+            state="armed",
+            plan=replace(plan, instruction=replace(instruction, conditions=conditions)),
+        )
+
+    def on_condition_met(self, instruction_id: UUID, decision: Decision) -> None:
+        with self._lock:
+            pending = self._pending.pop(instruction_id, None)
+        if pending is None:
+            return
+        stages = StageClock()
+        result = self.enter_now(
+            pending.plan, instruction_id=instruction_id, risk_usd=pending.risk_usd, stages=stages
+        )
+        if self._on_event is not None:
+            self._on_event(instruction_id, result, decision.reason)
+
+    def on_condition_skipped(self, instruction_id: UUID, decision: Decision) -> None:
+        with self._lock:
+            self._pending.pop(instruction_id, None)
+        if self._on_event is not None:
+            self._on_event(
+                instruction_id,
+                ArmResult(state="refused", reason=decision.reason),
+                decision.reason,
+            )
+
+    # ------------------------------------------------------------ now
+
+    def enter_now(
+        self, plan: ArmedPlan, *, instruction_id: UUID, risk_usd: Decimal, stages: StageClock
+    ) -> ArmResult:
+        refusal = _execution_refusal(self._settings)
+        if refusal is not None:
+            return ArmResult(state="refused", reason=refusal, message="Telegram trading is off.")
+        try:
+            return self._enter(
+                plan, instruction_id=instruction_id, risk_usd=risk_usd, stages=stages
+            )
+        except Exception as exc:
+            logger.error(
+                "telegram_instruction_entry_failed",
+                error_class=type(exc).__name__,
+                exc_info=True,
+            )
+            return ArmResult(state="failed", reason="entry_error", message="The entry failed.")
+
+    def _enter(
+        self, plan: ArmedPlan, *, instruction_id: UUID, risk_usd: Decimal, stages: StageClock
+    ) -> ArmResult:
+        from app.db.models import BotRiskSettings
+        from app.schemas.trade_plan import EntrySide
+        from app.telegram_trade_instructions.owner_plan import OwnerPlanRequest, build_owner_plan
+
+        settings = self._settings
+        instruction = plan.instruction
+        is_long = instruction.side is Side.LONG
+        with self._factory() as session:
+            config = session.get(BotRiskSettings, 1)
+            if config is None:
+                return _refused("demo_risk_settings_missing")
+            leverage, margin_mode = Decimal(config.leverage), str(config.margin_mode)
+        provider = self._get_provider()
+        try:
+            snapshot = provider.snapshot(
+                symbol=f"{instruction.coin}USDT",
+                now=self._clock(),
+                side=EntrySide.BUY if is_long else EntrySide.SELL,
+                required_leverage=leverage,
+                margin_mode=margin_mode,
+            )
+        except Exception as exc:
+            from app.providers.exchange.demo_preflight import (
+                failure_diagnostics,
+                preflight_message,
+            )
+
+            diagnostics = failure_diagnostics(exc, stage="snapshot")
+            return ArmResult(
+                state="refused",
+                reason="demo_preflight_refused",
+                message=f"Not sent: {preflight_message(diagnostics)}",
+            )
+        stages.mark("snapshot")
+        final = self._final_targets(plan, entry=snapshot.price)
+        request = OwnerPlanRequest(
+            instruction_id=instruction_id,
+            organization_id=UUID(settings.governed_blofin_demo_organization_id),
+            user_id=UUID(settings.governed_blofin_demo_user_id),
+            account_id=UUID(settings.governed_blofin_demo_account_id),
+            side=EntrySide.BUY if is_long else EntrySide.SELL,
+            stop=instruction.stop,
+            targets=tuple((t.price, t.fraction) for t in final.targets),
+            runner_fraction=final.runner_fraction,
+            runner_lookback_bars=5,
+            risk_usd=risk_usd,
+            leverage=leverage,
+            margin_mode=margin_mode,
+            now=self._clock(),
+            valid_for=timedelta(seconds=30),
+        )
+        semantic = build_owner_plan(request, snapshot)
+        stages.mark("planned")
+        if isinstance(semantic, str):
+            return _refused(semantic)
+        command_id, blocked = self._claim(semantic, instruction_id, snapshot.venue_equity)
+        stages.mark("claimed")
+        if blocked is not None or command_id is None:
+            return _refused(blocked or "execution_blocked")
+        # The snapshot just read is reused by the send (under 3 s, same checks):
+        # one POST instead of a second full set of reads (latency route R5).
+        sent = self._dispatch(command_id, semantic.revision_id, provider, snapshot)
+        stages.mark("order_acknowledged")
+        if not sent:
+            return ArmResult(
+                state="failed",
+                reason="send_not_confirmed",
+                message="BloFin did not confirm the order; the bot is checking it.",
+                execution_command_id=command_id,
+            )
+        return ArmResult(state="entered", execution_command_id=command_id, plan=final)
+
+    def _final_targets(self, plan: ArmedPlan, *, entry: Decimal) -> ArmedPlan:
+        """The message's TPs, or the next chart levels (bot ladder); one target without
+        stepped exits (the provider refuses a ladder when they are off)."""
+
+        from app.services.partial_exits.flags import BLOFIN_DEMO_VENUE, partial_exits_enabled
+
+        instruction = plan.instruction
+        updated = replace(plan, entry_reference=entry)
+        if plan.targets_source == "standard":
+            ladder = self._levels.ladder(
+                instrument=instruction.instrument,
+                is_long=instruction.side is Side.LONG,
+                entry=entry,
+                stop=instruction.stop,
+                tp1_r=self._settings.governed_demo_ladder_tp1_r,
+            )
+            if ladder is not None:
+                risk = abs(entry - instruction.stop)
+                updated = replace(
+                    updated,
+                    targets=tuple(
+                        PlannedTarget(price=p, fraction=f, r_multiple=abs(p - entry) / risk)
+                        for p, f in ladder.targets
+                    ),
+                    runner_fraction=ladder.runner_fraction,
+                    targets_source=ladder.source,
+                )
+        if not partial_exits_enabled(self._settings, BLOFIN_DEMO_VENUE) and (
+            len(updated.targets) > 1 or updated.runner_fraction > 0
+        ):
+            last = updated.targets[-1]
+            updated = replace(
+                updated,
+                targets=(replace(last, fraction=Decimal("1")),),
+                runner_fraction=Decimal("0"),
+            )
+        return updated
+
+    def _claim(
+        self, semantic: object, instruction_id: UUID, equity: Decimal | None
+    ) -> tuple[UUID | None, str | None]:
+        from app.schemas.execution_protocol import (
+            ExecutePaperPlanRequest,
+            ExecutionCommandOutcome,
+        )
+        from app.schemas.trade_plan import AuthorizationChannel, AuthorizationDecision
+        from app.services.approval_service import ApprovalService, assert_human_may_execute
+        from app.services.audit_service import AuditService
+        from app.services.execution_claim import ExecutionClaimHooks, PaperPlanClaimService
+        from app.services.risk.settings_service import RiskSettingsService
+        from app.services.safety_epoch import SafetyEpochService
+        from app.telegram_trade_instructions.owner_plan import insert_owner_plan
+
+        plan = semantic
+        with self._factory() as session:
+            row = insert_owner_plan(session, plan)  # type: ignore[arg-type]
+            audit = AuditService(session)
+            approval = ApprovalService(session, audit, clock=self._clock)
+            pending = approval.create_for_plan_revision(
+                revision_id=row.id,
+                organization_id=row.organization_id,
+                user_id=row.user_id,
+                approval_reason="Owner instruction from the bound Telegram chat",
+            )
+            authorization = approval.issue_authorization(
+                approval_id=pending.id,
+                decision=AuthorizationDecision.APPROVE,
+                organization_id=row.organization_id,
+                user_id=row.user_id,
+                channel=AuthorizationChannel.TELEGRAM,
+            )
+            assert_human_may_execute(authorization)
+            session.commit()
+            epochs = SafetyEpochService(
+                session, self._settings, RiskSettingsService(session, audit)
+            )
+            result = PaperPlanClaimService(
+                session,
+                self._settings,
+                epochs,
+                clock=self._clock,
+                hooks=ExecutionClaimHooks(demo_v2_equity=equity),
+            ).claim(
+                ExecutePaperPlanRequest(
+                    organization_id=row.organization_id,
+                    user_id=row.user_id,
+                    account_id=row.account_id,
+                    revision_id=row.id,
+                    authorization_id=authorization.authorization_id,
+                    idempotency_key=f"telegram-instruction:{instruction_id}",
+                )
+            )
+            session.commit()
+        if result.outcome is not ExecutionCommandOutcome.ALLOW:
+            return None, result.blocked_reason_code or "execution_blocked"
+        return result.command_id, None
+
+    def _dispatch(
+        self,
+        command_id: UUID,
+        revision_id: UUID,
+        provider: GovernedBloFinDemoProvider,
+        snapshot: DemoVenueSnapshot | None = None,
+    ) -> bool:
+        from app.db.models import TradePlanRevision as PlanRow
+        from app.schemas.execution_protocol import VenueSubmitEffectState
+        from app.services.audit_service import AuditService
+        from app.services.mappers.trade_plan_mapper import trade_plan_revision_to_schema
+        from app.services.risk.settings_service import RiskSettingsService
+        from app.services.safety_epoch import SafetyEpochService
+        from app.services.venue_submit_dispatcher import VenueSubmitDispatcher
+
+        with self._factory() as session:
+            row = session.get(PlanRow, revision_id)
+            assert row is not None
+            plan = trade_plan_revision_to_schema(row)
+            audit = AuditService(session)
+            epochs = SafetyEpochService(
+                session, self._settings, RiskSettingsService(session, audit)
+            )
+            dispatcher = VenueSubmitDispatcher(session, epochs, clock=self._clock)
+            owner = f"telegram:{command_id}"
+            effect = dispatcher.lease_effect(command_id=command_id, owner=owner)
+            fence = int(effect.fencing_token)
+            effect = dispatcher.authorize_dispatch(
+                command_id=command_id, owner=owner, fencing_token=fence
+            )
+            if effect.state is not VenueSubmitEffectState.DISPATCH_AUTHORIZED:
+                session.commit()
+                return False
+            effect = dispatcher.attempt_governed_demo_send(
+                command_id=command_id,
+                owner=owner,
+                fencing_token=fence,
+                provider=provider,
+                settings=self._settings,
+                plan=plan,
+                venue_snapshot=snapshot,
+            )
+            session.commit()
+            return (
+                effect.state is VenueSubmitEffectState.SEND_ATTEMPTED
+                and effect.reconciliation_disposition != "REJECTED"
+            )
+
+    # ------------------------------------------------------------ helpers
+
+    def _get_provider(self) -> GovernedBloFinDemoProvider:
+        if self._provider is None:
+            self._provider = self._provider_factory()
+        return self._provider
+
+    def _client(self) -> BloFinClient:
+        return self._get_provider()._client
+
+    def _equity_value(self) -> Decimal | None:
+        now = self._monotonic()
+        cached = self._equity
+        if cached is not None and now - cached[0] < _EQUITY_TTL_SECONDS:
+            return cached[1]
+        try:
+            equity = self._get_provider().read_demo_equity()
+        except Exception:
+            return None
+        if not isinstance(equity, Decimal):
+            return None
+        self._equity = (now, equity)
+        return equity
+
+    def _levels_prewarm(self, instrument: str) -> None:
+        try:
+            self._levels.prewarm(instrument)
+        except Exception:
+            logger.info("telegram_instruction_levels_unavailable", instrument=instrument)
+
+
+def _execution_refusal(settings: Settings) -> str | None:
+    from app.telegram_trade_instructions.composition import execution_refusal
+
+    return execution_refusal(settings)
+
+
+def _refused(code: str) -> ArmResult:
+    return ArmResult(state="refused", reason=code, message=f"Not sent: {refusal_words(code)}.")
+
+
+def governed_demo_provider_factory(
+    settings: Settings,
+) -> Callable[[], GovernedBloFinDemoProvider]:
+    """The same provider the governed loop builds (demo host asserted by the client)."""
+
+    def build() -> GovernedBloFinDemoProvider:
+        from app.providers.exchange.factory import build_blofin_client
+        from app.services.demo_data_mode import demo_data_mode_enabled
+        from app.services.partial_exits.flags import BLOFIN_DEMO_VENUE, partial_exits_enabled
+
+        provider = GovernedBloFinDemoProvider(
+            build_blofin_client(settings, keep_alive=True),
+            partial_exits=partial_exits_enabled(settings, BLOFIN_DEMO_VENUE),
+        )
+        provider.flat_per_instrument = demo_data_mode_enabled(settings)
+        return provider
+
+    return build

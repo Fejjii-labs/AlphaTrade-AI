@@ -130,16 +130,19 @@ def test_a_wick_through_the_stop_then_recovery_still_invalidates() -> None:
 
 def test_slice_through_the_level_skips_a_counter_move_trade() -> None:
     calm = _flat(25, close="108")  # ATR 2
+    guarded = _watched(volume_slows=True, no_spike=True)
     # Short at 110 as price rises into it; a candle closes 1 above (> 0.3 ATR): sliced.
     sliced = [*calm, _candle(25, "111", high="111.5", low="109")]
-    decision = evaluate(_watched(), candles=sliced, feed_fresh=True)
+    decision = evaluate(guarded, candles=sliced, feed_fresh=True)
     assert (decision.reason, decision.terminal) == ("sliced_through", True)
     # A wide, heavy candle across the level that closes back below it also slices.
     heavy = [*calm, _candle(25, "109.5", high="111", low="107.5", volume="200")]
-    assert evaluate(_watched(), candles=heavy, feed_fresh=True).reason == "sliced_through"
-    # A plain touch with ordinary volume does not.
+    assert evaluate(guarded, candles=heavy, feed_fresh=True).reason == "sliced_through"
+    # A plain touch with ordinary volume does not slice (volume must still slow).
     touch = [*calm, _candle(25, "109.5", high="110.2", low="108.5")]
-    assert evaluate(_watched(), candles=touch, feed_fresh=True).met
+    assert evaluate(guarded, candles=touch, feed_fresh=True).reason == "volume_not_slowing"
+    # 'instant' (no guards): no slice rule at all.
+    assert evaluate(_watched(), candles=sliced, feed_fresh=True).met
 
 
 def test_default_guards_only_for_counter_move_levels_and_never_for_instant() -> None:
@@ -465,3 +468,29 @@ def test_monitor_fires_once_and_only_on_a_fresh_feed() -> None:
     monitor.forget(other)
     feed.handle_message(_push(28, "109", confirm="1"))
     assert len(met) == 1
+
+
+def test_plain_level_triggers_inside_the_forming_candle() -> None:
+    clock = _Clock(T0 + timedelta(minutes=26, seconds=20))
+    feed = BloFinCandleFeed(
+        connect=lambda url: FakeConnection([]), clock=clock, backfill=lambda i, t: []
+    )
+    feed._set_connection(FakeConnection([]))
+    met: list[object] = []
+    monitor = ConditionMonitor(feed, on_met=lambda i, d: met.append(i))
+    feed._on_close = monitor.on_candle_close
+    feed._on_update = monitor.on_candle_update
+    breakout = WatchedInstruction(
+        side=Side.LONG,
+        level=D("110"),
+        stop=D("105"),
+        trigger_direction="rises_to",
+        conditions=Conditions(),
+        armed_at=T0,
+    )
+    identity = uuid4()
+    monitor.watch(identity, "ETH-USDT", breakout)
+    feed.handle_message(_push(25, "107", confirm="1"))  # high 108: not yet
+    assert met == []
+    feed.handle_message(_push(26, "109.5"))  # forming, high 110.5: touched mid-candle
+    assert met == [identity]

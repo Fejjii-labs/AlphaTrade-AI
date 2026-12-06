@@ -37,7 +37,10 @@ from app.db.models import (
 from app.db.models import TradePlanRevision as PlanRow
 from app.guardrails.redaction import redact_text
 from app.providers.exchange.errors import ExchangeRequestError
-from app.providers.exchange.governed_blofin import GovernedBloFinDemoProvider
+from app.providers.exchange.governed_blofin import (
+    DemoVenueSnapshot,
+    GovernedBloFinDemoProvider,
+)
 from app.providers.execution.fake_venue import FakeVenueSubmitProvider
 from app.repositories.execution_protocol import (
     ExecutionCommandRepository,
@@ -275,8 +278,12 @@ class VenueSubmitDispatcher:
         provider: GovernedBloFinDemoProvider,
         settings: Settings,
         plan: TradePlanRevision,
+        venue_snapshot: DemoVenueSnapshot | None = None,
     ) -> VenueSubmitEffect:
         """Consume committed dispatch authority once, before one demo POST.
+
+        ``venue_snapshot``: optional fresh governed snapshot the caller read for this
+        plan (see ``GovernedBloFinDemoProvider.submit``).
 
         The durable ambiguous marker commits before IO. A crash at any point
         therefore requires read-only client-id reconciliation, never resend.
@@ -356,7 +363,10 @@ class VenueSubmitDispatcher:
 
         try:
             provider.submit(
-                plan=plan, client_order_id=snapshot.client_order_id, before_post=before_post
+                plan=plan,
+                client_order_id=snapshot.client_order_id,
+                before_post=before_post,
+                snapshot=venue_snapshot,
             )
         except Exception as exc:
             if not post_may_start:

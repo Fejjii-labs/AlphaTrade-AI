@@ -240,7 +240,8 @@ def evaluate(
         return Decision(False, "no_candles")
     if stop_traded(candles, side=watched.side, stop=watched.stop, since=watched.armed_at):
         return Decision(False, "stop_traded", terminal=True)
-    if counter_move(watched.side, watched.trigger_direction):
+    guarded = watched.conditions.volume_slows or watched.conditions.no_spike
+    if guarded and counter_move(watched.side, watched.trigger_direction):
         sliced = sliced_through(
             candles, side=watched.side, level=watched.level, since=watched.armed_at, params=p
         )
