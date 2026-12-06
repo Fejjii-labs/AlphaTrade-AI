@@ -1,0 +1,10 @@
+{
+  "id": "skip-stage-n3-plus",
+  "hypothesis": "Skip Nested setups at stage N3 and later: a third or later nested pullback comes late in an extended move, and on dev v2 stage N3 lost 20.1R over 85 trades (negative in both years) while stage N2 broke even; D-line trades carry no stage and are unchanged.",
+  "skip": {
+    "stages": [
+      "N3",
+      "N4_PLUS"
+    ]
+  }
+}

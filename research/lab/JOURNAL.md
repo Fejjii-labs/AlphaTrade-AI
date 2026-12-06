@@ -333,3 +333,31 @@ Holdout: not run (did not pass dev)
 Note: The 214 admitted trades lost 31.3R (-0.15R each; admitted slots -0.086 [-0.168, -0.004]); the set trades barely moved (-1.1R). Worse than the gap rule because TP2 stays at the close level. The 1:1 check is refusing trades that lose: keep it as it is.
 
 (Holdout trials so far: 0. Dev trials: 47 = 31 distinct candidates; 21 on dev v2.)
+
+## 2026-12-06 Nightly loop: which setups to take, on dev v2 (`ceb1939b66e6`, config `70c8b0e23495`)
+Pre-registered and pushed before any run (`docs/strategies/research_loop_2026-12-06.md`, commit on
+`claude/research-loop-2026-12-06`). Dev v2 rebuilt from the public archive; the build printed the
+registered fingerprint. Owner ideas: none tonight, so N = 3. No entry/target option used, so the
+companion files were not built. All three are skip filters, so each can gain at most the net R of
+the trades it removes; the bar needs about 40R.
+
+## 2026-12-06 skip-stage-n3-plus (84ceed00fc03)
+Hypothesis: see candidates/skip-stage-n3-plus.json (skip Nested stage N3 and later)
+Dev: +0.018 R per trade [-0.014, +0.050], periods better 2/2, passed no; trades 791->684, losers skipped 70 (+71.6R), winners skipped 37 (-57.3R)
+Holdout: not run (did not pass dev)
+Note: The cleanest of the three (losers fixed outnumber winners broken almost 2:1, max drawdown 37.5R -> 26.4R), but +14.3R in total is far below the bar and the second year gains only +1.6R. Late-stage Nested setups are weak, not a source of 40R. Do not narrow it to N3 alone after the fact.
+
+## 2026-12-06 skip-tf-30m (59a9ecaf1e9e)
+Hypothesis: see candidates/skip-tf-30m.json (skip the 30m timeframe; Nested only)
+Dev: +0.024 R per trade [-0.026, +0.075], periods better 2/2, passed no; trades 791->548, losers skipped 154 (+157.5R), winners skipped 89 (-138.2R)
+Holdout: not run (did not pass dev)
+Note: Better in both years (+11.1R / +8.2R) and max drawdown 37.5R -> 22.8R, but it removes 31% of trades for +19.3R; ZEC and HYPE carry the gain (+30.7R) while BTC and ETH lose 13.0R. A weak lead, not a pass.
+
+## 2026-12-06 filter-vol-max-67 (e168457d49bd)
+Hypothesis: see candidates/filter-vol-max-67.json (skip when 1h ATR% is above its 67th percentile of 720 hours, or unknown)
+Dev: +0.018 R per trade [-0.043, +0.079], periods better 1/2, passed no; trades 791->451, losers skipped 217 (+216.0R), winners skipped 123 (-201.7R)
+Holdout: not run (did not pass dev)
+Note: First year +23.0R, second year -8.7R; it also costs D-line -6.8R. It removes 43% of trades for a small net of two large numbers. Avoid volatility caps.
+
+(Holdout trials so far: 0. Dev trials: 50 = 34 distinct candidates; 24 on dev v2.)
+Harness note (not fixed; agents do not edit tests or harness files): `research/lab/tests/test_entry_extension.py::test_the_planned_reward_check_is_the_live_one_at_the_lines_the_build_cites` fails, on `main` too, before tonight's files: `services/governed_blofin_demo.py:1688` no longer holds `planned_reward_risk(revised)`, so the live line `build_entry.py` cites has moved. It does not affect tonight's runs (no entry option used). The maintainer should update the citation.
