@@ -18,6 +18,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+import structlog
 from sqlalchemy import select
 
 from app.db.models import JournalTrade
@@ -257,6 +258,9 @@ def test_price_comes_from_the_saved_market_monitor_row(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _manual_trade(env, symbol="BTCUSDT", entry="101000")
+    # A stand-in logger: the app's logging setup caches a module logger on first use, and
+    # the monitor's own tests capture that module's log lines later in the same run.
+    monkeypatch.setattr("app.market_monitor.persisted.logger", structlog.get_logger("test"))
     _persist(env.factory, _fresh_snapshot(T0), T0)
     monkeypatch.setattr(module, "_now", lambda: T0)
     [item] = _items(env)
