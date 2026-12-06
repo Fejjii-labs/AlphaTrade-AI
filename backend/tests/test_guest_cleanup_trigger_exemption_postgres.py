@@ -24,8 +24,8 @@ from typing import Any
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, func, select, text
-from sqlalchemy.engine import Engine, make_url
+from sqlalchemy import create_engine, func, inspect, select, text
+from sqlalchemy.engine import Connection, Engine, make_url
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -161,13 +161,7 @@ def world() -> Iterator[World]:
             except ProgrammingError:
                 pytest.skip("the fixture role may not create a database role")
             role_created = True
-            connection.execute(text(f'GRANT USAGE ON SCHEMA "{schema}" TO "{role}"'))
-            connection.execute(
-                text(
-                    "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "
-                    f'"{schema}" TO "{role}"'
-                )
-            )
+            _grant_limited(connection, schema, role)
         yield World(owner, limited, config, alembic_url, functions_before, admin, schema, role)
     finally:
         _restore_env("ALEMBIC_DATABASE_URL", previous)
@@ -212,12 +206,21 @@ def _seeded_organization(world: World, *, guest: bool, expires_in_hours: int | N
     return org_id
 
 
+def _grant_limited(connection: Connection, schema: str, role: str) -> None:
+    connection.execute(text(f'GRANT USAGE ON SCHEMA "{schema}" TO "{role}"'))
+    connection.execute(
+        text(f'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "{schema}" TO "{role}"')
+    )
+
+
 def _row_counts(engine: Engine, organization_id: uuid.UUID) -> dict[str, int]:
     """Rows per table that belong to the organization (plus its strategy versions)."""
     counts: dict[str, int] = {}
+    # After a downgrade, tables added by later revisions are not in the schema.
+    present = set(inspect(engine).get_table_names())
     with Session(engine) as session:
         for table in Base.metadata.sorted_tables:
-            if "organization_id" in table.c:
+            if "organization_id" in table.c and table.name in present:
                 count = session.scalar(
                     select(func.count())
                     .select_from(table)
@@ -790,6 +793,9 @@ def test_downgrade_restores_the_strict_triggers_and_upgrade_applies_again(
         assert _row_counts(world.owner, expired) == before
     finally:
         command.upgrade(world.config, "head")
+        # Tables the re-upgrade created again (revisions after the parent) need the grant.
+        with world.admin.begin() as connection:
+            _grant_limited(connection, world.schema, world.role)
     assert _version(world.owner) == head
     assert _trigger_functions(world.owner) == guarded
     assert _run_cleanup(world) == "ok"
