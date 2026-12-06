@@ -25,7 +25,7 @@ from app.telegram_trade_instructions.inbound import (
     TradeInstructionInbound,
 )
 from app.telegram_trade_instructions.messages import InstructionView, cancel_callback_data
-from app.telegram_trade_instructions.store import InstructionStore
+from app.telegram_trade_instructions.store import ArmedRow, InstructionStore
 from app.telegram_trade_instructions.validation import (
     ArmedPlan,
     MarketReference,
@@ -78,9 +78,12 @@ class FakeStore:
         at: datetime,
         reason: str | None = None,
         finished: bool = False,
+        unexpired_at: datetime | None = None,
     ) -> bool:
         row = self.rows.get(instruction_id)
         if row is None or organization_id != ORG or row.state not in tuple(from_states):
+            return False
+        if unexpired_at is not None and row.fields["expires_at"] <= unexpired_at:
             return False
         row.state = to_state
         row.fields["reason"] = reason
@@ -117,6 +120,22 @@ class FakeStore:
         if row is None or "stop" not in row.fields or "expires_at" not in row.fields:
             return None
         return self._view(row)
+
+    def armed_rows(self, organization_id: UUID, *, now: datetime) -> list[ArmedRow]:
+        return [
+            ArmedRow(
+                instruction_id=row.id,
+                parsed=row.fields.get("parsed"),
+                plan=row.fields.get("plan"),
+                trigger_direction=row.fields.get("trigger_direction"),
+                expires_at=row.fields["expires_at"],
+                armed_at=row.fields.get("armed_at"),
+                risk_usd=row.fields.get("risk_usd"),
+                venue_algo_id=row.fields.get("venue_algo_id"),
+            )
+            for row in self.rows.values()
+            if row.state == "armed" and row.fields["expires_at"] > now
+        ]
 
     def due_expired(self, *, now: datetime, limit: int = 50) -> list[tuple[UUID, UUID]]:
         return [
@@ -566,7 +585,7 @@ def test_instant_breakout_level_has_no_guards_and_skips_are_reported() -> None:
     watched = monitor.watched[identity]
     assert not watched.conditions.any  # type: ignore[attr-defined]
     executor.on_condition_skipped(identity, Decision(False, "sliced_through", terminal=True))
-    assert [(r.state, reason) for _, r, reason in events] == [("refused", "sliced_through")]
+    assert [(r.state, reason) for _, r, reason in events] == [("skipped", "sliced_through")]
 
 
 def test_executor_event_updates_the_row_and_tells_the_owner() -> None:
@@ -607,3 +626,143 @@ def test_trigger_loses_to_an_earlier_cancel() -> None:
     _send(world, "cancel eth", update_id=2)
     assert row.state == "cancelled"
     assert world.inbound.try_trigger(row.id) is False
+
+
+# --------------------------------------------------------------- second review (#648)
+
+
+def _resting_level(world: World, text: str = "short ETH @3180 sl 3220") -> _Row:
+    """An armed level row as the bot leaves it while watching (no venue order)."""
+
+    _send(world, text)
+    (row,) = world.store.rows.values()
+    row.fields["venue_algo_id"] = None
+    assert row.state == "armed"
+    return row
+
+
+def _resumed_executor(world: World) -> tuple[Any, _FakeMonitor, list[UUID]]:
+    """A fresh process: a governed executor with an empty watch list, wired like composition."""
+
+    executor, monitor, _events = _level_executor()
+    executor.attach_events(world.inbound.executor_event)
+    executor.attach_trigger(world.inbound.try_trigger)
+    entered: list[UUID] = []
+
+    def fake_enter(plan: ArmedPlan, **kw: Any) -> ArmResult:
+        entered.append(kw["instruction_id"])
+        return ArmResult(state="entered")
+
+    executor.enter_now = fake_enter
+    return executor, monitor, entered
+
+
+def _rebind(world: World, executor: object) -> TradeInstructionInbound:
+    world.inbound = TradeInstructionInbound(
+        settings=_settings(),
+        store=cast(InstructionStore, world.store),
+        replier=world.replier,
+        recipient=RECIPIENT,
+        executor=cast(Any, executor),
+        clock=world.clock,
+    )
+    return world.inbound
+
+
+def test_a_trigger_that_fires_twice_enters_once() -> None:
+    """Two watchers of one row (a feed tick twice, or two replicas): one CAS wins."""
+
+    from app.telegram_trade_instructions.conditions import Decision
+
+    world = _world(FakeExecutor())
+    row = _resting_level(world)
+    first, _, entered_first = _resumed_executor(world)
+    second, _, entered_second = _resumed_executor(world)
+    for executor in (first, second):
+        _rebind(world, executor)
+        assert world.inbound.ensure_watching() == 1
+    first.on_condition_met(row.id, Decision(True, "conditions_met"))
+    second.on_condition_met(row.id, Decision(True, "conditions_met"))
+    first.on_condition_met(row.id, Decision(True, "conditions_met"))
+    assert entered_first + entered_second == [row.id]
+    assert row.state == "entered"
+    assert sum(text.startswith("✅ Entered") for text, _ in world.replier.sent) == 1
+
+
+def test_no_entry_once_the_row_is_cancelled_or_expired() -> None:
+    from app.telegram_trade_instructions.conditions import Decision
+
+    world = _world(FakeExecutor())
+    row = _resting_level(world)
+    executor, _, entered = _resumed_executor(world)
+    _rebind(world, executor)
+    assert world.inbound.ensure_watching() == 1
+    world.clock.now = row.fields["expires_at"] + timedelta(seconds=1)  # expired, not yet swept
+    executor.on_condition_met(row.id, Decision(True, "conditions_met"))
+    assert entered == [] and row.state == "armed"
+
+    world = _world(FakeExecutor())
+    row = _resting_level(world)
+    executor, _, entered = _resumed_executor(world)
+    _rebind(world, executor)
+    world.inbound.ensure_watching()
+    row.state = "cancelled"  # the cancel CAS won first (e.g. on another replica)
+    executor.on_condition_met(row.id, Decision(True, "conditions_met"))
+    assert entered == []
+
+
+def test_restart_resumes_armed_rows_with_their_guards_and_arming_time() -> None:
+    from app.telegram_trade_instructions.conditions import Decision
+
+    # Process A arms it with the governed executor (which adds the guards) ...
+    world = _world()
+    before, before_monitor, _ = _resumed_executor(world)
+    fake = FakeExecutor()
+    before.reference, before.risk_budget = fake.reference, fake.risk_budget
+    _rebind(world, before)
+    _send(world, "short ETH @3180 sl 3220 tp 3100")
+    (row,) = world.store.rows.values()
+    assert row.state == "armed" and row.id in before_monitor.watched
+    # ... and restarts: process B has nothing in memory.
+    world.clock.now = NOW + timedelta(minutes=30)
+    executor, monitor, entered = _resumed_executor(world)
+    _rebind(world, executor)
+    assert world.inbound.ensure_watching() == 1
+    assert world.inbound.ensure_watching() == 0  # already watched: not doubled
+    watched = cast(Any, monitor.watched[row.id])
+    assert watched.armed_at == row.fields["armed_at"] == NOW  # not the restart time
+    assert watched.level == D("3180") and watched.stop == D("3220")
+    # The guards the owner saw at arming (counter-move short: exhaustion) are kept.
+    assert watched.conditions.volume_slows and watched.conditions.no_spike
+    executor.on_condition_met(row.id, Decision(True, "conditions_met"))
+    assert entered == [row.id] and row.state == "entered"
+
+
+def test_an_instruction_that_cannot_be_watched_after_restart_says_so() -> None:
+    world = _world(FakeExecutor())
+    row = _resting_level(world)
+    executor, _, _ = _resumed_executor(world)
+    executor._monitor = None  # the demo price feed is off in the new process
+    _rebind(world, executor)
+    assert world.inbound.ensure_watching() == 0
+    assert row.state == "failed" and row.fields["reason"] == "watch_lost"
+    assert world.replier.sent[-1][0].startswith("Stopped watching: ETH short")
+    assert world.inbound.ensure_watching() == 0  # told once
+
+
+def test_an_unreadable_row_is_marked_not_silently_dropped() -> None:
+    world = _world(FakeExecutor())
+    row = _resting_level(world)
+    row.fields["plan"] = {"targets": "garbage"}
+    executor, monitor, _ = _resumed_executor(world)
+    _rebind(world, executor)
+    assert world.inbound.ensure_watching() == 0
+    assert row.state == "failed" and monitor.watched == {}
+
+
+def test_a_skip_on_one_replica_does_not_cancel_a_trigger_on_another() -> None:
+    world = _world(FakeExecutor())
+    row = _resting_level(world)
+    assert world.inbound.try_trigger(row.id)
+    world.inbound.executor_event(row.id, ArmResult(state="skipped"), "stop_traded")
+    assert row.state == "triggered"

@@ -116,10 +116,14 @@ class TelegramPaperActivation:
         return self._trade_instructions is not None
 
     def sweep_trade_instructions(self) -> int:
-        """Expire open trade instructions past their expiry (0 when the feature is off)."""
+        """Expire open trade instructions past their expiry, then resume watching armed
+        ones this process is not watching (startup, lease taken over). Runs only while
+        this replica holds the Telegram lease. 0 when the feature is off."""
         if self._trade_instructions is None or not self._armed:
             return 0
-        return self._trade_instructions.sweep_expired()
+        expired = self._trade_instructions.sweep_expired()
+        self._trade_instructions.ensure_watching()
+        return expired
 
     def mark_webhook_mounted(self) -> None:
         self._webhook_mounted = True

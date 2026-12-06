@@ -58,7 +58,7 @@ LIMITS = InstructionLimits(
 )
 
 
-def _world(**settings_updates: object):
+def _world(*, venue: Venue | None = None, **settings_updates: object):
     factory = phase7_plan_session_factory()
     with factory() as session:
         _seed(session)
@@ -85,7 +85,7 @@ def _world(**settings_updates: object):
         telegram_bot_token="123456:simulated-token-value",
         **settings_updates,
     )
-    venue = Venue(PRICE, leverage="10", margin_mode="isolated")
+    venue = venue or Venue(PRICE, leverage="10", margin_mode="isolated")
     calls: list[str] = []
 
     def counted(request: httpx.Request) -> httpx.Response:
@@ -241,3 +241,157 @@ def test_structure_ladder_when_stepped_exits_are_on(partial_exits: bool) -> None
     assert final.targets_source == "standard"
     assert [t.fraction for t in final.targets] == [Decimal("0.15"), Decimal("0.7")]
     assert final.runner_fraction == Decimal("0.15")
+
+
+# --------------------------------------------------------------- second review (#648)
+
+
+def _loop(factory, settings, provider, *, at=EVALUATED_AT) -> GovernedBloFinDemoLoop:
+    from app.runtime.canonical import build_production_canonical_runtime
+    from app.signal_fusion.memory import UtcClock
+
+    runtime = build_production_canonical_runtime(factory, settings=settings, clock=UtcClock())
+    return GovernedBloFinDemoLoop(runtime, settings, FrozenClock(at), provider=provider)
+
+
+class _Watcher:
+    def __init__(self) -> None:
+        self.watched: dict[object, object] = {}
+
+    def watch(self, instruction_id: object, instrument: str, watched: object) -> None:
+        self.watched[instruction_id] = watched
+
+    def forget(self, instruction_id: object) -> None:
+        self.watched.pop(instruction_id, None)
+
+
+def test_daily_loss_lock_refuses_before_any_order() -> None:
+    from app.db.models import AccountRiskAccountingState
+
+    factory, _settings, venue, _provider, executor = _world()
+    with factory() as session:
+        accounting = session.scalar(select(AccountRiskAccountingState))
+        assert accounting is not None
+        # 5% daily stop of the 10,000 demo equity is 500; 450 is already lost today.
+        accounting.actual_daily_loss = Decimal("450")
+        session.commit()
+    result = executor.arm(
+        _armed("long BTC now sl 59400"),
+        instruction_id=uuid4(),
+        risk_usd=Decimal("100"),
+        stages=StageClock(),
+    )
+    assert (result.state, result.reason) == ("refused", "insufficient_daily_loss_allocation")
+    assert result.message == "Not sent: the daily loss limit is reached."
+    assert venue.post_count == 0
+
+
+def test_a_stale_dollar_risk_at_trigger_is_blocked_not_resized() -> None:
+    """Armed at 1% (100 USD); the owner lowers risk to 0.25% before it triggers."""
+
+    from app.telegram_trade_instructions.conditions import Decision
+
+    factory, _settings, venue, _provider, executor = _world()
+    watcher = _Watcher()
+    events: list[tuple[object, str | None]] = []
+    executor.attach_monitor(watcher)
+    executor.attach_events(lambda i, r, reason: events.append((i, r.reason)))
+    executor.attach_trigger(lambda _identity: True)
+    risk = executor.risk_budget(RiskSpec())
+    assert risk == Decimal("100")
+    identity = uuid4()
+    armed = executor.arm(
+        _armed("long BTC @59900 sl 59400"),
+        instruction_id=identity,
+        risk_usd=risk,
+        stages=StageClock(),
+    )
+    assert armed.state == "armed" and identity in watcher.watched
+    with factory() as session:
+        config = session.get(BotRiskSettings, 1)
+        assert config is not None
+        config.risk_per_trade_pct = Decimal("0.25")
+        session.commit()
+    executor.on_condition_met(identity, Decision(True, "conditions_met"))
+    assert events == [(identity, "demo_depth_exceeds_risk_limit")]
+    assert venue.post_count == 0
+    with factory() as session:
+        from app.services.mappers.trade_plan_mapper import trade_plan_revision_to_schema
+
+        row = session.scalar(select(PlanRow))
+        assert row is not None
+        # The plan carries the armed dollar risk; the claim refused it, nothing shrank it.
+        # (lot-rounded ~99.7 USD, four times the new 25 USD cap).
+        assert trade_plan_revision_to_schema(row).risk_and_exits.risk_budget.value > 99
+
+
+def test_restart_mid_send_reconciles_by_client_id_and_never_resends() -> None:
+    """The POST's response is lost (timeout), the process restarts and the trigger
+    fires again: the same command is reused, nothing is re-sent, and the governed
+    reconcile finds the order by its client id."""
+
+    venue = Venue(PRICE, behavior="restart", leverage="10", margin_mode="isolated")
+    factory, settings, venue, provider, executor = _world(venue=venue)
+    identity = uuid4()
+    plan = _armed("long BTC now sl 59400")
+    first = executor.enter_now(
+        plan, instruction_id=identity, risk_usd=Decimal("100"), stages=StageClock()
+    )
+    assert first.state == "failed" and first.reason == "send_not_confirmed", first
+    assert venue.post_count == 1
+    # A new process (empty memory) re-enters the same instruction.
+    restarted = GovernedDemoInstructionExecutor(
+        settings=settings,
+        session_factory=factory,
+        provider_factory=lambda: provider,
+        levels=StructureLevels(fetch=lambda *_: []),
+        clock=lambda: EVALUATED_AT,
+    )
+    again = restarted.enter_now(
+        plan, instruction_id=identity, risk_usd=Decimal("100"), stages=StageClock()
+    )
+    assert again.state != "entered"
+    assert venue.post_count == 1
+    with factory() as session:
+        assert session.scalar(select(func.count()).select_from(ExecutionCommand)) == 1
+        loop = _loop(factory, settings, provider)
+        loop.reconcile_pending(session)
+        loop.reconcile_pending(session)
+        trade = session.scalar(select(JournalTrade))
+        assert trade is not None and trade.strategy_label == "Telegram instruction"
+    assert venue.post_count == 1
+
+
+def test_owner_plan_exit_closes_the_journal_like_a_bot_trade() -> None:
+    from app.db.models import AccountRiskAccountingState, GovernedDemoLifecycleResolution
+    from app.schemas.common import JournalTradeStatus
+    from tests.test_governed_demo_lifecycle import ClosingVenue
+
+    venue = ClosingVenue(PRICE, leverage="10", margin_mode="isolated")
+    factory, settings, venue, provider, executor = _world(venue=venue)
+    result = executor.arm(
+        _armed("long BTC now sl 59400"),
+        instruction_id=uuid4(),
+        risk_usd=Decimal("100"),
+        stages=StageClock(),
+    )
+    assert result.state == "entered", result
+    with factory() as session:
+        command = session.scalar(select(ExecutionCommand))
+        assert command is not None
+        loop = _loop(factory, settings, provider)
+        loop.reconcile_command(session, command_id=command.id)
+        trade = session.scalar(select(JournalTrade))
+        assert trade is not None and trade.status is JournalTradeStatus.OPEN
+        venue.exited = True  # TP, stop or a manual close on BloFin (fill 1 s after entry)
+        provider._clock = lambda: EVALUATED_AT + timedelta(seconds=2)
+        later = _loop(factory, settings, provider, at=EVALUATED_AT + timedelta(seconds=2))
+        assert later.reconcile_command(session, command_id=command.id) == "demo_closed_reconciled"
+        session.refresh(trade)
+        assert trade.status is JournalTradeStatus.CLOSED
+        assert trade.strategy_label == "Telegram instruction"
+        assert session.scalar(select(GovernedDemoLifecycleResolution)) is not None
+        accounting = session.scalar(select(AccountRiskAccountingState))
+        assert accounting is not None
+        assert accounting.reserved_notional == 0 and accounting.reserved_daily_loss == 0
+    assert venue.post_count == 1

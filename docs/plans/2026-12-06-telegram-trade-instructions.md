@@ -91,6 +91,17 @@ States: `armed` → `triggered` → `entered` → `closed`, or `cancelled`,
 `expired`, `refused`, `failed`. Every transition is a row update plus an audit
 event; a terminal state never re-opens.
 
+The row is the source of truth (second review). A met level runs one
+compare-and-set UPDATE `armed` → `triggered` (unexpired) before any entry; a
+watcher that loses it sends nothing. Cancel and expiry also move from `armed`
+only, so a cancel that loses the race answers "Too late to cancel, it already
+triggered" and the trade is managed like any bot trade. Watches live in memory,
+so each cycle that holds the Telegram lease (startup, or a replica taking the
+lease over) reloads armed, unexpired rows it is not watching, with the guards
+and arming time they were armed with. A row that cannot be watched again (feed
+off, unreadable plan) becomes `failed` (`watch_lost`) and the owner is told
+nothing was sent.
+
 ## 3. Latency routes
 
 | Route | What | Budget (target) | How measured |

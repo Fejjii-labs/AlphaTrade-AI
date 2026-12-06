@@ -45,7 +45,8 @@ from app.telegram_trade_instructions.contracts import (
     TradeInstruction,
 )
 from app.telegram_trade_instructions.parser import claims, parse
-from app.telegram_trade_instructions.store import InstructionStore
+from app.telegram_trade_instructions.rehydrate import NotResumableError, armed_plan_from_row
+from app.telegram_trade_instructions.store import ArmedRow, InstructionStore
 from app.telegram_trade_instructions.validation import (
     ArmedPlan,
     InstructionLimits,
@@ -75,7 +76,8 @@ class StageClock:
 
 @dataclass(frozen=True, slots=True)
 class ArmResult:
-    """What the executor did. ``state`` is ``armed``, ``entered``, ``refused`` or ``failed``."""
+    """What the executor did: ``armed``, ``entered``, ``refused``, ``failed``, or ``skipped``
+    (a watched level whose conditions ended it before any trigger)."""
 
     state: str
     reason: str | None = None
@@ -276,14 +278,78 @@ class TradeInstructionInbound:
         """Compare-and-set armed -> triggered before an entry; False when cancelled,
         expired or already triggered meanwhile (the entry must then not be sent)."""
 
+        now = self._clock()
         return self._store.transition(
             instruction_id,
             organization_id=self._recipient.organization_id,
             from_states=(STATE_ARMED,),
             to_state=STATE_TRIGGERED,
-            at=self._clock(),
+            at=now,
             reason="triggered",
+            unexpired_at=now,
         )
+
+    def ensure_watching(self) -> int:
+        """Resume watching armed, unexpired level instructions this process is not watching
+        (after a restart or when this replica takes the lease). One that cannot be watched
+        is marked failed (``watch_lost``) and the owner is told. Returns how many resumed."""
+
+        executor = self._executor
+        resume = getattr(executor, "resume", None)
+        watching = getattr(executor, "watching", None)
+        now = self._clock()
+        resumed = 0
+        for row in self._store.armed_rows(self._recipient.organization_id, now=now):
+            if row.venue_algo_id:
+                continue  # rests on BloFin; nothing to watch here
+            if callable(watching) and watching(row.instruction_id):
+                continue
+            if self._resume(row, resume, now=now):
+                resumed += 1
+                continue
+            view = self._store.view(
+                row.instruction_id, organization_id=self._recipient.organization_id
+            )
+            if self._store.transition(
+                row.instruction_id,
+                organization_id=self._recipient.organization_id,
+                from_states=(STATE_ARMED,),
+                to_state=STATE_FAILED,
+                at=now,
+                reason="watch_lost",
+                finished=True,
+            ):
+                logger.warning("telegram_instruction_watch_lost")
+                if view is not None:
+                    self._replier.send(text=messages.format_watch_lost(view))
+        return resumed
+
+    def _resume(self, row: ArmedRow, resume: object, *, now: datetime) -> bool:
+        if not callable(resume) or not self._settings.telegram_trade_instructions_enabled:
+            return False
+        if row.risk_usd is None:
+            return False
+        try:
+            plan = armed_plan_from_row(
+                parsed=row.parsed,
+                plan=row.plan,
+                trigger_direction=row.trigger_direction,
+                expires_at=row.expires_at,
+            )
+        except NotResumableError:
+            return False
+        try:
+            return bool(
+                resume(
+                    plan,
+                    instruction_id=row.instruction_id,
+                    risk_usd=Decimal(row.risk_usd),
+                    armed_at=row.armed_at or now,
+                )
+            )
+        except Exception:
+            logger.warning("telegram_instruction_resume_failed", exc_info=True)
+            return False
 
     def sweep_expired(self) -> int:
         """Expire open instructions past their expiry. Returns how many expired."""
@@ -459,7 +525,7 @@ class TradeInstructionInbound:
         moved = self._store.transition(
             instruction_id,
             organization_id=self._recipient.organization_id,
-            from_states=OPEN_STATES,
+            from_states=(STATE_ARMED,) if result.state == "skipped" else OPEN_STATES,
             to_state=terminal,
             at=now,
             reason=result.reason or reason,

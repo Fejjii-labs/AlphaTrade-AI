@@ -122,6 +122,14 @@ def format_too_late(views: Sequence[InstructionView]) -> str:
     return "\n".join(lines)
 
 
+def format_watch_lost(view: InstructionView) -> str:
+    return (
+        f"Stopped watching: {_summary(view)}\n"
+        "The bot restarted and could not resume watching it. Nothing was sent; "
+        "send it again if you still want it."
+    )
+
+
 def format_expired(view: InstructionView) -> str:
     return f"Expired, nothing entered: {_summary(view)}"
 
