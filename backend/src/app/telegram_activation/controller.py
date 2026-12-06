@@ -53,6 +53,7 @@ from app.telegram_security.hashing import hash_secret, payload_binding_hash
 
 if TYPE_CHECKING:
     from app.services.sfp_spotter import SfpSpotterInbound
+    from app.telegram_trade_instructions.inbound import TradeInstructionInbound
     from app.workers.watcher_paper import WatcherPaperScanReport
 
 
@@ -74,6 +75,7 @@ class TelegramPaperActivation:
         cursor_store: ActivationCursorStore | None = None,
         candidate_loader: Callable[[UUID], Candidate | None] | None = None,
         sfp_spotter: SfpSpotterInbound | None = None,
+        trade_instructions: TradeInstructionInbound | None = None,
     ) -> None:
         self._settings = settings
         self._agent = agent
@@ -84,6 +86,7 @@ class TelegramPaperActivation:
         self._cursors = cursor_store or InMemoryActivationCursorStore()
         self._candidate_loader = candidate_loader
         self._sfp_spotter = sfp_spotter
+        self._trade_instructions = trade_instructions
         self._armed = False
         self._webhook_mounted = False
 
@@ -106,6 +109,16 @@ class TelegramPaperActivation:
     @property
     def recipient_organization_id(self) -> UUID:
         return self._recipient.organization_id
+
+    @property
+    def trade_instructions_enabled(self) -> bool:
+        return self._trade_instructions is not None
+
+    def sweep_trade_instructions(self) -> int:
+        """Expire open trade instructions past their expiry (0 when the feature is off)."""
+        if self._trade_instructions is None or not self._armed:
+            return 0
+        return self._trade_instructions.sweep_expired()
 
     def mark_webhook_mounted(self) -> None:
         self._webhook_mounted = True
@@ -242,6 +255,9 @@ class TelegramPaperActivation:
         spotter = self._apply_sfp_spotter(update)
         if spotter is not None:
             return spotter
+        instruction = self._apply_trade_instruction(update)
+        if instruction is not None:
+            return instruction
         try:
             if update.kind == "message":
                 outcome = self._agent.handle_inbound_message(
@@ -310,6 +326,42 @@ class TelegramPaperActivation:
             return "rejected"
         self._advance(update.update_id)
         self._audit("inbound_applied", reason="sfp_spotter")
+        return "applied"
+
+    def _apply_trade_instruction(self, update: ParsedTelegramUpdate) -> str | None:
+        """Trade instructions and their Cancel button; None for other updates.
+
+        Only messages whose first word is a command or side word are claimed;
+        everything else still reaches the agent. The handler owns idempotency
+        (one row per update id), so a replay neither arms nor replies twice.
+        """
+
+        handler = self._trade_instructions
+        if handler is None:
+            return None
+        try:
+            if update.kind == "callback_query":
+                if not handler.is_instruction_callback(update.callback_data):
+                    return None
+                handler.handle_callback(
+                    message_id=update.reply_to_message_id,
+                    callback_query_id=update.callback_query_id or "",
+                    data=update.callback_data or "",
+                )
+            elif update.kind == "message" and handler.claims_message(update.text):
+                handler.handle_message(
+                    update_id=update.update_id,
+                    message_id=update.message_id,
+                    text=update.text,
+                    sent_at_epoch=update.sent_at_epoch,
+                )
+            else:
+                return None
+        except Exception:
+            self._reject_update(update, reason="trade_instruction_failed")
+            return "rejected"
+        self._advance(update.update_id)
+        self._audit("inbound_applied", reason="trade_instruction")
         return "applied"
 
     def _payload_for_callback(self, update: ParsedTelegramUpdate) -> ActionPayload:
