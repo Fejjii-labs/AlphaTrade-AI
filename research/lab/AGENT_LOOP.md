@@ -65,8 +65,9 @@ python -I ../research/lab/build_entry.py --data $D --set dev   # entry detail 04
 `build_entry.py` repeats the set build and refuses to write unless it reproduces the registered
 set; `run.py` refuses a companion file whose fingerprint is not the one in `trade_sets.json`. If
 either does not match, stop and report. For the holdout the same two steps run with the holdout
-signals and `--set holdout` (entry detail `86271704a271`, refused `9471904bc3e1`), only when a
-candidate that needs them has passed dev; they print counts and fingerprints only, and the same
+signals and `--set holdout` (entry detail `86271704a271`, refused `9471904bc3e1`). These two
+holdout files were built and registered once on 2026-12-06 (counts and fingerprints only); rebuild
+them only after a candidate that needs them has passed dev. They print counts and fingerprints only, and the same
 "never open the file" rule covers `holdout_v2_entry.json` and `holdout_v2_refused_rr.json`.
 
 The holdout set (already registered: `481647ac3bc4...`, 980 trades, locked) is rebuilt in a new

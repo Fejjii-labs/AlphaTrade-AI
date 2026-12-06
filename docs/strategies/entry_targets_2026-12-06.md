@@ -219,6 +219,8 @@ None in the rules, numbers or runs.
 - The 454 signals dropped at build time because a position was open are in neither file.
 - A limit entry is assumed filled whenever a 1-minute bar touches the level (no queue), with the
   maker fee and no slippage. This favours the retest candidate; it still did not help.
+- If a 1-minute bar opens beyond the stop while the retest limit is resting, the lab drops the
+  trade (0R, `bad_geometry`) where live would likely take a small loss. It did not happen on dev.
 - Live D-line uses a split entry (half at the breakout; the retest half is not sent on the
   demo). The lab's baseline is one market entry, as before.
 - The lab's Nested ladder counts a level only when it is more than one tick beyond the previous
