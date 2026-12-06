@@ -9,6 +9,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import DashboardPage from "./page";
+import type { TradingLimitsOverview } from "@/lib/api/types";
+import { demoLimits } from "@/test/trading-limits-fixtures";
 import { okSource, pendingSource } from "@/components/workflows/sourceResult";
 import { formatCurrency, formatMonetary, UNAVAILABLE } from "@/lib/format";
 import { makeWatcherMonitoringSnapshot } from "@/lib/watcher-monitoring-fixtures";
@@ -145,6 +147,12 @@ const asyncState: {
 vi.mock("@/hooks/useDashboardSources", () => ({
   useDashboardSources: () => asyncState,
 }));
+const limitsState: { data: TradingLimitsOverview | null; loading: boolean; reload: () => void } = {
+  data: null,
+  loading: false,
+  reload: () => undefined,
+};
+vi.mock("@/hooks/useTradingLimits", () => ({ useTradingLimits: () => limitsState }));
 // Cards (e.g. Daily Review) load their own data through useAsyncData.
 vi.mock("@/hooks/useAsyncData", () => ({
   useAsyncData: () => asyncState,
@@ -152,6 +160,8 @@ vi.mock("@/hooks/useAsyncData", () => ({
 
 afterEach(() => {
   cleanup();
+  limitsState.data = null;
+  limitsState.loading = false;
   safetyPosture.executionMode = "paper";
   safetyPosture.realTradingEnabled = false;
   asyncState.data = dashboardData();
@@ -312,9 +322,11 @@ describe("Trader dashboard", () => {
     expect(screen.getByTestId("dashboard-equity")).not.toHaveTextContent(UNAVAILABLE);
   });
 
-  it("shows the kill switch and daily discipline strip in every venue", () => {
+  it("shows pause state, today's P&L in percent and the daily budget in every venue", () => {
     const data = dashboardData();
-    appContext.killSwitchStatus = { execution_blocked: true };
+    appContext.killSwitchStatus = { execution_blocked: false };
+    limitsState.data = demoLimits;
+    // The old paper "loss lock" no longer reaches the strip, whatever it says.
     asyncState.data = dashboardData({
       summary: okSource({
         ...data.summary.data!,
@@ -328,20 +340,24 @@ describe("Trader dashboard", () => {
     });
     render(<DashboardPage />);
     const strip = screen.getByTestId("dashboard-status-strip");
-    expect(strip).toHaveTextContent("Paused");
-    expect(strip).toHaveTextContent("Locked");
-    expect(strip).toHaveTextContent("Loss limit reached");
-    expect(strip).not.toHaveTextContent(/display only|trades remaining/);
+    expect(strip).toHaveTextContent("Not paused");
+    expect(screen.getByTestId("dashboard-strip-pnl")).toHaveTextContent("Today −1.0% · −$1,272");
+    expect(screen.getByTestId("dashboard-strip-budget")).toHaveTextContent("Daily budget used 20% of 5%");
+    expect(screen.getByTestId("dashboard-strip-source")).toHaveTextContent("BloFin demo · as of 14:28 UTC");
+    expect(strip).not.toHaveTextContent(/Locked|Loss limit reached|No new trades today/);
     expect(strip).not.toHaveTextContent("Europe/Paris");
     fireEvent.change(screen.getByRole("combobox", { name: "Other views" }), { target: { value: "paper" } });
-    expect(screen.getByTestId("dashboard-status-strip")).toHaveTextContent("Paused");
-    expect(screen.getByTestId("dashboard-status-strip")).toHaveTextContent("Locked");
+    expect(screen.getByTestId("dashboard-status-strip")).toHaveTextContent("Not paused");
+    expect(screen.getByTestId("dashboard-status-strip")).toHaveTextContent("Daily budget used 20% of 5%");
   });
 
   it("never shows an unknown kill switch as off", () => {
     appContext.killSwitchStatus = null;
     render(<DashboardPage />);
     expect(screen.getByTestId("dashboard-strip-kill-switch")).toHaveTextContent("Pause unknown");
-    expect(screen.getByTestId("dashboard-strip-unavailable")).toBeInTheDocument();
+    // No limits reading: every figure says Unavailable, never 0.
+    expect(screen.getByTestId("dashboard-strip-pnl")).toHaveTextContent("Today Unavailable");
+    expect(screen.getByTestId("dashboard-strip-budget")).toHaveTextContent("Daily budget: Unavailable");
+    expect(screen.queryByTestId("dashboard-strip-source")).toBeNull();
   });
 });

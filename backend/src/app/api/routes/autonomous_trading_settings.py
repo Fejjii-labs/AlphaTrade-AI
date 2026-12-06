@@ -13,11 +13,13 @@ from app.schemas.autonomous_trading_settings import (
     AutonomousTradingSettingsUpdate,
     AutonomousTradingSettingsView,
 )
+from app.schemas.trading_limits import TradingLimitsOverview
 from app.security.rate_limit import tenant_rate_limit_dependency
 from app.security.rbac import OwnerDep, ReaderDep
 from app.services.autonomous_activity import AutonomousActivityService
 from app.services.autonomous_settings_bounds import autonomous_settings_bounds
 from app.services.autonomous_trading_settings_service import AutonomousSettingsValidationError
+from app.services.trading_limits_overview import build_trading_limits_overview
 
 router = APIRouter(prefix="/autonomous", tags=["autonomous-trading"])
 
@@ -37,6 +39,12 @@ _ACTIVITY_READ = Depends(
 _BOUNDS_READ = Depends(
     tenant_rate_limit_dependency(
         "autonomous:settings:bounds", limit=120, window_seconds=3600, user_limit=120
+    )
+)
+# Own bucket: the dashboard strip polls this on every refresh.
+_LIMITS_READ = Depends(
+    tenant_rate_limit_dependency(
+        "autonomous:limits:read", limit=600, window_seconds=3600, user_limit=600
     )
 )
 _WRITE = Depends(
@@ -85,6 +93,31 @@ def get_autonomous_settings_bounds(
 ) -> AutonomousSettingsBoundsView:
     del tenant
     return autonomous_settings_bounds(settings)
+
+
+@router.get(
+    "/limits",
+    response_model=TradingLimitsOverview,
+    summary="Limits the demo bot trades under, in percent of live demo equity (read-only)",
+    dependencies=[_LIMITS_READ],
+)
+def get_trading_limits_overview(
+    tenant: ReaderDep,
+    service: AutonomousTradingSettingsServiceDep,
+    session: SessionDep,
+    settings: Settings = Depends(get_settings),
+) -> TradingLimitsOverview:
+    worker_v2: bool | None = None
+    if not tenant.is_guest_sandbox:
+        view = service.get(organization_id=tenant.organization_id, user_id=tenant.user_id)
+        worker_v2 = view.risk_model_v2_enabled
+    return build_trading_limits_overview(
+        session,
+        settings,
+        organization_id=tenant.organization_id,
+        is_guest_sandbox=tenant.is_guest_sandbox,
+        worker_v2_enabled=worker_v2,
+    )
 
 
 @router.get(

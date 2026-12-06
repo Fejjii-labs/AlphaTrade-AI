@@ -57863,6 +57863,232 @@
         "title": "TradingAnalysisDetail",
         "type": "object"
       },
+      "TradingLimitsOverview": {
+        "additionalProperties": false,
+        "properties": {
+          "daily_budget_reached": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Budget Reached"
+          },
+          "daily_loss_budget_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Loss Budget Percent"
+          },
+          "daily_loss_used": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Loss Used"
+          },
+          "daily_loss_used_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Loss Used Percent"
+          },
+          "day_start_equity": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Start Equity"
+          },
+          "equity": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity"
+          },
+          "equity_as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity As Of"
+          },
+          "equity_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "blofin_demo",
+                  "sample"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity Source"
+          },
+          "equity_stale": {
+            "default": false,
+            "title": "Equity Stale",
+            "type": "boolean"
+          },
+          "grade_risk_overrides": {
+            "additionalProperties": {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            "title": "Grade Risk Overrides",
+            "type": "object"
+          },
+          "grades_gate_entries": {
+            "default": false,
+            "title": "Grades Gate Entries",
+            "type": "boolean"
+          },
+          "is_sample": {
+            "default": false,
+            "title": "Is Sample",
+            "type": "boolean"
+          },
+          "kill_switch_basis": {
+            "default": "simulator_books",
+            "enum": [
+              "demo_equity",
+              "simulator_books"
+            ],
+            "title": "Kill Switch Basis",
+            "type": "string"
+          },
+          "kill_switch_threshold_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kill Switch Threshold Percent"
+          },
+          "kill_switch_tripped_today": {
+            "default": false,
+            "title": "Kill Switch Tripped Today",
+            "type": "boolean"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Limitations",
+            "type": "array"
+          },
+          "pnl_today": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl Today"
+          },
+          "pnl_today_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl Today Percent"
+          },
+          "risk_model": {
+            "default": "legacy",
+            "enum": [
+              "demo_v2",
+              "legacy"
+            ],
+            "title": "Risk Model",
+            "type": "string"
+          },
+          "risk_per_trade_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Per Trade Percent"
+          },
+          "sfp_risk_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sfp Risk Percent"
+          },
+          "simulator_equity_stop_percent": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Simulator Equity Stop Percent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "simulator_equity_stop_percent"
+        ],
+        "title": "TradingLimitsOverview",
+        "type": "object"
+      },
       "TradingNarrativeDetail": {
         "additionalProperties": false,
         "description": "Schema-validated LLM narrative polish. Extra fields forbidden.",
@@ -68477,6 +68703,32 @@
           }
         ],
         "summary": "Ask the bot to close one open demo ladder trade now",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
+    "/autonomous/limits": {
+      "get": {
+        "operationId": "get_trading_limits_overview_autonomous_limits_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradingLimitsOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Limits the demo bot trades under, in percent of live demo equity (read-only)",
         "tags": [
           "autonomous-trading"
         ]

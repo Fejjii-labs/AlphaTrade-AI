@@ -3,9 +3,8 @@
 import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import type { SourceResult } from "@/components/workflows/sourceResult";
-import type { DashboardSummary } from "@/lib/api/types";
-import { humanizeToken } from "@/lib/format";
+import type { TradingLimitsOverview } from "@/lib/api/types";
+import { budgetUse, limitsSourceLabel, todayPnlLabel } from "@/lib/limits";
 
 export type KillSwitchDisplay = {
   /** False while the status is loading or could not be refreshed. */
@@ -13,24 +12,36 @@ export type KillSwitchDisplay = {
   blocked: boolean;
 };
 
+export type StripLimits = {
+  loading: boolean;
+  /** GET /autonomous/limits; null when it failed to load. */
+  data: TradingLimitsOverview | null;
+};
+
 /**
- * Persistent breaker and discipline strip shown in every dashboard venue, so
- * the trader never reads equity or PnL without today's pause state next to it.
- * The daily loss limit is display only (AT-ADR-152): the account daily equity
- * stop is the brake and it arms the kill switch. The trade-count gates still
- * apply server-side; the strip just doesn't repeat them.
+ * Today's status, shown in every dashboard venue: the kill switch (the only
+ * thing that pauses trading), today's change in demo equity, how much of the
+ * daily loss budget is used, and the alert count. Everything is a percent of
+ * the demo account's live equity (GET /autonomous/limits, with its source and
+ * the time of the reading). A missing figure reads "Unavailable", never 0.
+ * The budget chip takes the warning colour only near the budget; at the budget
+ * the bot opens no new trades, which the chip then says.
  */
 export function DailyStatusStrip({
-  summary,
+  limits,
   killSwitch,
   alerts,
 }: {
-  summary: SourceResult<DashboardSummary>;
+  limits: StripLimits;
   killSwitch?: KillSwitchDisplay;
   /** Alert count link, so attention items stay visible off the Dashboard. */
   alerts?: ReactNode;
 }) {
-  const daily = summary.available ? summary.data?.daily_discipline ?? null : null;
+  const data = limits.data;
+  const pnl = todayPnlLabel(data);
+  const use = budgetUse(data);
+  const source = limitsSourceLabel(data);
+  const negative = pnl?.startsWith("−") ?? false;
   return (
     <section
       aria-label="Today's status"
@@ -52,34 +63,38 @@ export function DailyStatusStrip({
           Pause unknown
         </Badge>
       )}
-      {summary.pending ? (
+      {limits.loading ? (
         <span data-testid="dashboard-strip-loading">Loading…</span>
-      ) : daily ? (
+      ) : (
         <>
-          <Badge
-            variant={
-              daily.loss_lock_active
-                ? "danger"
-                : daily.discipline_status === "calm"
-                  ? "success"
-                  : "warning"
-            }
-            data-testid="dashboard-strip-discipline"
-          >
-            {humanizeToken(daily.discipline_status)}
-          </Badge>
-          {daily.loss_lock_active ? (
-            <Badge variant="warning">Loss limit reached</Badge>
-          ) : null}
-          {daily.overtrading_warning_active ? (
-            <Badge variant="warning">Overtrading warning</Badge>
-          ) : null}
-          {daily.green_day_protection_active ? (
-            <Badge variant="warning">Green day protection</Badge>
+          <span data-testid="dashboard-strip-pnl">
+            Today{" "}
+            {pnl ? (
+              <span className={negative ? "font-data text-danger" : "font-data text-text-primary"}>{pnl}</span>
+            ) : (
+              "Unavailable"
+            )}
+          </span>
+          {use ? (
+            <Badge
+              variant={use.tone === "reached" ? "danger" : use.tone === "near" ? "warning" : "muted"}
+              data-testid="dashboard-strip-budget"
+            >
+              {use.label}
+              {use.tone === "reached" ? " · No new trades today" : ""}
+            </Badge>
+          ) : (
+            <span data-testid="dashboard-strip-budget">Daily budget: Unavailable</span>
+          )}
+          {source ? (
+            <span
+              data-testid="dashboard-strip-source"
+              className={data?.equity_stale ? "text-warning" : "text-text-muted"}
+            >
+              {source}
+            </span>
           ) : null}
         </>
-      ) : (
-        <span data-testid="dashboard-strip-unavailable">Unavailable</span>
       )}
       {alerts}
     </section>
