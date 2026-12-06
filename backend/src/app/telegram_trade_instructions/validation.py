@@ -49,6 +49,9 @@ class InstructionLimits:
     max_stop_percent: Decimal
     max_expiry: timedelta
     max_quote_age_seconds: int = 10
+    # A take-profit at most this many R from the entry, and this percent of the entry.
+    max_target_r: Decimal = Decimal("20")
+    max_target_percent: Decimal = Decimal("30")
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +120,18 @@ def validate(
             "stop_too_far",
             f"The stop is more than {_text(limits.max_stop_percent)}% from the entry.",
         )
+    risk = abs(entry - instruction.stop)
+    for target in instruction.targets:
+        distance = abs(target - entry)
+        if (
+            distance > limits.max_target_r * risk
+            or _percent(distance, entry) > limits.max_target_percent
+        ):
+            return Refusal(
+                "target_too_far",
+                f"Take-profit {_text(target)} is too far from the entry (over "
+                f"{_text(limits.max_target_r)}R or {_text(limits.max_target_percent)}%).",
+            )
     expires_at = _expiry(instruction, now=now, limits=limits)
     if isinstance(expires_at, Refusal):
         return expires_at
