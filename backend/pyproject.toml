@@ -107,4 +107,5 @@ files = [
     "src/app/services/partial_exits",
     "src/app/services/risk",
     "src/app/services/safety_alerts.py",
+    "src/app/telegram_trade_instructions",
 ]

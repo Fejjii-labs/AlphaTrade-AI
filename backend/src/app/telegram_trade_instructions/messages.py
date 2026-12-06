@@ -1,0 +1,196 @@
+"""Telegram texts for trade instructions. Plain words: no ids, hashes or codes.
+
+Dollar amounts sit next to each R, like the demo trade pages
+(``services/demo_trade_telegram.py``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from uuid import UUID
+
+from app.candidate_alerts.content import ALERT_TIMEZONE
+from app.telegram_trade_instructions.contracts import NeedsInput, Side
+from app.telegram_trade_instructions.validation import ArmedPlan, Refusal
+
+CALLBACK_PREFIX = "ti1:"
+_CANCEL = "c"
+_R_QUANT = Decimal("0.01")
+
+HELP = (
+    "Examples: 'long ETH now sl 3120', 'short BTC 98500 sl 99200 tp 97000', "
+    "'long ETH @3180 sl 3120 if vol slows exp 4h', 'list', 'cancel ETH', 'cancel all'."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class InstructionView:
+    """What a list or cancel message needs from a stored instruction."""
+
+    instruction_id: UUID
+    coin: str
+    side: str
+    kind: str
+    level: Decimal | None
+    stop: Decimal
+    trigger_direction: str | None
+    expires_at: datetime
+    state: str
+
+
+def cancel_callback_data(instruction_id: UUID) -> str:
+    return f"{CALLBACK_PREFIX}{_CANCEL}:{instruction_id.hex}"
+
+
+def parse_cancel_callback(data: str | None) -> UUID | None:
+    if not data or not data.startswith(CALLBACK_PREFIX):
+        return None
+    parts = data[len(CALLBACK_PREFIX) :].split(":")
+    if len(parts) != 2 or parts[0] != _CANCEL:
+        return None
+    try:
+        return UUID(hex=parts[1])
+    except ValueError:
+        return None
+
+
+def cancel_keyboard(instruction_id: UUID) -> dict[str, object]:
+    button = {"text": "Cancel", "callback_data": cancel_callback_data(instruction_id)}
+    return {"inline_keyboard": [[button]]}
+
+
+def format_armed(plan: ArmedPlan, *, risk_usd: Decimal | None, entered: bool = False) -> str:
+    instruction = plan.instruction
+    head = "✅ Entered" if entered else "✅ Armed"
+    lines = [f"{head}: {instruction.coin} {instruction.side.value}"]
+    lines.append(f"Entry: {_entry_words(plan)}")
+    stop = f"Stop: {_price(plan.stop)}"
+    if risk_usd is not None:
+        stop += f" (risk {_money(risk_usd)})"
+    lines.append(stop)
+    lines.extend(_target_lines(plan, risk_usd))
+    if plan.runner_fraction > 0:
+        lines.append(f"Runner: {_percent(plan.runner_fraction)} after the last target")
+    source = _targets_source_words(plan)
+    if source:
+        lines.append(source)
+    conditions = _condition_words(plan)
+    if conditions:
+        lines.append(f"Only if: {conditions}")
+    lines.append(f"Expires: {_clock(plan.expires_at)}")
+    if not entered:
+        lines.append("Tap Cancel to undo.")
+    return "\n".join(lines)
+
+
+def format_refusal(refusal: Refusal) -> str:
+    return f"Not armed: {refusal.message}"
+
+
+def format_needs_input(needs: NeedsInput) -> str:
+    detail = needs.detail or "I couldn't read that instruction."
+    return f"Not armed: {detail}\n{HELP}"
+
+
+def format_unavailable() -> str:
+    return "Not armed: trading from Telegram isn't switched on yet."
+
+
+def format_list(views: Sequence[InstructionView]) -> str:
+    if not views:
+        return "No open instructions."
+    lines = ["Open instructions:"]
+    for index, view in enumerate(views, start=1):
+        lines.append(f"{index}. {_summary(view)}")
+    return "\n".join(lines)
+
+
+def format_cancelled(views: Sequence[InstructionView]) -> str:
+    if not views:
+        return "Nothing to cancel."
+    if len(views) == 1:
+        return f"Cancelled: {_summary(views[0])}"
+    return "Cancelled:\n" + "\n".join(f"- {_summary(view)}" for view in views)
+
+
+def format_expired(view: InstructionView) -> str:
+    return f"Expired, nothing entered: {_summary(view)}"
+
+
+def _summary(view: InstructionView) -> str:
+    if view.kind == "now":
+        entry = "now"
+    elif view.trigger_direction == "rises_to":
+        entry = f"rises to {_price(view.level)}"
+    elif view.trigger_direction == "falls_to":
+        entry = f"falls to {_price(view.level)}"
+    else:
+        entry = f"at {_price(view.level)}"
+    return (
+        f"{view.coin} {view.side}, {entry}, stop {_price(view.stop)}, "
+        f"until {_clock(view.expires_at)}"
+    )
+
+
+def _entry_words(plan: ArmedPlan) -> str:
+    if plan.trigger_direction is None:
+        return f"now at market (about {_price(plan.reference.price)})"
+    verb = "rises to" if plan.trigger_direction == "rises_to" else "falls to"
+    return f"when price {verb} {_price(plan.entry_reference)} (now {_price(plan.reference.price)})"
+
+
+def _target_lines(plan: ArmedPlan, risk_usd: Decimal | None) -> list[str]:
+    lines: list[str] = []
+    for index, target in enumerate(plan.targets, start=1):
+        r_value = target.r_multiple.quantize(_R_QUANT)
+        text = f"TP{index}: {_price(target.price)} · {r_value}R"
+        if risk_usd is not None:
+            text += f" = {_money(risk_usd * target.r_multiple * target.fraction, sign=True)}"
+        text += f" on {_percent(target.fraction)}"
+        lines.append(text)
+    return lines
+
+
+def _targets_source_words(plan: ArmedPlan) -> str:
+    if plan.targets_source == "structure":
+        kind = "resistance" if plan.instruction.side is Side.LONG else "support"
+        return f"Targets: the next {kind} levels on the chart."
+    if plan.targets_source == "standard":
+        return "No clear level found: standard ladder (TP1 1R, TP2 2R)."
+    return ""
+
+
+def _condition_words(plan: ArmedPlan) -> str:
+    conditions = plan.instruction.conditions
+    words: list[str] = []
+    if conditions.close_timeframe is not None:
+        words.append(f"a {conditions.close_timeframe} candle closes {conditions.close_direction}")
+    if conditions.volume_slows:
+        words.append("volume slows")
+    if conditions.no_spike:
+        words.append("no big pump" if plan.instruction.side is Side.SHORT else "no big dump")
+    return ", ".join(words)
+
+
+def _price(value: Decimal | None) -> str:
+    if value is None:
+        return "?"
+    text = format(value.normalize(), "f")
+    return text
+
+
+def _money(value: Decimal, *, sign: bool = False) -> str:
+    prefix = "+" if sign and value > 0 else ""
+    return f"{prefix}${abs(value):,.2f}"
+
+
+def _percent(fraction: Decimal) -> str:
+    return f"{format((fraction * 100).normalize(), 'f')}%"
+
+
+def _clock(at: datetime) -> str:
+    local = at.astimezone(ALERT_TIMEZONE)
+    return local.strftime("%a %H:%M %Z")
