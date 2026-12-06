@@ -44,7 +44,7 @@ from app.telegram_trade_instructions.contracts import (
     RiskSpec,
     TradeInstruction,
 )
-from app.telegram_trade_instructions.llm_fallback import LlmInstructionReader
+from app.telegram_trade_instructions.llm_fallback import LlmInstructionReader, imperative
 from app.telegram_trade_instructions.parser import claims, parse
 from app.telegram_trade_instructions.rehydrate import NotResumableError, armed_plan_from_row
 from app.telegram_trade_instructions.store import ArmedRow, InstructionStore
@@ -214,6 +214,9 @@ class TradeInstructionInbound:
             and outcome.missing == "unreadable"
             and self._llm is not None
         ):
+            if not imperative(text, self.coins):
+                # A question or a thought about a trade: the chat agent answers it.
+                return False
             llm_read = self._llm.read(text, coins=self.coins)
             outcome = llm_read.outcome
             stages.mark("llm")

@@ -247,7 +247,12 @@ Phase 1 is split because of size and because D1 is a protocol change:
 - **Phase 3**: LLM fallback via `ModelRouter`, tier B model, prompt file
   `backend/prompts/telegram_trade_instruction.txt` with `# prompt-id` /
   `# version` header; its output goes through the same validation and never
-  bypasses it.
+  bypasses it. Only a message that reads as an order (one side, a listed coin,
+  a price, and no question or musing words) reaches the model; anything else
+  goes to the chat agent. Each field of the model's answer is checked on its
+  own (side as written, coin on the list and in the message, plain decimals the
+  owner wrote, "now" only with a now word) and the structured instruction is
+  built directly; no model text is spliced into the grammar.
 
 ## 9. Tests
 

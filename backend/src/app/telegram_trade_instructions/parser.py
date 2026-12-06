@@ -146,6 +146,19 @@ def claims(text: str, coins: frozenset[str] = DEFAULT_COINS) -> bool:
 PriceOf = Callable[[str], Decimal | None]
 
 
+def message_sides(text: str) -> set[Side]:
+    """The sides the message names (``long``/``buy``, ``short``/``sell``)."""
+
+    return {_SIDES[word] for word in _normalize(text).split() if word in _SIDES}
+
+
+def message_coins(text: str, coins: frozenset[str] = DEFAULT_COINS) -> set[str]:
+    """The listed coins the message names (``btc``, ``BTCUSDT``, ``btc-perp``)."""
+
+    found = {_coin(word, coins) for word in _normalize(text).split()}
+    return {coin for coin in found if coin is not None}
+
+
 def parse(
     text: str, coins: frozenset[str] = DEFAULT_COINS, price_of: PriceOf | None = None
 ) -> ParseOutcome:
