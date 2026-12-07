@@ -12,6 +12,8 @@ import { useGuestSandbox } from "@/hooks/useGuestSandbox";
 import { api, ApiError } from "@/lib/api";
 import type { DemoCloseTrade } from "@/lib/api/types";
 
+import { OpenBotTradesSimulation } from "./OpenBotTradesSimulation";
+
 /** What the owner sees for a trade's close request, in words. */
 export function closeStatusText(trade: DemoCloseTrade): string | null {
   if (trade.close_status === "requested") return "Closing: waiting for the next bot cycle";
@@ -30,13 +32,15 @@ type Pending = { kind: "one"; trade: DemoCloseTrade } | { kind: "all" };
 
 /**
  * The bot's open BloFin demo ladder trades, with "Close now" per trade and "Close all
- * bot trades". Owner only, never in the guest demo. The bot closes the position with
+ * bot trades". Owner only; the guest demo gets a local simulation (OpenBotTradesSimulation). The bot closes the position with
  * its own reduce-only order on its next cycle, so the journal and BloFin reconcile.
  */
 export function OpenBotTrades() {
   const { membershipRole } = useAuth();
   const { isGuest } = useGuestSandbox();
-  if (membershipRole !== "owner" || isGuest) return null;
+  // The demo shows a simulation on sample trades; it never reads or closes real ones.
+  if (isGuest) return <OpenBotTradesSimulation />;
+  if (membershipRole !== "owner") return null;
   return (
     <Card id="open-bot-trades" className="scroll-mt-4">
       <CardHeader>

@@ -37,6 +37,7 @@ from app.telegram_security.clock import Clock
 from app.telegram_security.contracts import (
     ActionNonce,
     ActionPayload,
+    ActionReceiptState,
     CallbackIdentity,
     DeliveryAttempt,
     MessageIdentity,
@@ -53,6 +54,9 @@ from app.telegram_security.hashing import hash_secret, payload_binding_hash
 
 if TYPE_CHECKING:
     from app.services.sfp_spotter import SfpSpotterInbound
+    from app.telegram_trade_instructions.control import TelegramControlCommands
+    from app.telegram_trade_instructions.inbound import TradeInstructionInbound
+    from app.telegram_trade_instructions.strategy_control import StrategyControlInbound
     from app.workers.watcher_paper import WatcherPaperScanReport
 
 
@@ -74,6 +78,9 @@ class TelegramPaperActivation:
         cursor_store: ActivationCursorStore | None = None,
         candidate_loader: Callable[[UUID], Candidate | None] | None = None,
         sfp_spotter: SfpSpotterInbound | None = None,
+        trade_instructions: TradeInstructionInbound | None = None,
+        control_commands: TelegramControlCommands | None = None,
+        strategy_control: StrategyControlInbound | None = None,
     ) -> None:
         self._settings = settings
         self._agent = agent
@@ -84,6 +91,10 @@ class TelegramPaperActivation:
         self._cursors = cursor_store or InMemoryActivationCursorStore()
         self._candidate_loader = candidate_loader
         self._sfp_spotter = sfp_spotter
+        self._trade_instructions = trade_instructions
+        # Owner watchlist and status commands; checked before trade instructions.
+        self._control_commands = control_commands
+        self._strategy_control = strategy_control
         self._armed = False
         self._webhook_mounted = False
 
@@ -106,6 +117,36 @@ class TelegramPaperActivation:
     @property
     def recipient_organization_id(self) -> UUID:
         return self._recipient.organization_id
+
+    @property
+    def trade_instructions_enabled(self) -> bool:
+        return self._trade_instructions is not None
+
+    def sweep_trade_instructions(self) -> int:
+        """Expire open trade instructions past their expiry, then resume watching armed
+        ones this process is not watching (startup, lease taken over). Runs only while
+        this replica holds the Telegram lease. 0 when the feature is off."""
+        if self._trade_instructions is None or not self._armed:
+            return 0
+        expired = self._trade_instructions.sweep_expired()
+        self._trade_instructions.recover_triggered()
+        self._trade_instructions.ensure_watching()
+        self._trade_instructions.reconcile_venue_triggers()
+        return expired
+
+    def cancel_trade_instruction_triggers(self, reason: str) -> int:
+        """Kill switch on (lease held): cancel the level orders resting on BloFin now.
+        Cancelling only reduces exposure, so it runs while everything else is paused."""
+        if self._trade_instructions is None or not self._armed:
+            return 0
+        return self._trade_instructions.cancel_venue_triggers(reason)
+
+    def set_trade_instructions_active(self, active: bool) -> None:
+        """Telegram runtime only: feed and watches run while it holds the lease with the
+        kill switch off; stopped otherwise (and on shutdown)."""
+        if self._trade_instructions is None:
+            return
+        self._trade_instructions.set_active(active and self._armed)
 
     def mark_webhook_mounted(self) -> None:
         self._webhook_mounted = True
@@ -153,7 +194,7 @@ class TelegramPaperActivation:
             limit=limit,
         )
 
-    def poll_once(self, *, limit: int = 20) -> PollResult:
+    def poll_once(self, *, limit: int = 20, gate: Callable[[], bool] | None = None) -> PollResult:
         self._require_armed()
         if self._settings.telegram_inbound_mode is not TelegramInboundMode.POLLING:
             raise TelegramActivationError(
@@ -168,6 +209,10 @@ class TelegramPaperActivation:
         cursor = self._cursors.get_cursor(bot_id=self._recipient.bot_id)
         offset = None if cursor is None else cursor.last_update_id + 1
         batch = self._source.fetch(offset=offset, limit=limit)
+        if batch and gate is not None and not gate():
+            # Lease or kill switch changed while the long poll was held: apply
+            # nothing and keep the cursor, so the batch is fetched again later.
+            return PollResult(fetched=len(batch), deferred=len(batch))
         result = PollResult(fetched=len(batch))
         for update in batch:
             disposition = self._consume(update)
@@ -242,6 +287,24 @@ class TelegramPaperActivation:
         spotter = self._apply_sfp_spotter(update)
         if spotter is not None:
             return spotter
+        if self._conversation_owns_chat():
+            # The conversation takes every message the trade-instruction handler is
+            # offered, so the exact strategy commands (and their Undo) go first; the
+            # watchlist/status commands already do (``_owning_handler``) and the alert
+            # commands are read by the conversation's own fast path.
+            control = self._apply_strategy_control(update)
+            if control is not None:
+                return control
+            instruction = self._apply_trade_instruction(update)
+            if instruction is not None:
+                return instruction
+        else:
+            instruction = self._apply_trade_instruction(update)
+            if instruction is not None:
+                return instruction
+            control = self._apply_strategy_control(update)
+            if control is not None:
+                return control
         try:
             if update.kind == "message":
                 outcome = self._agent.handle_inbound_message(
@@ -283,6 +346,10 @@ class TelegramPaperActivation:
         self._audit("inbound_applied" if disposition == "applied" else "inbound_replayed")
         return disposition
 
+    def _conversation_owns_chat(self) -> bool:
+        handler = self._trade_instructions
+        return handler is not None and bool(getattr(handler, "conversation_enabled", False))
+
     def _apply_sfp_spotter(self, update: ParsedTelegramUpdate) -> str | None:
         """SFP spotter Take/Skip presses from the bound chat; None for other updates.
 
@@ -311,6 +378,149 @@ class TelegramPaperActivation:
         self._advance(update.update_id)
         self._audit("inbound_applied", reason="sfp_spotter")
         return "applied"
+
+    def _apply_trade_instruction(self, update: ParsedTelegramUpdate) -> str | None:
+        """Trade instructions and their Cancel button; None for other updates.
+
+        Only messages whose first word is a command or side word are claimed;
+        everything else still reaches the agent. The handler owns idempotency
+        (one row per update id), so a replay neither arms nor replies twice.
+        """
+
+        handler = self._owning_handler(update)
+        if handler is None:
+            return None
+        if not self._agent.enabled:
+            # Agent-wide state, not a bad update: keep the cursor so it is retried.
+            raise PaperTelegramDisabledError()
+        refused = self._instruction_sender_refusal(update)
+        if refused == "replayed":
+            self._advance(update.update_id)
+            self._audit("inbound_replayed", reason="trade_instruction")
+            return "replayed"
+        if refused is not None:
+            self._reject_update(update, reason=refused)
+            return "rejected"
+        try:
+            if update.kind == "callback_query":
+                handler.handle_callback(
+                    message_id=update.reply_to_message_id,
+                    callback_query_id=update.callback_query_id or "",
+                    data=update.callback_data or "",
+                )
+            else:
+                handler.handle_message(
+                    update_id=update.update_id,
+                    message_id=update.message_id,
+                    text=update.text,
+                    sent_at_epoch=update.sent_at_epoch,
+                )
+        except Exception:
+            self._reject_update(update, reason="trade_instruction_failed")
+            return "rejected"
+        self._advance(update.update_id)
+        self._audit("inbound_applied", reason="trade_instruction")
+        return "applied"
+
+    def _owning_handler(
+        self, update: ParsedTelegramUpdate
+    ) -> TelegramControlCommands | TradeInstructionInbound | None:
+        """Owner control commands first, then trade instructions; None for the agent."""
+
+        for handler in (self._control_commands, self._trade_instructions):
+            if handler is None:
+                continue
+            if update.kind == "callback_query":
+                if handler.is_instruction_callback(update.callback_data):
+                    return handler
+            elif update.kind == "message" and handler.claims_message(update.text):
+                return handler
+        return None
+
+    def _apply_strategy_control(self, update: ParsedTelegramUpdate) -> str | None:
+        """Per-coin strategy commands and their Undo button; None for other updates.
+
+        Same sender checks as trade instructions; questions still reach the agent.
+        """
+
+        handler = self._strategy_control
+        if handler is None:
+            return None
+        if update.kind == "callback_query":
+            if not handler.is_callback(update.callback_data):
+                return None
+        elif update.kind != "message" or not handler.claims_message(
+            update.text, chat_id=update.chat_id, sender_id=update.telegram_user_id
+        ):
+            return None
+        if not self._agent.enabled:
+            raise PaperTelegramDisabledError()
+        refused = self._instruction_sender_refusal(update)
+        if refused == "replayed":
+            self._advance(update.update_id)
+            self._audit("inbound_replayed", reason="strategy_control")
+            return "replayed"
+        if refused is not None:
+            self._reject_update(update, reason=refused)
+            return "rejected"
+        try:
+            if update.kind == "callback_query":
+                handler.handle_callback(
+                    message_id=update.reply_to_message_id,
+                    callback_query_id=update.callback_query_id or "",
+                    data=update.callback_data or "",
+                )
+            else:
+                handler.handle_message(update_id=update.update_id, text=update.text)
+        except Exception:
+            self._reject_update(update, reason="strategy_control_failed")
+            return "rejected"
+        self._advance(update.update_id)
+        self._audit("inbound_applied", reason="strategy_control")
+        return "applied"
+
+    def _instruction_sender_refusal(self, update: ParsedTelegramUpdate) -> str | None:
+        """The agent path's checks, fresh per update: active binding, rate, size.
+
+        A message goes through ``receive_private_message`` (binding lookup, rate
+        limit, replay receipt); a Cancel press through ``verify_bound_sender``.
+        Either way the binding must belong to the bound recipient's organization.
+        Rate limiting raises ``TelegramRateLimitedError`` so the update is deferred.
+        """
+
+        protocol = self._agent.protocol
+        try:
+            if update.kind == "message":
+                outcome = protocol.receive_private_message(
+                    identity=_message_identity(self._recipient.bot_id, update),
+                    inbound=TelegramInboundUpdate(
+                        update_type="message", body_size=update.body_size
+                    ),
+                    text=update.text,
+                )
+                if outcome.replayed:
+                    return "replayed"
+                receipt = outcome.receipt
+                if receipt.state is not ActionReceiptState.APPLIED:
+                    return receipt.reason_code or "sender_refused"
+                organization_id = receipt.organization_id
+            else:
+                binding = protocol.verify_bound_sender(
+                    bot_id=self._recipient.bot_id,
+                    telegram_user_id=update.telegram_user_id,
+                    chat_id=update.chat_id,
+                    inbound=TelegramInboundUpdate(
+                        update_type="callback_query", body_size=update.body_size
+                    ),
+                )
+                organization_id = binding.organization_id
+        except TelegramRateLimitedError:
+            raise
+        except TelegramSecurityError as exc:
+            return exc.reason.value
+        if organization_id != self._recipient.organization_id:
+            return "cross_organization"
+        return None
 
     def _payload_for_callback(self, update: ParsedTelegramUpdate) -> ActionPayload:
         token = update.callback_data or ""

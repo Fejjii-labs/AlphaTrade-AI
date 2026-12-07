@@ -50,3 +50,8 @@ class ExchangeUnavailableError(ExchangeError):
 
 class ExchangeRequestError(ExchangeError):
     """The venue rejected the request (4xx other than auth/rate limit)."""
+
+
+class ExchangeOrderRefusedError(ExchangeRequestError):
+    """The venue answered and placed nothing (a BloFin trigger order refused with
+    ``algoId`` null). Unlike a lost response, this proves no order exists."""

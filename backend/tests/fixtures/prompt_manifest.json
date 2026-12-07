@@ -34,6 +34,21 @@
     "sent_sha256": "575f1895711d3e964ab4f51481e9f8c034d93137403d44cb960d54258e144b75",
     "version": 1
   },
+  "telegram_control_intent": {
+    "body_sha256": "898a8bbb2cea81b0b89a5f38481eb20f27b304a34625692dbe7166b74e0fb8ca",
+    "sent_sha256": "898a8bbb2cea81b0b89a5f38481eb20f27b304a34625692dbe7166b74e0fb8ca",
+    "version": 1
+  },
+  "telegram_conversation": {
+    "body_sha256": "ce3b73b9a45d48b812075720e3f652eeea2daddd9bc428b700016403fd761aae",
+    "sent_sha256": "ac19b8d3f9dbbe51a1f410c508e0e302155fb6a4ba3056d82aad77786acf0eea",
+    "version": 3
+  },
+  "telegram_trade_instruction": {
+    "body_sha256": "f45c497df90218042daec33bcd8a83e2f9ee1cc494253ea1423380eaa6f1a987",
+    "sent_sha256": "f45c497df90218042daec33bcd8a83e2f9ee1cc494253ea1423380eaa6f1a987",
+    "version": 2
+  },
   "trading_analysis_narrative": {
     "body_sha256": "682f66d4524713728fd59967f4c801f0714643ef036b1de9a6d143dda17bc983",
     "sent_sha256": "682f66d4524713728fd59967f4c801f0714643ef036b1de9a6d143dda17bc983",

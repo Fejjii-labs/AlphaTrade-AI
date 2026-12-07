@@ -1001,6 +1001,10 @@ class TelegramPaperAgent:
             refusal_reason=reason,
         )
 
+    @property
+    def enabled(self) -> bool:
+        return self._enabled and self._protocol.enabled
+
     def _require_enabled(self) -> None:
         if not self._enabled or not self._protocol.enabled:
             raise PaperTelegramDisabledError()

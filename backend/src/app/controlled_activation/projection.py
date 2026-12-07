@@ -39,6 +39,9 @@ from app.telegram_paper_agent.identity import PAPER_NOTIFY_IDENTITY_NAMESPACE
 from app.telegram_security.clock import Clock, SystemClock
 from app.telegram_security.protocol import TelegramSecurityProtocol
 from app.telegram_security.transport import TelegramTransport
+from app.telegram_trade_instructions.composition import build_trade_instruction_inbound
+from app.telegram_trade_instructions.control import build_control_commands
+from app.telegram_trade_instructions.strategy_control import build_strategy_control_inbound
 from app.workers.watcher_paper import WatcherPaperScanReport
 
 
@@ -140,6 +143,20 @@ def build_controlled_scan_hook(
         enabled=True,
     )
     source = update_source or _update_source(settings)
+    control_commands = build_control_commands(
+        settings,
+        session_factory,
+        organization_id=recipient.organization_id,
+        user_id=recipient.user_id,
+        chat_id=recipient.chat_id,
+    )
+    strategy_control = build_strategy_control_inbound(
+        settings,
+        session_factory,
+        organization_id=recipient.organization_id,
+        user_id=recipient.user_id,
+        chat_id=recipient.chat_id,
+    )
     controller = TelegramPaperActivation(
         settings=settings,
         agent=agent,
@@ -150,6 +167,19 @@ def build_controlled_scan_hook(
         cursor_store=PostgresActivationCursorStore(session_factory),
         candidate_loader=lambda organization_id: _latest_candidate(canonical, organization_id),
         sfp_spotter=SfpSpotterInbound(settings, session_factory),
+        trade_instructions=build_trade_instruction_inbound(
+            settings,
+            session_factory,
+            organization_id=recipient.organization_id,
+            user_id=recipient.user_id,
+            bot_id=recipient.bot_id,
+            chat_id=recipient.chat_id,
+            build_executor=True,
+            control_commands=control_commands,
+            strategy_control=strategy_control,
+        ),
+        control_commands=control_commands,
+        strategy_control=strategy_control,
     )
     controller.arm()
     return ControlledProjection(
@@ -211,4 +241,5 @@ def _update_source(settings: Settings) -> TelegramUpdateSource | None:
         token=settings.telegram_bot_token,
         timeout_seconds=settings.telegram_timeout_seconds,
         network_permitted=True,
+        long_poll_seconds=settings.telegram_long_poll_seconds,
     )

@@ -237,6 +237,80 @@ class Settings(BaseSettings):
     # always included. ``degraded_repeat``, clock skew, and ``arming_refused``
     # stay logs-only and cannot be listed here.
     telegram_safety_alert_allowlist: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    # Owner control commands from the bound chat (app.telegram_trade_instructions.control).
+    # Watchlist: "watch SOL instead of TAO", "add SOL", "stop watching TAO"; applied at
+    # once through the Settings > Watchlist store, with an Undo button. Off by default.
+    telegram_watchlist_commands_enabled: bool = False
+    # Status: "what's open?", "P&L today?", "status", "what are you watching?". Read-only.
+    telegram_status_commands_enabled: bool = False
+    # Status questions the fast grammar does not read go to the tier B model to pick one
+    # of the status replies (one call each); anything else still goes to the agent chat.
+    telegram_status_llm_fallback_enabled: bool = False
+    # Telegram trade instructions (docs/plans/2026-12-06-telegram-trade-instructions.md).
+    # Off by default. When on, instruction-shaped messages from the bound owner chat
+    # are parsed and answered by app.telegram_trade_instructions instead of the agent.
+    # BloFin DEMO only; nothing here can reach a live order path.
+    telegram_trade_instructions_enabled: bool = False
+    # Phase 3: when the grammar cannot read an instruction-shaped message, ask the
+    # tier B model (LLM_TIER_B_MODEL) to fill the same structured instruction.
+    # Off by default (each fallback is one model call).
+    telegram_trade_llm_fallback_enabled: bool = False
+    # Conversational Telegram (docs/telegram_conversation.md): every message from the
+    # bound owner chat goes to a tiny exact-command fast path, then to an LLM brain
+    # (LLM_TIER_B_MODEL) that acts, asks or answers. Replaces the paper-agent chat
+    # reply for the owner chat. Needs TELEGRAM_TRADE_INSTRUCTIONS_ENABLED. Off by default.
+    telegram_conversation_enabled: bool = False
+    # Coins an instruction may name (base coin, USDT perpetual on BloFin demo).
+    telegram_trade_coins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["BTC", "ETH", "SOL", "ZEC", "TAO", "HYPE"]
+    )
+    # Entry or trigger must sit within this percent of the current price.
+    telegram_trade_max_distance_percent: Decimal = Field(default=Decimal("8"), gt=0, le=25)
+    # Stop distance from the entry, at most this percent.
+    telegram_trade_max_stop_percent: Decimal = Field(default=Decimal("10"), gt=0, le=25)
+    # Longest expiry a message may set (hours). The default expiry is end of UTC day.
+    telegram_trade_max_expiry_hours: int = Field(default=72, ge=1, le=168)
+    # Per-coin strategy control from the bound owner chat ("turn off Nested on HYPE",
+    # "pause the bot on ZEC"), applied through the Bot page's strategy selection with an
+    # Undo button. Never changes risk numbers or server timeframes. Off by default.
+    telegram_strategy_control_enabled: bool = False
+    # Seconds a getUpdates long poll is held open on the dedicated inbound thread.
+    # 0 keeps the existing per-cycle poll (no extra thread).
+    telegram_long_poll_seconds: int = Field(default=0, ge=0, le=50)
+    # Fast path for "now" trades: keep the governed demo reads warm on a background
+    # thread and take the book from the demo WebSocket, so a message costs one POST.
+    # Off by default. While on it reads the demo account (4 GETs) every
+    # telegram_trade_warm_account_seconds, plus settings every 15 s and contract
+    # terms every 120 s; stale reads fall back to the full read path.
+    telegram_trade_fast_path_enabled: bool = False
+    telegram_trade_warm_account_seconds: float = Field(default=1.5, ge=0.5, le=10)
+    # Option 2 (owner decision, 7 Dec 2026): a level instruction with no conditions
+    # (or marked instant) rests on BloFin DEMO as a trigger order with its stop
+    # attached, claimed at arming; BloFin fills it when touched. Off by default:
+    # every level is then watched by the bot (Option 1). docs/blofin_trigger_orders.md.
+    telegram_trade_venue_triggers_enabled: bool = False
+    # Exchange-data conditions in Telegram instructions (funding, open interest change,
+    # long/short ratio, CVD; owner request 7 Dec 2026). Off by default. Read from the
+    # perpetual evidence venues (Binance USD-M, Bybit failover) through the shared
+    # Binance budget and REST gate, only for coins with a tracked condition, every
+    # telegram_market_conditions_refresh_seconds. docs/telegram_market_conditions.md.
+    telegram_market_conditions_enabled: bool = False
+    telegram_market_conditions_refresh_seconds: int = Field(default=60, ge=30, le=300)
+    # Telegram market alerts (owner request, 7 Dec 2026): "tell me when SOL hits 145",
+    # "notify me when volume spikes on HYPE", "alert me when BTC reaches support".
+    # Notify only, never trades. Off by default. Separate from TELEGRAM_ALERTS_ENABLED,
+    # which gates outbound alert delivery and is already on where delivery runs.
+    telegram_market_alerts_enabled: bool = False
+    # Repeating ("every time") alerts send at most one message per cooldown.
+    telegram_alert_cooldown_minutes: int = Field(default=30, ge=1, le=1440)
+    # Volume spike / dry-up: a closed candle's volume against its prior N-candle mean.
+    telegram_alert_volume_timeframe: Literal["1m", "5m"] = "5m"
+    telegram_alert_volume_lookback: int = Field(default=20, ge=5, le=25)
+    telegram_alert_volume_spike_ratio: Decimal = Field(default=Decimal("3"), gt=1, le=20)
+    telegram_alert_volume_dry_ratio: Decimal = Field(default=Decimal("0.5"), gt=0, lt=1)
+    # Support/resistance: price within this percent of the nearest structure level.
+    telegram_alert_level_timeframe: Literal["1h", "2h", "4h"] = "1h"
+    telegram_alert_level_proximity_percent: Decimal = Field(default=Decimal("0.3"), gt=0, le=2)
     email_alerts_enabled: bool = False
 
     # Interactive provider voice stays unavailable without a verified finite
@@ -1227,6 +1301,19 @@ class Settings(BaseSettings):
     def _normalize_log_level(cls, value: object) -> object:
         if isinstance(value, str):
             return value.upper()
+        return value
+
+    @field_validator("telegram_trade_coins", mode="before")
+    @classmethod
+    def _split_telegram_trade_coins(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = value.split(",")
+        if isinstance(value, list):
+            coins = [str(item).strip().upper() for item in value if str(item).strip()]
+            for coin in coins:
+                if not coin.isalnum() or not 2 <= len(coin) <= 10:
+                    raise ValueError(f"TELEGRAM_TRADE_COINS has an invalid coin: {coin!r}")
+            return coins
         return value
 
     @field_validator("telegram_inbound_mode", mode="before")

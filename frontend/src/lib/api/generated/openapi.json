@@ -4332,6 +4332,7 @@
           "backtest_run_failed",
           "backtest_run_verified",
           "backtest_journaled",
+          "watchlist_updated",
           "proposal_created",
           "position_update",
           "journal_entry",
@@ -10802,6 +10803,34 @@
           "message"
         ],
         "title": "DashboardDemoAccount",
+        "type": "object"
+      },
+      "DashboardOpenPositions": {
+        "additionalProperties": false,
+        "properties": {
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OpenPosition"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "sample": {
+            "default": false,
+            "description": "True in a guest demo: sample positions, sample prices.",
+            "title": "Sample",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "generated_at"
+        ],
+        "title": "DashboardOpenPositions",
         "type": "object"
       },
       "DashboardSafetyStatus": {
@@ -35445,6 +35474,194 @@
         "title": "OpenPaperTradesSummary",
         "type": "object"
       },
+      "OpenPosition": {
+        "additionalProperties": false,
+        "properties": {
+          "can_close": {
+            "default": false,
+            "description": "True when the Bot page offers 'Close now' for this trade.",
+            "title": "Can Close",
+            "type": "boolean"
+          },
+          "direction": {
+            "enum": [
+              "long",
+              "short"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "entry_price": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Entry Price",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "bot",
+              "manual"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "opened_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opened At"
+          },
+          "price": {
+            "$ref": "#/components/schemas/OpenPositionPrice"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Coins still open.",
+            "title": "Quantity"
+          },
+          "realized_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "$ from partial exits so far.",
+            "title": "Realized Pnl"
+          },
+          "risk_from_here": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "$ lost from the current price if the stop is hit.",
+            "title": "Risk From Here"
+          },
+          "stop_distance_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Distance Percent"
+          },
+          "stop_moved": {
+            "default": false,
+            "title": "Stop Moved",
+            "type": "boolean"
+          },
+          "stop_price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Current stop, after any move.",
+            "title": "Stop Price"
+          },
+          "strategy": {
+            "description": "'Nested', 'D-line', 'SFP', ... or 'Manual'.",
+            "title": "Strategy",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/OpenPositionTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "trade_id": {
+            "description": "Journal trade; used for the row key and Journal link.",
+            "format": "uuid",
+            "title": "Trade Id",
+            "type": "string"
+          },
+          "unrealized_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "$ on what is still open.",
+            "title": "Unrealized Pnl"
+          },
+          "unrealized_pnl_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Price move from entry in the trade's favour, in percent.",
+            "title": "Unrealized Pnl Percent"
+          },
+          "unrealized_r": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Unrealized $ divided by the $ risked at entry (first stop).",
+            "title": "Unrealized R"
+          }
+        },
+        "required": [
+          "trade_id",
+          "symbol",
+          "direction",
+          "strategy",
+          "kind",
+          "entry_price",
+          "price"
+        ],
+        "title": "OpenPosition",
+        "type": "object"
+      },
       "OpenPositionInput": {
         "additionalProperties": false,
         "properties": {
@@ -35506,6 +35723,137 @@
           "leverage"
         ],
         "title": "OpenPositionInput",
+        "type": "object"
+      },
+      "OpenPositionPrice": {
+        "additionalProperties": false,
+        "description": "Current price with where it came from and whether it is fresh enough to use.",
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "market_feed",
+                  "blofin_demo_mark",
+                  "sample"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "stale": {
+            "default": true,
+            "description": "True: no fresh price, so no price-based figure is given.",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "title": "OpenPositionPrice",
+        "type": "object"
+      },
+      "OpenPositionTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "description": "'TP1', 'TP2', ... or 'Runner'.",
+            "title": "Label",
+            "type": "string"
+          },
+          "pnl_if_hit": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "$ for the part still open, if this target fills. Before fees.",
+            "title": "Pnl If Hit"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None for a trailing runner.",
+            "title": "Price"
+          },
+          "realized_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "$ already taken at this target. Before fees.",
+            "title": "Realized Pnl"
+          },
+          "size_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of the opening size.",
+            "title": "Size Percent"
+          },
+          "status": {
+            "default": "open",
+            "enum": [
+              "open",
+              "partial",
+              "filled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "OpenPositionTarget",
         "type": "object"
       },
       "OrderBookObservation": {
@@ -45293,6 +45641,187 @@
           "telegram_network_permitted"
         ],
         "title": "PreflightReport",
+        "type": "object"
+      },
+      "PriceSourceSwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "coin_count": {
+            "default": 0,
+            "description": "How many coins moved; 'coins' may list fewer when there are many.",
+            "title": "Coin Count",
+            "type": "integer"
+          },
+          "coins": {
+            "description": "Coins that moved when only some did (to 'mixed'); empty means all coins.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Coins",
+            "type": "array"
+          },
+          "from_source": {
+            "enum": [
+              "binance",
+              "bybit",
+              "mixed",
+              "paused",
+              "switching"
+            ],
+            "title": "From Source",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "banned",
+                  "rate_limited",
+                  "on_hold",
+                  "unreachable",
+                  "recovered",
+                  "restart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "to_source": {
+            "enum": [
+              "binance",
+              "bybit",
+              "mixed",
+              "paused",
+              "switching"
+            ],
+            "title": "To Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "from_source",
+          "to_source"
+        ],
+        "title": "PriceSourceSwitch",
+        "type": "object"
+      },
+      "PriceSourceView": {
+        "additionalProperties": false,
+        "properties": {
+          "backup_coin_count": {
+            "default": 0,
+            "description": "How many coins are on Bybit; 'backup_coins' may list fewer.",
+            "title": "Backup Coin Count",
+            "type": "integer"
+          },
+          "backup_coins": {
+            "description": "Coins read from Bybit while the state is 'mixed'.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Backup Coins",
+            "type": "array"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The worker's last report, also when it is too old to trust.",
+            "title": "Checked At"
+          },
+          "others_paused": {
+            "default": false,
+            "description": "'mixed' only: Binance refuses reads, so the other coins are paused.",
+            "title": "Others Paused",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "banned",
+                  "rate_limited",
+                  "on_hold",
+                  "unreachable",
+                  "recovered",
+                  "restart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the bot is not on Binance alone; null on Binance.",
+            "title": "Reason"
+          },
+          "simulation": {
+            "default": false,
+            "description": "Guest demo: sample data, not real.",
+            "title": "Simulation",
+            "type": "boolean"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "binance",
+                  "bybit",
+                  "mixed",
+                  "paused",
+                  "switching"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "unknown",
+                "type": "string"
+              }
+            ],
+            "description": "'unknown' when the worker has not reported recently: never a guess.",
+            "title": "State"
+          },
+          "switches": {
+            "description": "The last few switches, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/PriceSourceSwitch"
+            },
+            "title": "Switches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "PriceSourceView",
         "type": "object"
       },
       "PriorityFactor": {
@@ -55611,6 +56140,138 @@
         "title": "TelegramAlertDeliveryResponse",
         "type": "object"
       },
+      "TelegramAlertItem": {
+        "additionalProperties": false,
+        "description": "A Telegram market alert (notify only, never trades).",
+        "properties": {
+          "coin": {
+            "title": "Coin",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last alert sent.",
+            "title": "Last Message"
+          },
+          "last_sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sent At"
+          },
+          "message": {
+            "description": "The owner's Telegram message, as typed.",
+            "title": "Message",
+            "type": "string"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "repeat": {
+            "description": "Every time (with a cooldown) rather than once.",
+            "title": "Repeat",
+            "type": "boolean"
+          },
+          "sent": {
+            "default": 0,
+            "description": "Telegram messages sent for this alert.",
+            "title": "Sent",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "watching",
+              "sent",
+              "expired",
+              "cancelled",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "watch": {
+            "description": "What is watched, e.g. 'SOL rises to $145'.",
+            "title": "Watch",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "message",
+          "coin",
+          "watch",
+          "repeat",
+          "state",
+          "received_at"
+        ],
+        "title": "TelegramAlertItem",
+        "type": "object"
+      },
+      "TelegramExchangeLine": {
+        "additionalProperties": false,
+        "properties": {
+          "button": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Button"
+          },
+          "speaker": {
+            "enum": [
+              "owner",
+              "bot"
+            ],
+            "title": "Speaker",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "speaker",
+          "text"
+        ],
+        "title": "TelegramExchangeLine",
+        "type": "object"
+      },
       "TelegramFilterOption": {
         "additionalProperties": false,
         "description": "One named choice for a Telegram filter and the stored values it stands for.",
@@ -55635,6 +56296,193 @@
           "values"
         ],
         "title": "TelegramFilterOption",
+        "type": "object"
+      },
+      "TelegramInstructionItem": {
+        "additionalProperties": false,
+        "properties": {
+          "coin": {
+            "title": "Coin",
+            "type": "string"
+          },
+          "conditions": {
+            "description": "Plain words, e.g. 'volume slows'.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Conditions",
+            "type": "array"
+          },
+          "entry": {
+            "description": "'now', 'rises to 3180' or 'falls to 3100'.",
+            "title": "Entry",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Message received to order acknowledged, when entered.",
+            "title": "Latency Ms"
+          },
+          "message": {
+            "description": "The owner's Telegram message, as typed.",
+            "title": "Message",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it was skipped or refused.",
+            "title": "Reason"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "enum": [
+                  "venue",
+                  "bot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Levels only: 'venue' rests on BloFin as a trigger order; 'bot' is watched by the bot's price feed.",
+            "title": "Route"
+          },
+          "side": {
+            "enum": [
+              "long",
+              "short"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "watching",
+              "triggered",
+              "entered",
+              "skipped",
+              "refused",
+              "expired",
+              "cancelled",
+              "closed",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "stop": {
+            "title": "Stop",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "message",
+          "coin",
+          "side",
+          "entry",
+          "stop",
+          "targets",
+          "conditions",
+          "state",
+          "received_at"
+        ],
+        "title": "TelegramInstructionItem",
+        "type": "object"
+      },
+      "TelegramInstructionsView": {
+        "additionalProperties": false,
+        "properties": {
+          "alerts": {
+            "description": "Market alerts (notify only, never trade).",
+            "items": {
+              "$ref": "#/components/schemas/TelegramAlertItem"
+            },
+            "title": "Alerts",
+            "type": "array"
+          },
+          "alerts_enabled": {
+            "default": false,
+            "description": "TELEGRAM_MARKET_ALERTS_ENABLED on this deployment.",
+            "title": "Alerts Enabled",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "TELEGRAM_TRADE_INSTRUCTIONS_ENABLED on this deployment.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "example": {
+            "description": "Guest sandbox only: a sample Telegram exchange.",
+            "items": {
+              "$ref": "#/components/schemas/TelegramExchangeLine"
+            },
+            "title": "Example",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TelegramInstructionItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "simulation": {
+            "description": "True in a guest sandbox: sample data, not real trades.",
+            "title": "Simulation",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "simulation",
+          "items"
+        ],
+        "title": "TelegramInstructionsView",
         "type": "object"
       },
       "TelegramMessageSwitches": {
@@ -56745,7 +57593,8 @@
             "default": "CanonicalTradePlanContentV1",
             "enum": [
               "CanonicalTradePlanContentV1",
-              "ManualDemoTradePlanV1"
+              "ManualDemoTradePlanV1",
+              "OwnerInstructionTradePlanV1"
             ],
             "title": "Schema Version",
             "type": "string"
@@ -57514,6 +58363,253 @@
           "approval_status"
         ],
         "title": "TradingAnalysisDetail",
+        "type": "object"
+      },
+      "TradingLimitsOverview": {
+        "additionalProperties": false,
+        "properties": {
+          "can_edit_risk": {
+            "default": false,
+            "title": "Can Edit Risk",
+            "type": "boolean"
+          },
+          "daily_budget_reached": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Budget Reached"
+          },
+          "daily_loss_budget_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Loss Budget Percent"
+          },
+          "daily_loss_used": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Loss Used"
+          },
+          "daily_loss_used_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Loss Used Percent"
+          },
+          "day_start_equity": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Start Equity"
+          },
+          "equity": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity"
+          },
+          "equity_as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity As Of"
+          },
+          "equity_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "blofin_demo",
+                  "sample"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity Source"
+          },
+          "equity_stale": {
+            "default": false,
+            "title": "Equity Stale",
+            "type": "boolean"
+          },
+          "grade_risk_overrides": {
+            "additionalProperties": {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            "title": "Grade Risk Overrides",
+            "type": "object"
+          },
+          "grades_gate_entries": {
+            "default": false,
+            "title": "Grades Gate Entries",
+            "type": "boolean"
+          },
+          "is_sample": {
+            "default": false,
+            "title": "Is Sample",
+            "type": "boolean"
+          },
+          "kill_switch_basis": {
+            "default": "simulator_books",
+            "enum": [
+              "demo_equity",
+              "simulator_books"
+            ],
+            "title": "Kill Switch Basis",
+            "type": "string"
+          },
+          "kill_switch_threshold_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kill Switch Threshold Percent"
+          },
+          "kill_switch_tripped_today": {
+            "default": false,
+            "title": "Kill Switch Tripped Today",
+            "type": "boolean"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Limitations",
+            "type": "array"
+          },
+          "pnl_today": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl Today"
+          },
+          "pnl_today_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl Today Percent"
+          },
+          "practice_account_linked": {
+            "default": false,
+            "title": "Practice Account Linked",
+            "type": "boolean"
+          },
+          "risk_model": {
+            "default": "legacy",
+            "enum": [
+              "demo_v2",
+              "legacy"
+            ],
+            "title": "Risk Model",
+            "type": "string"
+          },
+          "risk_per_trade_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Per Trade Percent"
+          },
+          "room_for_full_trade": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room For Full Trade"
+          },
+          "sfp_risk_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sfp Risk Percent"
+          },
+          "simulator_equity_stop_percent": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Simulator Equity Stop Percent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "simulator_equity_stop_percent"
+        ],
+        "title": "TradingLimitsOverview",
         "type": "object"
       },
       "TradingNarrativeDetail": {
@@ -68135,6 +69231,58 @@
         ]
       }
     },
+    "/autonomous/limits": {
+      "get": {
+        "operationId": "get_trading_limits_overview_autonomous_limits_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradingLimitsOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Limits the demo bot trades under, in percent of live demo equity (read-only)",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
+    "/autonomous/price-source": {
+      "get": {
+        "operationId": "get_price_source_autonomous_price_source_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceSourceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Which price source the bot reads (read-only)",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
     "/autonomous/settings": {
       "get": {
         "operationId": "get_autonomous_trading_settings_autonomous_settings_get",
@@ -68293,6 +69441,32 @@
           }
         ],
         "summary": "Trades and stats per strategy",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
+    "/autonomous/telegram-instructions": {
+      "get": {
+        "operationId": "get_telegram_instructions_autonomous_telegram_instructions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramInstructionsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Telegram trade instructions (read-only)",
         "tags": [
           "autonomous-trading"
         ]
@@ -70669,6 +71843,33 @@
           }
         ],
         "summary": "Fetch and save BloFin demo balances and positions",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/dashboard/open-positions": {
+      "get": {
+        "description": "Owner only. A guest sandbox gets its own sample trades, never a real account's.",
+        "operationId": "dashboard_open_positions_dashboard_open_positions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardOpenPositions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Open positions with stop, targets and unrealized P&L (read-only, from saved data)",
         "tags": [
           "dashboard"
         ]

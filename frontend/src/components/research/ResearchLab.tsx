@@ -1,3 +1,5 @@
+"use client";
+
 import { ClipboardCheck, FileLock, GitCompareArrows, Lock, Receipt } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import Link from "next/link";
@@ -8,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { PageHeader } from "@/components/ui/page-header";
 import { SectionHeader } from "@/components/ui/section-header";
+import { useGuestSandbox } from "@/hooks/useGuestSandbox";
 import {
   formatInterval,
   formatR,
@@ -16,6 +19,7 @@ import {
   setLabel,
   versionLabel,
 } from "@/lib/research-lab";
+import { SAMPLE_RUN_TITLE } from "@/lib/research-lab/run-detail";
 
 export const RESEARCH_LAB_INTRO =
   "Every strategy idea is pre-registered, tested on two years of trades, and confirmed once on locked, unseen 2020-2023 data. Pass or fail, every run is logged here.";
@@ -82,6 +86,38 @@ function Idea({ run }: { run: ResearchRun }) {
     </div>
   );
 }
+
+export const SAMPLE_RUN_INTRO =
+  `Sample data. An example of what each test shows: "${SAMPLE_RUN_TITLE}", replayed on made-up trades and prices. ` +
+  "Open a trade to see it under the current rules and under the idea, side by side. The real runs are listed below.";
+
+/**
+ * The demo's sample run, as a run row for RunDetail's sample mode, which reads only `title`.
+ * The other fields are placeholders: never render this row as a real run (RunCard, tables).
+ */
+const SAMPLE_RUN: ResearchRun = {
+  key: "sample",
+  timestamp: "",
+  title: SAMPLE_RUN_TITLE,
+  hypothesis: null,
+  set: "dev",
+  slippageBps: 0,
+  trades: 0,
+  tradesTaken: 0,
+  rPerTradeBase: 0,
+  rPerTradeCandidate: 0,
+  diff: 0,
+  ciLow: 0,
+  ciHigh: 0,
+  losersFixed: 0,
+  winnersBroken: 0,
+  periodsBetter: 0,
+  periodsTotal: 0,
+  passed: false,
+  fingerprint: "sample",
+  ideaIds: [],
+  detail: null,
+};
 
 export const RUN_DETAIL_ID = "research-run-detail";
 
@@ -161,6 +197,7 @@ function RunCard({ run, link = true }: { run: ResearchRun; link?: boolean }) {
 
 /** Read-only view of the trade lab: method, pass rule, every run, key findings. */
 export function ResearchLab({ data, focusKey = null }: { data: ResearchLabData; focusKey?: string | null }) {
+  const { isGuest } = useGuestSandbox();
   const passed = data.runs.filter((run) => run.passed).length;
   const focused = focusKey ? data.runs.find((run) => run.key === focusKey) ?? null : null;
   const updated = formatDay(data.updated);
@@ -227,6 +264,14 @@ export function ResearchLab({ data, focusKey = null }: { data: ResearchLabData; 
             <RunCard run={focused} link={false} />
           </ul>
           <RunDetail key={focused.key} run={focused} />
+        </section>
+      ) : null}
+
+      {isGuest ? (
+        <section className="space-y-3" aria-labelledby="research-sample-run" data-testid="research-sample-run">
+          <SectionHeader title="Sample run (demo)" headingId="research-sample-run" />
+          <p className="text-caption text-text-muted">{SAMPLE_RUN_INTRO}</p>
+          <RunDetail run={SAMPLE_RUN} sample />
         </section>
       ) : null}
 

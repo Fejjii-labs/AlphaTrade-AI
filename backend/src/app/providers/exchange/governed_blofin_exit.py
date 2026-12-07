@@ -190,7 +190,19 @@ def reconcile_demo_exit(
     if not entry.fills or entry.status not in {"filled", "canceled", "cancelled", "expired"}:
         return None  # A live entry remainder can still add exposure.
     from app.providers.exchange.governed_blofin_partial_exits import backup_stop_client_id
+    from app.providers.exchange.governed_blofin_trigger import (
+        trigger_client_order_id,
+        venue_trigger,
+    )
     from app.services.partial_exits.paper_terms import is_ladder_payload
+
+    # A fired BloFin trigger (Telegram level instruction): BloFin's market order has an
+    # empty clientOrderId and names ours in algoClientOrderId; its attached stop is a
+    # TP/SL whose sourceOrderId is that market order (its tpslId is not the one in the
+    # order's attachAlgoOrders: measured). The trade starts when that order was
+    # created, not when the trigger was armed (maybe hours earlier).
+    fired_trigger = venue_trigger(plan) is not None
+    since = entry.created_at if fired_trigger and entry.created_at is not None else plan.valid_from
 
     risk_payload = plan.model_dump(mode="json").get("risk_and_exits")
     ladder = isinstance(risk_payload, dict) and is_ladder_payload(risk_payload)
@@ -232,7 +244,7 @@ def reconcile_demo_exit(
         ):
             return None
     last_entry = max(fill.occurred_at for fill in entry.fills)
-    begin = str(int(plan.valid_from.timestamp() * 1000))
+    begin = str(int(since.timestamp() * 1000))
     # Audit M-3: page the history (a busy coin can pass 100 rows) and ignore every
     # order created after this trade was fully closed (a later trade or a hand-placed
     # order on the same coin), which made the proof refuse forever.
@@ -265,8 +277,14 @@ def reconcile_demo_exit(
             raise ValueError("Incomplete or duplicate demo order history.")
         order_ids.add(order_id)
         if order_id == entry.order_id:
+            entry_identity = (
+                row.get("clientOrderId") in (None, "")
+                and row.get("algoClientOrderId") == trigger_client_order_id(plan)
+                if fired_trigger
+                else row.get("clientOrderId") == entry.client_order_id
+            )
             if (
-                row.get("clientOrderId") != entry.client_order_id
+                not entry_identity
                 or row.get("instId") != plan.execution_instrument
                 or row.get("side") != ("buy" if plan.side is EntrySide.BUY else "sell")
                 or row.get("positionSide") != "net"
@@ -295,7 +313,7 @@ def reconcile_demo_exit(
             or not (row.get("reduceOnly") is True or row.get("reduceOnly") == "true")
             or row.get("state") not in {"filled", *_CANCELLED}
             or filled <= 0
-            or _time(row.get("createTime")) < plan.valid_from
+            or _time(row.get("createTime")) < since
         ):
             raise ValueError("Unexplained demo account activity; exit remains held.")
         category = str(row.get("orderCategory", ""))
@@ -396,7 +414,45 @@ def reconcile_demo_exit(
     if len({(f.order_id, f.trade_id) for f in fills}) != len(fills):
         raise ValueError("Duplicate demo exit fill identity.")
     protection_ids: list[str] = []
-    if trigger_categories and ladder:
+    # Closing orders fired by the trigger's own attached stop (a ladder keeps it only
+    # until the bot's backup stop rests, so either one may have closed the trade).
+    # Each named TP/SL is read by its id; it is the attached stop only when BloFin
+    # names our entry as its sourceOrderId. Any other id is left to the backup check.
+    by_attached: set[str] = set()
+    if fired_trigger and ladder and trigger_categories:
+        for tpsl_id in sorted({t for _, t in exit_order_protection_ids}):
+            effective = [
+                row
+                for row in _account_rows(
+                    client.request(
+                        "GET",
+                        "/api/v1/trade/orders-tpsl-history",
+                        params={"tpslId": tpsl_id, "limit": "100"},
+                        signed=True,
+                    )
+                )
+                if row.get("state") == "effective" and row.get("tpslId") == tpsl_id
+            ]
+            if len(effective) != 1 or effective[0].get("sourceOrderId") != entry.order_id:
+                continue
+            row = effective[0]
+            if (
+                row.get("clientOrderId") not in (None, "")
+                or row.get("instId") != plan.execution_instrument
+                or row.get("side") != opposite
+                or str(row.get("reduceOnly")).lower() != "true"
+                or row.get("slTriggerPrice") in (None, "")
+                or not no_looser(Decimal(str(row["slTriggerPrice"])))
+                or _time(row.get("createTime")) < since
+            ):
+                raise ValueError("Effective attached stop lineage mismatch.")
+            by_attached |= {o for o, t in exit_order_protection_ids if t == tpsl_id}
+            protection_ids.append(tpsl_id)
+    backup_named = [(o, t) for o, t in exit_order_protection_ids if o not in by_attached]
+    backup_closed = bool(backup_named) or any(
+        f.category == "sl" and f.order_id not in by_attached for f in fills
+    )
+    if trigger_categories and ladder and backup_closed:
         backup = [
             row
             for row in _account_rows(
@@ -412,7 +468,10 @@ def reconcile_demo_exit(
         if len(backup) != 1:
             raise ValueError("Ambiguous effective backup stop history.")
         row = backup[0]
-        stop_fills = sum((f.quantity for f in fills if f.category == "sl"), Decimal("0"))
+        stop_fills = sum(
+            (f.quantity for f in fills if f.category == "sl" and f.order_id not in by_attached),
+            Decimal("0"),
+        )
         trigger_type = row.get("triggerType")
         if (
             not row.get("tpslId")
@@ -429,13 +488,13 @@ def reconcile_demo_exit(
                 row.get("actualSize") not in (None, "")
                 and _positive(row.get("actualSize")) != stop_fills
             )
-            or _time(row.get("createTime")) < plan.valid_from
+            or _time(row.get("createTime")) < since
             # Every closing order that names a TPSL must name this backup stop.
-            or any(tpsl != row.get("tpslId") for _, tpsl in exit_order_protection_ids)
+            or any(tpsl != row.get("tpslId") for _, tpsl in backup_named)
         ):
             raise ValueError("Effective backup stop lineage mismatch.")
         protection_ids.append(str(row["tpslId"]))
-    elif trigger_categories:
+    elif trigger_categories and not ladder:
         named = {tpsl_id for _, tpsl_id in exit_order_protection_ids}
 
         def tpsl_history(params: dict[str, str]) -> list[dict[str, Any]]:
@@ -480,17 +539,25 @@ def reconcile_demo_exit(
             <= _time(row.get("createTime"))
             <= entry_created + ATTACHED_TPSL_WINDOW
         )
+        # A fired trigger's attached TP/SL names its market order as the source.
+        source_lineage = (
+            via_named
+            and fired_trigger
+            and row.get("clientOrderId") in (None, "")
+            and row.get("sourceOrderId") == entry.order_id
+            and str(row.get("reduceOnly")).lower() == "true"
+        )
         trigger_type = row.get("triggerType")
         if (
             not row.get("tpslId")
-            or not (client_lineage or attached_lineage)
+            or not (client_lineage or attached_lineage or source_lineage)
             or (trigger_type not in (None, "") and trigger_type not in trigger_categories)
             or row.get("instId") != plan.execution_instrument
             or row.get("side") != opposite
             or row.get("positionSide") != "net"
             or row.get("marginMode") != expected_margin
             or _positive(row.get("actualSize")) != quantity
-            or _time(row.get("createTime")) < plan.valid_from
+            or _time(row.get("createTime")) < since
         ):
             raise ValueError("Effective protection lineage mismatch.")
         for category in trigger_categories:

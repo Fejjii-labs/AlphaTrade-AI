@@ -183,6 +183,23 @@ class SlidingWeightBudget:
     _events: deque[tuple[float, int]] = field(default_factory=deque)
     _clock: Callable[[], float] = time.monotonic
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    # Startup ramp: only ``_ramp_share`` of the minute and burst caps until
+    # ``_ramp_until``. The IP's minute window still holds what the previous
+    # instance sent; a fresh budget does not know that (7 Dec 2026 redeploy).
+    _ramp_until: float | None = None
+    _ramp_share: float = 1.0
+
+    def start_ramp(self, seconds: float, share: float) -> None:
+        """Cap the budget at ``share`` of its limits for the next ``seconds``."""
+
+        with self._lock:
+            self._ramp_until = self._clock() + max(seconds, 0.0)
+            self._ramp_share = min(max(share, 0.05), 1.0)
+
+    def _scale(self, now: float) -> float:
+        if self._ramp_until is None or now >= self._ramp_until:
+            return 1.0
+        return self._ramp_share
 
     def used(self, now: float | None = None) -> int:
         with self._lock:
@@ -203,7 +220,6 @@ class SlidingWeightBudget:
 
         if weight < 1:
             raise ValueError("request weight must be >= 1")
-        ceiling = max(weight, int(self.limit * BULK_SHARE_OF_BUDGET)) if bulk else self.limit
         if weight > self.limit:
             raise RateLimitedError(
                 "A single read exceeds the Binance request-weight budget.",
@@ -214,6 +230,8 @@ class SlidingWeightBudget:
             with self._lock:
                 now = self._clock()
                 self._evict(now)
+                limit = self.limit * self._scale(now)
+                ceiling = max(weight, int(limit * BULK_SHARE_OF_BUDGET) if bulk else int(limit))
                 burst_wait = self._burst_wait(now, weight, bulk=bulk)
                 if self._used_unlocked(now) + weight <= ceiling and burst_wait is None:
                     self._events.append((now, weight))
@@ -244,7 +262,7 @@ class SlidingWeightBudget:
 
         if self.burst_share <= 0 or self.burst_seconds <= 0:
             return None
-        cap = int(self.limit * self.burst_share)
+        cap = int(self.limit * self.burst_share * self._scale(now))
         cap = max(weight, int(cap * BULK_SHARE_OF_BUDGET) if bulk else cap)
         recent = [(stamp, used) for stamp, used in self._events if stamp > now - self.burst_seconds]
         if sum(used for _stamp, used in recent) + weight <= cap:
