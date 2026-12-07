@@ -524,7 +524,11 @@ def test_an_ambiguous_send_is_resolved_by_client_id_after_the_absence_window(
 ) -> None:
     from app.providers.exchange import demo_reconciliation
 
-    for trace, expected in ((None, "unsent"), ("order_detail", "entered")):
+    for trace, expected in (
+        (None, "unsent"),
+        ("order_detail", "entered"),
+        ("pending_orders_unreadable", "pending"),  # a full page proves nothing
+    ):
         venue = Venue(PRICE, behavior="restart", leverage="10", margin_mode="isolated")
         _factory, _settings, venue, _provider, executor = _world(venue=venue)
         identity = uuid4()
