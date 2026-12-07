@@ -29,6 +29,7 @@ def _env_example_values() -> dict[str, str]:
         "LLM_TIER_B_MODEL",
         "AGENT_REASONING_MODEL",
         "EMBEDDINGS_MODEL",
+        "JUDGE_MODEL",
     ],
 )
 def test_env_example_model_matches_settings_default(env_key: str) -> None:
