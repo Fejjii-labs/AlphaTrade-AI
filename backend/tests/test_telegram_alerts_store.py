@@ -342,7 +342,7 @@ def test_card_shows_alerts_and_the_guest_demo_has_one(world: SimpleNamespace) ->
     assert texts[index + 1].startswith("🔔 Alert set: SOL rises to $185")
     assert demo.example[index + 1].button == "Cancel"
     assert texts[index + 2].startswith("🔔 SOL rose to $185")
-    assert texts[-1].startswith("Skipped: price sliced through the level")
+    assert any(text.startswith("Skipped: price sliced through the level") for text in texts)
 
 
 def test_a_failed_send_keeps_the_alert_armed_and_retries_then_gives_up(

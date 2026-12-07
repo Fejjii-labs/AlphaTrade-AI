@@ -9,6 +9,38 @@ export type DemoBotRiskSettings = {
   grades_gate_entries: boolean;
 };
 
+/** GET /autonomous/limits: what the demo bot trades under, in percent of live demo equity. */
+export type TradingLimitsOverview = {
+  is_sample: boolean;
+  risk_model: "demo_v2" | "legacy";
+  /** This workspace owns the BloFin practice account. */
+  practice_account_linked: boolean;
+  /** Only the configured risk owner may change the bot's risk per trade. */
+  can_edit_risk: boolean;
+  equity: string | null;
+  equity_as_of: string | null;
+  equity_source: "blofin_demo" | "sample" | null;
+  equity_stale: boolean;
+  day_start_equity: string | null;
+  pnl_today: string | null;
+  pnl_today_percent: string | null;
+  risk_per_trade_percent: string | null;
+  grade_risk_overrides: Record<string, string>;
+  grades_gate_entries: boolean;
+  sfp_risk_percent: string | null;
+  daily_loss_budget_percent: string | null;
+  daily_loss_used: string | null;
+  daily_loss_used_percent: string | null;
+  daily_budget_reached: boolean | null;
+  /** False when used + one full trade's risk would pass the budget (the server's refusal rule). */
+  room_for_full_trade: boolean | null;
+  kill_switch_threshold_percent: string | null;
+  kill_switch_basis: "demo_equity" | "simulator_books";
+  kill_switch_tripped_today: boolean;
+  simulator_equity_stop_percent: string;
+  limitations: string[];
+};
+
 export type RiskSeverity = "info" | "low" | "medium" | "high" | "critical";
 export type TradeDirection = "long" | "short";
 export type ProposalStatus =

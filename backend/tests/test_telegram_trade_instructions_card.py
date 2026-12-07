@@ -119,6 +119,8 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
         session.commit()
         view = telegram_instructions_view(session, _settings(False), organization_id=guest)
         owner = telegram_instructions_view(session, _settings(False), organization_id=world.org)
+        flagged = _settings(False).model_copy(update={"telegram_strategy_control_enabled": True})
+        owner_flagged = telegram_instructions_view(session, flagged, organization_id=world.org)
     assert view.simulation and view.enabled
     states = {item.state for item in view.items}
     assert {"entered", "skipped", "watching", "expired", "cancelled"} == states
@@ -136,6 +138,11 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
     assert texts[3] == "long ETH @3300 sl 3240 instant"
     assert "Resting on BloFin at 3,300 (fills instantly when touched)" in texts[4]
     assert texts[5] == "✅ Entered at 3,300 (BloFin trigger, filled in 37 ms)"
-    assert texts[-1].startswith("Skipped: price sliced through the level")
+    assert any(text.startswith("Skipped: price sliced through the level") for text in texts)
+    # Per-coin strategy control, as a labelled sample exchange with its Undo button.
+    strategy = texts.index("turn off Nested on HYPE")
+    assert view.example[strategy + 1].button == "Undo"
     # The guest's samples never leak into another organization.
     assert owner.items == []
+    # The sample exchange is for guests only, even with the strategy-control flag on.
+    assert owner_flagged.example == [] and not owner_flagged.simulation

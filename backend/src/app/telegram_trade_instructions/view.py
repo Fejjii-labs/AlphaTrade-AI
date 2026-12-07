@@ -79,7 +79,8 @@ def telegram_instructions_view(
         enabled=settings.telegram_trade_instructions_enabled or guest,
         simulation=guest,
         items=items,
-        example=_example(items, alerts) if guest else [],
+        # The sample exchange is the guest sandbox's simulation only.
+        example=[*_example(items, alerts), *_strategy_example()] if guest else [],
         alerts_enabled=settings.telegram_market_alerts_enabled or guest,
         alerts=alerts,
     )
@@ -256,3 +257,14 @@ def _example(
             )
         )
     return lines
+
+
+def _strategy_example() -> list[TelegramExchangeLine]:
+    """Per-coin strategy control, as a sample exchange (no account data)."""
+
+    from app.telegram_trade_instructions.strategy_control import sample_exchange
+
+    return [
+        TelegramExchangeLine(speaker=speaker, text=text, button=button)
+        for speaker, text, button in sample_exchange()
+    ]
