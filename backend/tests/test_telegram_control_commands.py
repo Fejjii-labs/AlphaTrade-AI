@@ -1130,3 +1130,19 @@ def test_guest_sample_shows_the_commands_with_sample_data() -> None:
     assert "Now: BTC, ZEC, ETH, SOL, LINK" in lines[1][1]
     assert "+0.57R (+$17.00)" in lines[3][1]  # dollars next to the R
     assert "Daily budget" in lines[5][1]
+
+
+def test_with_the_conversation_brain_on_status_questions_go_to_the_brain(env: Env) -> None:
+    calls: list[str] = []
+    reader = StatusIntentReader(complete=lambda m, p, c: calls.append(m) or '{"intent": "other"}')
+    handler, _replier = _handler(
+        env,
+        llm=reader,
+        telegram_status_llm_fallback_enabled=True,
+        telegram_conversation_enabled=True,
+    )
+    for text in ("what was my last trade?", "how does the kill switch work?"):
+        assert not handler.claims_message(text)  # the brain answers, never "didn't catch that"
+        assert not handler.handle_message(update_id=1, message_id="m", text=text)
+    assert calls == []
+    assert handler.claims_message("status")  # exact commands keep the fast path
