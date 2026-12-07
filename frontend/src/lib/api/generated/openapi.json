@@ -45642,6 +45642,187 @@
         "title": "PreflightReport",
         "type": "object"
       },
+      "PriceSourceSwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "coin_count": {
+            "default": 0,
+            "description": "How many coins moved; 'coins' may list fewer when there are many.",
+            "title": "Coin Count",
+            "type": "integer"
+          },
+          "coins": {
+            "description": "Coins that moved when only some did (to 'mixed'); empty means all coins.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Coins",
+            "type": "array"
+          },
+          "from_source": {
+            "enum": [
+              "binance",
+              "bybit",
+              "mixed",
+              "paused",
+              "switching"
+            ],
+            "title": "From Source",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "banned",
+                  "rate_limited",
+                  "on_hold",
+                  "unreachable",
+                  "recovered",
+                  "restart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "to_source": {
+            "enum": [
+              "binance",
+              "bybit",
+              "mixed",
+              "paused",
+              "switching"
+            ],
+            "title": "To Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "from_source",
+          "to_source"
+        ],
+        "title": "PriceSourceSwitch",
+        "type": "object"
+      },
+      "PriceSourceView": {
+        "additionalProperties": false,
+        "properties": {
+          "backup_coin_count": {
+            "default": 0,
+            "description": "How many coins are on Bybit; 'backup_coins' may list fewer.",
+            "title": "Backup Coin Count",
+            "type": "integer"
+          },
+          "backup_coins": {
+            "description": "Coins read from Bybit while the state is 'mixed'.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Backup Coins",
+            "type": "array"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The worker's last report, also when it is too old to trust.",
+            "title": "Checked At"
+          },
+          "others_paused": {
+            "default": false,
+            "description": "'mixed' only: Binance refuses reads, so the other coins are paused.",
+            "title": "Others Paused",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "banned",
+                  "rate_limited",
+                  "on_hold",
+                  "unreachable",
+                  "recovered",
+                  "restart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the bot is not on Binance alone; null on Binance.",
+            "title": "Reason"
+          },
+          "simulation": {
+            "default": false,
+            "description": "Guest demo: sample data, not real.",
+            "title": "Simulation",
+            "type": "boolean"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "binance",
+                  "bybit",
+                  "mixed",
+                  "paused",
+                  "switching"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "unknown",
+                "type": "string"
+              }
+            ],
+            "description": "'unknown' when the worker has not reported recently: never a guess.",
+            "title": "State"
+          },
+          "switches": {
+            "description": "The last few switches, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/PriceSourceSwitch"
+            },
+            "title": "Switches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "PriceSourceView",
+        "type": "object"
+      },
       "PriorityFactor": {
         "additionalProperties": false,
         "description": "A single explainable contributor to an item's priority score.",
@@ -55958,6 +56139,40 @@
         "title": "TelegramAlertDeliveryResponse",
         "type": "object"
       },
+      "TelegramExchangeLine": {
+        "additionalProperties": false,
+        "properties": {
+          "button": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Button"
+          },
+          "speaker": {
+            "enum": [
+              "owner",
+              "bot"
+            ],
+            "title": "Speaker",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "speaker",
+          "text"
+        ],
+        "title": "TelegramExchangeLine",
+        "type": "object"
+      },
       "TelegramFilterOption": {
         "additionalProperties": false,
         "description": "One named choice for a Telegram filter and the stored values it stands for.",
@@ -55982,6 +56197,163 @@
           "values"
         ],
         "title": "TelegramFilterOption",
+        "type": "object"
+      },
+      "TelegramInstructionItem": {
+        "additionalProperties": false,
+        "properties": {
+          "coin": {
+            "title": "Coin",
+            "type": "string"
+          },
+          "conditions": {
+            "description": "Plain words, e.g. 'volume slows'.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Conditions",
+            "type": "array"
+          },
+          "entry": {
+            "description": "'now', 'rises to 3180' or 'falls to 3100'.",
+            "title": "Entry",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Message received to order acknowledged, when entered.",
+            "title": "Latency Ms"
+          },
+          "message": {
+            "description": "The owner's Telegram message, as typed.",
+            "title": "Message",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it was skipped or refused.",
+            "title": "Reason"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "long",
+              "short"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "watching",
+              "triggered",
+              "entered",
+              "skipped",
+              "refused",
+              "expired",
+              "cancelled",
+              "closed",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "stop": {
+            "title": "Stop",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "message",
+          "coin",
+          "side",
+          "entry",
+          "stop",
+          "targets",
+          "conditions",
+          "state",
+          "received_at"
+        ],
+        "title": "TelegramInstructionItem",
+        "type": "object"
+      },
+      "TelegramInstructionsView": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "description": "TELEGRAM_TRADE_INSTRUCTIONS_ENABLED on this deployment.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "example": {
+            "description": "Guest sandbox only: a sample Telegram exchange.",
+            "items": {
+              "$ref": "#/components/schemas/TelegramExchangeLine"
+            },
+            "title": "Example",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TelegramInstructionItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "simulation": {
+            "description": "True in a guest sandbox: sample data, not real trades.",
+            "title": "Simulation",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "simulation",
+          "items"
+        ],
+        "title": "TelegramInstructionsView",
         "type": "object"
       },
       "TelegramMessageSwitches": {
@@ -57092,7 +57464,8 @@
             "default": "CanonicalTradePlanContentV1",
             "enum": [
               "CanonicalTradePlanContentV1",
-              "ManualDemoTradePlanV1"
+              "ManualDemoTradePlanV1",
+              "OwnerInstructionTradePlanV1"
             ],
             "title": "Schema Version",
             "type": "string"
@@ -68734,6 +69107,32 @@
         ]
       }
     },
+    "/autonomous/price-source": {
+      "get": {
+        "operationId": "get_price_source_autonomous_price_source_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceSourceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Which price source the bot reads (read-only)",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
     "/autonomous/settings": {
       "get": {
         "operationId": "get_autonomous_trading_settings_autonomous_settings_get",
@@ -68892,6 +69291,32 @@
           }
         ],
         "summary": "Trades and stats per strategy",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
+    "/autonomous/telegram-instructions": {
+      "get": {
+        "operationId": "get_telegram_instructions_autonomous_telegram_instructions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramInstructionsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Telegram trade instructions (read-only)",
         "tags": [
           "autonomous-trading"
         ]

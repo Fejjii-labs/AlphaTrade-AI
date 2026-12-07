@@ -1314,6 +1314,73 @@ export interface DemoCloseTradesView {
   items: DemoCloseTrade[];
 }
 
+/** One Telegram trade instruction on the Bot page card (GET /autonomous/telegram-instructions). */
+export interface TelegramInstructionItem {
+  id: string;
+  message: string;
+  coin: string;
+  side: "long" | "short";
+  entry: string;
+  stop: string;
+  targets: string[];
+  conditions: string[];
+  state: "watching" | "triggered" | "entered" | "skipped" | "refused" | "expired" | "cancelled" | "closed" | "failed";
+  reason?: string | null;
+  received_at: string;
+  expires_at?: string | null;
+  latency_ms?: number | null;
+}
+
+/** One line of the guest demo's sample Telegram exchange. */
+export interface TelegramExchangeLine {
+  speaker: "owner" | "bot";
+  text: string;
+  button?: string | null;
+}
+
+/** GET /autonomous/telegram-instructions: owner's instructions, or a guest sandbox's samples. */
+export interface TelegramInstructionsView {
+  enabled: boolean;
+  simulation: boolean;
+  items: TelegramInstructionItem[];
+  example: TelegramExchangeLine[];
+}
+
+/**
+ * Which venue the bot reads prices from. "mixed": some coins on the Bybit backup;
+ * "switching": Binance refuses reads and no coin has moved yet; "paused": no backup set up.
+ */
+export type PriceSourceState = "binance" | "bybit" | "mixed" | "paused" | "switching";
+export type PriceSourceReason = "banned" | "rate_limited" | "on_hold" | "unreachable" | "recovered" | "restart";
+
+/** One switch between price sources (newest first in `PriceSourceView.switches`). */
+export interface PriceSourceSwitch {
+  at: string;
+  from_source: PriceSourceState;
+  to_source: PriceSourceState;
+  reason?: PriceSourceReason | null;
+  /** Coins that moved when only some did; empty means all coins. */
+  coins?: string[];
+  /** How many coins moved; `coins` may list fewer. */
+  coin_count?: number;
+}
+
+/** GET /autonomous/price-source: the worker's report, or a guest sandbox's sample. */
+export interface PriceSourceView {
+  /** "unknown" when the worker has not reported recently (never a guess). */
+  state: PriceSourceState | "unknown";
+  since?: string | null;
+  reason?: PriceSourceReason | null;
+  backup_coins?: string[];
+  /** How many coins are on Bybit; `backup_coins` may list fewer. */
+  backup_coin_count?: number;
+  /** "mixed" only: Binance refuses reads, so the other coins are paused. */
+  others_paused?: boolean;
+  checked_at?: string | null;
+  simulation?: boolean;
+  switches?: PriceSourceSwitch[];
+}
+
 /** Journal-trade totals for one strategy (GET /autonomous/strategy-stats). */
 export interface StrategyTradeStats {
   closed_trades: number;

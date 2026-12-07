@@ -1,0 +1,736 @@
+"""Handle trade instructions from the bound owner chat. No confirmation step.
+
+``TelegramPaperActivation`` has already checked the update comes from the bound
+recipient chat. Order of work for one message: claim the update row (a replay
+stops here), parse, validate, size, arm through the executor, reply. Every
+stage is timed. Without an executor nothing is armed and the reply says so.
+
+The executor is the only path to the venue and runs the existing governed
+BloFin DEMO claim (kill switch, epoch, risk caps, daily loss, one entry per
+coin); this module never sends an order itself.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Protocol
+from uuid import UUID
+
+import httpx
+import structlog
+
+from app.core.config import Settings
+from app.db.telegram_trade_instructions import (
+    OPEN_STATES,
+    STATE_ANSWERED,
+    STATE_ARMED,
+    STATE_CANCELLED,
+    STATE_ENTERED,
+    STATE_EXPIRED,
+    STATE_FAILED,
+    STATE_REFUSED,
+    STATE_TRIGGERED,
+)
+from app.telegram_trade_instructions import messages
+from app.telegram_trade_instructions.contracts import (
+    CancelCommand,
+    ListCommand,
+    NeedsInput,
+    NotAnInstruction,
+    RiskSpec,
+    TradeInstruction,
+)
+from app.telegram_trade_instructions.llm_fallback import LlmInstructionReader, imperative
+from app.telegram_trade_instructions.parser import claims, parse
+from app.telegram_trade_instructions.rehydrate import NotResumableError, armed_plan_from_row
+from app.telegram_trade_instructions.store import ArmedRow, InstructionStore
+from app.telegram_trade_instructions.validation import (
+    ArmedPlan,
+    InstructionLimits,
+    MarketReference,
+    Refusal,
+    validate,
+)
+
+logger = structlog.get_logger(__name__)
+
+
+class StageClock:
+    """Milliseconds since the update was received, per stage."""
+
+    def __init__(
+        self, started: float | None = None, *, clock: Callable[[], float] = time.monotonic
+    ):
+        self._clock = clock
+        self._start = clock() if started is None else started
+        self.stages: dict[str, int] = {}
+
+    def mark(self, stage: str) -> int:
+        elapsed = round((self._clock() - self._start) * 1000)
+        self.stages[stage] = elapsed
+        return elapsed
+
+
+@dataclass(frozen=True, slots=True)
+class ArmResult:
+    """What the executor did: ``armed``, ``entered``, ``refused``, ``failed``, or ``skipped``
+    (a watched level whose conditions ended it before any trigger)."""
+
+    state: str
+    reason: str | None = None
+    message: str | None = None
+    venue_algo_id: str | None = None
+    execution_command_id: UUID | None = None
+    # The plan as finally sent or watched (structure take-profits, guards), when it
+    # differs from the validated one; the reply shows this one.
+    plan: ArmedPlan | None = None
+
+
+class InstructionExecutor(Protocol):
+    """The governed BloFin DEMO path (phase 1b/1c). Refuses anything but the demo host."""
+
+    def reference(self, instrument: str) -> MarketReference: ...
+
+    def risk_budget(self, risk: RiskSpec) -> Decimal | Refusal: ...
+
+    def arm(
+        self, plan: ArmedPlan, *, instruction_id: UUID, risk_usd: Decimal, stages: StageClock
+    ) -> ArmResult: ...
+
+    def cancel(self, view: messages.InstructionView) -> bool:
+        """True once nothing rests on the venue for this instruction (read back)."""
+        ...
+
+
+class Replier(Protocol):
+    def send(self, *, text: str, keyboard: dict[str, object] | None = None) -> bool: ...
+
+    def answer_callback(self, *, callback_query_id: str, text: str) -> None: ...
+
+    def edit(self, *, message_id: str, text: str) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class InstructionRecipient:
+    organization_id: UUID
+    user_id: UUID
+    bot_id: str
+    chat_id: str
+
+
+@dataclass(slots=True)
+class _Reply:
+    text: str
+    keyboard: dict[str, object] | None = None
+    fields: dict[str, object] = field(default_factory=dict)
+
+
+# A row still ``triggered`` this long after its trigger had its entry interrupted.
+TRIGGER_RECOVERY_SECONDS = 120
+_RECOVERY_SCAN_LIMIT = 200
+
+_CANCELLED = "cancelled"
+_TOO_LATE = "too_late"
+_VENUE_FAILED = "venue_failed"
+
+
+class TradeInstructionInbound:
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        store: InstructionStore,
+        replier: Replier,
+        recipient: InstructionRecipient,
+        executor: InstructionExecutor | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        llm: LlmInstructionReader | None = None,
+    ) -> None:
+        self._settings = settings
+        self._store = store
+        self._replier = replier
+        self._recipient = recipient
+        self._executor = executor
+        self._clock = clock
+        self._llm = llm
+
+    @property
+    def limits(self) -> InstructionLimits:
+        return InstructionLimits(
+            max_distance_percent=self._settings.telegram_trade_max_distance_percent,
+            max_stop_percent=self._settings.telegram_trade_max_stop_percent,
+            max_expiry=timedelta(hours=self._settings.telegram_trade_max_expiry_hours),
+        )
+
+    @property
+    def coins(self) -> frozenset[str]:
+        return frozenset(coin.upper() for coin in self._settings.telegram_trade_coins)
+
+    def _price_hint(self, coin: str) -> Decimal | None:
+        """A cached price (no venue call) to read ``185,190`` vs ``98,500``."""
+
+        cached = getattr(self._executor, "cached_price", None)
+        if not callable(cached):
+            return None
+        try:
+            value = cached(f"{coin}-USDT")
+        except Exception:
+            return None
+        return value if isinstance(value, Decimal) else None
+
+    def claims_message(self, text: str) -> bool:
+        return claims(text, self.coins)
+
+    @staticmethod
+    def is_instruction_callback(data: str | None) -> bool:
+        return bool(data) and str(data).startswith(messages.CALLBACK_PREFIX)
+
+    def handle_message(
+        self,
+        *,
+        update_id: int,
+        message_id: str | None,
+        text: str,
+        received_monotonic: float | None = None,
+        sent_at_epoch: int | None = None,
+    ) -> bool:
+        """True when this handler owns the message (including a replay).
+
+        ``sent_at_epoch`` is Telegram's ``message.date`` (whole seconds): the
+        send-to-receive lag is recorded with one-second resolution.
+        """
+
+        stages = StageClock(received_monotonic)
+        outcome = parse(text, self.coins, price_of=self._price_hint)
+        stages.mark("parsed")
+        if isinstance(outcome, NotAnInstruction):
+            return False
+        if sent_at_epoch is not None:
+            lag = self._clock().timestamp() - sent_at_epoch
+            stages.stages["telegram_to_received"] = max(0, round(lag * 1000))
+        llm_read = None
+        if (
+            isinstance(outcome, NeedsInput)
+            and outcome.missing == "unreadable"
+            and self._llm is not None
+        ):
+            if not imperative(text, self.coins):
+                # A question or a thought about a trade: the chat agent answers it.
+                return False
+            llm_read = self._llm.read(text, coins=self.coins)
+            outcome = llm_read.outcome
+            stages.mark("llm")
+        recipient = self._recipient
+        instruction_id = self._store.claim_update(
+            organization_id=recipient.organization_id,
+            user_id=recipient.user_id,
+            bot_id=recipient.bot_id,
+            update_id=update_id,
+            message_id=message_id,
+            received_at=self._clock(),
+            raw_text=text,
+            parser="grammar" if llm_read is None else "llm",
+        )
+        if instruction_id is None:
+            logger.info("telegram_instruction_replayed", update_id=update_id)
+            return True
+        if llm_read is not None:
+            # Prompt provenance: the exact system prompt the model was given.
+            self._store.record(
+                instruction_id,
+                prompt_id=llm_read.prompt.id,
+                prompt_version=str(llm_read.prompt.version),
+                prompt_sha256=llm_read.prompt.sha256,
+            )
+        if isinstance(outcome, ListCommand):
+            reply = self._list()
+            self._store.record(instruction_id, outcome="list", state=STATE_ANSWERED)
+        elif isinstance(outcome, CancelCommand):
+            reply = self._cancel_command(outcome)
+            self._store.record(
+                instruction_id, outcome="cancel", state=STATE_ANSWERED, coin=outcome.coin
+            )
+        elif isinstance(outcome, NeedsInput):
+            reply = _Reply(messages.format_needs_input(outcome))
+            self._store.record(
+                instruction_id,
+                outcome="needs_input",
+                state=STATE_REFUSED,
+                reason=f"needs_{outcome.missing}"[:80],
+            )
+        elif isinstance(outcome, TradeInstruction):
+            reply = self._instruction(instruction_id, outcome, stages)
+        else:  # the LLM fallback never turns a claimed message back into chat
+            reply = _Reply(messages.format_needs_input(NeedsInput("unreadable")))
+            self._store.record(
+                instruction_id,
+                outcome="needs_input",
+                state=STATE_REFUSED,
+                reason="needs_unreadable",
+            )
+        self._replier.send(text=reply.text, keyboard=reply.keyboard)
+        stages.mark("replied")
+        self._store.add_latency(instruction_id, stages.stages)
+        logger.info("telegram_instruction_latency", **stages.stages)
+        return True
+
+    def handle_callback(self, *, message_id: str | None, callback_query_id: str, data: str) -> None:
+        instruction_id = messages.parse_cancel_callback(data)
+        view = (
+            None
+            if instruction_id is None
+            else self._store.view(instruction_id, organization_id=self._recipient.organization_id)
+        )
+        if view is None:
+            self._replier.answer_callback(callback_query_id=callback_query_id, text="Not found.")
+            return
+        if view.state not in OPEN_STATES:
+            self._replier.answer_callback(
+                callback_query_id=callback_query_id, text=f"Already {view.state}."
+            )
+            return
+        outcome = self._cancel_one(view)
+        if outcome == _VENUE_FAILED:
+            self._replier.answer_callback(
+                callback_query_id=callback_query_id,
+                text="Could not cancel on BloFin. Try again.",
+            )
+            return
+        if outcome == _TOO_LATE:
+            self._replier.answer_callback(
+                callback_query_id=callback_query_id, text="Too late: it already triggered."
+            )
+            self._replier.send(text=messages.format_too_late([view]))
+            return
+        self._replier.answer_callback(callback_query_id=callback_query_id, text="Cancelled.")
+        if message_id:
+            self._replier.edit(message_id=message_id, text=messages.format_cancelled([view]))
+
+    def try_trigger(self, instruction_id: UUID) -> bool:
+        """Compare-and-set armed -> triggered before an entry; False when cancelled,
+        expired or already triggered meanwhile (the entry must then not be sent)."""
+
+        now = self._clock()
+        return self._store.transition(
+            instruction_id,
+            organization_id=self._recipient.organization_id,
+            from_states=(STATE_ARMED,),
+            to_state=STATE_TRIGGERED,
+            at=now,
+            reason="triggered",
+            unexpired_at=now,
+        )
+
+    def set_active(self, active: bool) -> None:
+        """Start or stop the executor's feed and watches (Telegram runtime, lease)."""
+
+        method = getattr(self._executor, "activate" if active else "deactivate", None)
+        if callable(method):
+            method()
+
+    def recover_triggered(self) -> int:
+        """Resolve rows left ``triggered`` for over ``TRIGGER_RECOVERY_SECONDS``: adopt an
+        order that went out, or mark the row failed and say nothing was sent."""
+
+        recover = getattr(self._executor, "recover_trigger", None)
+        if not callable(recover):
+            return 0
+        now = self._clock()
+        before = now - timedelta(seconds=TRIGGER_RECOVERY_SECONDS)
+        organization_id = self._recipient.organization_id
+        resolved = 0
+        for instruction_id in self._stale_triggered(before):
+            try:
+                outcome, command_id = recover(instruction_id)
+            except Exception:
+                logger.warning("telegram_instruction_recover_failed", exc_info=True)
+                continue
+            if outcome == "pending":
+                continue
+            view = self._store.view(instruction_id, organization_id=organization_id)
+            entered = outcome == "entered"
+            moved = self._store.transition(
+                instruction_id,
+                organization_id=organization_id,
+                from_states=(STATE_TRIGGERED,),
+                to_state=STATE_ENTERED if entered else STATE_FAILED,
+                at=now,
+                reason="recovered_entered" if entered else "entry_interrupted",
+                finished=not entered,
+            )
+            if not moved:
+                continue
+            resolved += 1
+            if entered:
+                self._store.record(instruction_id, execution_command_id=command_id)
+            if view is not None:
+                summary = messages.summary(view)
+                self._replier.send(
+                    text=(
+                        f"✅ Entered: {summary}\nThe bot restarted during the entry; the "
+                        "order had gone out and is managed like any bot trade."
+                    )
+                    if entered
+                    else (
+                        f"Not sent: {summary}\nThe bot restarted before the order went out. "
+                        "Nothing was sent; send it again if you still want it."
+                    )
+                )
+        return resolved
+
+    def _stale_triggered(self, before: datetime) -> list[UUID]:
+        """Every stale triggered row, oldest first, read page by page (bounded)."""
+
+        found: list[UUID] = []
+        after: tuple[datetime, UUID] | None = None
+        while len(found) < _RECOVERY_SCAN_LIMIT:
+            page = self._store.stale_triggered(
+                self._recipient.organization_id, before=before, after=after, limit=20
+            )
+            found.extend(identity for identity, _ in page)
+            if len(page) < 20:
+                break
+            after = (page[-1][1], page[-1][0])
+        return found
+
+    def ensure_watching(self) -> int:
+        """Resume watching armed, unexpired level instructions this process is not watching
+        (after a restart or when this replica takes the lease). One that cannot be watched
+        is marked failed (``watch_lost``) and the owner is told. Returns how many resumed."""
+
+        executor = self._executor
+        resume = getattr(executor, "resume", None)
+        watching = getattr(executor, "watching", None)
+        now = self._clock()
+        resumed = 0
+        for row in self._store.armed_rows(self._recipient.organization_id, now=now):
+            if row.venue_algo_id:
+                continue  # rests on BloFin; nothing to watch here
+            if callable(watching) and watching(row.instruction_id):
+                continue
+            if self._resume(row, resume, now=now):
+                resumed += 1
+                continue
+            view = self._store.view(
+                row.instruction_id, organization_id=self._recipient.organization_id
+            )
+            if self._store.transition(
+                row.instruction_id,
+                organization_id=self._recipient.organization_id,
+                from_states=(STATE_ARMED,),
+                to_state=STATE_FAILED,
+                at=now,
+                reason="watch_lost",
+                finished=True,
+            ):
+                logger.warning("telegram_instruction_watch_lost")
+                if view is not None:
+                    self._replier.send(text=messages.format_watch_lost(view))
+        return resumed
+
+    def _resume(self, row: ArmedRow, resume: object, *, now: datetime) -> bool:
+        if not callable(resume) or not self._settings.telegram_trade_instructions_enabled:
+            return False
+        if row.risk_usd is None:
+            return False
+        try:
+            plan = armed_plan_from_row(
+                parsed=row.parsed,
+                plan=row.plan,
+                trigger_direction=row.trigger_direction,
+                expires_at=row.expires_at,
+            )
+        except NotResumableError:
+            return False
+        try:
+            return bool(
+                resume(
+                    plan,
+                    instruction_id=row.instruction_id,
+                    risk_usd=Decimal(row.risk_usd),
+                    armed_at=row.armed_at or now,
+                )
+            )
+        except Exception:
+            logger.warning("telegram_instruction_resume_failed", exc_info=True)
+            return False
+
+    def sweep_expired(self) -> int:
+        """Expire open instructions past their expiry. Returns how many expired."""
+
+        now = self._clock()
+        expired = 0
+        for instruction_id, organization_id in self._store.due_expired(now=now):
+            if organization_id != self._recipient.organization_id:
+                continue
+            view = self._store.view(instruction_id, organization_id=organization_id)
+            if view is None or not self._venue_clear(view):
+                continue
+            # Armed only: a trigger that won the race keeps its entry.
+            if self._store.transition(
+                instruction_id,
+                organization_id=organization_id,
+                from_states=(STATE_ARMED,),
+                to_state=STATE_EXPIRED,
+                at=now,
+                reason="expired",
+                finished=True,
+            ):
+                expired += 1
+                self._replier.send(text=messages.format_expired(view))
+        return expired
+
+    def _list(self) -> _Reply:
+        views = self._store.open_views(self._recipient.organization_id)
+        return _Reply(messages.format_list(views))
+
+    def _cancel_command(self, command: CancelCommand) -> _Reply:
+        views = self._store.open_views(self._recipient.organization_id, coin=command.coin)
+        outcomes = [(view, self._cancel_one(view)) for view in views]
+        cancelled = [view for view, outcome in outcomes if outcome == _CANCELLED]
+        too_late = [view for view, outcome in outcomes if outcome == _TOO_LATE]
+        text = messages.format_cancelled(cancelled) if cancelled or not too_late else ""
+        if too_late:
+            text = (text + "\n" if text else "") + messages.format_too_late(too_late)
+        if any(outcome == _VENUE_FAILED for _, outcome in outcomes):
+            text += "\nSome could not be cancelled on BloFin. Try again."
+        return _Reply(text)
+
+    def _cancel_one(self, view: messages.InstructionView) -> str:
+        """Cancel from armed only. A trigger that won the race is reported, not undone."""
+
+        if view.state != STATE_ARMED:
+            return _TOO_LATE
+        if not self._venue_clear(view):
+            return _VENUE_FAILED
+        moved = self._store.transition(
+            view.instruction_id,
+            organization_id=self._recipient.organization_id,
+            from_states=(STATE_ARMED,),
+            to_state=STATE_CANCELLED,
+            at=self._clock(),
+            reason="owner_cancelled",
+            finished=True,
+        )
+        return _CANCELLED if moved else _TOO_LATE
+
+    def _venue_clear(self, view: messages.InstructionView) -> bool:
+        if self._executor is None:
+            return True
+        try:
+            return self._executor.cancel(view)
+        except Exception:
+            logger.warning("telegram_instruction_cancel_failed", exc_info=True)
+            return False
+
+    def _instruction(
+        self, instruction_id: UUID, instruction: TradeInstruction, stages: StageClock
+    ) -> _Reply:
+        base: dict[str, object] = {
+            "outcome": "instruction",
+            "parsed": instruction.to_payload(),
+            "coin": instruction.coin,
+            "side": instruction.side.value,
+            "kind": instruction.kind.value,
+            "level": instruction.level,
+            "stop": instruction.stop,
+        }
+        executor = self._executor
+        if executor is None or not self._settings.telegram_trade_instructions_enabled:
+            self._store.record(
+                instruction_id, state=STATE_REFUSED, reason="execution_unavailable", **base
+            )
+            return _Reply(messages.format_unavailable())
+        try:
+            reference = executor.reference(instruction.instrument)
+        except Exception:
+            logger.warning("telegram_instruction_price_unavailable", coin=instruction.coin)
+            return self._refuse(
+                instruction_id,
+                base,
+                Refusal(
+                    "price_unavailable", f"No current {instruction.coin} price on BloFin demo."
+                ),
+            )
+        plan = validate(instruction, reference=reference, now=self._clock(), limits=self.limits)
+        stages.mark("validated")
+        if isinstance(plan, Refusal):
+            return self._refuse(instruction_id, base, plan)
+        risk_usd = executor.risk_budget(plan.risk)
+        if isinstance(risk_usd, Refusal):
+            return self._refuse(instruction_id, base, risk_usd)
+        self._store.record(
+            instruction_id,
+            trigger_direction=plan.trigger_direction,
+            plan=_plan_payload(plan),
+            risk_usd=risk_usd,
+            expires_at=plan.expires_at,
+            **base,
+        )
+        try:
+            result = executor.arm(
+                plan, instruction_id=instruction_id, risk_usd=risk_usd, stages=stages
+            )
+        except Exception:
+            logger.error("telegram_instruction_arm_failed", exc_info=True)
+            result = ArmResult(state=STATE_FAILED, reason="executor_error")
+        stages.mark("armed")
+        return self._after_arm(instruction_id, plan, risk_usd, result)
+
+    def _after_arm(
+        self, instruction_id: UUID, plan: ArmedPlan, risk_usd: Decimal, result: ArmResult
+    ) -> _Reply:
+        now = self._clock()
+        if result.plan is not None:
+            plan = result.plan
+        if result.state in {STATE_ARMED, STATE_ENTERED}:
+            self._store.record(
+                instruction_id,
+                state=result.state,
+                armed_at=now,
+                plan=_plan_payload(plan),
+                venue_algo_id=result.venue_algo_id,
+                execution_command_id=result.execution_command_id,
+            )
+            entered = result.state == STATE_ENTERED
+            return _Reply(
+                messages.format_armed(plan, risk_usd=risk_usd, entered=entered),
+                keyboard=None if entered else messages.cancel_keyboard(instruction_id),
+            )
+        state = STATE_FAILED if result.state == STATE_FAILED else STATE_REFUSED
+        self._store.record(
+            instruction_id, state=state, reason=(result.reason or state)[:80], finished_at=now
+        )
+        text = result.message or "Nothing was sent."
+        return _Reply(f"Not armed: {text}")
+
+    def executor_event(self, instruction_id: UUID, result: ArmResult, reason: str) -> None:
+        """A watched instruction's condition was met (entered or refused) or it was skipped."""
+
+        view = self._store.view(instruction_id, organization_id=self._recipient.organization_id)
+        if view is None:
+            return
+        now = self._clock()
+        summary = messages.summary(view)
+        if result.state == STATE_ENTERED:
+            moved = self._store.transition(
+                instruction_id,
+                organization_id=self._recipient.organization_id,
+                from_states=OPEN_STATES,
+                to_state=STATE_ENTERED,
+                at=now,
+                reason=reason,
+            )
+            if moved:
+                self._store.record(instruction_id, execution_command_id=result.execution_command_id)
+                self._replier.send(text=f"✅ Entered: {summary}\nCondition met: {_words(reason)}.")
+            return
+        terminal = STATE_FAILED if result.state == STATE_FAILED else STATE_CANCELLED
+        moved = self._store.transition(
+            instruction_id,
+            organization_id=self._recipient.organization_id,
+            from_states=(STATE_ARMED,) if result.state == "skipped" else OPEN_STATES,
+            to_state=terminal,
+            at=now,
+            reason=result.reason or reason,
+            finished=True,
+        )
+        if moved:
+            why = result.message or f"Skipped: {_words(result.reason or reason)}."
+            self._replier.send(text=f"{why}\n{summary}")
+
+    def _refuse(self, instruction_id: UUID, base: dict[str, object], refusal: Refusal) -> _Reply:
+        self._store.record(
+            instruction_id,
+            state=STATE_REFUSED,
+            reason=refusal.reason[:80],
+            finished_at=self._clock(),
+            **base,
+        )
+        return _Reply(messages.format_refusal(refusal))
+
+
+_REASON_WORDS = {
+    "conditions_met": "price reached your level and the conditions held",
+    "sliced_through": "price cut straight through the level (no exhaustion), so no trade",
+    "stop_traded": "price traded through your stop before an entry, so no trade",
+}
+
+
+def _words(reason: str) -> str:
+    return _REASON_WORDS.get(reason, reason.replace("_", " "))
+
+
+def _plan_payload(plan: ArmedPlan) -> dict[str, object]:
+    return {
+        "entry_reference": str(plan.entry_reference),
+        "reference_price": str(plan.reference.price),
+        "reference_source": plan.reference.source,
+        "reference_observed_at": plan.reference.observed_at.isoformat(),
+        "targets": [
+            {"price": str(t.price), "fraction": str(t.fraction), "r": str(t.r_multiple)}
+            for t in plan.targets
+        ],
+        "runner_fraction": str(plan.runner_fraction),
+        "targets_source": plan.targets_source,
+        "conditions": plan.instruction.to_payload()["conditions"],
+    }
+
+
+class BotApiReplier:
+    """Bot API calls for the bound chat over one keep-alive HTTP client.
+
+    Failures are logged without the token or chat id. Text is sent verbatim.
+    """
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        chat_id: str,
+        client: httpx.Client | None = None,
+    ) -> None:
+        from app.providers.alert_delivery.telegram import telegram_http_send_timeout_seconds
+
+        self._token = settings.telegram_bot_token.strip()
+        self._chat_id = chat_id
+        self._client = client or httpx.Client(
+            timeout=telegram_http_send_timeout_seconds(settings.telegram_timeout_seconds)
+        )
+
+    def send(self, *, text: str, keyboard: dict[str, object] | None = None) -> bool:
+        body: dict[str, object] = {"chat_id": self._chat_id, "text": text}
+        if keyboard is not None:
+            body["reply_markup"] = keyboard
+        return self._call("sendMessage", body)
+
+    def answer_callback(self, *, callback_query_id: str, text: str) -> None:
+        self._call("answerCallbackQuery", {"callback_query_id": callback_query_id, "text": text})
+
+    def edit(self, *, message_id: str, text: str) -> None:
+        self._call(
+            "editMessageText", {"chat_id": self._chat_id, "message_id": message_id, "text": text}
+        )
+
+    def _call(self, method: str, body: dict[str, object]) -> bool:
+        if not self._token:
+            return False
+        try:
+            response = self._client.post(
+                f"https://api.telegram.org/bot{self._token}/{method}", json=body
+            )
+        except Exception as exc:
+            logger.warning(
+                "telegram_instruction_reply_failed", method=method, error_class=type(exc).__name__
+            )
+            return False
+        if response.status_code >= 400:
+            logger.info(
+                "telegram_instruction_reply_refused", method=method, status=response.status_code
+            )
+            return False
+        return True

@@ -13,7 +13,11 @@ from app.evidence_pipeline.watcher_port import assemble_on_one_venue
 from app.market_contracts.adapters import request_budget
 from app.market_contracts.adapters.binance_rest_gate import BinanceRestGate
 from app.market_contracts.adapters.evidence_pool import reset_shared_binance_evidence_pools
-from app.market_contracts.adapters.failover import failover_symbols_on_secondary
+from app.market_contracts.adapters.failover import (
+    FailoverVenueState,
+    failover_symbols_on_secondary,
+    failover_venue_states,
+)
 from app.market_contracts.adapters.request_budget import SlidingWeightBudget
 from app.market_contracts.enums import SourceFamily, VenueId
 from app.market_contracts.errors import (
@@ -202,6 +206,27 @@ def test_a_scan_switches_back_to_binance_and_the_monitor_follows(banned) -> None
     snapshot = monitor.tick(SYMBOL, now=venues.now)
     assert snapshot.source_family is SourceFamily.BINANCE_USDM_FUTURES_PUBLIC
     assert snapshot.reason is not MonitorReason.WRONG_SOURCE
+
+
+def test_the_venue_states_say_why_and_since_when_a_coin_is_on_bybit(banned) -> None:
+    """The Bot page "Price source" status reads these: the reason, the time, the way back."""
+
+    factory, venues, clock = banned
+    _source, _catalog, monitor, _raw = factory.composition(SYMBOL)
+    before = datetime.now(UTC)
+    monitor.tick(SYMBOL, now=T0)
+    (state,) = failover_venue_states()
+    assert (state.symbol, state.on_secondary, state.reason) == (SYMBOL, True, "banned")
+    assert state.since is not None and state.since >= before
+
+    clock[0] = 3000.0  # the ban ended and Binance lists the symbol again
+    venues.binance_up = True
+    factory.discovery(ContractBook(()), [SYMBOL])
+    factory(None, InMemoryWatcherStore(), SYMBOL)
+    assert failover_venue_states() == (FailoverVenueState(symbol=SYMBOL, on_secondary=False),)
+
+    factory.retain(())
+    assert failover_venue_states() == ()
 
 
 def test_an_unsupported_binance_contract_is_not_turned_into_a_failover(banned) -> None:

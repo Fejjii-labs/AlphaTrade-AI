@@ -1,0 +1,123 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { api } from "@/lib/api";
+import type { TelegramInstructionItem, TelegramInstructionsView } from "@/lib/api/types";
+
+import { TelegramInstructionsCard, instructionStateText } from "./TelegramInstructionsCard";
+
+const auth = { membershipRole: "owner" as string | null, organization: { id: "org" } as Record<string, unknown> };
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => auth }));
+
+const item = (id: string, overrides: Partial<TelegramInstructionItem> = {}): TelegramInstructionItem => ({
+  id,
+  message: "long ETH now sl 3120",
+  coin: "ETH",
+  side: "long",
+  entry: "now",
+  stop: "3120",
+  targets: ["3185", "3240"],
+  conditions: [],
+  state: "entered",
+  reason: null,
+  received_at: "2026-12-06T14:00:00Z",
+  expires_at: "2026-12-07T00:00:00Z",
+  latency_ms: 400,
+  ...overrides,
+});
+
+const view = (overrides: Partial<TelegramInstructionsView> = {}): TelegramInstructionsView => ({
+  enabled: true,
+  simulation: false,
+  items: [],
+  example: [],
+  ...overrides,
+});
+
+beforeEach(() => {
+  auth.membershipRole = "owner";
+  auth.organization = { id: "org" };
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("TelegramInstructionsCard", () => {
+  it("lists the owner's real instructions with state, reason and latency", async () => {
+    vi.spyOn(api.autonomous, "telegramInstructions").mockResolvedValue(
+      view({
+        items: [
+          item("a"),
+          item("b", {
+            coin: "BTC",
+            side: "short",
+            entry: "rises to 98500",
+            stop: "99200",
+            conditions: ["volume slows", "no big pump/dump"],
+            state: "skipped",
+            reason: "price sliced through the level (no exhaustion)",
+            latency_ms: null,
+          }),
+        ],
+      }),
+    );
+    render(<TelegramInstructionsCard />);
+    const list = await screen.findByTestId("telegram-instructions");
+    expect(list).toHaveTextContent("ETH long · now");
+    expect(list).toHaveTextContent("Entered in 0.4 s");
+    expect(list).toHaveTextContent("Stop 3120 · TP 3185 / 3240");
+    expect(list).toHaveTextContent("BTC short · rises to 98500");
+    expect(list).toHaveTextContent("Skipped: price sliced through the level");
+    expect(list).toHaveTextContent("only if volume slows, no big pump/dump");
+    expect(screen.queryByTestId("telegram-instructions-simulation")).toBeNull();
+    expect(screen.queryByTestId("telegram-example")).toBeNull();
+  });
+
+  it("labels the guest sandbox as a simulation and shows the sample exchange", async () => {
+    auth.organization = { id: "org", is_guest_sandbox: true };
+    vi.spyOn(api.autonomous, "telegramInstructions").mockResolvedValue(
+      view({
+        simulation: true,
+        items: [item("a")],
+        example: [
+          { speaker: "owner", text: "long ETH now sl 3120", button: null },
+          { speaker: "bot", text: "✅ Armed: ETH long", button: "Cancel" },
+          { speaker: "bot", text: "✅ Entered: ETH long in 0.4 s", button: null },
+        ],
+      }),
+    );
+    render(<TelegramInstructionsCard />);
+    expect(await screen.findByTestId("telegram-instructions-simulation")).toHaveTextContent(
+      "Simulation · sample data, not real trades",
+    );
+    const example = screen.getByTestId("telegram-example");
+    expect(example).toHaveTextContent("long ETH now sl 3120");
+    expect(example).toHaveTextContent("Cancel");
+    expect(example).toHaveTextContent("Entered: ETH long in 0.4 s");
+  });
+
+  it("says when there is nothing yet, and when the feature is off", async () => {
+    const spy = vi.spyOn(api.autonomous, "telegramInstructions").mockResolvedValue(view());
+    const { unmount } = render(<TelegramInstructionsCard />);
+    expect(await screen.findByTestId("telegram-instructions")).toHaveTextContent("No Telegram instructions yet.");
+    unmount();
+    spy.mockResolvedValue(view({ enabled: false }));
+    render(<TelegramInstructionsCard />);
+    expect(await screen.findByTestId("telegram-instructions")).toHaveTextContent("Telegram trade instructions are off.");
+  });
+
+  it("is hidden for a member who is not the owner", () => {
+    auth.membershipRole = "trader";
+    const spy = vi.spyOn(api.autonomous, "telegramInstructions").mockResolvedValue(view());
+    expect(render(<TelegramInstructionsCard />).container).toBeEmptyDOMElement();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("state text", () => {
+    expect(instructionStateText(item("x", { state: "watching", latency_ms: null }))).toBe("Watching");
+    expect(instructionStateText(item("x", { state: "refused", reason: "Telegram trading was off" }))).toBe(
+      "Not armed: Telegram trading was off",
+    );
+  });
+});
