@@ -265,6 +265,10 @@ class Settings(BaseSettings):
     telegram_trade_max_stop_percent: Decimal = Field(default=Decimal("10"), gt=0, le=25)
     # Longest expiry a message may set (hours). The default expiry is end of UTC day.
     telegram_trade_max_expiry_hours: int = Field(default=72, ge=1, le=168)
+    # Per-coin strategy control from the bound owner chat ("turn off Nested on HYPE",
+    # "pause the bot on ZEC"), applied through the Bot page's strategy selection with an
+    # Undo button. Never changes risk numbers or server timeframes. Off by default.
+    telegram_strategy_control_enabled: bool = False
     # Seconds a getUpdates long poll is held open on the dedicated inbound thread.
     # 0 keeps the existing per-cycle poll (no extra thread).
     telegram_long_poll_seconds: int = Field(default=0, ge=0, le=50)
