@@ -51,13 +51,14 @@ from app.services.canonical_execution_journal import (
 from app.services.canonical_execution_learning import attribute_canonical_paper_event
 from app.services.canonical_paper_execution import (
     _attach_approval_channel,
-    _lineage_payload,
     _note_profile_close,
+    demo_lineage_payload,
 )
 from app.services.canonical_serialization import canonical_sha256
 from app.services.execution_exposure import stored_money
 from app.services.execution_fills import adjust_symbol_map
 from app.services.journal_lifecycle_projector import JournalLifecycleProjector
+from app.services.owner_instruction_plans import OwnerPlanEnvelope
 from app.services.risk_policy.profile import PolicyKind
 from app.services.safety_epoch import SafetyEpochService, release_demo_daily_loss
 
@@ -194,7 +195,7 @@ def resolve_verified_demo_exit(
     settings: Settings,
     epochs: SafetyEpochService,
     command: ExecutionCommand,
-    envelope: CanonicalTradePlanRevision,
+    envelope: CanonicalTradePlanRevision | OwnerPlanEnvelope,
     evidence: VerifiedDemoExit,
     exit_reason: str | None = None,
 ) -> tuple[GovernedDemoLifecycleResolution, bool]:
@@ -432,7 +433,7 @@ def resolve_verified_demo_exit(
             "net_pnl",
             "result",
         ],
-        "lineage": _lineage_payload(envelope, command.id, runtime).model_dump(
+        "lineage": demo_lineage_payload(envelope, command.id, runtime).model_dump(
             mode="json", exclude_none=True
         ),
     }
@@ -453,17 +454,19 @@ def resolve_verified_demo_exit(
     projection = project_canonical_execution_event(
         projector, event=event, organization_id=command.organization_id, user_id=command.user_id
     )
-    attribute_canonical_paper_event(
-        session=session,
-        projector=projector,
-        runtime=runtime,
-        settings=settings,
-        envelope=envelope,
-        event=event,
-        projection=projection,
-        organization_id=command.organization_id,
-        user_id=command.user_id,
-    )
+    if not isinstance(envelope, OwnerPlanEnvelope):
+        # Learning attribution needs Candidate lineage; an owner trade has none.
+        attribute_canonical_paper_event(
+            session=session,
+            projector=projector,
+            runtime=runtime,
+            settings=settings,
+            envelope=envelope,
+            event=event,
+            projection=projection,
+            organization_id=command.organization_id,
+            user_id=command.user_id,
+        )
     close_event = session.scalar(
         select(JournalLifecycleEvent).where(
             JournalLifecycleEvent.organization_id == command.organization_id,

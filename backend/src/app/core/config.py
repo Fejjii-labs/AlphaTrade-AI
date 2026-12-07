@@ -237,6 +237,35 @@ class Settings(BaseSettings):
     # always included. ``degraded_repeat``, clock skew, and ``arming_refused``
     # stay logs-only and cannot be listed here.
     telegram_safety_alert_allowlist: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    # Telegram trade instructions (docs/plans/2026-12-06-telegram-trade-instructions.md).
+    # Off by default. When on, instruction-shaped messages from the bound owner chat
+    # are parsed and answered by app.telegram_trade_instructions instead of the agent.
+    # BloFin DEMO only; nothing here can reach a live order path.
+    telegram_trade_instructions_enabled: bool = False
+    # Phase 3: when the grammar cannot read an instruction-shaped message, ask the
+    # tier B model (LLM_TIER_B_MODEL) to fill the same structured instruction.
+    # Off by default (each fallback is one model call).
+    telegram_trade_llm_fallback_enabled: bool = False
+    # Coins an instruction may name (base coin, USDT perpetual on BloFin demo).
+    telegram_trade_coins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["BTC", "ETH", "SOL", "ZEC", "TAO", "HYPE"]
+    )
+    # Entry or trigger must sit within this percent of the current price.
+    telegram_trade_max_distance_percent: Decimal = Field(default=Decimal("8"), gt=0, le=25)
+    # Stop distance from the entry, at most this percent.
+    telegram_trade_max_stop_percent: Decimal = Field(default=Decimal("10"), gt=0, le=25)
+    # Longest expiry a message may set (hours). The default expiry is end of UTC day.
+    telegram_trade_max_expiry_hours: int = Field(default=72, ge=1, le=168)
+    # Seconds a getUpdates long poll is held open on the dedicated inbound thread.
+    # 0 keeps the existing per-cycle poll (no extra thread).
+    telegram_long_poll_seconds: int = Field(default=0, ge=0, le=50)
+    # Fast path for "now" trades: keep the governed demo reads warm on a background
+    # thread and take the book from the demo WebSocket, so a message costs one POST.
+    # Off by default. While on it reads the demo account (4 GETs) every
+    # telegram_trade_warm_account_seconds, plus settings every 15 s and contract
+    # terms every 120 s; stale reads fall back to the full read path.
+    telegram_trade_fast_path_enabled: bool = False
+    telegram_trade_warm_account_seconds: float = Field(default=1.5, ge=0.5, le=10)
     email_alerts_enabled: bool = False
 
     # Interactive provider voice stays unavailable without a verified finite
@@ -1227,6 +1256,19 @@ class Settings(BaseSettings):
     def _normalize_log_level(cls, value: object) -> object:
         if isinstance(value, str):
             return value.upper()
+        return value
+
+    @field_validator("telegram_trade_coins", mode="before")
+    @classmethod
+    def _split_telegram_trade_coins(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = value.split(",")
+        if isinstance(value, list):
+            coins = [str(item).strip().upper() for item in value if str(item).strip()]
+            for coin in coins:
+                if not coin.isalnum() or not 2 <= len(coin) <= 10:
+                    raise ValueError(f"TELEGRAM_TRADE_COINS has an invalid coin: {coin!r}")
+            return coins
         return value
 
     @field_validator("telegram_inbound_mode", mode="before")

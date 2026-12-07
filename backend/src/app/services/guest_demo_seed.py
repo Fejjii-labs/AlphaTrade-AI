@@ -27,6 +27,7 @@ from app.services.guest_demo_seed_content import seed_content
 from app.services.guest_demo_seed_hand import seed_hand_trades
 from app.services.guest_demo_seed_setup import seed_settings, seed_strategies
 from app.services.guest_demo_seed_sfp import seed_sfp_ratings
+from app.services.guest_demo_seed_telegram import seed_telegram_instructions
 
 logger = structlog.get_logger(__name__)
 
@@ -53,6 +54,7 @@ class GuestSeedReport:
     watchlist_symbols: int = 0
     knowledge_documents: int = 0
     knowledge_indexed: bool = False
+    telegram_instructions: int = 0
 
 
 def seed_guest_sandbox(
@@ -70,6 +72,7 @@ def seed_guest_sandbox(
     bot = seed_bot_trades(ctx, handles)
     hand = seed_hand_trades(ctx, handles)
     ratings, answered = seed_sfp_ratings(ctx, bot)
+    telegram = seed_telegram_instructions(ctx)
     content = seed_content(ctx, handles)
     report = GuestSeedReport(
         journal_trades=len(bot) + sum(hand.values()),
@@ -88,6 +91,7 @@ def seed_guest_sandbox(
         watchlist_symbols=5,
         knowledge_documents=content.knowledge_documents,
         knowledge_indexed=content.knowledge_indexed,
+        telegram_instructions=telegram,
     )
     logger.info("guest_sandbox_seeded", organization_id=str(organization_id), **_counts(report))
     return report

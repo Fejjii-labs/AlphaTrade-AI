@@ -44,7 +44,12 @@ from app.telegram_activation.intake import (
     TelegramUpdateSource,
 )
 from app.telegram_security.clock import Clock, SystemClock
-from app.telegram_security.contracts import ChatType, MessageIdentity, TelegramInboundUpdate
+from app.telegram_security.contracts import (
+    ChatType,
+    DeliveryAttempt,
+    MessageIdentity,
+    TelegramInboundUpdate,
+)
 from app.telegram_security.errors import TelegramSecurityError
 from app.telegram_security.protocol import TelegramSecurityProtocol
 from app.telegram_security.transport import TransportSendResult
@@ -123,6 +128,15 @@ class TelegramPaperRuntime:
         self._startup_error = startup_error
         self._stop = threading.Event()
         self._poll_seconds = float(settings.watcher_paper_poll_interval_seconds)
+        # Long-poll inbound lane (docs/plans/2026-12-06-telegram-trade-instructions.md,
+        # route R1). It polls only while the last cycle held the lease and saw no
+        # kill switch; the cycle then delivers and no longer polls itself.
+        self._lane: threading.Thread | None = None
+        self._lane_ok = threading.Event()
+        self._deliver_lock = threading.Lock()
+        self._lane_counts_lock = threading.Lock()
+        self._lane_applied = 0
+        self._lane_rejected = 0
 
     @property
     def posture(self) -> str:
@@ -133,7 +147,91 @@ class TelegramPaperRuntime:
         return self._worker_id
 
     def stop(self) -> None:
+        """Signal-safe: only sets the event. ``run_forever`` stops the instruction feed
+        and watches when its loop ends (no lock is taken in a signal handler)."""
         self._stop.set()
+
+    def _set_trade_instructions_active(self, active: bool) -> None:
+        """Instruction feed and watches only on the lease holder (kill switch off)."""
+
+        method = getattr(self._controller, "set_trade_instructions_active", None)
+        if not callable(method) or self._posture != "projection":
+            return
+        try:
+            method(active)
+        except Exception:
+            logger.warning("telegram_instruction_lifecycle_failed", worker_id=self._worker_id)
+
+    @property
+    def inbound_lane_enabled(self) -> bool:
+        return (
+            self._posture == "projection"
+            and self._controller is not None
+            and self._settings.telegram_trade_instructions_enabled
+            and self._settings.telegram_long_poll_seconds > 0
+        )
+
+    def _start_lane(self) -> None:
+        if self._lane is not None and self._lane.is_alive():
+            return
+        self._lane = threading.Thread(
+            target=self._inbound_lane, name="telegram-inbound-lane", daemon=True
+        )
+        self._lane.start()
+
+    def _inbound_lane(self) -> None:
+        """Hold getUpdates open and apply each update as it arrives."""
+
+        while not self._stop.is_set():
+            if not self._lane_ok.is_set() or self._controller is None:
+                self._stop.wait(1.0)
+                continue
+            try:
+                poll = self._controller.poll_once(limit=20, gate=self._lane_gate)
+            except Exception as exc:
+                logger.warning(
+                    "telegram_inbound_lane_error",
+                    worker_id=self._worker_id,
+                    error_class=type(exc).__name__,
+                )
+                self._stop.wait(2.0)
+                continue
+            with self._lane_counts_lock:
+                self._lane_applied += poll.applied
+                self._lane_rejected += poll.rejected
+            if poll.applied or poll.rejected:
+                self._deliver()
+
+    def _lane_gate(self) -> bool:
+        """Re-check the lease and kill switch for each fetched batch before applying it."""
+
+        try:
+            held = try_acquire_runtime_lease(
+                self._session_factory,
+                component=TELEGRAM_COMPONENT,
+                owner=self._worker_id,
+                now=self._clock.now(),
+                ttl_seconds=_LEASE_TTL_SECONDS,
+            )
+        except Exception:
+            held = False
+        if not held or self._kill_switch_active():
+            self._lane_ok.clear()
+            self._set_trade_instructions_active(False)
+            return False
+        return True
+
+    def _take_lane_counts(self) -> tuple[int, int]:
+        with self._lane_counts_lock:
+            counts = (self._lane_applied, self._lane_rejected)
+            self._lane_applied = 0
+            self._lane_rejected = 0
+        return counts
+
+    def _deliver(self) -> list[DeliveryAttempt]:
+        assert self._controller is not None
+        with self._deliver_lock:
+            return self._controller.deliver(limit=10)
 
     def run_forever(self) -> int:
         def _handle(_signum: int, _frame: FrameType | None) -> None:
@@ -150,6 +248,7 @@ class TelegramPaperRuntime:
                 logger.error("telegram_paper_cycle_error", worker_id=self._worker_id)
             cycles += 1
             self._stop.wait(self._poll_seconds)
+        self._set_trade_instructions_active(False)
         return cycles
 
     def run_cycle(self) -> TelegramRuntimeCycle:
@@ -167,10 +266,17 @@ class TelegramPaperRuntime:
         except Exception:
             held = False
         killed = self._kill_switch_active()
+        self._set_trade_instructions_active(held and not killed and not self._stop.is_set())
         delivered = 0
         applied = 0
         rejected = 0
         last_error = self._startup_error
+        if self.inbound_lane_enabled:
+            if held and not killed:
+                self._lane_ok.set()
+                self._start_lane()
+            else:
+                self._lane_ok.clear()
         if not held:
             last_error = last_error or "lease_held_elsewhere"
         elif killed:
@@ -193,12 +299,19 @@ class TelegramPaperRuntime:
 
     def _projection_pass(self) -> tuple[int, int, int, str]:
         assert self._controller is not None
-        attempts = self._controller.deliver(limit=10)
+        attempts = self._deliver()
         delivered = sum(1 for item in attempts if item.accepted)
         last_error = ""
         for item in attempts:
             if not item.accepted and item.error_code:
                 last_error = item.error_code
+        try:
+            self._controller.sweep_trade_instructions()
+        except Exception:
+            logger.warning("telegram_instruction_sweep_failed", worker_id=self._worker_id)
+        if self.inbound_lane_enabled:
+            applied, rejected = self._take_lane_counts()
+            return delivered, applied, rejected, last_error
         poll = self._controller.poll_once(limit=20)
         return delivered, poll.applied, poll.rejected, last_error
 

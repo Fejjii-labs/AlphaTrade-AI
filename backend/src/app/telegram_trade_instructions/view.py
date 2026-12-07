@@ -1,0 +1,184 @@
+"""Read model for the Bot page "Telegram instructions" card. Read-only; no IO beyond the DB.
+
+The owner sees his own instruction rows. A guest sandbox sees the sample rows seeded
+into it (``guest_demo_seed_telegram``), labelled as a simulation, plus a sample
+Telegram exchange built from those rows. List and cancel commands are not shown.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Any, cast
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.core.guest_sandbox import organization_is_guest
+from app.db.telegram_trade_instructions import TelegramTradeInstructionRow
+from app.schemas.telegram_instructions import (
+    InstructionCardState,
+    TelegramExchangeLine,
+    TelegramInstructionItem,
+    TelegramInstructionsView,
+)
+
+CARD_LIMIT = 20
+_SKIP_REASONS = {
+    "sliced_through": "price sliced through the level (no exhaustion)",
+    "stop_traded": "price traded through the stop before an entry",
+}
+_REFUSAL_WORDS = {
+    "execution_unavailable": "Telegram trading was off",
+    "price_stale": "the price could not be read fresh",
+    "level_too_far": "the level was too far from the price",
+    "stop_too_far": "the stop was too far from the entry",
+    "stop_wrong_side": "the stop was on the wrong side",
+    "risk_above_configured": "the risk was above the normal risk per trade",
+    "safety_epoch_blocking": "the kill switch or a safety hold was on",
+    "planned_reward_risk_below_minimum": "the targets gave less than 1:1",
+}
+
+
+def telegram_instructions_view(
+    session: Session, settings: Settings, *, organization_id: UUID
+) -> TelegramInstructionsView:
+    rows = list(
+        session.scalars(
+            select(TelegramTradeInstructionRow)
+            .where(
+                TelegramTradeInstructionRow.organization_id == organization_id,
+                TelegramTradeInstructionRow.outcome == "instruction",
+            )
+            .order_by(TelegramTradeInstructionRow.received_at.desc())
+            .limit(CARD_LIMIT)
+        )
+    )
+    items = [item for item in (_item(row) for row in rows) if item is not None]
+    items.sort(key=lambda item: (item.state not in {"watching", "triggered"}, -_ts(item)))
+    guest = organization_is_guest(session, organization_id)
+    return TelegramInstructionsView(
+        enabled=settings.telegram_trade_instructions_enabled or guest,
+        simulation=guest,
+        items=items,
+        example=_example(items) if guest else [],
+    )
+
+
+def _ts(item: TelegramInstructionItem) -> float:
+    return item.received_at.timestamp()
+
+
+def _item(row: TelegramTradeInstructionRow) -> TelegramInstructionItem | None:
+    if row.coin is None or row.side not in {"long", "short"} or row.stop is None:
+        return None
+    plan = row.plan or {}
+    targets = [_price(str(t.get("price"))) for t in plan.get("targets", []) if isinstance(t, dict)]
+    state, reason = _state(row)
+    return TelegramInstructionItem(
+        id=str(row.id),
+        message=row.raw_text[:300],
+        coin=row.coin,
+        side=cast(Any, row.side),
+        entry=_entry(row),
+        stop=_price(row.stop),
+        targets=targets,
+        conditions=_conditions(row),
+        state=state,
+        reason=reason,
+        received_at=row.received_at,
+        expires_at=row.expires_at,
+        latency_ms=_latency(row) if state in {"entered", "closed"} else None,
+    )
+
+
+def _state(row: TelegramTradeInstructionRow) -> tuple[InstructionCardState, str | None]:
+    reason = row.reason or ""
+    if row.state == "armed":
+        return "watching", None
+    if row.state in {"triggered", "entered", "expired", "closed", "failed"}:
+        return cast(InstructionCardState, row.state), None
+    if row.state == "cancelled":
+        if reason in _SKIP_REASONS:
+            return "skipped", _SKIP_REASONS[reason]
+        return "cancelled", None
+    if row.state == "refused":
+        return "refused", _REFUSAL_WORDS.get(reason, "a safety check refused it")
+    return "refused", None
+
+
+def _entry(row: TelegramTradeInstructionRow) -> str:
+    if row.kind == "now" or row.level is None:
+        return "now"
+    verb = "rises to" if row.trigger_direction == "rises_to" else "falls to"
+    return f"{verb} {_price(row.level)}"
+
+
+def _conditions(row: TelegramTradeInstructionRow) -> list[str]:
+    plan = row.plan or {}
+    parsed = row.parsed or {}
+    conditions = plan.get("conditions") or parsed.get("conditions") or {}
+    words: list[str] = []
+    if not isinstance(conditions, dict):
+        return words
+    if conditions.get("raw"):
+        return ["instant (no guards)"]
+    if conditions.get("close_timeframe"):
+        words.append(
+            f"{conditions['close_timeframe']} close {conditions.get('close_direction') or 'beyond'}"
+        )
+    if conditions.get("volume_slows"):
+        words.append("volume slows")
+    if conditions.get("no_spike"):
+        words.append("no big pump/dump")
+    return words
+
+
+def _latency(row: TelegramTradeInstructionRow) -> int | None:
+    stages = row.latency_ms or {}
+    for key in ("order_acknowledged", "armed", "replied"):
+        value = stages.get(key)
+        if isinstance(value, int) and value >= 0:
+            return value
+    return None
+
+
+def _price(value: object) -> str:
+    try:
+        text = format(Decimal(str(value)).normalize(), "f")
+    except Exception:
+        return str(value)
+    return text
+
+
+def _example(items: list[TelegramInstructionItem]) -> list[TelegramExchangeLine]:
+    """A sample Telegram exchange from the sandbox's own sample instructions."""
+
+    lines: list[TelegramExchangeLine] = []
+    entered = next((i for i in items if i.state == "entered"), None)
+    if entered is not None:
+        lines.append(TelegramExchangeLine(speaker="owner", text=entered.message))
+        plan = (
+            f"✅ Armed: {entered.coin} {entered.side}\nEntry: {entered.entry}\n"
+            f"Stop: {entered.stop}\n"
+            + "\n".join(f"TP{n}: {p}" for n, p in enumerate(entered.targets, start=1))
+        )
+        lines.append(TelegramExchangeLine(speaker="bot", text=plan, button="Cancel"))
+        seconds = (entered.latency_ms or 400) / 1000
+        lines.append(
+            TelegramExchangeLine(
+                speaker="bot", text=f"✅ Entered: {entered.coin} {entered.side} in {seconds:.1f} s"
+            )
+        )
+    skipped = next((i for i in items if i.state == "skipped"), None)
+    if skipped is not None:
+        lines.append(TelegramExchangeLine(speaker="owner", text=skipped.message))
+        lines.append(
+            TelegramExchangeLine(
+                speaker="bot",
+                text=f"Skipped: {skipped.reason or 'the conditions did not hold'}. "
+                f"{skipped.coin} {skipped.side}, {skipped.entry}, stop {skipped.stop}",
+            )
+        )
+    return lines

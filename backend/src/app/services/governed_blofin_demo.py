@@ -2282,7 +2282,13 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 self._settings.governed_blofin_demo_account_id,
             ):
                 return "demo_scope_mismatch"
-            envelope = self._runtime.plans.get_scoped(
+            from app.services.owner_instruction_plans import load_plan_envelope
+
+            # An owner instruction (Telegram) has no canonical envelope; its plan is
+            # reconciled, laddered and journaled exactly like a bot plan.
+            envelope = load_plan_envelope(
+                session,
+                self._runtime,
                 command.revision_id,
                 organization_id=command.organization_id,
                 user_id=command.user_id,
@@ -3402,6 +3408,13 @@ def _strategy_name(session: Session, plan: PlanRevision, organization_id: UUID) 
     The stored strategy name carries the symbol, a spec hash and a version; the
     page shows only the family.
     """
+    from app.services.owner_instruction_plans import (
+        OWNER_INSTRUCTION_LABEL,
+        is_owner_instruction,
+    )
+
+    if is_owner_instruction(plan):
+        return OWNER_INSTRUCTION_LABEL
     if plan.strategy_version_id is None:
         return ""
     setup_type = session.scalar(

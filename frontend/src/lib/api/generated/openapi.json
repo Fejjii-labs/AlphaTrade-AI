@@ -55958,6 +55958,40 @@
         "title": "TelegramAlertDeliveryResponse",
         "type": "object"
       },
+      "TelegramExchangeLine": {
+        "additionalProperties": false,
+        "properties": {
+          "button": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Button"
+          },
+          "speaker": {
+            "enum": [
+              "owner",
+              "bot"
+            ],
+            "title": "Speaker",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "speaker",
+          "text"
+        ],
+        "title": "TelegramExchangeLine",
+        "type": "object"
+      },
       "TelegramFilterOption": {
         "additionalProperties": false,
         "description": "One named choice for a Telegram filter and the stored values it stands for.",
@@ -55982,6 +56016,163 @@
           "values"
         ],
         "title": "TelegramFilterOption",
+        "type": "object"
+      },
+      "TelegramInstructionItem": {
+        "additionalProperties": false,
+        "properties": {
+          "coin": {
+            "title": "Coin",
+            "type": "string"
+          },
+          "conditions": {
+            "description": "Plain words, e.g. 'volume slows'.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Conditions",
+            "type": "array"
+          },
+          "entry": {
+            "description": "'now', 'rises to 3180' or 'falls to 3100'.",
+            "title": "Entry",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Message received to order acknowledged, when entered.",
+            "title": "Latency Ms"
+          },
+          "message": {
+            "description": "The owner's Telegram message, as typed.",
+            "title": "Message",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it was skipped or refused.",
+            "title": "Reason"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "long",
+              "short"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "watching",
+              "triggered",
+              "entered",
+              "skipped",
+              "refused",
+              "expired",
+              "cancelled",
+              "closed",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "stop": {
+            "title": "Stop",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "message",
+          "coin",
+          "side",
+          "entry",
+          "stop",
+          "targets",
+          "conditions",
+          "state",
+          "received_at"
+        ],
+        "title": "TelegramInstructionItem",
+        "type": "object"
+      },
+      "TelegramInstructionsView": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "description": "TELEGRAM_TRADE_INSTRUCTIONS_ENABLED on this deployment.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "example": {
+            "description": "Guest sandbox only: a sample Telegram exchange.",
+            "items": {
+              "$ref": "#/components/schemas/TelegramExchangeLine"
+            },
+            "title": "Example",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TelegramInstructionItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "simulation": {
+            "description": "True in a guest sandbox: sample data, not real trades.",
+            "title": "Simulation",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "simulation",
+          "items"
+        ],
+        "title": "TelegramInstructionsView",
         "type": "object"
       },
       "TelegramMessageSwitches": {
@@ -57092,7 +57283,8 @@
             "default": "CanonicalTradePlanContentV1",
             "enum": [
               "CanonicalTradePlanContentV1",
-              "ManualDemoTradePlanV1"
+              "ManualDemoTradePlanV1",
+              "OwnerInstructionTradePlanV1"
             ],
             "title": "Schema Version",
             "type": "string"
@@ -68640,6 +68832,32 @@
           }
         ],
         "summary": "Trades and stats per strategy",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
+    "/autonomous/telegram-instructions": {
+      "get": {
+        "operationId": "get_telegram_instructions_autonomous_telegram_instructions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramInstructionsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Telegram trade instructions (read-only)",
         "tags": [
           "autonomous-trading"
         ]
