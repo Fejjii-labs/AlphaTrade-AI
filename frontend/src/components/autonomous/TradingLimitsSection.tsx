@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ErrorState, LoadingState } from "@/components/states";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAsyncData } from "@/hooks/useAsyncData";
+import { useTradingLimits } from "@/hooks/useTradingLimits";
 import { api } from "@/lib/api";
 import type { AutonomousTradingSettingsView, UserRiskSettings } from "@/lib/api/types";
 
@@ -30,6 +31,8 @@ export function TradingLimitsSection({ bot, onBotSaved }: Props) {
     return { account, bounds };
   }, []);
   const { data, loading, error, reload } = useAsyncData(loader, []);
+  // What the demo bot trades under. A failed load shows "Unavailable", never a guess.
+  const limits = useTradingLimits();
   const [account, setAccount] = useState<UserRiskSettings | null>(null);
   useEffect(() => {
     if (data) setAccount(data.account);
@@ -53,6 +56,8 @@ export function TradingLimitsSection({ bot, onBotSaved }: Props) {
       onBotSaved={onBotSaved}
       onAccountSaved={setAccount}
       bounds={data?.bounds ?? null}
+      limits={limits.data}
+      onLimitsChanged={() => void limits.reload()}
     />
   );
 }
