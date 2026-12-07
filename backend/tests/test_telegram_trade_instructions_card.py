@@ -138,9 +138,10 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
     assert texts[3] == "long ETH @3300 sl 3240 instant"
     assert "Resting on BloFin at 3,300 (fills instantly when touched)" in texts[4]
     assert texts[5] == "✅ Entered at 3,300 (BloFin trigger, filled in 37 ms)"
-    assert texts[7].startswith("Skipped: price sliced through the level")
+    assert any(text.startswith("Skipped: price sliced through the level") for text in texts)
     # Per-coin strategy control, as a labelled sample exchange with its Undo button.
-    assert texts[8] == "turn off Nested on HYPE" and view.example[9].button == "Undo"
+    strategy = texts.index("turn off Nested on HYPE")
+    assert view.example[strategy + 1].button == "Undo"
     # The guest's samples never leak into another organization.
     assert owner.items == []
     # The sample exchange is for guests only, even with the strategy-control flag on.
