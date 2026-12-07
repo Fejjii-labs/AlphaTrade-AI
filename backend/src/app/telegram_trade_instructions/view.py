@@ -7,11 +7,13 @@ Telegram exchange built from those rows. List and cancel commands are not shown.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal, cast
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -19,10 +21,13 @@ from app.core.guest_sandbox import organization_is_guest
 from app.db.telegram_trade_instructions import TelegramTradeInstructionRow
 from app.schemas.telegram_instructions import (
     InstructionCardState,
+    TelegramAlertItem,
     TelegramExchangeLine,
     TelegramInstructionItem,
     TelegramInstructionsView,
 )
+from app.telegram_trade_instructions.alert_store import alert_card_items
+from app.telegram_trade_instructions.alerts import KIND_ALERT
 
 CARD_LIMIT = 20
 _SKIP_REASONS = {
@@ -42,7 +47,7 @@ _REFUSAL_WORDS = {
 
 
 def telegram_instructions_view(
-    session: Session, settings: Settings, *, organization_id: UUID
+    session: Session, settings: Settings, *, organization_id: UUID, now: datetime | None = None
 ) -> TelegramInstructionsView:
     rows = list(
         session.scalars(
@@ -50,6 +55,11 @@ def telegram_instructions_view(
             .where(
                 TelegramTradeInstructionRow.organization_id == organization_id,
                 TelegramTradeInstructionRow.outcome == "instruction",
+                # Alerts have their own section and limit; they never crowd the trades.
+                or_(
+                    TelegramTradeInstructionRow.kind.is_(None),
+                    TelegramTradeInstructionRow.kind != KIND_ALERT,
+                ),
             )
             .order_by(TelegramTradeInstructionRow.received_at.desc())
             .limit(CARD_LIMIT)
@@ -58,12 +68,21 @@ def telegram_instructions_view(
     items = [item for item in (_item(row) for row in rows) if item is not None]
     items.sort(key=lambda item: (item.state not in {"watching", "triggered"}, -_ts(item)))
     guest = organization_is_guest(session, organization_id)
+    alerts = alert_card_items(
+        session,
+        organization_id,
+        volume_timeframe=settings.telegram_alert_volume_timeframe,
+        level_timeframe=settings.telegram_alert_level_timeframe,
+        now=now,
+    )
     return TelegramInstructionsView(
         enabled=settings.telegram_trade_instructions_enabled or guest,
         simulation=guest,
         items=items,
         # The sample exchange is the guest sandbox's simulation only.
-        example=[*_example(items), *_strategy_example()] if guest else [],
+        example=[*_example(items, alerts), *_strategy_example()] if guest else [],
+        alerts_enabled=settings.telegram_market_alerts_enabled or guest,
+        alerts=alerts,
     )
 
 
@@ -175,7 +194,9 @@ def _grouped(value: str) -> str:
         return value
 
 
-def _example(items: list[TelegramInstructionItem]) -> list[TelegramExchangeLine]:
+def _example(
+    items: list[TelegramInstructionItem], alerts: Sequence[TelegramAlertItem] = ()
+) -> list[TelegramExchangeLine]:
     """A sample Telegram exchange from the sandbox's own sample instructions."""
 
     lines: list[TelegramExchangeLine] = []
@@ -214,6 +235,17 @@ def _example(items: list[TelegramInstructionItem]) -> list[TelegramExchangeLine]
                 text=f"✅ Entered at {_grouped(level)} (BloFin trigger{filled})",
             )
         )
+    alert = next((a for a in alerts if a.last_message), None)
+    if alert is not None:
+        lines.append(TelegramExchangeLine(speaker="owner", text=alert.message))
+        lines.append(
+            TelegramExchangeLine(
+                speaker="bot",
+                text=f"🔔 Alert set: {alert.watch}\nOnce, then it stops. Alerts never trade.",
+                button="Cancel",
+            )
+        )
+        lines.append(TelegramExchangeLine(speaker="bot", text=str(alert.last_message)))
     skipped = next((i for i in items if i.state == "skipped"), None)
     if skipped is not None:
         lines.append(TelegramExchangeLine(speaker="owner", text=skipped.message))

@@ -7,7 +7,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { useGuestSandbox } from "@/hooks/useGuestSandbox";
 import { api } from "@/lib/api";
-import type { TelegramInstructionItem, TelegramInstructionsView } from "@/lib/api/types";
+import type { TelegramAlertItem, TelegramInstructionItem, TelegramInstructionsView } from "@/lib/api/types";
 
 const STATE_WORDS: Record<TelegramInstructionItem["state"], string> = {
   watching: "Watching",
@@ -29,6 +29,22 @@ export function instructionStateText(item: TelegramInstructionItem): string {
     return `${base} in ${(item.latency_ms / 1000).toFixed(1)} s`;
   }
   return item.reason ? `${base}: ${item.reason}` : base;
+}
+
+const ALERT_STATE_WORDS: Record<TelegramAlertItem["state"], string> = {
+  watching: "Watching",
+  sent: "Sent",
+  expired: "Expired",
+  cancelled: "Cancelled",
+  failed: "Stopped",
+};
+
+/** An alert's state line: how often, and how many messages a repeating one has sent. */
+export function alertStateText(alert: TelegramAlertItem): string {
+  const base = ALERT_STATE_WORDS[alert.state];
+  const cadence = alert.repeat ? "every time" : "once";
+  const sent = alert.repeat && alert.sent > 0 ? ` · sent ${alert.sent}×` : "";
+  return `${base} · ${cadence}${sent}`;
 }
 
 /** Where a level waits: resting on BloFin as a trigger order, or watched by the bot. */
@@ -64,6 +80,7 @@ function TelegramInstructionsBody() {
   const { data, loading, error } = useAsyncData<TelegramInstructionsView>(loader, []);
   if (loading) return <p className="text-sm text-text-muted">Loading…</p>;
   if (error || !data) return <p className="text-sm text-text-muted">Telegram instructions unavailable.</p>;
+  const alerts = data.alerts ?? [];
   return (
     <div className="space-y-4" data-testid="telegram-instructions">
       {data.simulation ? (
@@ -71,7 +88,7 @@ function TelegramInstructionsBody() {
           Simulation · sample data, not real trades
         </p>
       ) : null}
-      {data.items.length === 0 ? (
+      {data.items.length === 0 && alerts.length > 0 ? null : data.items.length === 0 ? (
         <p className="text-sm text-text-muted">
           {data.enabled
             ? "No Telegram instructions yet. Send one from your bound Telegram chat, e.g. “long ETH now sl 3120”."
@@ -103,6 +120,27 @@ function TelegramInstructionsBody() {
           ))}
         </ul>
       )}
+      {alerts.length ? (
+        <div className="space-y-1" data-testid="telegram-alerts">
+          <p className="text-xs font-medium text-text-muted">Alerts · notify only, never trade</p>
+          <ul className="divide-y divide-border-subtle text-sm">
+            {alerts.map((alert) => (
+              <li
+                key={alert.id}
+                className="flex flex-wrap items-baseline justify-between gap-2 py-2"
+                data-testid={`telegram-alert-${alert.id}`}
+              >
+                <span className="font-medium">🔔 {alert.watch}</span>
+                <span className="text-xs text-text-muted">{alertStateText(alert)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : data.alerts_enabled && !data.simulation ? (
+        <p className="text-xs text-text-muted">
+          No alerts yet. Try “tell me when SOL hits 145” in your bound Telegram chat.
+        </p>
+      ) : null}
       {data.example.length ? (
         <div className="space-y-2" data-testid="telegram-example">
           <p className="text-xs font-medium text-text-muted">Example Telegram exchange (simulation)</p>

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from decimal import Decimal
 from enum import StrEnum
+from typing import Literal
 
 
 class Side(StrEnum):
@@ -123,9 +124,11 @@ class ListCommand:
 
 @dataclass(frozen=True, slots=True)
 class CancelCommand:
-    """``coin`` None means every open instruction."""
+    """``coin`` None means every open one. ``scope``: ``all`` (trades and alerts),
+    ``alerts`` (alerts only) or ``trades`` (trade instructions only)."""
 
     coin: str | None = None
+    scope: Literal["all", "alerts", "trades"] = "all"
 
 
 @dataclass(frozen=True, slots=True)

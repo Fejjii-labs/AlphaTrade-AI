@@ -74,7 +74,9 @@ def build_trade_instruction_inbound(
     executor: InstructionExecutor | None = None,
     build_executor: bool = False,
 ) -> TradeInstructionInbound | None:
-    if not settings.telegram_trade_instructions_enabled:
+    if not (
+        settings.telegram_trade_instructions_enabled or settings.telegram_market_alerts_enabled
+    ):
         return None
     if not settings.telegram_bot_token.strip():
         logger.warning("telegram_instructions_no_bot_token")
@@ -104,11 +106,17 @@ def build_trade_instruction_inbound(
                 settings, session_factory, organization_id=organization_id, user_id=user_id
             ),
         )
+    replier = BotApiReplier(settings, chat_id=chat_id)
+    from app.telegram_trade_instructions.alert_hook import build_alert_hook
+
     inbound = TradeInstructionInbound(
         settings=settings,
         llm=llm,
         store=InstructionStore(session_factory),
-        replier=BotApiReplier(settings, chat_id=chat_id),
+        replier=replier,
+        alerts=build_alert_hook(
+            settings, session_factory, replier=replier, organization_id=organization_id
+        ),
         recipient=InstructionRecipient(
             organization_id=organization_id, user_id=user_id, bot_id=bot_id, chat_id=chat_id
         ),
