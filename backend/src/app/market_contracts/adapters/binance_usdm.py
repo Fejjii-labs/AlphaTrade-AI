@@ -422,22 +422,39 @@ class BinanceUsdmPerpetualSource:
         # Probes skip the cache so a changed symbol is not served from a prior read.
         # Other reads share one payload per symbol/interval until the next close.
         interval_ms = int(interval_timedelta(timeframe).total_seconds() * 1000)
-        if not use_public_kline_cache:
-            payload = load_payload()
-        elif interval_ms <= MAX_CACHEABLE_INTERVAL_MS:
-            # A payload the closed cache refuses still dedupes inside the 10s cache.
-            payload = self._closed_klines.get_or_load(
-                (instrument.provider_symbol, interval, grace_key),
+        closed_key = (instrument.provider_symbol, interval, grace_key)
+        if self._closed_klines.settling(closed_key, end_ms=end_ms, interval_ms=interval_ms):
+            # A read at this close already met the settlement guard: the same bar is
+            # still inside it, so another request would only be weighed and dropped.
+            raise SettlementGuardError(
+                "Binance REST candle is inside the post-close settlement guard."
+            )
+        try:
+            if not use_public_kline_cache:
+                payload = load_payload()
+            elif interval_ms <= MAX_CACHEABLE_INTERVAL_MS:
+                # A payload the closed cache refuses still dedupes inside the 10s cache.
+                payload = self._closed_klines.get_or_load(
+                    closed_key,
+                    end_ms=end_ms,
+                    interval_ms=interval_ms,
+                    limit=limit,
+                    loader=lambda: self._kline_cache.get_or_load(key, load_payload),
+                )
+            else:
+                payload = self._kline_cache.get_or_load(key, load_payload)
+            final_bars = self._settled_bars(
+                payload, instrument=instrument, timeframe=timeframe, evaluated_at=evaluated_at
+            )
+        except SettlementGuardError:
+            grace = self._admission_grace(timeframe)
+            self._closed_klines.note_settling(
+                closed_key,
                 end_ms=end_ms,
                 interval_ms=interval_ms,
-                limit=limit,
-                loader=lambda: self._kline_cache.get_or_load(key, load_payload),
+                grace_ms=int(grace.total_seconds() * 1000),
             )
-        else:
-            payload = self._kline_cache.get_or_load(key, load_payload)
-        final_bars = self._settled_bars(
-            payload, instrument=instrument, timeframe=timeframe, evaluated_at=evaluated_at
-        )
+            raise
         if len(final_bars) < min_final_bars:
             raise FormingCandleError(
                 f"Need {min_final_bars} final {timeframe.value} candles; "
@@ -494,6 +511,12 @@ class BinanceUsdmPerpetualSource:
             raise WrongMarketError("USD-M kline payload is not a list.")
         return confirmed_payload
 
+    def _admission_grace(self, timeframe: Timeframe) -> timedelta:
+        return max(
+            self.settlement_grace_for(timeframe),
+            timedelta(seconds=first_slice_freshness_policy().ohlcv_post_close_grace_seconds),
+        )
+
     def settlement_grace_for(self, timeframe: Timeframe) -> timedelta:
         """Admission grace for one interval. Bars under 2 min wait half a bar, so
         a 1m series still has a readable moment under the 60 s v3 grace."""
@@ -510,10 +533,7 @@ class BinanceUsdmPerpetualSource:
     ) -> list[OhlcvBar]:
         if not isinstance(payload, list):
             raise WrongMarketError("USD-M kline payload is not a list.")
-        grace = max(
-            self.settlement_grace_for(timeframe),
-            timedelta(seconds=first_slice_freshness_policy().ohlcv_post_close_grace_seconds),
-        )
+        grace = self._admission_grace(timeframe)
         bars = [
             self._parse_kline(
                 row,

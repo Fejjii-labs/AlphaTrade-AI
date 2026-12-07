@@ -301,6 +301,7 @@ class ReadOnlyHttpGetClient:
             self._raise_if_past_deadline()
             self._reject_if_gate_closed()
             self._wait_for_spacing(normalized_path)
+            self._pace_ip_weight(weight)
             self._budget.acquire(
                 weight,
                 sleeper=self._weight_sleeper(),
@@ -488,6 +489,19 @@ class ReadOnlyHttpGetClient:
             return
         delay = self._gate.reserve_spacing(path)
         if delay > 0:
+            sleep_with_progress(delay, sleeper=self._weight_sleeper())
+
+    def _pace_ip_weight(self, weight: int) -> None:
+        """Slow down before Binance must answer 429; chat reads are not delayed.
+
+        A send the gate predicts would cross the soft limit closes the gate and is
+        refused by the next gate check, so the caller fails closed.
+        """
+
+        if self._gate is None:
+            return
+        delay = self._gate.reserve_ip_weight(weight)
+        if delay and not self._fail_fast_rate_limits:
             sleep_with_progress(delay, sleeper=self._weight_sleeper())
 
     def _is_closed_aggtrades_window(

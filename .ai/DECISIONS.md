@@ -4969,3 +4969,61 @@ See docs/trendpulse_screening_contract.md and verification handoff.
   refused).
 - **Safety impact:** Paper and BloFin demo only. Narrows the carry from two
   hours to one; no order path, credential or threshold change.
+
+## AT-ADR-155 — Binance reads stop causing their own bursts at bar closes and redeploys
+- **Date:** 2026-12-07
+- **Status:** Proposed (PR `claude/binance-burst-smoothing`)
+- **Context:** On 2026-12-07 staging met Binance USD-M 429s in bursts at
+  00:00:38-46, 00:17:55, 00:30:41-58 and a 418 at 00:31:38 (until 02:34), and
+  429s on four symbols at 08:57-08:59 right after a worker redeploy; on
+  2026-12-05 two 418s came on the hour. Binance limits weight per IP and per
+  calendar minute, and Render's outbound IP is shared, so the process budget of
+  AT-ADR-153 (1200 per minute, 30% per 10 s) cannot see other traffic. Three
+  of our own behaviours added to it:
+  1. Inside the 60 s post-close admission window every kline read was sent,
+     weighed and then dropped by the settlement guard, and each consumer
+     (monitor every tick, scans every poll, with a 1-bar retry) repeated it.
+     At 00:00 all watched intervals close at once (about 240 discarded reads,
+     330 weight, for five symbols in that minute).
+  2. A 429 without Retry-After closed the gate for 5 s, then 10 s, 20 s: each
+     retry landed in the same full minute window, which is how a 429 run
+     becomes a 418.
+  3. A new instance in startup standby (lease of the old one) opened reads
+     with an empty budget while the IP minute still held the old instance's
+     weight, and the aggTrades boot spacing counted from process start, so a
+     standby of two minutes or more had used it up.
+- **Decision:**
+  1. Once a kline read has met the settlement guard at a close, the shared
+     closed-kline cache remembers it until that guard ends, and later reads
+     of the same symbol, interval and grace in the window are refused with
+     the same `SettlementGuardError` without a request (one read per symbol
+     and interval instead of one per consumer and poll: 25 requests / 45
+     weight instead of 240 / 330 for five symbols in the 00:00 minute).
+     Callers already treat it as "not yet due"; nothing new is admitted and
+     nothing is fabricated. Only a payload that held the just-closed bar sets
+     it, so the guard still rests on what Binance returned.
+  2. A 429 without Retry-After closes the process gate until just past the
+     next wall-clock minute (or the exponential backoff, if longer). A server
+     Retry-After still wins; the 418 handling is unchanged.
+  3. Before each Binance send the process gate predicts the IP's weight for
+     the current minute: the highest `X-MBX-USED-WEIGHT-1M` seen this minute
+     plus what the process reserved since. Above 1500 sends are spaced so the
+     headroom to the 2000 soft limit lasts the minute (at most 5 s per send);
+     a send that would reach the soft limit closes the gate until the next
+     minute and is not sent (callers fail closed, as for the existing
+     post-response soft limit). Agent chat reads are not delayed.
+  4. When reads open in the paper worker (lease taken at start, standby
+     ended, or the standby wait ran out) the aggTrades boot spacing restarts
+     and the shared budget runs at half its minute and 10 s caps for 60 s.
+  5. The lease, the shared ban deadline, AT-ADR-068/153 failover (one venue
+     per decision) and fail-closed freshness are unchanged.
+- **Alternatives considered:** A per-symbol jitter added to the admission
+  window (not done: it changes when a bar is due, and the 10 s burst cap
+  already spreads the first reads after the window). A lower fixed budget
+  (rejected: the header-aware pacing reacts to the real IP load instead).
+  Sharing the ban deadline with the API process (follow-up; the API keeps its
+  own gate and now its own header pacing).
+- **Safety impact:** Paper and BloFin demo only. Fewer and later public GETs;
+  no order path, credential, risk rule or execution-mode change.
+- **Consequences:** `binance_reads_open_ramp` log line on startup and standby
+  end. Tests in `backend/tests/test_binance_burst_smoothing.py`.
