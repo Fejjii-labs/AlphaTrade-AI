@@ -54,6 +54,7 @@ from app.telegram_security.hashing import hash_secret, payload_binding_hash
 
 if TYPE_CHECKING:
     from app.services.sfp_spotter import SfpSpotterInbound
+    from app.telegram_trade_instructions.control import TelegramControlCommands
     from app.telegram_trade_instructions.inbound import TradeInstructionInbound
     from app.telegram_trade_instructions.strategy_control import StrategyControlInbound
     from app.workers.watcher_paper import WatcherPaperScanReport
@@ -78,6 +79,7 @@ class TelegramPaperActivation:
         candidate_loader: Callable[[UUID], Candidate | None] | None = None,
         sfp_spotter: SfpSpotterInbound | None = None,
         trade_instructions: TradeInstructionInbound | None = None,
+        control_commands: TelegramControlCommands | None = None,
         strategy_control: StrategyControlInbound | None = None,
     ) -> None:
         self._settings = settings
@@ -90,6 +92,8 @@ class TelegramPaperActivation:
         self._candidate_loader = candidate_loader
         self._sfp_spotter = sfp_spotter
         self._trade_instructions = trade_instructions
+        # Owner watchlist and status commands; checked before trade instructions.
+        self._control_commands = control_commands
         self._strategy_control = strategy_control
         self._armed = False
         self._webhook_mounted = False
@@ -367,13 +371,8 @@ class TelegramPaperActivation:
         (one row per update id), so a replay neither arms nor replies twice.
         """
 
-        handler = self._trade_instructions
+        handler = self._owning_handler(update)
         if handler is None:
-            return None
-        if update.kind == "callback_query":
-            if not handler.is_instruction_callback(update.callback_data):
-                return None
-        elif update.kind != "message" or not handler.claims_message(update.text):
             return None
         if not self._agent.enabled:
             # Agent-wide state, not a bad update: keep the cursor so it is retried.
@@ -406,6 +405,21 @@ class TelegramPaperActivation:
         self._advance(update.update_id)
         self._audit("inbound_applied", reason="trade_instruction")
         return "applied"
+
+    def _owning_handler(
+        self, update: ParsedTelegramUpdate
+    ) -> TelegramControlCommands | TradeInstructionInbound | None:
+        """Owner control commands first, then trade instructions; None for the agent."""
+
+        for handler in (self._control_commands, self._trade_instructions):
+            if handler is None:
+                continue
+            if update.kind == "callback_query":
+                if handler.is_instruction_callback(update.callback_data):
+                    return handler
+            elif update.kind == "message" and handler.claims_message(update.text):
+                return handler
+        return None
 
     def _apply_strategy_control(self, update: ParsedTelegramUpdate) -> str | None:
         """Per-coin strategy commands and their Undo button; None for other updates.
