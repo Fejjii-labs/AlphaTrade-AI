@@ -8,11 +8,12 @@ Telegram exchange built from those rows. List and cancel commands are not shown.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal, cast
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -26,6 +27,7 @@ from app.schemas.telegram_instructions import (
     TelegramInstructionsView,
 )
 from app.telegram_trade_instructions.alert_store import alert_card_items
+from app.telegram_trade_instructions.alerts import KIND_ALERT
 
 CARD_LIMIT = 20
 _SKIP_REASONS = {
@@ -45,7 +47,7 @@ _REFUSAL_WORDS = {
 
 
 def telegram_instructions_view(
-    session: Session, settings: Settings, *, organization_id: UUID
+    session: Session, settings: Settings, *, organization_id: UUID, now: datetime | None = None
 ) -> TelegramInstructionsView:
     rows = list(
         session.scalars(
@@ -53,6 +55,11 @@ def telegram_instructions_view(
             .where(
                 TelegramTradeInstructionRow.organization_id == organization_id,
                 TelegramTradeInstructionRow.outcome == "instruction",
+                # Alerts have their own section and limit; they never crowd the trades.
+                or_(
+                    TelegramTradeInstructionRow.kind.is_(None),
+                    TelegramTradeInstructionRow.kind != KIND_ALERT,
+                ),
             )
             .order_by(TelegramTradeInstructionRow.received_at.desc())
             .limit(CARD_LIMIT)
@@ -66,6 +73,7 @@ def telegram_instructions_view(
         organization_id,
         volume_timeframe=settings.telegram_alert_volume_timeframe,
         level_timeframe=settings.telegram_alert_level_timeframe,
+        now=now,
     )
     return TelegramInstructionsView(
         enabled=settings.telegram_trade_instructions_enabled or guest,

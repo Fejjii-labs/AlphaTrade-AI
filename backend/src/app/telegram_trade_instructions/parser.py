@@ -23,6 +23,7 @@ import re
 from collections.abc import Callable
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
+from typing import Literal
 
 from app.telegram_trade_instructions.contracts import (
     CANDLE_TIMEFRAMES,
@@ -133,8 +134,8 @@ def claims(text: str, coins: frozenset[str] = DEFAULT_COINS) -> bool:
         return False
     if words == ["list"]:
         return True
-    if len(words) == 2 and words[0] == "cancel":
-        return words[1] == "all" or _coin(words[1], coins) is not None
+    if words[0] == "cancel" and 2 <= len(words) <= 3:
+        return _cancel_target(words[1:], coins) is not None
     sides = {_SIDES[word] for word in words if word in _SIDES}
     return (
         len(sides) == 1
@@ -220,15 +221,36 @@ def _grouped(token: str, price: Decimal | None) -> str:
     return " ".join(parts)
 
 
-def _parse_cancel(rest: list[str], coins: frozenset[str]) -> ParseOutcome:
+_CANCEL_SCOPES: dict[str, Literal["alerts", "trades"]] = {
+    "alert": "alerts",
+    "alerts": "alerts",
+    "trade": "trades",
+    "trades": "trades",
+}
+
+
+def _cancel_target(rest: list[str], coins: frozenset[str]) -> CancelCommand | None:
+    """``cancel ETH``, ``cancel all``, ``cancel [all] alerts|trades``, ``cancel ETH alert``."""
+
+    scope: Literal["all", "alerts", "trades"] = "all"
+    if len(rest) == 2 and rest[1] in _CANCEL_SCOPES:
+        scope = _CANCEL_SCOPES[rest[1]]
+        rest = rest[:1]
+    elif len(rest) == 1 and rest[0] in _CANCEL_SCOPES:
+        return CancelCommand(coin=None, scope=_CANCEL_SCOPES[rest[0]])
     if len(rest) != 1:
-        return NeedsInput("coin", "Say 'cancel ETH' or 'cancel all'.")
+        return None
     if rest[0] == "all":
-        return CancelCommand(coin=None)
+        return CancelCommand(coin=None, scope=scope)
     coin = _coin(rest[0], coins)
-    if coin is None:
+    return None if coin is None else CancelCommand(coin=coin, scope=scope)
+
+
+def _parse_cancel(rest: list[str], coins: frozenset[str]) -> ParseOutcome:
+    command = _cancel_target(rest, coins)
+    if command is None:
         return NeedsInput("coin", "Say 'cancel ETH' or 'cancel all'.")
-    return CancelCommand(coin=coin)
+    return command
 
 
 def _parse_trade(text: str, coins: frozenset[str]) -> ParseOutcome:

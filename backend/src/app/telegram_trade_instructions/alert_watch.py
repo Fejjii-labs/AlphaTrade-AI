@@ -29,6 +29,7 @@ from app.telegram_trade_instructions.alert_eval import (
     AlertParameters,
     LevelSet,
     NearestLevel,
+    TickRange,
     VolumeReading,
     back_across,
     cooled,
@@ -58,6 +59,14 @@ logger = structlog.get_logger(__name__)
 LEVEL_CANDLES = 200
 PHASE_WAITING = "waiting"  # the next touch alerts
 PHASE_REARM = "rearm"  # the price must first go back across (or leave the zone)
+# A latched price condition (waiting for volume) clears once the price retreats this
+# far beyond the level, so a later volume event cannot fire with a stale price.
+LATCH_HYSTERESIS = Decimal("0.001")
+
+
+class NotifyRetryError(Exception):
+    """Raised by ``notify`` when the message could not be sent: the alert stays armed
+    and is evaluated again on the next event."""
 
 
 @dataclass(slots=True)
@@ -73,6 +82,7 @@ class ArmedAlert:
     sent: int = 0
     latched: NearestLevel | Decimal | None = None  # primary met, waiting for volume
     previous: Candle | None = field(default=None, repr=False)
+    send_failures: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +98,8 @@ Notify = Callable[[ArmedAlert, AlertEvent], bool]
 
 class AlertFeed(Protocol):
     def subscribe(self, instrument: str, timeframe: str = "1m") -> None: ...
+
+    def unsubscribe(self, instrument: str, timeframe: str = "1m") -> None: ...
 
     def closed_candles(self, instrument: str, timeframe: str = "1m") -> tuple[Candle, ...]: ...
 
@@ -141,6 +153,11 @@ class LevelBook:
         with self._lock:
             self._cache[(instrument, timeframe)] = (now, levels)
         return levels
+
+
+def _retreated(direction: str, level: Decimal, last: Decimal) -> bool:
+    margin = level * LATCH_HYSTERESIS
+    return last < level - margin if direction == "above" else last > level + margin
 
 
 class PublicMarket(Protocol):
@@ -201,7 +218,11 @@ class AlertWatcher:
         levels: LevelBook,
         params: AlertParameters,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        channel_in_use: Callable[[str, str], bool] | None = None,
     ) -> None:
+        # ``channel_in_use(instrument, timeframe)``: another watcher on a shared feed
+        # (the trade-instruction watcher) still needs the channel; never unsubscribe it.
+        self._channel_in_use = channel_in_use
         self._feed = feed
         self._notify = notify
         self._levels = levels
@@ -209,6 +230,7 @@ class AlertWatcher:
         self._clock = clock
         self._lock = threading.Lock()
         self._alerts: dict[UUID, ArmedAlert] = {}
+        self._subscribed: set[tuple[str, str]] = set()
 
     @property
     def feed(self) -> AlertFeed:
@@ -219,13 +241,34 @@ class AlertWatcher:
         return self._levels
 
     def watch(self, alert: ArmedAlert) -> None:
+        channels = self._channels(alert.args)
         with self._lock:
             self._alerts[alert.alert_id] = alert
-        instrument = alert.args.instrument
-        self._feed.subscribe(instrument, "1m")
-        volume_tf = self.volume_timeframe(alert.args)
-        if volume_tf is not None and volume_tf != "1m":
-            self._feed.subscribe(instrument, volume_tf)
+            self._subscribed |= channels
+        for instrument, timeframe in sorted(channels):
+            self._feed.subscribe(instrument, timeframe)
+
+    def _channels(self, args: AlertArgs) -> set[tuple[str, str]]:
+        channels = {(args.instrument, "1m")}
+        volume_tf = self.volume_timeframe(args)
+        if volume_tf is not None:
+            channels.add((args.instrument, volume_tf))
+        return channels
+
+    def _release(self, channels: set[tuple[str, str]]) -> None:
+        """Unsubscribe the channels no armed alert (and no other watcher) still needs."""
+
+        with self._lock:
+            needed = {c for a in self._alerts.values() for c in self._channels(a.args)}
+            gone = (channels & self._subscribed) - needed
+            self._subscribed -= gone
+        for instrument, timeframe in sorted(gone):
+            if self._channel_in_use is not None and self._channel_in_use(instrument, timeframe):
+                continue
+            try:
+                self._feed.unsubscribe(instrument, timeframe)
+            except Exception:
+                logger.warning("telegram_alert_unsubscribe_failed", exc_info=True)
 
     def volume_timeframe(self, args: AlertArgs) -> str | None:
         if args.kind in {AlertKind.VOLUME_SPIKE, AlertKind.VOLUME_DRY}:
@@ -249,11 +292,15 @@ class AlertWatcher:
 
     def forget(self, alert_id: UUID) -> None:
         with self._lock:
-            self._alerts.pop(alert_id, None)
+            alert = self._alerts.pop(alert_id, None)
+        if alert is not None:
+            self._release(self._channels(alert.args))
 
     def forget_all(self) -> None:
         with self._lock:
             self._alerts.clear()
+            channels = set(self._subscribed)
+        self._release(channels)
 
     # ------------------------------------------------------------ feed callbacks
 
@@ -274,7 +321,11 @@ class AlertWatcher:
                 previous, alert.previous = alert.previous, candle
             if not live:
                 continue
-            tick = tick_range(previous, candle)
+            if previous is None and candle.open_time < alert.armed_at:
+                # The forming candle began before arming: its high/low predate the alert.
+                tick = TickRange(candle.close, candle.close, candle.close)
+            else:
+                tick = tick_range(previous, candle)
             if alert.args.kind is AlertKind.PRICE_CROSS:
                 self._price_step(alert, tick.high, tick.low, tick.last)
             else:
@@ -333,6 +384,8 @@ class AlertWatcher:
                 alert.phase = PHASE_WAITING
                 alert.latched = None
             return
+        if alert.latched is not None and _retreated(args.direction, args.price, last):
+            alert.latched = None  # the price left the level: the touch is stale
         if not reached(args.direction, args.price, high=high, low=low):
             return
         if args.volume_condition is not None:
@@ -369,6 +422,7 @@ class AlertWatcher:
         with self._lock:
             if self._alerts.get(alert.alert_id) is not alert:
                 return  # cancelled, expired or already sent meanwhile
+            before = (alert.phase, alert.latched, alert.last_sent_at, alert.sent)
             alert.latched = None
             if alert.args.kind in {AlertKind.PRICE_CROSS, AlertKind.LEVEL_TOUCH}:
                 alert.phase = PHASE_REARM
@@ -380,8 +434,17 @@ class AlertWatcher:
                 del self._alerts[alert.alert_id]
         try:
             kept = self._notify(alert, event)
+        except NotifyRetryError:
+            # Not sent: back to the state before this event, still armed, evaluated again
+            # on the next push or close.
+            with self._lock:
+                alert.phase, alert.latched, alert.last_sent_at, alert.sent = before
+                self._alerts.setdefault(alert.alert_id, alert)
+            return
         except Exception:
             logger.error("telegram_alert_notify_failed", exc_info=True)
+            self._release(self._channels(alert.args))
             return
         if not kept:
             self.forget(alert.alert_id)
+            self._release(self._channels(alert.args))  # a one-shot left the list before

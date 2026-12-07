@@ -321,7 +321,7 @@ def test_card_shows_alerts_and_the_guest_demo_has_one(world: SimpleNamespace) ->
         telegram_trade_instructions_enabled=False, telegram_market_alerts_enabled=True
     )
     with w.factory() as session:
-        view = telegram_instructions_view(session, settings, organization_id=w.org)
+        view = telegram_instructions_view(session, settings, organization_id=w.org, now=NOW)
     assert view.alerts_enabled and view.items == []
     assert [(a.watch, a.state, a.sent) for a in view.alerts] == [
         ("SOL rises to $145", "watching", 0)
@@ -343,3 +343,90 @@ def test_card_shows_alerts_and_the_guest_demo_has_one(world: SimpleNamespace) ->
     assert demo.example[index + 1].button == "Cancel"
     assert texts[index + 2].startswith("🔔 SOL rose to $185")
     assert texts[-1].startswith("Skipped: price sliced through the level")
+
+
+def test_a_failed_send_keeps_the_alert_armed_and_retries_then_gives_up(
+    world: SimpleNamespace,
+) -> None:
+    w = world
+    _send(w, "tell me when SOL hits 145")
+    _send(w, "tell me when SOL hits 150")
+    delivered: list[str] = []
+    outcomes = iter([False, True])
+
+    def flaky(*, text: str, keyboard: dict[str, object] | None = None) -> bool:
+        ok = next(outcomes)
+        if ok:
+            delivered.append(text)
+        return ok
+
+    w.replier.send = flaky
+    _push(w, "SOL", "146")  # the send fails: still armed, not marked sent
+    row = _row(w, "tell me when SOL hits 145")
+    assert (row.state, row.plan["alert"]["sent"]) == ("armed", 0)
+    assert w.hook.watcher.watching(row.id)
+    _push(w, "SOL", "146.5", 1)  # next evaluation retries and succeeds
+    row = _row(w, "tell me when SOL hits 145")
+    assert (row.state, row.reason) == ("closed", "alert_sent") and len(delivered) == 1
+
+    w.replier.send = lambda **_: False  # the outage
+    for minute in range(2, 6):
+        _push(w, "SOL", str(151 + minute), minute)
+    row = _row(w, "tell me when SOL hits 150")
+    assert (row.state, row.reason) == ("failed", "send_failed")
+    assert not w.hook.watcher.watching(row.id)
+
+
+def test_cancel_scopes_say_what_was_cancelled(world: SimpleNamespace) -> None:
+    w = world
+    _boot(w, trade=True)
+    _send(w, "tell me when SOL hits 145")
+    _send(w, "tell me when BTC hits 98000")
+    assert _send(w, "cancel SOL alert")[0].startswith("Cancelled alert: SOL rises to $145")
+    assert _send(w, "cancel trades")[0] == "Nothing to cancel."
+    assert _row(w, "tell me when BTC hits 98000").state == "armed"
+    text, _ = _send(w, "cancel all alerts")
+    assert text.startswith("Cancelled alert: BTC rises to $98,000")
+    assert _send(w, "cancel alerts")[0] == "No open alerts to cancel."
+    _send(w, "tell me when SOL hits 146")
+    _send(w, "notify me when volume spikes on PEPE")
+    assert _send(w, "cancel PEPE alert")[0].startswith("Cancelled alert: PEPE volume spike")
+    assert _row(w, "tell me when SOL hits 146").state == "armed"
+    assert _send(w, "cancel alerts")[0].startswith("Cancelled alert: SOL rises to $146")
+    assert not w.hook.watcher.watched()
+    assert ("SOL-USDT", "1m") in w.feed.unsubscribed
+
+
+def test_card_keeps_trades_and_alerts_in_their_own_limits_and_expires_stale_rows(
+    world: SimpleNamespace,
+) -> None:
+    w = world
+    _boot(w, trade=True)
+    for price in range(141, 141 + 22):
+        _send(w, f"tell me when SOL hits {price + 10}")
+    store = InstructionStore(w.factory)
+    for i in range(2):
+        w.update += 1
+        row_id = store.claim_update(
+            organization_id=w.org, user_id=w.user, bot_id="bot", update_id=5000 + i,
+            message_id="m", received_at=NOW - timedelta(days=1),
+            raw_text=f"long ETH now sl {3100 + i}",
+            parser="grammar",
+        )  # fmt: skip
+        assert row_id is not None
+        store.record(
+            row_id, outcome="instruction", coin="ETH", side="long", stop=D("3100"),
+            kind="now", state="closed", reason="completed",
+        )  # fmt: skip
+    settings = _settings(
+        telegram_trade_instructions_enabled=True, telegram_market_alerts_enabled=True
+    )
+    with w.factory() as session:
+        view = telegram_instructions_view(session, settings, organization_id=w.org, now=NOW)
+    assert len(view.items) == 2 and all(i.coin == "ETH" for i in view.items)
+    assert len(view.alerts) <= 20
+    with w.factory() as session:  # the sweep never ran (flag off): past expiry is expired
+        view = telegram_instructions_view(
+            session, settings, organization_id=w.org, now=NOW + timedelta(days=2)
+        )
+    assert {a.state for a in view.alerts} == {"expired"}

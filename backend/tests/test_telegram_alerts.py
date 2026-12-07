@@ -247,9 +247,13 @@ class FakeFeed:
         self.live = True
         self.closed: dict[str, list[Candle]] = {}
         self.subscribed: list[tuple[str, str]] = []
+        self.unsubscribed: list[tuple[str, str]] = []
 
     def subscribe(self, instrument: str, timeframe: str = "1m") -> None:
         self.subscribed.append((instrument, timeframe))
+
+    def unsubscribe(self, instrument: str, timeframe: str = "1m") -> None:
+        self.unsubscribed.append((instrument, timeframe))
 
     def closed_candles(self, instrument: str, timeframe: str = "1m") -> tuple[Candle, ...]:
         return tuple(self.closed.get(timeframe, []))
@@ -445,6 +449,69 @@ def test_expired_and_forgotten_alerts_never_fire() -> None:
     watcher.forget_all()
     _push(watcher, "SOL", 60, "150")
     assert events == []
+
+
+def test_channels_are_unsubscribed_only_when_no_alert_needs_them() -> None:
+    watcher, feed, _, _ = _watcher()
+    price = _armed(AlertArgs("SOL", AlertKind.PRICE_CROSS, price=D("145"), direction="above"))
+    volume = _armed(AlertArgs("SOL", AlertKind.VOLUME_SPIKE))  # 1m + 5m
+    other = _armed(AlertArgs("BTC", AlertKind.PRICE_CROSS, price=D("98000"), direction="below"))
+    for alert in (price, volume, other):
+        watcher.watch(alert)
+    watcher.forget(price.alert_id)
+    assert feed.unsubscribed == []  # the volume alert still needs SOL 1m
+    watcher.forget(volume.alert_id)
+    assert sorted(feed.unsubscribed) == [("SOL-USDT", "1m"), ("SOL-USDT", "5m")]
+    watcher.forget_all()
+    assert ("BTC-USDT", "1m") in feed.unsubscribed
+    watcher.watch(price)  # resubscribes after a release
+    assert feed.subscribed.count(("SOL-USDT", "1m")) == 3
+
+
+def test_a_fired_one_shot_releases_its_channels_and_shared_ones_are_kept() -> None:
+    watcher, feed, _, _ = _watcher()
+    watcher._channel_in_use = lambda instrument, tf: (instrument, tf) == ("SOL-USDT", "1m")
+    watcher.watch(
+        _armed(AlertArgs("SOL", AlertKind.PRICE_CROSS, price=D("145"), direction="above"))
+    )
+    watcher.watch(
+        _armed(AlertArgs("ETH", AlertKind.PRICE_CROSS, price=D("3000"), direction="above"))
+    )
+    _push(watcher, "SOL", 0, "146")
+    _push(watcher, "ETH", 0, "3001")
+    assert feed.unsubscribed == [("ETH-USDT", "1m")]  # SOL 1m is the trade watcher's
+
+
+def test_price_latch_clears_when_the_price_retreats_beyond_the_level() -> None:
+    watcher, feed, _, events = _watcher()
+    args = AlertArgs(
+        "SOL", AlertKind.PRICE_CROSS, price=D("145"), direction="above", volume_condition="slows"
+    )
+    alert = _armed(args)
+    watcher.watch(alert)
+    _push(watcher, "SOL", 0, "145.5")
+    assert alert.latched == D("145.5")
+    _push(watcher, "SOL", 60, "145")  # inside the hysteresis: still latched
+    assert alert.latched is not None
+    _push(watcher, "SOL", 120, "143")  # well below: stale
+    assert alert.latched is None
+    feed.closed["1m"] = [_candle(i, volume="10") for i in range(20)] + [
+        _candle(20 + i, volume="3") for i in range(3)
+    ]
+    watcher.on_close("SOL-USDT", "1m", feed.closed["1m"][-1])
+    assert events == []  # no combo from the stale touch
+
+
+def test_first_tick_ignores_the_forming_minutes_range_before_arming() -> None:
+    watcher, _, _, events = _watcher()
+    alert = _armed(AlertArgs("SOL", AlertKind.PRICE_CROSS, price=D("145"), direction="above"))
+    alert.armed_at = NOW + timedelta(seconds=30)
+    watcher.watch(alert)
+    # The minute opened at NOW (before arming) and wicked to 146 before the alert existed.
+    _push(watcher, "SOL", 0, "144", high="146")
+    assert events == []
+    _push(watcher, "SOL", 60, "144.5", high="145.2")  # a new minute: its range counts
+    assert len(events) == 1
 
 
 # ---------------------------------------------------------------- wiring and safety

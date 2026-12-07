@@ -525,6 +525,11 @@ class TradeInstructionInbound:
         return _Reply(head + "Alerts:\n" + "\n".join(alerts))
 
     def _cancel_command(self, command: CancelCommand) -> _Reply:
+        alerts_text = ""
+        if self._alerts is not None and command.scope != "trades":
+            alerts_text = self._alerts.cancel(command.coin)
+        if command.scope == "alerts":
+            return _Reply(alerts_text or "No open alerts to cancel.")
         views = self._store.open_views(self._recipient.organization_id, coin=command.coin)
         outcomes = [(view, self._cancel_one(view)) for view in views]
         cancelled = [view for view, outcome in outcomes if outcome == _CANCELLED]
@@ -534,9 +539,8 @@ class TradeInstructionInbound:
             text = (text + "\n" if text else "") + messages.format_too_late(too_late)
         if any(outcome == _VENUE_FAILED for _, outcome in outcomes):
             text += "\nSome could not be cancelled on BloFin. Try again."
-        alerts = "" if self._alerts is None else self._alerts.cancel(command.coin)
-        if alerts:
-            text = alerts if not outcomes else f"{text}\n{alerts}"
+        if alerts_text:
+            text = alerts_text if not outcomes else f"{text}\n{alerts_text}"
         return _Reply(text)
 
     def _cancel_one(self, view: messages.InstructionView) -> str:

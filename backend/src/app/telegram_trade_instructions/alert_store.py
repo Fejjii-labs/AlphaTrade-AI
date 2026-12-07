@@ -4,7 +4,7 @@ writes go through ``InstructionStore.record`` / ``transition`` (compare-and-set)
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal, cast
 from uuid import UUID
 
@@ -100,10 +100,12 @@ def alert_card_items(
     *,
     volume_timeframe: str = "5m",
     level_timeframe: str = "1h",
+    now: datetime | None = None,
 ) -> list[TelegramAlertItem]:
     """Bot page card: the organization's alerts, open ones first."""
 
     row = TelegramTradeInstructionRow
+    now = now or datetime.now(UTC)
     rows = session.scalars(
         select(row)
         .where(
@@ -121,6 +123,8 @@ def alert_card_items(
         except ValueError:
             continue
         state = alert_card_state(item.state, item.reason)
+        if state == "watching" and item.expires_at is not None and item.expires_at <= now:
+            state = "expired"  # the sweep may not run (alerts off): never show it as watching
         if state is None:
             continue
         progress = (item.plan or {}).get("alert") or {}

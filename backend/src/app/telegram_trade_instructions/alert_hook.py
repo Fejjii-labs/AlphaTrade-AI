@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 from uuid import UUID
 
 import structlog
@@ -42,6 +42,7 @@ from app.telegram_trade_instructions.alert_watch import (
     ArmedAlert,
     BloFinDemoPublicMarket,
     LevelBook,
+    NotifyRetryError,
     PublicMarket,
 )
 from app.telegram_trade_instructions.alerts import (
@@ -66,6 +67,7 @@ from app.telegram_trade_instructions.store import InstructionStore
 logger = structlog.get_logger(__name__)
 
 MAX_OPEN_ALERTS = 20
+MAX_SEND_FAILURES = 3
 # A price this far from the current one is almost surely a typo ("98" for "98k").
 MAX_PRICE_DISTANCE_PERCENT = Decimal("50")
 
@@ -130,8 +132,8 @@ class AlertHook:
         parsed = parse_alert_command(text)
         if parsed is not None:
             return parsed
-        coin = self._cancel_coin(text)
-        return None if coin is None else CancelCommand(coin=coin)
+        found = self._cancel_coin(text)
+        return None if found is None else CancelCommand(coin=found[0], scope=found[1])
 
     @staticmethod
     def handles(outcome: object) -> bool:
@@ -158,18 +160,26 @@ class AlertHook:
 
         return self.answer(instruction_id, args_from_tool(arguments))
 
-    def _cancel_coin(self, text: str) -> str | None:
-        """``cancel PEPE`` for a coin with an open alert that the trade grammar does not
-        know (listed coins are read by it already)."""
+    def _cancel_coin(self, text: str) -> tuple[str, Literal["all", "alerts", "trades"]] | None:
+        """``cancel PEPE`` / ``cancel PEPE alert`` for a coin with an open alert that the
+        trade grammar does not know (listed coins are read by it already)."""
 
         words = text.strip().lower().split()
-        if len(words) != 2 or words[0].lstrip("/") != "cancel" or words[1] == "all":
+        if not 2 <= len(words) <= 3 or words[0].lstrip("/") != "cancel" or words[1] == "all":
             return None
+        scope: Literal["all", "alerts", "trades"] = "all"
+        if len(words) == 3:
+            if words[2] in {"alert", "alerts"}:
+                scope = "alerts"
+            elif words[2] in {"trade", "trades"}:
+                scope = "trades"
+            else:
+                return None
         coin = _base_coin(words[1])
         listed = {c.upper() for c in self._settings.telegram_trade_coins}
         if coin is None or coin in listed:
             return None
-        return coin if self._rows.open_rows(self._org, coin=coin) else None
+        return (coin, scope) if self._rows.open_rows(self._org, coin=coin) else None
 
     # ------------------------------------------------------------ arming
 
@@ -341,10 +351,44 @@ class AlertHook:
 
     def _notify(self, alert: ArmedAlert, event: AlertEvent) -> bool:
         """One Telegram message per trigger, only while the row is still armed and
-        unexpired (compare-and-set). False: the row is gone, stop watching it."""
+        unexpired. The row is marked sent (or the repeat counted) only after the send
+        succeeded; a failed send raises ``NotifyRetryError`` (still armed, tried again on the
+        next evaluation) up to ``MAX_SEND_FAILURES``, then the row is marked failed.
+        False: the row is gone, stop watching it."""
 
         now = event.at
         once = not alert.args.repeat
+        row = self._rows.get(alert.alert_id, organization_id=self._org)
+        if (
+            row is None
+            or row.state != STATE_ARMED
+            or row.expires_at is None
+            or row.expires_at <= now
+        ):
+            return False
+        text = self._event_text(alert, event)
+        try:
+            sent = bool(self._replier.send(text=text))
+        except Exception:
+            logger.warning("telegram_alert_send_error", exc_info=True)
+            sent = False
+        if not sent:
+            alert.send_failures += 1
+            if alert.send_failures < MAX_SEND_FAILURES:
+                logger.warning("telegram_alert_send_failed", attempt=alert.send_failures)
+                raise NotifyRetryError
+            logger.error("telegram_alert_send_gave_up", attempts=alert.send_failures)
+            self._store.transition(
+                alert.alert_id,
+                organization_id=self._org,
+                from_states=(STATE_ARMED,),
+                to_state=STATE_FAILED,
+                at=now,
+                reason="send_failed",
+                finished=True,
+            )
+            return False
+        alert.send_failures = 0
         moved = self._store.transition(
             alert.alert_id,
             organization_id=self._org,
@@ -357,9 +401,7 @@ class AlertHook:
         )
         if not moved:
             return False
-        text = self._event_text(alert, event)
         self._store.record(alert.alert_id, plan=_progress(alert.phase, now, alert.sent, text))
-        self._replier.send(text=text)
         logger.info("telegram_alert_sent", kind=alert.args.kind.value, repeat=not once)
         return not once
 
