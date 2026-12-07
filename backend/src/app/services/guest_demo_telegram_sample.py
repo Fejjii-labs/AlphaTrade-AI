@@ -1,6 +1,6 @@
 """Sample Telegram trade messages for the guest demo (made-up trade, real message format).
 
-One fictional demo trade, HYPE long (Nested Continuation 1h), told through the messages the
+One fictional demo trade, SOL long (Nested Continuation 1h), told through the messages the
 bot sends: trade opened, TP1 hit with the stop moved to break-even, TP2 hit, the stop
 trailing, the runner closing at the trailing stop, and the trade closed. The updates are
 chosen by the live ``ladder_update`` (break-even level from the live planner, trailing moves
@@ -43,23 +43,23 @@ from app.services.partial_exits.position import (
 
 TELEGRAM_SAMPLE_FILE = "frontend/src/lib/guest-demo/telegram-samples.json"
 
-_SYMBOL = "HYPEUSDT"
+_SYMBOL = "SOLUSDT"
 _STRATEGY = "Nested Continuation"
 _TIMEFRAME = "1h"
 _LONG = TradeDirection.LONG
-_ENTRY = Decimal("31.20")
-_STOP = Decimal("30.60")
-_QTY = Decimal("80")
-_TARGETS = ((Decimal("31.65"), Decimal("24")), (Decimal("32.40"), Decimal("40")))
-_RUNNER = Decimal("16")
+_ENTRY = Decimal("142.00")
+_STOP = Decimal("139.30")
+_QTY = Decimal("18")
+_TARGETS = ((Decimal("144.03"), Decimal("5.4")), (Decimal("147.40"), Decimal("9")))
+_RUNNER = Decimal("3.6")
 _OPENED = datetime(2026, 11, 28, 9, 0, tzinfo=UTC)
 _TP1_AT = _OPENED + timedelta(minutes=95)
 _TP2_AT = _OPENED + timedelta(hours=6, minutes=10)
 _TRAIL_1_AT = _OPENED + timedelta(hours=8)
-_TRAIL_1 = Decimal("31.75")
+_TRAIL_1 = Decimal("144.50")
 _TRAIL_2_AT = _OPENED + timedelta(hours=10, minutes=15)
 _CLOSED = _OPENED + timedelta(hours=11, minutes=40)
-_RUNNER_EXIT = Decimal("32.55")
+_RUNNER_EXIT = Decimal("147.90")
 
 
 def _ladder() -> ExitLadder:
@@ -77,8 +77,8 @@ def _opened_state() -> PositionExitState:
         direction=_LONG,
         entry_price=_ENTRY,
         initial_stop=_STOP,
-        tick_size=Decimal("0.001"),
-        cost_per_unit=Decimal("0.02"),
+        tick_size=Decimal("0.01"),
+        cost_per_unit=Decimal("0.09"),
     )
 
 

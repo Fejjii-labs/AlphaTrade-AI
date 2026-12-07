@@ -2,36 +2,36 @@
  {
   "kind": "opened",
   "at": "2026-11-28T09:00:00+00:00",
-  "text": "🟢 Demo trade opened: HYPE long\nStrategy: Nested Continuation, 1h\nEntry: 31.2\nStop: 30.6 (risk $48.00)\nTargets: TP1 31.65 (0.75R ≈ +$9.89 on 30%), TP2 32.40 (2.00R ≈ +$46.47 on 50%)\nOpened: 10:00 CET"
+  "text": "🟢 Demo trade opened: SOL long\nStrategy: Nested Continuation, 1h\nEntry: 142\nStop: 139.3 (risk $48.60)\nTargets: TP1 144.03 (0.75R ≈ +$10.04 on 30%), TP2 147.40 (2.00R ≈ +$47.04 on 50%)\nOpened: 10:00 CET"
  },
  {
   "kind": "target",
   "at": "2026-11-28T10:35:00+00:00",
-  "text": "🎯 TP1 hit: HYPE long (Nested Continuation 1h)\nClosed 30% at 31.65 · +$9.89 (+0.21R) on this part, after est. fees\n🛡️ Stop moved to break-even: 31.22\nRemaining: 70% · next target TP2 32.4 (2.00R ≈ +$46.47 on 50%)"
+  "text": "🎯 TP1 hit: SOL long (Nested Continuation 1h)\nClosed 30% at 144.03 · +$10.04 (+0.21R) on this part, after est. fees\n🛡️ Stop moved to break-even: 142.09\nRemaining: 70% · next target TP2 147.4 (2.00R ≈ +$47.04 on 50%)"
  },
  {
   "kind": "target",
   "at": "2026-11-28T15:10:00+00:00",
-  "text": "🎯 TP2 hit: HYPE long (Nested Continuation 1h)\nClosed 50% at 32.4 · +$46.47 (+0.97R) on this part, after est. fees\nRemaining: 20% · runner trails the stop"
+  "text": "🎯 TP2 hit: SOL long (Nested Continuation 1h)\nClosed 50% at 147.4 · +$47.04 (+0.97R) on this part, after est. fees\nRemaining: 20% · runner trails the stop"
  },
  {
   "kind": "stop",
   "at": "2026-11-28T17:00:00+00:00",
-  "text": "🛡️ Stop trailed: HYPE long (Nested Continuation 1h)\nStop trailed to 31.75 (locks 0.92R)\nRemaining: 20% · runner trails the stop"
+  "text": "🛡️ Stop trailed: SOL long (Nested Continuation 1h)\nStop trailed to 144.5 (locks 0.93R)\nRemaining: 20% · runner trails the stop"
  },
  {
   "kind": "stop",
   "at": "2026-11-28T19:15:00+00:00",
-  "text": "🛡️ Stop trailed: HYPE long (Nested Continuation 1h)\nStop trailed to 32.55 (locks 2.25R)\nRemaining: 20% · runner trails the stop"
+  "text": "🛡️ Stop trailed: SOL long (Nested Continuation 1h)\nStop trailed to 147.9 (locks 2.19R)\nRemaining: 20% · runner trails the stop"
  },
  {
   "kind": "runner",
   "at": "2026-11-28T20:40:00+00:00",
-  "text": "🏁 Runner closed at the trailing stop: HYPE long (Nested Continuation 1h)\nClosed 20% at 32.55 · +$20.99 (+0.44R) on this part, after est. fees\nRemaining: none, trade closed"
+  "text": "🏁 Runner closed at the trailing stop: SOL long (Nested Continuation 1h)\nClosed 20% at 147.9 · +$20.61 (+0.42R) on this part, after est. fees\nRemaining: none, trade closed"
  },
  {
   "kind": "closed",
   "at": "2026-11-28T20:40:00+00:00",
-  "text": "✅ Demo trade closed: HYPE long (win)\nStrategy: Nested Continuation, 1h\nExit: stop hit after a partial take-profit\nPrice: 31.2 → 32.205\nResult: +$77.36 after fees (+1.61R)\nFees: $3.04 (estimated)\nPlanned reward:risk: 0.75R, 2.00R\nHeld: 10:00 → 21:40 CET (11h 40m)"
+  "text": "✅ Demo trade closed: SOL long (win)\nStrategy: Nested Continuation, 1h\nExit: stop hit after a partial take-profit\nPrice: 142 → 146.489\nResult: +$77.69 after fees (+1.60R)\nFees: $3.12 (estimated)\nPlanned reward:risk: 0.75R, 2.00R\nHeld: 10:00 → 21:40 CET (11h 40m)"
  }
 ]

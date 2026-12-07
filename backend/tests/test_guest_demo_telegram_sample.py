@@ -29,13 +29,13 @@ def test_samples_tell_one_trade_in_order_with_dollars_next_to_r() -> None:
     assert [m["kind"] for m in messages] == kinds
     assert [m["at"] for m in messages] == sorted(m["at"] for m in messages)
     opened, tp1, tp2, trail1, trail2, runner, closed = (m["text"] for m in messages)
-    assert opened.startswith("🟢 Demo trade opened: HYPE long")
+    assert opened.startswith("🟢 Demo trade opened: SOL long")
     assert "0.75R ≈ +$" in opened
-    assert tp1.startswith("🎯 TP1 hit: HYPE long") and "Stop moved to break-even" in tp1
-    assert tp2.startswith("🎯 TP2 hit: HYPE long") and "runner trails the stop" in tp2
+    assert tp1.startswith("🎯 TP1 hit: SOL long") and "Stop moved to break-even" in tp1
+    assert tp2.startswith("🎯 TP2 hit: SOL long") and "runner trails the stop" in tp2
     assert trail1.startswith("🛡️ Stop trailed") and trail2.startswith("🛡️ Stop trailed")
     assert runner.startswith("🏁 Runner closed at the trailing stop")
-    assert closed.startswith("✅ Demo trade closed: HYPE long (win)")
+    assert closed.startswith("✅ Demo trade closed: SOL long (win)")
     assert "Exit: stop hit after a partial take-profit" in closed
 
 
@@ -43,7 +43,7 @@ def test_break_even_level_is_the_live_planners() -> None:
     """Entry plus the cost allowance on the tick, not the bare entry price."""
 
     tp1 = telegram_samples()[1]["text"]
-    assert "Stop moved to break-even: 31.22" in tp1
+    assert "Stop moved to break-even: 142.09" in tp1
 
 
 def test_the_parts_add_up_to_the_close() -> None:
