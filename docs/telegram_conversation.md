@@ -106,7 +106,11 @@ Today: `trade` (with exchange-data `data_conditions`, checked by
 `features.py`): `create_alert` (alerts), `watchlist_replace` / `watchlist_add` /
 `watchlist_remove` and `status` (watchlist/status commands), `strategy_control` /
 `strategy_status` (strategy control). Close/modify intents (`close_trade`,
-`close_trade_at_level`, `move_stop`, PR 669) register at the TODO in `default_registry`.
+`close_trade_at_level`, `move_stop`) register when `TELEGRAM_TRADE_CONTROL_ENABLED` is on
+(`intents._register_position_intents`, handlers in `position_intents.py`). They run the trade
+control service's own typed intents; the coin must be named in the current message or be the
+single open bot trade, "all" must be written and not negated, prices are numbers the owner
+wrote, and a question or musing only asks "Do you want me to do it?".
 
 **Routing.** Each feature's exact-command fast path runs before the brain, only when its
 flag is on: alert commands and `list` / `cancel [alerts|trades|<coin>]` / full orders in

@@ -355,24 +355,48 @@ def request_demo_close(
         raise NotFoundError("No open bot demo trade with that id.")
     items: list[DemoCloseTrade] = []
     for trade, command in trades:
-        state = demo_close_state(
-            session, organization_id=command.organization_id, command_id=command.id
+        state = open_demo_close_request(
+            session, command=command, symbol=trade.symbol, user_id=tenant.user_id
         )
-        if not state.open:
-            state = DemoCloseState("requested", None, state.sequence + 1)
-            _audit(
-                session,
-                event=AuditEventType.DEMO_CLOSE_REQUESTED,
-                command_id=command.id,
-                organization_id=command.organization_id,
-                user_id=tenant.user_id,
-                actor=ActorType.USER,
-                at=None,
-                metadata={
-                    "operation": "governed_demo_close_requested",
-                    "sequence": state.sequence,
-                    "symbol": trade.symbol,
-                },
-            )
         items.append(_item(trade, command, state))
     return items
+
+
+def open_demo_close_request(
+    session: Session,
+    *,
+    command: ExecutionCommand,
+    symbol: str,
+    user_id: UUID,
+    actor: ActorType = ActorType.USER,
+    at: datetime | None = None,
+    extra: dict[str, object] | None = None,
+) -> DemoCloseState:
+    """Record a close request for this trade unless one is already open (no-op then).
+
+    The caller has checked the owner, the governed demo scope and that the trade is an
+    open ladder trade; the caller commits. ``extra`` lands in the event metadata (the
+    Telegram update id, or the close-at-level request that triggered it)."""
+
+    state = demo_close_state(
+        session, organization_id=command.organization_id, command_id=command.id
+    )
+    if state.open:
+        return state
+    state = DemoCloseState("requested", None, state.sequence + 1)
+    _audit(
+        session,
+        event=AuditEventType.DEMO_CLOSE_REQUESTED,
+        command_id=command.id,
+        organization_id=command.organization_id,
+        user_id=user_id,
+        actor=actor,
+        at=at,
+        metadata={
+            "operation": "governed_demo_close_requested",
+            "sequence": state.sequence,
+            "symbol": symbol,
+            **(extra or {}),
+        },
+    )
+    return state

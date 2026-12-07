@@ -42,7 +42,15 @@ SAMPLE_LADDER = LadderSettings(
     nested_targets="first_level",
     breakeven=False,
 )
-_COINS = {"BTCUSDT": Decimal("91000"), "ETHUSDT": Decimal("3050"), "SOLUSDT": Decimal("142")}
+# Made-up starting prices. Each coin has its own seeded walk, so adding one changes no other.
+_COINS = {
+    "BTCUSDT": Decimal("91000"),
+    "ETHUSDT": Decimal("3050"),
+    "SOLUSDT": Decimal("142"),
+    "ZECUSDT": Decimal("385"),
+    "TAOUSDT": Decimal("412"),
+    "HYPEUSDT": Decimal("31.5"),
+}
 _SEED = 20261130
 _RANGE_START = datetime(2026, 11, 10, tzinfo=UTC)
 _RANGE_END = datetime(2026, 12, 4, tzinfo=UTC)

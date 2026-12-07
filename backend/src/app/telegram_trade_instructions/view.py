@@ -48,6 +48,41 @@ _REFUSAL_WORDS = {
 }
 
 
+# Guest sample of the trade-control commands (docs/plans/2026-12-07-telegram-control-gate.md
+# A3), on the sample "long ETH now sl 3120" trade. The words are those of
+# ``telegram_trade_control.service``; numbers are sample data.
+CONTROL_SAMPLE: tuple[tuple[str, str], ...] = (
+    ("owner", "move ETH stop to break-even"),
+    (
+        "bot",
+        "OK: moving the stop on ETH long to break-even (from 3,120) (entry plus costs).\n"
+        "The bot moves it on its next step (within about 15 s) and the stop resting on "
+        "BloFin follows, so it fills on touch.",
+    ),
+    ("bot", "🛡️ Stop moved as you asked: ETH long\nStop moved to break-even: 3,151.6"),
+    ("owner", "close ETH at 3,240"),
+    (
+        "bot",
+        "OK: I'll close ETH long when the price rises to 3,240 (now 3,205); at 3,240 that "
+        "is +$46.80, +1.56R on what's open.\nThe bot checks it every step (about 15 s) and "
+        "closes at market. Your stop stays where it is. Say 'cancel close ETH' to drop it.",
+    ),
+    ("owner", "close half ETH"),
+    (
+        "bot",
+        "I can't close part of ETH yet: the bot's take-profit ladder is sized for the whole "
+        "position, so closing half would leave its targets larger than what's left. Say "
+        "'close ETH now' to close all of it, or 'move ETH stop to break-even' to protect it.",
+    ),
+    ("owner", "close ETH now"),
+    (
+        "bot",
+        "Closing now: ETH long (+$29.40, +0.98R).\nThe bot sends one market close on its "
+        "next step (within about 15 s); you'll get its close message.",
+    ),
+)
+
+
 def telegram_instructions_view(
     session: Session, settings: Settings, *, organization_id: UUID, now: datetime | None = None
 ) -> TelegramInstructionsView:
@@ -263,6 +298,11 @@ def _example(
                 speaker="bot",
                 text=f"✅ Entered at {_grouped(level)} (BloFin trigger{filled})",
             )
+        )
+    if entered is not None:
+        # Trade control (plan A3): close / close at a level / move the stop, as a sample.
+        lines.extend(
+            TelegramExchangeLine(speaker=speaker, text=text) for speaker, text in CONTROL_SAMPLE
         )
     lines.extend(_data_example(items))
     alert = next((a for a in alerts if a.last_message), None)

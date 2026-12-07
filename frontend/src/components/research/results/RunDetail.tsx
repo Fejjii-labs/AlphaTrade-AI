@@ -14,6 +14,7 @@ import {
   formatTradeR,
   formatUtc,
   loadRunDetail,
+  loadSampleRun,
   type RunBreakdownRow,
   type RunDetailFile,
   type RunTrade,
@@ -250,12 +251,12 @@ function TradeList({
  * The comparison charts of one opened run. The per-run file is fetched here, on demand (never
  * with the page), and candles only when a trade is opened. Read-only for everyone.
  */
-export function RunDetail({ run }: { run: ResearchRun }) {
+export function RunDetail({ run, sample = false }: { run: ResearchRun; sample?: boolean }) {
   const { isGuest } = useGuestSandbox();
-  const file = run.detail?.file ?? null;
+  const file = sample ? "sample" : run.detail?.file ?? null;
   const loader = useCallback(
-    () => (file ? loadRunDetail(file, run.timestamp) : Promise.resolve(null)),
-    [file, run.timestamp],
+    () => (sample ? loadSampleRun() : file ? loadRunDetail(file, run.timestamp) : Promise.resolve(null)),
+    [sample, file, run.timestamp],
   );
   const { data, loading, error, reload } = useAsyncData(loader, [loader]);
   const [open, setOpen] = useState<RunTrade | null>(null);
@@ -302,7 +303,7 @@ export function RunDetail({ run }: { run: ResearchRun }) {
                 />
               </div>
               {open ? (
-                <TradeCompare key={open.id} trade={open} candidateTitle={run.title} readOnly={isGuest} onClose={() => setOpen(null)} />
+                <TradeCompare key={open.id} trade={open} candidateTitle={run.title} readOnly={isGuest && !sample} sampleCandles={sample} onClose={() => setOpen(null)} />
               ) : null}
             </>
           ) : (

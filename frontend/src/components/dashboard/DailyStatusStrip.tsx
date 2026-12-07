@@ -1,7 +1,5 @@
 "use client";
 
-import type { ReactNode } from "react";
-
 import { Badge } from "@/components/ui/badge";
 import type { SourceResult } from "@/components/workflows/sourceResult";
 import type { DashboardSummary, TradingLimitsOverview } from "@/lib/api/types";
@@ -45,7 +43,7 @@ function PaperBadges({ summary }: { summary?: SourceResult<DashboardSummary> }) 
 /**
  * Today's status, shown in every dashboard venue: the kill switch (the only
  * thing that pauses trading), today's change in demo equity, how much of the
- * daily loss budget is used, and the alert count. Everything is a percent of
+ * daily loss budget is used. Everything is a percent of
  * the demo account's live equity (GET /autonomous/limits, with its source and
  * the time of the reading). A missing figure reads "Unavailable", never 0.
  * The budget chip follows the server's refusal rule: warning colour once a
@@ -56,14 +54,11 @@ export function DailyStatusStrip({
   limits,
   summary,
   killSwitch,
-  alerts,
 }: {
   limits: StripLimits;
   /** Dashboard summary: the paper badges for a workspace with no practice account. */
   summary?: SourceResult<DashboardSummary>;
   killSwitch?: KillSwitchDisplay;
-  /** Alert count link, so attention items stay visible off the Dashboard. */
-  alerts?: ReactNode;
 }) {
   const data = limits.data;
   const pnl = todayPnlLabel(data);
@@ -133,7 +128,6 @@ export function DailyStatusStrip({
           ) : null}
         </>
       )}
-      {alerts}
     </section>
   );
 }

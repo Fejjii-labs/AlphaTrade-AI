@@ -204,7 +204,7 @@ describe("Trader dashboard", () => {
     ).toBeInTheDocument();
     expect(screen.queryByTestId("dashboard-daily-review")).not.toBeInTheDocument();
     expect(screen.queryByTestId("dashboard-attention")).not.toBeInTheDocument();
-    expect(screen.getByTestId("dashboard-strip-alerts")).toHaveAttribute("href", "/settings/alerts");
+    expect(screen.queryByTestId("dashboard-strip-alerts")).not.toBeInTheDocument();
   });
   it("retains the runtime conflict warning", () => {
     safetyPosture.realTradingEnabled = true;

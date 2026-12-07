@@ -200,16 +200,24 @@ class TradeInstructionInbound:
         # controller keeps its own exact-command routing to the same objects).
         self._control: Any = None
         self._strategy: Any = None
+        self._trade_control: Any = None
 
-    def attach_control(self, *, control: Any = None, strategy: Any = None) -> None:
+    def attach_control(
+        self, *, control: Any = None, strategy: Any = None, trade_control: Any = None
+    ) -> None:
         """The watchlist/status handler and the strategy-control hook (for brain intents)."""
 
         self._control = control
         self._strategy = strategy
+        self._trade_control = trade_control
 
     @property
     def control(self) -> Any:
         return self._control
+
+    @property
+    def trade_control(self) -> Any:
+        return self._trade_control
 
     @property
     def strategy(self) -> Any:
