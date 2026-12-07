@@ -395,3 +395,53 @@ def test_owner_plan_exit_closes_the_journal_like_a_bot_trade() -> None:
         assert accounting is not None
         assert accounting.reserved_notional == 0 and accounting.reserved_daily_loss == 0
     assert venue.post_count == 1
+
+
+def test_recover_trigger_reads_the_claim_and_the_send() -> None:
+    """Final review D4: a row left triggered is resolved from the claim and its send."""
+
+    factory, settings, venue, _provider, executor = _world()
+    assert executor.recover_trigger(uuid4()) == ("unsent", None)  # no claim was made
+    sent = uuid4()
+    result = executor.enter_now(
+        _armed("long BTC now sl 59400"),
+        instruction_id=sent,
+        risk_usd=Decimal("100"),
+        stages=StageClock(),
+    )
+    assert result.state == "entered"
+    assert executor.recover_trigger(sent) == ("entered", result.execution_command_id)
+    # A claim the kill switch blocked never sent anything.
+    factory, settings, venue, _provider, executor = _world()
+    with factory() as session:
+        KillSwitchService(session, AuditService(session), settings).activate(
+            organization_id=ORG,
+            actor_user_id=USER,
+            payload=KillSwitchMutationRequest(confirm=True, reason="Simulated operator stop"),
+        )
+        session.commit()
+    blocked = uuid4()
+    refused = executor.enter_now(
+        _armed("long BTC now sl 59400"),
+        instruction_id=blocked,
+        risk_usd=Decimal("100"),
+        stages=StageClock(),
+    )
+    assert refused.reason == "safety_epoch_blocking"
+    assert executor.recover_trigger(blocked) == ("unsent", None)
+    assert venue.post_count == 0
+
+
+def test_recover_trigger_waits_while_an_ambiguous_send_is_reconciled() -> None:
+    venue = Venue(PRICE, behavior="restart", leverage="10", margin_mode="isolated")
+    _factory, _settings, venue, _provider, executor = _world(venue=venue)
+    identity = uuid4()
+    executor.enter_now(
+        _armed("long BTC now sl 59400"),
+        instruction_id=identity,
+        risk_usd=Decimal("100"),
+        stages=StageClock(),
+    )
+    outcome, command = executor.recover_trigger(identity)
+    assert outcome in {"pending", "entered"} and command is not None
+    assert venue.post_count == 1
