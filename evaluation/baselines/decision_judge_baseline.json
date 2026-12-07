@@ -1,0 +1,15 @@
+{
+  "schema_version": "decision-judge-baseline/v1",
+  "note": "Replay-mode metrics; refresh only on purpose (labels confirmed, prompt bumped).",
+  "item_count": 20,
+  "overall_mean": 3.1,
+  "agreement": {
+    "rationale_supported": 0.7,
+    "risk_rules_respected": 1.0,
+    "confidence_justified": 0.95
+  },
+  "tolerance": {
+    "overall_mean": 0.25,
+    "agreement": 0.1
+  }
+}
