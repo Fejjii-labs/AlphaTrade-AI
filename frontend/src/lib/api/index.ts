@@ -131,6 +131,7 @@ import type {
   UserStrategy,
   AutonomousActivityView,
   AutonomousSettingsBounds,
+  TradingLimitsOverview,
   AutonomousStrategyStatsView,
   DemoCloseTrade,
   DemoCloseTradesView,
@@ -1436,6 +1437,7 @@ export const api = {
       apiFetch<AutonomousTradingSettingsView>("/autonomous/settings", { auth: true }),
     bounds: () =>
       apiFetch<AutonomousSettingsBounds>("/autonomous/settings/bounds", { auth: true }),
+    limits: () => apiFetch<TradingLimitsOverview>("/autonomous/limits", { auth: true }),
     activity: () =>
       apiFetch<AutonomousActivityView>("/autonomous/activity", { auth: true }),
     strategyStats: () =>

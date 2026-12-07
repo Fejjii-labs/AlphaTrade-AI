@@ -79,9 +79,10 @@ describe("BotSettings", () => {
     expect(screen.getByTestId("risk-max-trades")).toHaveValue(20);
     expect(screen.getByTestId("autonomous-max-trades")).toHaveValue("5");
     expect(screen.getByTestId("autonomous-effective-max-trades")).toHaveTextContent("Effective 20");
-    expect(card).toHaveTextContent("Account: max trades/day");
-    expect(card).toHaveTextContent("Bot: max trades/day");
-    expect(card).toHaveTextContent("does not stop the bot");
+    expect(card).toHaveTextContent("Account cap: all trades, manual and bot");
+    expect(card).toHaveTextContent("Bot cap: the bot's own trades");
+    expect(card).toHaveTextContent("What the bot uses");
+    expect(card).not.toHaveTextContent(/reference only|does not stop the bot/i);
   });
 
   it("scrolls to the limits when the page is opened at #limits", async () => {

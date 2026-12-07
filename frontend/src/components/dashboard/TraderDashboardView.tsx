@@ -5,6 +5,7 @@ import Link from "next/link";
 import { NativeActivity } from "@/components/activity/NativeActivity";
 import { HideForGuest } from "@/components/guest/GuestGate";
 import { useAuth } from "@/contexts/AuthContext";
+import { useTradingLimits } from "@/hooks/useTradingLimits";
 import { useGuestSandbox } from "@/hooks/useGuestSandbox";
 import { useResolvedTimezone } from "@/hooks/useResolvedTimezone";
 import { onSessionCleared, sessionGeneration } from "@/lib/auth/session-events";
@@ -104,6 +105,8 @@ export function TraderDashboardView({
   const [session, setSession] = useState(sessionGeneration);
   useEffect(() => onSessionCleared(() => setSession(sessionGeneration())), []);
   const accountContext = JSON.stringify([organization?.id, user?.id, session]);
+  // Strip figures: percent of live demo equity (sample data in a guest demo).
+  const limits = useTradingLimits([accountContext, demoRefreshKey]);
   const zone = useResolvedTimezone();
   const dayZone = zone.ready ? zone.timezone : null;
   const [ownVenue, setOwnVenue] = useState<DashboardVenue>(DEFAULT_SCOPE);
@@ -197,6 +200,7 @@ export function TraderDashboardView({
       ) : null}
 
       <DailyStatusStrip
+        limits={{ loading: limits.loading, data: limits.data }}
         summary={data.summary}
         killSwitch={killSwitch}
         alerts={<AttentionBadge key={`attention-${accountContext}`} />}
