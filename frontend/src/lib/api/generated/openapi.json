@@ -4334,6 +4334,7 @@
           "backtest_run_failed",
           "backtest_run_verified",
           "backtest_journaled",
+          "watchlist_updated",
           "proposal_created",
           "position_update",
           "journal_entry",

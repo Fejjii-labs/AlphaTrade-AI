@@ -21,6 +21,11 @@ bot entry once it fires (``providers/exchange/governed_blofin_trigger.py``). One
 instruction has exactly one route, chosen here and stored on the row: a venue
 trigger is never watched, a watched level never rests on BloFin.
 
+Exchange-data conditions (``market_conditions``): a level is watched (never rests
+on BloFin) and the monitor checks the data at each close; a "now" entry checks
+it once before the entry (``MarketConditionsFeed.check_now``) and is not entered
+when it does not hold. With the feature off they are refused at arming.
+
 Every call re-checks ``execution_refusal`` (demo host only, paper mode, real
 trading off, pinned demo account). Nothing here can reach a live venue.
 """
@@ -52,6 +57,8 @@ from app.telegram_trade_instructions.conditions import (
 from app.telegram_trade_instructions.contracts import EntryKind, RiskSpec, Side
 from app.telegram_trade_instructions.inbound import ArmResult, StageClock
 from app.telegram_trade_instructions.levels import StructureLevels
+from app.telegram_trade_instructions.market_conditions import DataCheck
+from app.telegram_trade_instructions.market_data import MarketConditionsFeed
 from app.telegram_trade_instructions.messages import InstructionView
 from app.telegram_trade_instructions.validation import (
     ArmedPlan,
@@ -136,6 +143,7 @@ class GovernedDemoInstructionExecutor:
         self._firing: set[UUID] = set()
         # Fast path ("now" trades): warm governed reads and the WebSocket book.
         self._warm: WarmDemoState | None = None
+        self._ticks: dict[str, Decimal] = {}
         self._books: Callable[[str], BookRows | None] | None = None
         # Started/stopped by the Telegram runtime only while it holds the lease
         # (attach_lifecycle). Without a lifecycle (tests) it is always active.
@@ -145,6 +153,8 @@ class GovernedDemoInstructionExecutor:
         self._lifecycle = threading.Lock()
         self._starts: list[Callable[[], None]] = []
         self._stops: list[Callable[[], None]] = []
+        # Exchange-data conditions (TELEGRAM_MARKET_CONDITIONS_ENABLED); None = refused.
+        self._market: MarketConditionsFeed | None = None
 
     # ------------------------------------------------------------ wiring
 
@@ -152,6 +162,16 @@ class GovernedDemoInstructionExecutor:
         """A ``ConditionMonitor`` built with ``on_met=self.on_condition_met``."""
 
         self._monitor = monitor
+
+    def attach_market(self, market: MarketConditionsFeed) -> None:
+        self._market = market
+
+    def data_note(self, instruction_id: UUID) -> str | None:
+        """The last exchange-data check of a watched instruction, in plain words."""
+
+        read = getattr(self._monitor, "data_check", None)
+        found = read(instruction_id) if callable(read) else None
+        return found.text() if isinstance(found, DataCheck) else None
 
     def attach_events(self, on_event: OnEvent) -> None:
         """Status updates after the reply (condition met, entered, skipped)."""
@@ -238,6 +258,40 @@ class GovernedDemoInstructionExecutor:
             return None
         return reference.price if reference.is_live else None
 
+    def structure_stop(self, instrument: str, *, is_long: bool, price: Decimal) -> Decimal | None:
+        """The last swing low (long) or high (short) beyond ``price``: a stop the owner
+        described as "under the low". None when the chart has none."""
+
+        try:
+            return self._levels.stop_level(instrument=instrument, is_long=is_long, price=price)
+        except Exception:
+            return None
+
+    def tick_size(self, instrument: str) -> Decimal | None:
+        """The instrument's price tick (warm read, else one cached public read), or None."""
+
+        if self._warm is not None:
+            warm_tick = self._warm.tick_size(instrument)
+            if warm_tick is not None:
+                return warm_tick
+        cached = self._ticks.get(instrument)
+        if cached is not None:
+            return cached
+        try:
+            from app.providers.exchange.governed_blofin import demo_instrument_terms
+
+            symbol = instrument.replace("-", "")
+            tick = demo_instrument_terms(
+                self._client().request(
+                    "GET", "/api/v1/market/instruments", params={"instId": instrument}
+                ),
+                symbol=symbol,
+            )[0]
+        except Exception:
+            return None
+        self._ticks[instrument] = tick
+        return tick
+
     def reference(self, instrument: str) -> MarketReference:
         monitor = self._monitor
         feed = getattr(monitor, "feed", None)
@@ -286,7 +340,30 @@ class GovernedDemoInstructionExecutor:
         refusal = _execution_refusal(self._settings)
         if refusal is not None:
             return ArmResult(state="refused", reason=refusal, message="Telegram trading is off.")
+        data = plan.instruction.conditions.data
+        if data and self._market is None:
+            return ArmResult(
+                state="refused",
+                reason="market_conditions_off",
+                message="Exchange-data conditions (funding, open interest, long/short "
+                "ratio, CVD) are switched off.",
+            )
         if plan.instruction.kind is EntryKind.NOW:
+            if data:
+                assert self._market is not None
+                check = self._market.check_now(plan.instruction.coin, data)
+                stages.mark("market_data")
+                if not check.met:
+                    return ArmResult(
+                        state="refused",
+                        reason=check.reason,
+                        message="the exchange data did not hold, so nothing was entered.\n"
+                        + check.text(),
+                    )
+                result = self.enter_now(
+                    plan, instruction_id=instruction_id, risk_usd=risk_usd, stages=stages
+                )
+                return replace(result, data_note=check.text())
             return self.enter_now(
                 plan, instruction_id=instruction_id, risk_usd=risk_usd, stages=stages
             )
@@ -548,6 +625,21 @@ class GovernedDemoInstructionExecutor:
         )
         if self._on_event is not None:
             self._on_event(instruction_id, result, decision.reason)
+
+    def on_condition_note(self, instruction_id: UUID, check: DataCheck) -> None:
+        """The level was reached but exchange data held the entry back for a while."""
+
+        if self._on_event is not None:
+            self._on_event(
+                instruction_id,
+                ArmResult(
+                    state="note",
+                    reason=check.reason,
+                    message="Waiting: your level is reached but the exchange data does "
+                    f"not allow the entry yet.\n{check.text()}",
+                ),
+                check.reason,
+            )
 
     def on_condition_skipped(self, instruction_id: UUID, decision: Decision) -> None:
         with self._lock:
@@ -824,12 +916,7 @@ class GovernedDemoInstructionExecutor:
         """Why no trigger may keep resting: kill switch, daily loss lock or the feature
         switched off. None while it may rest."""
 
-        from sqlalchemy import select
-
-        from app.db.models import AccountRiskAccountingState
-        from app.services.audit_service import AuditService
         from app.services.demo_data_mode import demo_data_mode_enabled
-        from app.services.risk.kill_switch import KillSwitchService
 
         if (
             _execution_refusal(self._settings) is not None
@@ -837,6 +924,18 @@ class GovernedDemoInstructionExecutor:
             or not demo_data_mode_enabled(self._settings)
         ):
             return "venue_triggers_disabled"
+        return self.trading_hold_reason()
+
+    def trading_hold_reason(self) -> str | None:
+        """``kill_switch`` or ``daily_loss_lock`` while new entries are blocked, else None
+        (a read for the conversational snapshot and the venue hold above)."""
+
+        from sqlalchemy import select
+
+        from app.db.models import AccountRiskAccountingState
+        from app.services.audit_service import AuditService
+        from app.services.risk.kill_switch import KillSwitchService
+
         organization_id = UUID(self._settings.governed_blofin_demo_organization_id)
         with self._factory() as session:
             kill = KillSwitchService(session, AuditService(session), self._settings)

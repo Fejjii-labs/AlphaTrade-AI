@@ -122,10 +122,10 @@ class MarketBanPublisher:
         if symbols and banned and not self._failover_paged:
             self._failover_paged = self._page(
                 FAILOVER_ACTIVE,
-                "Binance USD-M banned this worker's IP (HTTP 418). Market data switched to "
-                "Bybit, the backup source, and the Watcher keeps making paper decisions on "
-                "Bybit data. Each decision uses one source only. A scan is skipped when "
-                "Bybit data is not fresh. It switches back when Binance answers again.",
+                "Binance blocked this server for a while. Market data switched to Bybit, "
+                "the backup source, and the Watcher keeps making paper decisions on Bybit "
+                "data. Each decision uses one source only. A scan is skipped when Bybit data "
+                "is not fresh. It switches back when Binance answers again.",
                 {"status": "on_backup", "reason": "http_418", "source": _BYBIT_SECONDARY}
                 | ({} if until is None else {"until": until.isoformat()}),
                 now,
@@ -135,7 +135,7 @@ class MarketBanPublisher:
             # Binance is not banned: a restart inside a ban has no source on Bybit yet.
             self._failover_paged = not self._page(
                 FAILOVER_ENDED,
-                "Binance USD-M answers again. Market data switched back from Bybit to Binance.",
+                "Binance answers again. Market data switched back from Bybit to Binance.",
                 {"status": "on_primary", "source": "binance_usdm"},
                 now,
             )
@@ -269,15 +269,14 @@ class MarketBanPublisher:
 
         if backup_configured:
             message = (
-                "Binance USD-M banned this worker's IP (HTTP 418) and the Bybit backup has "
-                "not taken over yet. The Watcher makes no paper decisions until Bybit data "
-                "is fresh or the ban ends."
+                "Binance blocked this server and the Bybit backup has not taken over yet. "
+                "The Watcher makes no paper decisions until Bybit data is fresh or the block "
+                "ends."
             )
         else:
             message = (
-                "Binance USD-M banned this worker's IP (HTTP 418). No backup source is "
-                "configured, so market reads are paused and the Watcher makes no paper "
-                "decisions until the ban ends."
+                "Binance blocked this server. No backup source is set up, so market reads "
+                "are paused and the Watcher makes no paper decisions until the block ends."
             )
         alert = ExitMonitorAlert(
             code="market_data_banned",

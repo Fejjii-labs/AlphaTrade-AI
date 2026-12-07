@@ -237,6 +237,15 @@ class Settings(BaseSettings):
     # always included. ``degraded_repeat``, clock skew, and ``arming_refused``
     # stay logs-only and cannot be listed here.
     telegram_safety_alert_allowlist: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    # Owner control commands from the bound chat (app.telegram_trade_instructions.control).
+    # Watchlist: "watch SOL instead of TAO", "add SOL", "stop watching TAO"; applied at
+    # once through the Settings > Watchlist store, with an Undo button. Off by default.
+    telegram_watchlist_commands_enabled: bool = False
+    # Status: "what's open?", "P&L today?", "status", "what are you watching?". Read-only.
+    telegram_status_commands_enabled: bool = False
+    # Status questions the fast grammar does not read go to the tier B model to pick one
+    # of the status replies (one call each); anything else still goes to the agent chat.
+    telegram_status_llm_fallback_enabled: bool = False
     # Telegram trade instructions (docs/plans/2026-12-06-telegram-trade-instructions.md).
     # Off by default. When on, instruction-shaped messages from the bound owner chat
     # are parsed and answered by app.telegram_trade_instructions instead of the agent.
@@ -246,6 +255,11 @@ class Settings(BaseSettings):
     # tier B model (LLM_TIER_B_MODEL) to fill the same structured instruction.
     # Off by default (each fallback is one model call).
     telegram_trade_llm_fallback_enabled: bool = False
+    # Conversational Telegram (docs/telegram_conversation.md): every message from the
+    # bound owner chat goes to a tiny exact-command fast path, then to an LLM brain
+    # (LLM_TIER_B_MODEL) that acts, asks or answers. Replaces the paper-agent chat
+    # reply for the owner chat. Needs TELEGRAM_TRADE_INSTRUCTIONS_ENABLED. Off by default.
+    telegram_conversation_enabled: bool = False
     # Coins an instruction may name (base coin, USDT perpetual on BloFin demo).
     telegram_trade_coins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["BTC", "ETH", "SOL", "ZEC", "TAO", "HYPE"]
@@ -279,6 +293,13 @@ class Settings(BaseSettings):
     # attached, claimed at arming; BloFin fills it when touched. Off by default:
     # every level is then watched by the bot (Option 1). docs/blofin_trigger_orders.md.
     telegram_trade_venue_triggers_enabled: bool = False
+    # Exchange-data conditions in Telegram instructions (funding, open interest change,
+    # long/short ratio, CVD; owner request 7 Dec 2026). Off by default. Read from the
+    # perpetual evidence venues (Binance USD-M, Bybit failover) through the shared
+    # Binance budget and REST gate, only for coins with a tracked condition, every
+    # telegram_market_conditions_refresh_seconds. docs/telegram_market_conditions.md.
+    telegram_market_conditions_enabled: bool = False
+    telegram_market_conditions_refresh_seconds: int = Field(default=60, ge=30, le=300)
     # Telegram market alerts (owner request, 7 Dec 2026): "tell me when SOL hits 145",
     # "notify me when volume spikes on HYPE", "alert me when BTC reaches support".
     # Notify only, never trades. Off by default. Separate from TELEGRAM_ALERTS_ENABLED,

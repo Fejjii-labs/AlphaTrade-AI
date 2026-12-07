@@ -424,6 +424,8 @@ class AuditEventType(StrEnum):
     BACKTEST_RUN_FAILED = "backtest_run_failed"
     BACKTEST_RUN_VERIFIED = "backtest_run_verified"
     BACKTEST_JOURNALED = "backtest_journaled"
+    # Owner watchlist change or Undo from the Telegram chat (telegram_trade_instructions).
+    WATCHLIST_UPDATED = "watchlist_updated"
     # Legacy values retained for existing DB rows
     PROPOSAL_CREATED = "proposal_created"
     POSITION_UPDATE = "position_update"

@@ -128,6 +128,41 @@ def test_tp1_and_breakeven_make_one_combined_message_and_a_replay_sends_none(
     assert len(_updates(sent)) == 1
 
 
+class _RacingVenue(LoopVenue):
+    """Runs ``hook`` once, in the middle of the step (where the venue I/O happens)."""
+
+    hook: Any = None
+
+    def closed_bars(self, *, evaluated_at: Any, limit: int) -> tuple[Any, ...]:
+        hook, self.hook = self.hook, None
+        if hook is not None:
+            hook()
+        return super().closed_bars(evaluated_at=evaluated_at, limit=limit)
+
+
+def test_two_workers_stepping_the_same_trade_announce_a_fill_once(sent: list[Any]) -> None:
+    """The cause of two identical "TP2 hit" messages in one minute.
+
+    Worker B reads the exit record, then does venue I/O. Worker A records the fill and
+    queues the message in that gap. B then re-reads the same fill from the venue; the
+    record already has it, so nothing new was written by B and it must not announce it
+    again. Before, "new" was measured against B's early snapshot, so B announced the
+    same fill a second time (the in-process dedup cannot see another worker).
+    """
+
+    venue = _RacingVenue(mark=Decimal("110"))
+    worker_a, store = _loop(_settings(), venue)
+    worker_b, _ = _loop(_settings(), venue)
+    worker_b._demo_ladder_store = lambda session, command, terms: store  # type: ignore[method-assign]
+    _step(worker_a)  # places the TP1 close
+    venue.hook = lambda: _step(worker_a)  # A reads the fill and records it mid-step of B
+    _step(worker_b)
+    assert _updates(sent) == [TP1_AND_BREAKEVEN]  # one, not two
+    _step(worker_b, 2)
+    _step(worker_a, 2)
+    assert len(_updates(sent)) == 1
+
+
 def test_tp1_fill_alone_gives_exactly_one_message(sent: list[Any]) -> None:
     loop, _store = _loop(
         _settings(governed_demo_ladder_breakeven=False), LoopVenue(mark=Decimal("110"))

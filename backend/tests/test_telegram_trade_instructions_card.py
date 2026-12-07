@@ -115,7 +115,7 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
         ctx = SeedContext(
             session, _settings(False), organization_id=guest, user_id=world.user, now=NOW
         )
-        assert seed_telegram_instructions(ctx) == 7  # six trades, one alert
+        assert seed_telegram_instructions(ctx) == 8  # seven trades, one alert
         session.commit()
         view = telegram_instructions_view(session, _settings(False), organization_id=guest)
         owner = telegram_instructions_view(session, _settings(False), organization_id=world.org)
@@ -143,6 +143,17 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
     assert "move ETH stop to break-even" in texts and "close ETH now" in texts
     assert any(text.startswith("I can't close part of ETH yet") for text in texts)
     assert any("Stop moved to break-even: 3,151.6" in text for text in texts)
+    # Exchange-data conditions (demo parity): one sample with labelled sample values.
+    data = next(item for item in view.items if item.message.endswith("over 1h"))
+    assert data.state == "watching" and data.conditions == [
+        "volume slows",
+        "no big pump/dump",
+        "funding is negative",
+        "open interest up at least 1% over the last 1h",
+    ]
+    at = texts.index(data.message)
+    assert "Only if: volume slows, no big pump/dump, funding is negative" in texts[at + 1]
+    assert "✗ open interest +0.42% over 1h" in texts[at + 2] and "simulation" in texts[at + 2]
     # Per-coin strategy control, as a labelled sample exchange with its Undo button.
     strategy = texts.index("turn off Nested on HYPE")
     assert view.example[strategy + 1].button == "Undo"

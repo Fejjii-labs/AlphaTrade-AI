@@ -140,6 +140,7 @@ from app.db.telegram_activation import (  # noqa: F401
     TelegramActivationCursorRow,
     TelegramActivationSendLedgerRow,
 )
+from app.db.telegram_conversation import TelegramConversationStateRow  # noqa: F401
 from app.db.telegram_security import (  # noqa: F401
     TelegramActionNonceRow,
     TelegramActionReceiptRow,
