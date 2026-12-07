@@ -55,6 +55,7 @@ from app.telegram_security.hashing import hash_secret, payload_binding_hash
 if TYPE_CHECKING:
     from app.services.sfp_spotter import SfpSpotterInbound
     from app.telegram_trade_instructions.inbound import TradeInstructionInbound
+    from app.telegram_trade_instructions.strategy_control import StrategyControlInbound
     from app.workers.watcher_paper import WatcherPaperScanReport
 
 
@@ -77,6 +78,7 @@ class TelegramPaperActivation:
         candidate_loader: Callable[[UUID], Candidate | None] | None = None,
         sfp_spotter: SfpSpotterInbound | None = None,
         trade_instructions: TradeInstructionInbound | None = None,
+        strategy_control: StrategyControlInbound | None = None,
     ) -> None:
         self._settings = settings
         self._agent = agent
@@ -88,6 +90,7 @@ class TelegramPaperActivation:
         self._candidate_loader = candidate_loader
         self._sfp_spotter = sfp_spotter
         self._trade_instructions = trade_instructions
+        self._strategy_control = strategy_control
         self._armed = False
         self._webhook_mounted = False
 
@@ -283,6 +286,9 @@ class TelegramPaperActivation:
         instruction = self._apply_trade_instruction(update)
         if instruction is not None:
             return instruction
+        control = self._apply_strategy_control(update)
+        if control is not None:
+            return control
         try:
             if update.kind == "message":
                 outcome = self._agent.handle_inbound_message(
@@ -399,6 +405,46 @@ class TelegramPaperActivation:
             return "rejected"
         self._advance(update.update_id)
         self._audit("inbound_applied", reason="trade_instruction")
+        return "applied"
+
+    def _apply_strategy_control(self, update: ParsedTelegramUpdate) -> str | None:
+        """Per-coin strategy commands and their Undo button; None for other updates.
+
+        Same sender checks as trade instructions; questions still reach the agent.
+        """
+
+        handler = self._strategy_control
+        if handler is None:
+            return None
+        if update.kind == "callback_query":
+            if not handler.is_callback(update.callback_data):
+                return None
+        elif update.kind != "message" or not handler.claims_message(update.text):
+            return None
+        if not self._agent.enabled:
+            raise PaperTelegramDisabledError()
+        refused = self._instruction_sender_refusal(update)
+        if refused == "replayed":
+            self._advance(update.update_id)
+            self._audit("inbound_replayed", reason="strategy_control")
+            return "replayed"
+        if refused is not None:
+            self._reject_update(update, reason=refused)
+            return "rejected"
+        try:
+            if update.kind == "callback_query":
+                handler.handle_callback(
+                    message_id=update.reply_to_message_id,
+                    callback_query_id=update.callback_query_id or "",
+                    data=update.callback_data or "",
+                )
+            else:
+                handler.handle_message(update_id=update.update_id, text=update.text)
+        except Exception:
+            self._reject_update(update, reason="strategy_control_failed")
+            return "rejected"
+        self._advance(update.update_id)
+        self._audit("inbound_applied", reason="strategy_control")
         return "applied"
 
     def _instruction_sender_refusal(self, update: ParsedTelegramUpdate) -> str | None:
