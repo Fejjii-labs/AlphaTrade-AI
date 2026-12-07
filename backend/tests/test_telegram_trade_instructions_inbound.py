@@ -137,12 +137,22 @@ class FakeStore:
             if row.state == "armed" and row.fields["expires_at"] > now
         ]
 
-    def stale_triggered(self, organization_id: UUID, *, before: datetime) -> list[UUID]:
-        return [
-            row.id
+    def stale_triggered(
+        self,
+        organization_id: UUID,
+        *,
+        before: datetime,
+        after: tuple[datetime, UUID] | None = None,
+        limit: int = 20,
+    ) -> list[tuple[UUID, datetime]]:
+        rows = sorted(
+            (row.fields.get("triggered_at", NOW), row.id)
             for row in self.rows.values()
             if row.state == "triggered" and row.fields.get("triggered_at", NOW) <= before
-        ]
+        )
+        if after is not None:
+            rows = [item for item in rows if item > after]
+        return [(identity, at) for at, identity in rows[:limit]]
 
     def due_expired(self, *, now: datetime, limit: int = 50) -> list[tuple[UUID, UUID]]:
         return [
@@ -860,3 +870,32 @@ def test_a_row_left_triggered_is_adopted_or_failed_after_the_timeout(outcome: st
         assert "Nothing was sent" in world.replier.sent[-1][0]
     else:
         assert row.state == "triggered"  # still reconciling by client id
+
+
+def test_rows_still_pending_cannot_starve_newer_stuck_rows() -> None:
+    """Final re-review: oldest first, paged, so 25 pending rows do not hide the 26th."""
+
+    from app.telegram_trade_instructions.inbound import TRIGGER_RECOVERY_SECONDS
+
+    class _Mixed(FakeExecutor):
+        def __init__(self) -> None:
+            super().__init__()
+            self.asked: list[UUID] = []
+
+        def recover_trigger(self, instruction_id: UUID) -> tuple[str, UUID | None]:
+            self.asked.append(instruction_id)
+            return ("unsent", None) if instruction_id == newest else ("pending", uuid4())
+
+    executor = _Mixed()
+    world = _world(executor)
+    for update in range(26):
+        _send(world, "long ETH @3180 sl 3120", update_id=update + 1)
+    rows = list(world.store.rows.values())
+    for index, row in enumerate(rows):
+        assert world.inbound.try_trigger(row.id)
+        row.fields["triggered_at"] = NOW + timedelta(seconds=index)
+    newest = rows[-1].id
+    world.clock.now = NOW + timedelta(seconds=TRIGGER_RECOVERY_SECONDS + 60)
+    assert world.inbound.recover_triggered() == 1
+    assert len(executor.asked) == 26 and executor.asked[-1] == newest
+    assert rows[-1].state == "failed"

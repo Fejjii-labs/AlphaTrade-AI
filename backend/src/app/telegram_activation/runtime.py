@@ -147,8 +147,9 @@ class TelegramPaperRuntime:
         return self._worker_id
 
     def stop(self) -> None:
+        """Signal-safe: only sets the event. ``run_forever`` stops the instruction feed
+        and watches when its loop ends (no lock is taken in a signal handler)."""
         self._stop.set()
-        self._set_trade_instructions_active(False)
 
     def _set_trade_instructions_active(self, active: bool) -> None:
         """Instruction feed and watches only on the lease holder (kill switch off)."""
