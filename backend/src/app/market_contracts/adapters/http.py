@@ -301,6 +301,7 @@ class ReadOnlyHttpGetClient:
             self._raise_if_past_deadline()
             self._reject_if_gate_closed()
             self._wait_for_spacing(normalized_path)
+            self._pace_ip_weight(weight)
             self._budget.acquire(
                 weight,
                 sleeper=self._weight_sleeper(),
@@ -310,6 +311,7 @@ class ReadOnlyHttpGetClient:
             # acquisition sleeps. Never send a queued read through that pause.
             self._reject_if_gate_closed()
             self._raise_if_past_deadline()
+            sent_minute = None if self._gate is None else self._gate.current_minute()
             try:
                 response = self._exchange_get(url, params)
             except httpx.TransportError as exc:
@@ -353,7 +355,9 @@ class ReadOnlyHttpGetClient:
                     rate_limited=True,
                     retry=attempt > 0,
                 )
-                gate_seconds = self._note_gate_failure("rate_limit", last_retry_after, response)
+                gate_seconds = self._note_gate_failure(
+                    "rate_limit", last_retry_after, response, sent_minute
+                )
                 delay = bounded_backoff_seconds(
                     attempt=attempt,
                     retry_after_seconds=last_retry_after,
@@ -401,7 +405,7 @@ class ReadOnlyHttpGetClient:
                 # Hold the full Retry-After, not only the capped in-call sleep,
                 # so the next call does not extend the ban.
                 self._pause.note("ban", _pause_seconds(retry_after, delay))
-                gate_seconds = self._note_gate_failure("ban", retry_after, response)
+                gate_seconds = self._note_gate_failure("ban", retry_after, response, sent_minute)
                 if gate_seconds is not None:
                     delay = max(delay, gate_seconds)
                 if (
@@ -447,12 +451,18 @@ class ReadOnlyHttpGetClient:
             )
             self._pause.clear()
             if self._gate is not None:
-                self._gate.note_success(response.headers)
+                self._gate.note_success(response.headers, sent_minute=sent_minute)
             return response.json()
         raise RateLimitedError(
             f"{self._failure_label} source rate-limited the read-only client.",
             retry_after_seconds=last_retry_after,
         )
+
+    def raise_if_closed(self) -> None:
+        """Raise the ban or pause a request would meet now, without sending one."""
+
+        self._reject_if_paused()
+        self._reject_if_gate_closed()
 
     def _reject_if_gate_closed(self) -> None:
         """Refuse to send while the process-wide Binance gate is closed."""
@@ -474,12 +484,16 @@ class ReadOnlyHttpGetClient:
         )
 
     def _note_gate_failure(
-        self, kind: str, retry_after: float | None, response: httpx.Response
+        self,
+        kind: str,
+        retry_after: float | None,
+        response: httpx.Response,
+        sent_minute: int | None,
     ) -> float | None:
         if self._gate is None:
             return None
-        self._gate.note_used_weight(response.headers)
-        return self._gate.note_failure(kind, retry_after)
+        self._gate.note_used_weight(response.headers, sent_minute=sent_minute)
+        return self._gate.note_failure(kind, retry_after, sent_minute=sent_minute)
 
     def _wait_for_spacing(self, path: str) -> None:
         """Spread aggTrades reads (wider during boot). Chat reads do not queue."""
@@ -488,6 +502,26 @@ class ReadOnlyHttpGetClient:
             return
         delay = self._gate.reserve_spacing(path)
         if delay > 0:
+            sleep_with_progress(delay, sleeper=self._weight_sleeper())
+
+    def _pace_ip_weight(self, weight: int) -> None:
+        """Slow down before Binance must answer 429; chat reads are not delayed.
+
+        A send the gate predicts would cross the soft limit closes the gate and is
+        refused by the next gate check, so the caller fails closed.
+        """
+
+        if self._gate is None:
+            return
+        delay = self._gate.reserve_ip_weight(weight)
+        if delay is None:
+            # Refused before any budget is charged or waited for.
+            self._reject_if_gate_closed()
+            raise RateLimitedError(
+                f"{self._failure_label} source is near the IP weight limit for this minute.",
+                retry_after_seconds=None,
+            )
+        if delay and not self._fail_fast_rate_limits:
             sleep_with_progress(delay, sleeper=self._weight_sleeper())
 
     def _is_closed_aggtrades_window(
