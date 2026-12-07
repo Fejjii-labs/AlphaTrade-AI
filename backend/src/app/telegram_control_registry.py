@@ -11,12 +11,15 @@ handler that does not claim an update leaves it to the next one and then the age
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
+
+if TYPE_CHECKING:
+    from app.telegram_trade_control.service import TradeControlService
 
 
 class TelegramCommandHandler(Protocol):
@@ -38,6 +41,27 @@ class TelegramCommandHandler(Protocol):
     ) -> None: ...
 
 
+def build_trade_control_service(
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    *,
+    organization_id: UUID,
+    user_id: UUID,
+) -> TradeControlService | None:
+    """The close / move-stop service (``TELEGRAM_TRADE_CONTROL_ENABLED``), or None. One
+    instance serves the exact commands and the conversation's typed intents."""
+
+    if not (settings.telegram_trade_control_enabled and settings.telegram_bot_token.strip()):
+        return None
+    from app.telegram_trade_control.service import ControlRecipient, TradeControlService
+
+    return TradeControlService(
+        settings=settings,
+        session_factory=session_factory,
+        recipient=ControlRecipient(organization_id=organization_id, user_id=user_id),
+    )
+
+
 def build_command_handlers(
     settings: Settings,
     session_factory: sessionmaker[Session],
@@ -46,23 +70,20 @@ def build_command_handlers(
     user_id: UUID,
     bot_id: str,
     chat_id: str,
+    trade_control: TradeControlService | None = None,
 ) -> list[TelegramCommandHandler]:
     handlers: list[TelegramCommandHandler] = []
-    if settings.telegram_trade_control_enabled and settings.telegram_bot_token.strip():
+    service = trade_control or build_trade_control_service(
+        settings, session_factory, organization_id=organization_id, user_id=user_id
+    )
+    if service is not None:
         from app.telegram_trade_control.handler import TradeControlHandler
-        from app.telegram_trade_control.service import ControlRecipient, TradeControlService
         from app.telegram_trade_instructions.inbound import BotApiReplier
 
         replier = BotApiReplier(settings, chat_id=chat_id)
         handlers.append(
             TradeControlHandler(
-                service=TradeControlService(
-                    settings=settings,
-                    session_factory=session_factory,
-                    recipient=ControlRecipient(organization_id=organization_id, user_id=user_id),
-                ),
-                send=lambda text: replier.send(text=text),
-                bot_id=bot_id,
+                service=service, send=lambda text: replier.send(text=text), bot_id=bot_id
             )
         )
     return handlers

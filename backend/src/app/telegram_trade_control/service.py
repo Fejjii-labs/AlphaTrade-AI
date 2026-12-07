@@ -166,6 +166,21 @@ class TradeControlService:
             text = "Already closing: " + "; ".join(lines) + "."
         return ControlReply(text, "close_requested")
 
+    def open_coins(self) -> list[str] | None:
+        """The coins with an open bot ladder trade (sorted), empty when there is none, or None
+        when trade control is refused or the account cannot be read. Read-only."""
+
+        try:
+            with self._factory() as session:
+                if self._refusal(session) is not None:
+                    return None
+                positions = self._positions(session, None)
+                if isinstance(positions, ControlReply):
+                    return []
+                return sorted({_coin(position) for position, _ in positions})
+        except Exception:
+            return None
+
     def which_coin(self, args: WhichCoinArgs) -> ControlReply:
         """No coin was given: ask which one, naming what is open. Changes nothing."""
 

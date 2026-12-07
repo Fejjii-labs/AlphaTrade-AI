@@ -51,6 +51,12 @@ class ConversationServices:
 
         return self._inbound.strategy
 
+    @property
+    def trade_control(self) -> Any:
+        """The trade-control service (``TradeControlService``: close / move stop), or None."""
+
+        return self._inbound.trade_control
+
     def send(self, text: str, keyboard: dict[str, object] | None = None) -> None:
         """A reply with an optional inline keyboard (an Undo or Cancel button)."""
 

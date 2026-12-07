@@ -33,7 +33,7 @@ from app.telegram_activation.transport import (
     HttpTelegramTransport,
     OutboundRateLimiter,
 )
-from app.telegram_control_registry import build_command_handlers
+from app.telegram_control_registry import build_command_handlers, build_trade_control_service
 from app.telegram_paper_agent.contracts import PaperAlertRecipient
 from app.telegram_paper_agent.gateway import TelegramPaperAgent
 from app.telegram_paper_agent.identity import PAPER_NOTIFY_IDENTITY_NAMESPACE
@@ -158,6 +158,12 @@ def build_controlled_scan_hook(
         user_id=recipient.user_id,
         chat_id=recipient.chat_id,
     )
+    trade_control = build_trade_control_service(
+        settings,
+        session_factory,
+        organization_id=recipient.organization_id,
+        user_id=recipient.user_id,
+    )
     controller = TelegramPaperActivation(
         settings=settings,
         agent=agent,
@@ -178,6 +184,7 @@ def build_controlled_scan_hook(
             build_executor=True,
             control_commands=control_commands,
             strategy_control=strategy_control,
+            trade_control=trade_control,
         ),
         control_commands=control_commands,
         strategy_control=strategy_control,
@@ -188,6 +195,7 @@ def build_controlled_scan_hook(
             user_id=recipient.user_id,
             bot_id=recipient.bot_id,
             chat_id=recipient.chat_id,
+            trade_control=trade_control,
         ),
     )
     controller.arm()

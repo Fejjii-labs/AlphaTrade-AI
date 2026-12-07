@@ -75,6 +75,7 @@ def build_trade_instruction_inbound(
     build_executor: bool = False,
     control_commands: object | None = None,
     strategy_control: object | None = None,
+    trade_control: object | None = None,
 ) -> TradeInstructionInbound | None:
     if not (
         settings.telegram_trade_instructions_enabled or settings.telegram_market_alerts_enabled
@@ -124,7 +125,9 @@ def build_trade_instruction_inbound(
         ),
         executor=executor,
     )
-    inbound.attach_control(control=control_commands, strategy=strategy_control)
+    inbound.attach_control(
+        control=control_commands, strategy=strategy_control, trade_control=trade_control
+    )
     if settings.telegram_conversation_enabled:
         _attach_conversation(
             inbound,
