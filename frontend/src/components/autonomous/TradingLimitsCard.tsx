@@ -75,15 +75,16 @@ const optional = (value: string) => (value.trim() ? value.trim() : null);
 
 /**
  * The API stores the simulator's daily loss warning and target as amounts. An
- * untouched percent with an untouched balance sends the stored amount back as
- * it is; otherwise the amount is the percent of the (new) simulated balance.
+ * untouched percent sends the stored amount back exactly as it is, even when
+ * the simulated balance changes, so a balance edit never rescales them. Only a
+ * percent the person typed is turned into an amount, of the balance being saved.
  */
 function simulatorAmount(
   percent: string,
   balance: string,
-  before: { percent: string; balance: string; amount: string | null },
+  before: { percent: string; amount: string | null },
 ): string | null {
-  if (percent === before.percent && balance === before.balance) return before.amount;
+  if (percent === before.percent) return before.amount;
   return percent.trim() ? percentAsAmount(percent, balance) : null;
 }
 
@@ -93,12 +94,10 @@ function toAccountPayload(form: AccountForm, saved: UserRiskSettings): UserRiskS
   return {
     daily_loss_limit: simulatorAmount(form.daily_loss_percent, balance, {
       percent: before.daily_loss_percent,
-      balance: before.default_account_balance,
       amount: saved.daily_loss_limit,
     }),
     daily_target: simulatorAmount(form.daily_target_percent, balance, {
       percent: before.daily_target_percent,
-      balance: before.default_account_balance,
       amount: saved.daily_target,
     }),
     max_trades_per_day: Number(form.max_trades_per_day),
@@ -123,12 +122,12 @@ function toBotPayload(form: BotForm): Record<string, unknown> {
   };
 }
 
-/** Risk per trade the demo bot may be saved at: above 0% and at most the daily loss budget. */
+/** Risk per trade the bot may be saved at: above 0% and at most the daily loss budget. */
 function demoRiskError(value: string, limits: TradingLimitsOverview): string | null {
   const risk = Number(value.trim());
   const budget = Number(limits.daily_loss_budget_percent);
   if (!value.trim() || !Number.isFinite(risk) || risk <= 0 || (Number.isFinite(budget) && risk > budget)) {
-    return `Demo bot limits not saved: risk per trade must be above 0% and at most the daily loss budget (${plainNumber(limits.daily_loss_budget_percent)}%).`;
+    return `Bot risk per trade not saved: it must be above 0% and at most the daily loss budget (${plainNumber(limits.daily_loss_budget_percent)}%).`;
   }
   return null;
 }
@@ -219,7 +218,11 @@ export function TradingLimitsCard({
   const [accountForm, setAccountForm] = useState(() => toAccountForm(account));
   const savedDemoRisk = plainNumber(limits?.risk_per_trade_percent);
   const [demoRisk, setDemoRisk] = useState<string | null>(null);
-  const demoEditable = owner && limits?.risk_model === "demo_v2" && !limits.is_sample;
+  const demoLimits = limits?.risk_model === "demo_v2" && !limits.is_sample;
+  // Only the configured risk owner may save the bot's risk row (403 for anyone else).
+  const demoEditable = demoLimits && limits?.can_edit_risk === true;
+  const riskNote =
+    owner && demoLimits && !demoEditable ? "Only the configured risk owner can change the risk per trade." : null;
   const demoDirty = demoEditable && demoRisk !== null && demoRisk.trim() !== savedDemoRisk;
   const [saving, setSaving] = useState(false);
   // Synchronous guard: state updates are async, so a fast double submit could
@@ -250,14 +253,15 @@ export function TradingLimitsCard({
           failures.push(invalid);
         } else {
           try {
-            // The bot's risk row also holds leverage and grade overrides: change one field only.
+            // The bot's risk row also holds leverage and grade overrides: read it just before
+            // saving and send it back unchanged except for the risk per trade.
             const current = await api.riskPolicy.demoBotSettings();
             await api.riskPolicy.updateDemoBotSettings({ ...current, risk_per_trade_pct: demoRisk.trim() });
             setDemoRisk(null);
             onLimitsChanged?.();
-            done.push("Demo bot risk per trade saved.");
+            done.push("Bot risk per trade saved.");
           } catch (err) {
-            failures.push(`Demo bot limits not saved: ${friendlyError(err, "unknown error")}.`);
+            failures.push(`Bot risk per trade not saved: ${friendlyError(err, "unknown error")}.`);
           }
         }
       }
@@ -345,12 +349,13 @@ export function TradingLimitsCard({
       <CardContent>
         <form className="space-y-6" onSubmit={(e) => void handleSubmit(e)}>
           <p className="text-xs text-text-muted" data-testid="limits-intro">
-            Every limit is a percent of the demo account&apos;s live equity, so it scales as the account changes.
+            Every limit is a percent of the practice account&apos;s live equity, so it scales as the account changes.
             Dollar figures are today&apos;s equivalents, shown for reference.
           </p>
-          <Section id="caps" title="What the demo bot uses">
+          <Section id="caps" title="What the bot uses">
             <DemoBotLimits
               limits={limits}
+              riskNote={riskNote}
               riskInput={
                 demoEditable ? (
                   <Input
@@ -454,7 +459,7 @@ export function TradingLimitsCard({
                 <span className="block text-xs text-text-muted">
                   {bot.strategy_options.length === 0
                     ? "No enabled strategies yet. Enable one under Strategies."
-                    : "The bot trades approved and enabled strategies. The internal paper loop also needs paper eligibility; BloFin demo does not. One open or pending trade per coin: the first setup wins."}
+                    : "The bot trades approved and enabled strategies. The internal paper loop also needs paper eligibility; the practice account does not. One open or pending trade per coin: the first setup wins."}
                 </span>
               </div>
               <Field
@@ -486,14 +491,26 @@ export function TradingLimitsCard({
             </div>
           </Section>
           <details className="text-sm" data-testid="limits-paper-simulator">
-            <summary className="min-h-11 cursor-pointer text-text-secondary">Paper simulator (not the demo account)</summary>
+            <summary className="min-h-11 cursor-pointer text-text-secondary">Paper simulator (not the practice account)</summary>
             <div className="space-y-4 pt-2">
               <p className="text-xs text-text-muted">
-                These values drive the internal paper simulator and manual paper trades only. The BloFin demo bot
-                does not read them. Percentages here are of the simulated balance.
+                These values drive the internal paper simulator and manual paper trades.{" "}
+                {limits?.risk_model === "demo_v2"
+                  ? "The bot on the practice account does not read them; it uses the limits above. "
+                  : limits?.practice_account_linked
+                    ? "While the practice account's percent limits are off, the bot also sizes practice-account orders with \"Paper bot: risk per trade\" below. "
+                    : null}
+                Percentages here are of the simulated balance.
               </p>
               <div className="grid gap-4 md:grid-cols-2">
-                <Field label="Simulated balance" hint="The simulator's starting balance. Size = balance × risk % ÷ stop distance.">
+                <Field
+                  label="Simulated balance"
+                  hint={
+                    accountForm.default_account_balance.trim() !== toAccountForm(account).default_account_balance
+                      ? "The saved daily loss warning and profit target keep their amounts; their percent of the new balance changes."
+                      : "The simulator's starting balance. Size = balance × risk % ÷ stop distance."
+                  }
+                >
                   <Input
                     data-testid="risk-default-balance"
                     value={accountForm.default_account_balance}
@@ -546,8 +563,8 @@ export function TradingLimitsCard({
                 </Field>
                 {limits ? (
                   <p className="self-end text-xs text-text-muted" data-testid="limits-simulator-stop">
-                    Simulator equity stop: {plainNumber(limits.simulator_equity_stop_percent)}% below the
-                    simulator&apos;s start-of-day equity switches the kill switch on. Deployment setting, read-only.
+                    Simulator stop: −{plainNumber(limits.simulator_equity_stop_percent)}% of the simulated balance on
+                    the day. It switches the kill switch on. Read-only.
                   </p>
                 ) : null}
               </div>

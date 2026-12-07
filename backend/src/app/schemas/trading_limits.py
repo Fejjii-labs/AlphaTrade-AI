@@ -17,6 +17,11 @@ class TradingLimitsOverview(StrictModel):
     # demo_v2: the BloFin demo bot's own settings and ledger. legacy: risk model v2
     # is off or this is not the demo bot's organization, so only the book stop applies.
     risk_model: Literal["demo_v2", "legacy"] = "legacy"
+    # True when this workspace is the one the BloFin practice (demo) account belongs to.
+    practice_account_linked: bool = False
+    # True only for the configured risk owner, the one person the bot's risk row
+    # accepts edits from (PUT /risk-policy/demo-bot-settings refuses everyone else).
+    can_edit_risk: bool = False
     # Newest demo venue equity the worker stored, and when it read it.
     equity: Decimal | None = None
     equity_as_of: datetime | None = None
@@ -38,6 +43,9 @@ class TradingLimitsOverview(StrictModel):
     daily_loss_used: Decimal | None = None
     daily_loss_used_percent: Decimal | None = None
     daily_budget_reached: bool | None = None
+    # The claim check's own rule: False when used + one full trade's risk would
+    # pass the budget, so a full-size trade would be refused now.
+    room_for_full_trade: bool | None = None
     # Equity drop from the day's start that switches the kill switch on.
     kill_switch_threshold_percent: Decimal | None = None
     kill_switch_basis: Literal["demo_equity", "simulator_books"] = "simulator_books"

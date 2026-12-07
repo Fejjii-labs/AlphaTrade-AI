@@ -13,6 +13,7 @@ from app.schemas.autonomous_trading_settings import (
     AutonomousTradingSettingsUpdate,
     AutonomousTradingSettingsView,
 )
+from app.schemas.common import MembershipRole
 from app.schemas.trading_limits import TradingLimitsOverview
 from app.security.rate_limit import tenant_rate_limit_dependency
 from app.security.rbac import OwnerDep, ReaderDep
@@ -111,12 +112,21 @@ def get_trading_limits_overview(
     if not tenant.is_guest_sandbox:
         view = service.get(organization_id=tenant.organization_id, user_id=tenant.user_id)
         worker_v2 = view.risk_model_v2_enabled
+    # Same check as PUT /risk-policy/demo-bot-settings, so the page offers the
+    # risk input only to the one person that route accepts.
+    can_edit_risk = (
+        not tenant.is_guest_sandbox
+        and tenant.membership_role is MembershipRole.OWNER
+        and str(tenant.organization_id) == settings.governed_blofin_demo_organization_id
+        and str(tenant.user_id) == settings.risk_policy_owner_user_id
+    )
     return build_trading_limits_overview(
         session,
         settings,
         organization_id=tenant.organization_id,
         is_guest_sandbox=tenant.is_guest_sandbox,
         worker_v2_enabled=worker_v2,
+        can_edit_risk=can_edit_risk,
     )
 
 

@@ -4,6 +4,8 @@ import type { TradingLimitsOverview } from "@/lib/api/types";
 export const demoLimits: TradingLimitsOverview = {
   is_sample: false,
   risk_model: "demo_v2",
+  practice_account_linked: true,
+  can_edit_risk: true,
   equity: "125430.00000000",
   equity_as_of: "2026-12-06T14:28:00Z",
   equity_source: "blofin_demo",
@@ -19,6 +21,7 @@ export const demoLimits: TradingLimitsOverview = {
   daily_loss_used: "1254.30000000",
   daily_loss_used_percent: "1.00",
   daily_budget_reached: false,
+  room_for_full_trade: true,
   kill_switch_threshold_percent: "5",
   kill_switch_basis: "demo_equity",
   kill_switch_tripped_today: false,
@@ -30,5 +33,6 @@ export const demoLimits: TradingLimitsOverview = {
 export const sampleLimits: TradingLimitsOverview = {
   ...demoLimits,
   is_sample: true,
+  can_edit_risk: false,
   equity_source: "sample",
 };

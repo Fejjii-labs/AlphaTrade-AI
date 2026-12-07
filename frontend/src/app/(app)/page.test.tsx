@@ -343,7 +343,7 @@ describe("Trader dashboard", () => {
     expect(strip).toHaveTextContent("Not paused");
     expect(screen.getByTestId("dashboard-strip-pnl")).toHaveTextContent("Today −1.0% · −$1,272");
     expect(screen.getByTestId("dashboard-strip-budget")).toHaveTextContent("Daily budget used 1% of 5%");
-    expect(screen.getByTestId("dashboard-strip-source")).toHaveTextContent("BloFin demo · as of 14:28 UTC");
+    expect(screen.getByTestId("dashboard-strip-source")).toHaveTextContent("Practice account · as of 14:28 UTC");
     expect(strip).not.toHaveTextContent(/Locked|Loss limit reached|No new trades today/);
     expect(strip).not.toHaveTextContent("Europe/Paris");
     fireEvent.change(screen.getByRole("combobox", { name: "Other views" }), { target: { value: "paper" } });

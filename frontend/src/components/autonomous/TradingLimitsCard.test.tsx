@@ -129,10 +129,11 @@ describe("TradingLimitsCard", () => {
     expect(screen.getByTestId("limits-save")).toBeDisabled();
   });
 
-  it("shows what the demo bot uses in percent of live equity with today's dollar equivalent", () => {
+  it("shows what the bot uses in percent of live equity with today's dollar equivalent", () => {
     renderCard();
-    expect(screen.getByTestId("demo-limits-equity")).toHaveTextContent("Live equity $125,430");
-    expect(screen.getByTestId("demo-limits-equity")).toHaveTextContent("BloFin demo · as of 14:28 UTC");
+    expect(screen.getByTestId("limits-caps")).toHaveTextContent("What the bot uses");
+    expect(screen.getByTestId("demo-limits-equity")).toHaveTextContent("Practice account equity $125,430");
+    expect(screen.getByTestId("demo-limits-equity")).toHaveTextContent("Practice account · as of 14:28 UTC");
     expect(screen.getByTestId("demo-risk-per-trade")).toHaveValue("1");
     expect(screen.getByTestId("demo-limit-risk")).toHaveTextContent("≈ $1,254 today");
     expect(screen.getByTestId("demo-limit-risk-overrides")).toHaveTextContent("SFP forward test: 0.25%");
@@ -145,9 +146,23 @@ describe("TradingLimitsCard", () => {
     const kill = screen.getByTestId("demo-limit-kill-switch");
     expect(kill).toHaveTextContent("−5% on the day");
     expect(screen.getByTestId("demo-limit-kill-progress")).toHaveTextContent("Today: −1.0% of 5%");
+    expect(screen.getByTestId("demo-limit-kill-effect")).toHaveTextContent(
+      "Pauses all new trades (bot and Telegram); open trades keep their stops.",
+    );
     expect(kill.querySelector("input")).toBeNull();
-    // The simulator-books stop (ACCOUNT_EQUITY_STOP_THRESHOLD_PERCENT) arms the same switch.
-    expect(screen.getByTestId("demo-limit-kill-books")).toHaveTextContent("−10% on the paper simulator's books");
+    // The simulator's −10% level lives under Paper simulator only, and no setting names leak into the page.
+    const section = screen.getByTestId("limits-caps");
+    expect(section).not.toHaveTextContent("10%");
+    expect(screen.getByTestId("trading-limits-card")).not.toHaveTextContent(/[A-Z]{3,}_[A-Z_]+|deployment setting|risk model v2/);
+  });
+
+  it("offers the risk input only to the configured risk owner, with a reason for other owners", () => {
+    renderCard(true, { ...demoLimits, can_edit_risk: false });
+    expect(screen.queryByTestId("demo-risk-per-trade")).toBeNull();
+    expect(screen.getByTestId("demo-limit-risk")).toHaveTextContent("1%");
+    expect(screen.getByTestId("demo-limit-risk-readonly")).toHaveTextContent(
+      "Only the configured risk owner can change the risk per trade.",
+    );
   });
 
   it("has no dollar-denominated limit and keeps simulator values in their own section", () => {
@@ -158,13 +173,14 @@ describe("TradingLimitsCard", () => {
     expect(screen.queryByTestId("risk-daily-loss-limit")).toBeNull();
     expect(screen.queryByTestId("autonomous-daily-loss-percent")).toBeNull();
     const simulator = screen.getByTestId("limits-paper-simulator");
-    expect(simulator).toHaveTextContent("Paper simulator (not the demo account)");
+    expect(simulator).toHaveTextContent("Paper simulator (not the practice account)");
+    expect(simulator).toHaveTextContent("The bot on the practice account does not read them");
     for (const testId of ["risk-default-balance", "risk-max-risk-percent", "autonomous-risk-per-trade", "risk-daily-loss-percent"]) {
       expect(simulator).toContainElement(screen.getByTestId(testId));
     }
     // $50 on a 10,000 simulated balance reads as 0.5%, and 10000 has no trailing zeros.
     expect(screen.getByTestId("risk-daily-loss-percent")).toHaveValue("0.5");
-    expect(screen.getByTestId("limits-simulator-stop")).toHaveTextContent("Simulator equity stop: 10%");
+    expect(screen.getByTestId("limits-simulator-stop")).toHaveTextContent("Simulator stop: −10% of the simulated balance");
     expect(screen.getByTestId("limits-trades")).toHaveTextContent("Account cap: all trades, manual and bot");
     expect(screen.getByTestId("limits-trades")).toHaveTextContent("Bot cap: the bot's own trades");
   });
@@ -193,7 +209,7 @@ describe("TradingLimitsCard", () => {
     expect(screen.getByTestId("demo-limits-unavailable")).toHaveTextContent("Unavailable");
     cleanup();
     renderCard(true, { ...demoLimits, equity: null, equity_as_of: null, equity_source: null, pnl_today: null, pnl_today_percent: null, daily_loss_used: null, daily_loss_used_percent: null, daily_budget_reached: null });
-    expect(screen.getByTestId("demo-limits-equity")).toHaveTextContent("Live equity Unavailable");
+    expect(screen.getByTestId("demo-limits-equity")).toHaveTextContent("Practice account equity Unavailable");
     expect(screen.getByTestId("demo-limit-budget-used")).toHaveTextContent("Used today: Unavailable");
     expect(screen.getByTestId("demo-limit-kill-progress")).toHaveTextContent("Today: Unavailable");
     expect(screen.getByTestId("demo-limit-risk")).not.toHaveTextContent("≈");
@@ -208,13 +224,15 @@ describe("TradingLimitsCard", () => {
     expect(screen.getByTestId("demo-limit-kill-progress")).toHaveTextContent("−1.0% of 5%");
   });
 
-  it("saves the demo bot's risk per trade and changes nothing else on its row", async () => {
+  it("saves the bot's risk per trade and changes nothing else on its row, leverage included", async () => {
     const { api } = await import("@/lib/api");
     renderCard();
     change("demo-risk-per-trade", "0.5");
     save();
-    await waitFor(() => expect(screen.getByTestId("limits-saved")).toHaveTextContent("Demo bot risk per trade saved."));
+    await waitFor(() => expect(screen.getByTestId("limits-saved")).toHaveTextContent("Bot risk per trade saved."));
     expect(api.riskPolicy.updateDemoBotSettings).toHaveBeenCalledExactlyOnceWith({ ...demoRow, risk_per_trade_pct: "0.5" });
+    // Leverage goes back exactly as read just before the save.
+    expect(vi.mocked(api.riskPolicy.updateDemoBotSettings).mock.calls[0][0].leverage).toBe(demoRow.leverage);
     expect(onLimitsChanged).toHaveBeenCalledOnce();
     expect(api.risk.updateSettings).not.toHaveBeenCalled();
     expect(api.autonomous.updateSettings).not.toHaveBeenCalled();
@@ -252,7 +270,7 @@ describe("TradingLimitsCard", () => {
     renderCard();
     const section = screen.getByTestId("autonomous-strategy");
     expect(section).toHaveTextContent("Every approved and enabled strategy");
-    expect(section).toHaveTextContent("BloFin demo does not");
+    expect(section).toHaveTextContent("the practice account does not");
     expect(section).not.toHaveTextContent("approved, paper-eligible strategy");
     expect(section).not.toHaveTextContent("not approved and paper-eligible");
   });
@@ -303,9 +321,9 @@ describe("TradingLimitsCard", () => {
     save();
     await waitFor(() => expect(screen.getByTestId("limits-saved")).toHaveTextContent("Account settings saved."));
     expect(api.autonomous.updateSettings).not.toHaveBeenCalled();
-    // The warning stays 0.5% of the simulated balance: 125 on the new 25,000.
+    // A balance change never rescales the stored warning: it goes back as 50.
     expect(api.risk.updateSettings).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ default_account_balance: "25000", max_trades_per_day: 3, daily_loss_limit: "125" }),
+      expect.objectContaining({ default_account_balance: "25000", max_trades_per_day: 3, daily_loss_limit: "50" }),
     );
     expect(onAccountSaved).toHaveBeenCalledOnce();
   });

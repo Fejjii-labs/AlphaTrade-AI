@@ -73,26 +73,31 @@ export function percentAsAmount(percent: Numeric, balance: Numeric): string | nu
 }
 
 export type BudgetUse = {
-  /** Share of the daily budget used, 0–100+ (20 = a fifth of the budget). */
+  /** Share of the daily budget used, rounded down (99.6 reads 99, never 100 before it is used up). */
   share: number;
+  /**
+   * From the server's own refusal rule: "reached" when the budget is used up,
+   * "near" when used + one full trade's risk would pass it (a full-size trade
+   * would be refused now), "ok" otherwise.
+   */
   tone: "ok" | "near" | "reached";
   /** "Daily budget used 1% of 5%": percent of equity used, against the budget. Same units on both sides. */
   label: string;
+  /** "No new trades today" / "No room for another full-size trade"; null when there is room. */
+  note: string | null;
 };
-
-/** Share at which the strip turns to the warning colour. */
-export const BUDGET_NEAR_SHARE = 80;
 
 export function budgetUse(limits: TradingLimitsOverview | null | undefined): BudgetUse | null {
   const used = finite(limits?.daily_loss_used_percent);
   const budget = finite(limits?.daily_loss_budget_percent);
   if (!limits || used === null || budget === null || budget <= 0) return null;
-  const share = Math.max(0, Math.round((used / budget) * 100));
-  const reached = limits.daily_budget_reached === true || share >= 100;
+  const share = Math.max(0, Math.floor((used / budget) * 100));
+  const tone = limits.daily_budget_reached === true ? "reached" : limits.room_for_full_trade === false ? "near" : "ok";
   return {
     share,
-    tone: reached ? "reached" : share >= BUDGET_NEAR_SHARE ? "near" : "ok",
+    tone,
     label: `Daily budget used ${plainNumber(limits.daily_loss_used_percent)}% of ${plainNumber(limits.daily_loss_budget_percent)}%`,
+    note: tone === "reached" ? "No new trades today" : tone === "near" ? "No room for another full-size trade" : null,
   };
 }
 
@@ -110,7 +115,7 @@ export function killSwitchProgress(limits: TradingLimitsOverview | null | undefi
   return today && level ? `${today} of ${level}` : null;
 }
 
-/** "BloFin demo · as of 14:28 UTC", "Sample data", or null when there is no reading. */
+/** "Practice account · as of 14:28 UTC", "Sample data", or null when there is no reading. */
 export function limitsSourceLabel(limits: TradingLimitsOverview | null | undefined): string | null {
   if (!limits) return null;
   if (limits.is_sample) return "Sample data";
@@ -118,5 +123,5 @@ export function limitsSourceLabel(limits: TradingLimitsOverview | null | undefin
   const at = new Date(limits.equity_as_of);
   if (Number.isNaN(at.getTime())) return null;
   const time = at.toISOString().slice(11, 16);
-  return `BloFin demo · as of ${time} UTC${limits.equity_stale ? " (stale)" : ""}`;
+  return `Practice account · as of ${time} UTC${limits.equity_stale ? " (stale)" : ""}`;
 }

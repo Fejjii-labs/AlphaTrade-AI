@@ -23,17 +23,46 @@ describe("DailyStatusStrip", () => {
     const budget = screen.getByTestId("dashboard-strip-budget");
     expect(budget).toHaveTextContent("Daily budget used 1% of 5%");
     expect(budget.className).not.toMatch(/warning|danger/);
-    expect(screen.getByTestId("dashboard-strip-source")).toHaveTextContent("BloFin demo · as of 14:28 UTC");
+    expect(screen.getByTestId("dashboard-strip-source")).toHaveTextContent("Practice account · as of 14:28 UTC");
     expect(section).toHaveTextContent("3 alerts");
     expect(section).not.toHaveTextContent(/Locked|Loss limit reached/);
   });
 
-  it("uses the warning colour only near the budget", () => {
+  it("warns once a full-size trade no longer fits, by the server's own rule", () => {
     strip({ ...demoLimits, daily_loss_used_percent: "4.20" });
+    expect(screen.getByTestId("dashboard-strip-budget").className).not.toMatch(/warning|danger/);
+    cleanup();
+    strip({ ...demoLimits, daily_loss_used_percent: "4.20", room_for_full_trade: false });
     const budget = screen.getByTestId("dashboard-strip-budget");
-    expect(budget).toHaveTextContent("Daily budget used 4.2% of 5%");
+    expect(budget).toHaveTextContent("Daily budget used 4.2% of 5% · No room for another full-size trade");
     expect(budget.className).toMatch(/warning/);
     expect(budget).not.toHaveTextContent("No new trades today");
+  });
+
+  it("says No practice account linked and keeps the paper badges outside the bot's workspace", () => {
+    const summary = {
+      available: true,
+      pending: false,
+      data: {
+        daily_discipline: {
+          discipline_status: "calm",
+          loss_lock_active: false,
+          overtrading_warning_active: true,
+          green_day_protection_active: false,
+        },
+      },
+    } as unknown as Parameters<typeof DailyStatusStrip>[0]["summary"];
+    render(
+      <DailyStatusStrip
+        limits={{ loading: false, data: { ...demoLimits, risk_model: "legacy", practice_account_linked: false } }}
+        summary={summary}
+        killSwitch={open}
+      />,
+    );
+    expect(screen.getByTestId("dashboard-strip-no-practice")).toHaveTextContent("No practice account linked");
+    expect(screen.getByTestId("dashboard-strip-discipline")).toHaveTextContent("Calm");
+    expect(screen.getByTestId("dashboard-status-strip")).toHaveTextContent("Overtrading warning");
+    expect(screen.queryByTestId("dashboard-strip-budget")).toBeNull();
   });
 
   it("says no new trades today at the budget", () => {

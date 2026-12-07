@@ -81,7 +81,7 @@ describe("BotSettings", () => {
     expect(screen.getByTestId("autonomous-effective-max-trades")).toHaveTextContent("Effective 20");
     expect(card).toHaveTextContent("Account cap: all trades, manual and bot");
     expect(card).toHaveTextContent("Bot cap: the bot's own trades");
-    expect(card).toHaveTextContent("What the demo bot uses");
+    expect(card).toHaveTextContent("What the bot uses");
     expect(card).not.toHaveTextContent(/reference only|does not stop the bot/i);
   });
 

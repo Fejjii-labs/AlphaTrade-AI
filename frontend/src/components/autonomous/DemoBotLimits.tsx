@@ -63,10 +63,13 @@ function overrideLines(limits: TradingLimitsOverview): string[] {
 export function DemoBotLimits({
   limits,
   riskInput = null,
+  riskNote = null,
 }: {
   limits: TradingLimitsOverview | null;
-  /** Owner-only input for the risk per trade; null shows the value read-only. */
+  /** Risk-owner-only input for the risk per trade; null shows the value read-only. */
   riskInput?: ReactNode;
+  /** One line saying why the risk per trade is read-only for this person. */
+  riskNote?: string | null;
 }) {
   if (!limits) {
     return (
@@ -89,7 +92,7 @@ export function DemoBotLimits({
       <p className="flex flex-wrap items-center gap-2 text-xs text-text-secondary" data-testid="demo-limits-equity">
         {limits.is_sample ? <Badge variant="warning">Sample data</Badge> : null}
         <span>
-          Live equity <span className="font-data text-text-primary">{equity ?? UNAVAILABLE}</span>
+          Practice account equity <span className="font-data text-text-primary">{equity ?? UNAVAILABLE}</span>
         </span>
         {source && !limits.is_sample ? (
           <span className={limits.equity_stale ? "text-warning" : undefined}>{source}</span>
@@ -108,6 +111,7 @@ export function DemoBotLimits({
           equivalent={percentOfEquity(limits.risk_per_trade_percent, limits.equity)}
         >
           <p>The most one trade may lose at its stop. Enforced when the trade is sized and again before the order.</p>
+          {riskNote ? <p data-testid="demo-limit-risk-readonly">{riskNote}</p> : null}
           {overrides.length ? (
             <ul data-testid="demo-limit-risk-overrides">
               {overrides.map((line) => (
@@ -131,7 +135,7 @@ export function DemoBotLimits({
           <p data-testid="demo-limit-budget-used">
             {use
               ? `Used today: ${plainNumber(limits.daily_loss_used_percent)}% of equity (${use.share}% of the budget)${
-                  use.tone === "reached" ? ". No new trades today." : ""
+                  use.note ? `. ${use.note}.` : ""
                 }`
               : `Used today: ${UNAVAILABLE}`}
           </p>
@@ -139,22 +143,28 @@ export function DemoBotLimits({
         <LimitRow
           testId="demo-limit-kill-switch"
           label="Kill switch"
-          value={killLevel ? `−${killLevel} on the day` : UNAVAILABLE}
-          equivalent={percentOfEquity(limits.kill_switch_threshold_percent, limits.day_start_equity ?? limits.equity)}
+          value={demoStop && killLevel ? `−${killLevel} on the day` : UNAVAILABLE}
+          equivalent={
+            demoStop
+              ? percentOfEquity(limits.kill_switch_threshold_percent, limits.day_start_equity ?? limits.equity)
+              : null
+          }
         >
-          <p data-testid="demo-limit-kill-progress">Today: {progress ?? UNAVAILABLE}</p>
-          <p>
-            {demoStop
-              ? "Pauses all trading when demo equity falls this far below its 00:00 UTC level, open positions included. It uses the bot's daily stop percentage, the same value as the daily loss budget. Read-only here; only a person can switch trading back on."
-              : `The equity stop on the simulator's books (${plainNumber(limits.simulator_equity_stop_percent)}%, a deployment setting). Read-only here.`}
-            {limits.kill_switch_tripped_today ? " It was switched on today." : ""}
-          </p>
           {demoStop ? (
-            <p data-testid="demo-limit-kill-books">
-              A second level, −{plainNumber(limits.simulator_equity_stop_percent)}% on the paper simulator&apos;s books
-              (ACCOUNT_EQUITY_STOP_THRESHOLD_PERCENT, a deployment setting), also switches the same kill switch on.
-            </p>
-          ) : null}
+            <>
+              <p data-testid="demo-limit-kill-effect">
+                Pauses all new trades (bot and Telegram); open trades keep their stops.
+              </p>
+              <p data-testid="demo-limit-kill-progress">Today: {progress ?? UNAVAILABLE}</p>
+              <p>
+                Measured on the practice account&apos;s equity from 00:00 UTC, open positions included. Same value as
+                the daily loss budget. Read-only here; only a person can switch it off.
+                {limits.kill_switch_tripped_today ? " It was switched on today." : ""}
+              </p>
+            </>
+          ) : (
+            <p data-testid="demo-limit-kill-progress">Not available without the practice account&apos;s percent limits.</p>
+          )}
         </LimitRow>
       </dl>
     </div>

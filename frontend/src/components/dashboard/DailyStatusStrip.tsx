@@ -3,7 +3,9 @@
 import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import type { TradingLimitsOverview } from "@/lib/api/types";
+import type { SourceResult } from "@/components/workflows/sourceResult";
+import type { DashboardSummary, TradingLimitsOverview } from "@/lib/api/types";
+import { humanizeToken } from "@/lib/format";
 import { budgetUse, limitsSourceLabel, todayPnlLabel } from "@/lib/limits";
 
 export type KillSwitchDisplay = {
@@ -19,20 +21,46 @@ export type StripLimits = {
 };
 
 /**
+ * Paper-simulator badges for a workspace with no practice account: its own
+ * discipline state and its saved daily loss warning (display only, AT-ADR-152).
+ */
+function PaperBadges({ summary }: { summary?: SourceResult<DashboardSummary> }) {
+  const daily = summary?.available ? summary.data?.daily_discipline ?? null : null;
+  if (!daily) return null;
+  return (
+    <>
+      <Badge
+        variant={daily.loss_lock_active ? "danger" : daily.discipline_status === "calm" ? "success" : "warning"}
+        data-testid="dashboard-strip-discipline"
+      >
+        {humanizeToken(daily.discipline_status)}
+      </Badge>
+      {daily.loss_lock_active ? <Badge variant="warning">Loss limit reached</Badge> : null}
+      {daily.overtrading_warning_active ? <Badge variant="warning">Overtrading warning</Badge> : null}
+      {daily.green_day_protection_active ? <Badge variant="warning">Green day protection</Badge> : null}
+    </>
+  );
+}
+
+/**
  * Today's status, shown in every dashboard venue: the kill switch (the only
  * thing that pauses trading), today's change in demo equity, how much of the
  * daily loss budget is used, and the alert count. Everything is a percent of
  * the demo account's live equity (GET /autonomous/limits, with its source and
  * the time of the reading). A missing figure reads "Unavailable", never 0.
- * The budget chip takes the warning colour only near the budget; at the budget
- * the bot opens no new trades, which the chip then says.
+ * The budget chip follows the server's refusal rule: warning colour once a
+ * full-size trade no longer fits, "No new trades today" once it is used up.
+ * A workspace with no practice account keeps its paper-simulator badges.
  */
 export function DailyStatusStrip({
   limits,
+  summary,
   killSwitch,
   alerts,
 }: {
   limits: StripLimits;
+  /** Dashboard summary: the paper badges for a workspace with no practice account. */
+  summary?: SourceResult<DashboardSummary>;
   killSwitch?: KillSwitchDisplay;
   /** Alert count link, so attention items stay visible off the Dashboard. */
   alerts?: ReactNode;
@@ -42,6 +70,8 @@ export function DailyStatusStrip({
   const use = budgetUse(data);
   const source = limitsSourceLabel(data);
   const negative = pnl?.startsWith("−") ?? false;
+  const unlinked = data != null && !data.is_sample && !data.practice_account_linked;
+  const limitsOff = data != null && !data.is_sample && data.practice_account_linked && data.risk_model !== "demo_v2";
   return (
     <section
       aria-label="Today's status"
@@ -65,6 +95,13 @@ export function DailyStatusStrip({
       )}
       {limits.loading ? (
         <span data-testid="dashboard-strip-loading">Loading…</span>
+      ) : unlinked ? (
+        <>
+          <span data-testid="dashboard-strip-no-practice">No practice account linked</span>
+          <PaperBadges summary={summary} />
+        </>
+      ) : limitsOff ? (
+        <span data-testid="dashboard-strip-limits-off">Practice account limits unavailable: its percent limits are switched off</span>
       ) : (
         <>
           <span data-testid="dashboard-strip-pnl">
@@ -81,7 +118,7 @@ export function DailyStatusStrip({
               data-testid="dashboard-strip-budget"
             >
               {use.label}
-              {use.tone === "reached" ? " · No new trades today" : ""}
+              {use.note ? ` · ${use.note}` : ""}
             </Badge>
           ) : (
             <span data-testid="dashboard-strip-budget">Daily budget: Unavailable</span>

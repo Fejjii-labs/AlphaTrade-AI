@@ -3,8 +3,8 @@
 Read-only. The enforcement lives in ``demo_risk_v2.demo_v2_claim_refusal`` (new
 trades are refused once realized losses + reserved risk + the trade's own risk
 pass ``daily_stop_pct`` of demo equity) and is not changed here. This module
-only reads the same ledger so the dashboard and the daily "loss lock" display
-flag are measured the same way, in percent of live demo equity, not in dollars.
+only reads the same ledger so the limits page and the dashboard strip show the
+budget the way the claim check measures it, in percent of live demo equity.
 """
 
 from __future__ import annotations
@@ -14,11 +14,20 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.db.models import AccountRiskAccountingState, BotRiskSettings
+from app.db.models import (
+    AccountRiskAccountingState,
+    BotRiskSettings,
+    RiskReservation,
+    TradePlanRevision,
+)
+from app.schemas.execution_protocol import (
+    RiskReservationReleaseReason,
+    RiskReservationReleaseState,
+)
 
 
 @dataclass(frozen=True)
@@ -55,6 +64,36 @@ def _money(value: object) -> Decimal | None:
 
 def _same_org(organization_id: uuid.UUID, configured: str) -> bool:
     return bool(configured) and str(organization_id) == configured
+
+
+def _carried_reservations(session: Session, row: AccountRiskAccountingState) -> Decimal:
+    """Risk still reserved by demo trades at the start of a new UTC day.
+
+    The ledger rolls its demo reservation lazily, on the first claim of a UTC
+    day (``SafetyEpochService._roll_demo_daily_loss``). Until then the stored
+    figure is yesterday's. This repeats that rollover's sum read-only: demo
+    reservations not released (or converted to a trade) and not closed by a
+    verified demo exit, i.e. the risk of trades still open today.
+    """
+
+    query = (
+        select(func.coalesce(func.sum(RiskReservation.daily_loss_allocation), 0))
+        .join(TradePlanRevision, TradePlanRevision.id == RiskReservation.plan_revision_id)
+        .where(
+            RiskReservation.organization_id == row.organization_id,
+            RiskReservation.account_id == row.account_id,
+            TradePlanRevision.execution_venue == "BLOFIN_DEMO",
+            or_(
+                RiskReservation.release_state != RiskReservationReleaseState.RELEASED,
+                RiskReservation.converted_trade_slots > 0,
+            ),
+            RiskReservation.release_reason.is_distinct_from(
+                RiskReservationReleaseReason.VERIFIED_DEMO_EXIT
+            ),
+        )
+    )
+    value = session.scalar(query)
+    return Decimal(str(value)) if value is not None else Decimal("0")
 
 
 def governed_demo_loss_budget(
@@ -107,8 +146,15 @@ def governed_demo_loss_budget(
     equity = _money(row.demo_equity_last)
     if equity is not None and equity <= 0:
         equity = None
-    # The ledger zeroes realized losses lazily, on the first claim of a UTC day.
-    realized = _money(row.actual_daily_loss) if row.demo_loss_utc_date == day else Decimal("0")
+    # The ledger rolls the day lazily, on the first claim of a UTC day: until then
+    # its realized loss and reservation are yesterday's. Today's realized loss is
+    # then 0 and today's reservation is the risk of the demo trades still open.
+    if row.demo_loss_utc_date == day:
+        realized = _money(row.actual_daily_loss)
+        reserved = _money(row.demo_reserved_daily_loss)
+    else:
+        realized = Decimal("0")
+        reserved = _carried_reservations(session, row)
     return DemoLossBudget(
         risk_per_trade_percent=base.risk_per_trade_percent,
         budget_percent=base.budget_percent,
@@ -120,26 +166,6 @@ def governed_demo_loss_budget(
             _money(row.demo_equity_baseline) if row.demo_equity_baseline_date == day else None
         ),
         realized_loss=realized,
-        reserved_loss=_money(row.demo_reserved_daily_loss),
+        reserved_loss=reserved,
         stop_tripped_today=row.demo_equity_stop_tripped_on == day,
     )
-
-
-def display_daily_loss_limit(
-    session: Session,
-    *,
-    organization_id: uuid.UUID,
-    simulator_amount: Decimal | None,
-    settings: Settings | None = None,
-) -> Decimal | None:
-    """Amount the display-only daily "loss lock" compares realized P&L with.
-
-    For the governed demo account it is the daily loss budget percent of live
-    demo equity (None while equity is unknown: no lock from a number we do not
-    have). Every other account keeps its saved paper-simulator amount.
-    """
-
-    budget = governed_demo_loss_budget(session, organization_id=organization_id, settings=settings)
-    if budget is None:
-        return simulator_amount
-    return budget.budget_amount

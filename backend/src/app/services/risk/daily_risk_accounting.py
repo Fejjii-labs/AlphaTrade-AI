@@ -24,7 +24,6 @@ from app.schemas.common import (
     OrderStatus,
     PositionStatus,
 )
-from app.services.risk.daily_loss_budget import display_daily_loss_limit
 from app.services.risk.mirror_economics import journal_mirror_economics
 from app.services.risk.settings_service import RiskSettingsService, normalize_timezone
 
@@ -136,16 +135,10 @@ class DailyRiskAccounting:
         )
         assert row is not None  # ensure always creates after AT-012
 
-        # The governed demo account compares with its daily loss budget in percent
-        # of live demo equity; other accounts keep the saved simulator amount.
-        daily_loss_limit = display_daily_loss_limit(
-            self._session,
-            organization_id=organization_id,
-            simulator_amount=(
-                user_settings.daily_loss_limit
-                if user_settings.daily_loss_limit is not None
-                else row.daily_loss_limit
-            ),
+        daily_loss_limit = (
+            user_settings.daily_loss_limit
+            if user_settings.daily_loss_limit is not None
+            else row.daily_loss_limit
         )
         row.daily_loss_limit = user_settings.daily_loss_limit
         row.daily_target = user_settings.daily_target

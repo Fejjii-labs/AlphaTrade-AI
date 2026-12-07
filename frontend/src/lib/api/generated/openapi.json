@@ -58239,6 +58239,11 @@
       "TradingLimitsOverview": {
         "additionalProperties": false,
         "properties": {
+          "can_edit_risk": {
+            "default": false,
+            "title": "Can Edit Risk",
+            "type": "boolean"
+          },
           "daily_budget_reached": {
             "anyOf": [
               {
@@ -58417,6 +58422,11 @@
             ],
             "title": "Pnl Today Percent"
           },
+          "practice_account_linked": {
+            "default": false,
+            "title": "Practice Account Linked",
+            "type": "boolean"
+          },
           "risk_model": {
             "default": "legacy",
             "enum": [
@@ -58437,6 +58447,17 @@
               }
             ],
             "title": "Risk Per Trade Percent"
+          },
+          "room_for_full_trade": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room For Full Trade"
           },
           "sfp_risk_percent": {
             "anyOf": [

@@ -201,6 +201,7 @@ export function TraderDashboardView({
 
       <DailyStatusStrip
         limits={{ loading: limits.loading, data: limits.data }}
+        summary={data.summary}
         killSwitch={killSwitch}
         alerts={<AttentionBadge key={`attention-${accountContext}`} />}
       />

@@ -48,8 +48,15 @@ describe("limits formatting", () => {
     expect(todayPnlLabel(demoLimits)).toBe("−1.0% · −$1,272");
     expect(killSwitchProgress(demoLimits)).toBe("−1.0% of 5%");
     expect(budgetUse(demoLimits)).toMatchObject({ share: 20, tone: "ok", label: "Daily budget used 1% of 5%" });
-    expect(budgetUse({ ...demoLimits, daily_loss_used_percent: "4.00" })?.tone).toBe("near");
-    expect(budgetUse({ ...demoLimits, daily_budget_reached: true })?.tone).toBe("reached");
+    // The warning follows the server's refusal rule, not a share of the budget.
+    expect(budgetUse({ ...demoLimits, daily_loss_used_percent: "4.00" })?.tone).toBe("ok");
+    expect(budgetUse({ ...demoLimits, daily_loss_used_percent: "4.00", room_for_full_trade: false })).toMatchObject({
+      tone: "near",
+      note: "No room for another full-size trade",
+    });
+    expect(budgetUse({ ...demoLimits, daily_budget_reached: true })).toMatchObject({ tone: "reached", note: "No new trades today" });
+    // 4.99% of 5% is 99% of the budget, never rounded up to 100%.
+    expect(budgetUse({ ...demoLimits, daily_loss_used_percent: "4.99", room_for_full_trade: false })?.share).toBe(99);
     expect(budgetUse({ ...demoLimits, daily_loss_used_percent: null })).toBeNull();
     expect(todayPnlLabel(null)).toBeNull();
   });

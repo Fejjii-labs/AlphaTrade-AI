@@ -15,7 +15,6 @@ from app.db.models import DailyRiskState as DailyRiskStateModel
 from app.db.models import PaperTrade, Position, TradeJournal, User, UserRiskSettings
 from app.schemas.common import PaperTradeStatus, PositionStatus
 from app.schemas.dashboard import DailyDisciplineSnapshot
-from app.services.risk.daily_loss_budget import display_daily_loss_limit
 from app.services.risk.settings_service import (
     SYSTEM_RISK_DEFAULTS,
     RiskSettingsService,
@@ -390,10 +389,7 @@ def build_daily_discipline_snapshot(
 
     net: Decimal | None = realized + unrealized if unrealized is not None else realized
 
-    # Governed demo account: percent of live demo equity, never a saved amount.
-    daily_loss_limit = display_daily_loss_limit(
-        session, organization_id=organization_id, simulator_amount=risk.daily_loss_limit
-    )
+    daily_loss_limit = risk.daily_loss_limit
     daily_target = risk.daily_target
     max_trades = risk.max_trades_per_day
 
