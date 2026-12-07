@@ -34,6 +34,11 @@
     "sent_sha256": "575f1895711d3e964ab4f51481e9f8c034d93137403d44cb960d54258e144b75",
     "version": 1
   },
+  "telegram_control_intent": {
+    "body_sha256": "898a8bbb2cea81b0b89a5f38481eb20f27b304a34625692dbe7166b74e0fb8ca",
+    "sent_sha256": "898a8bbb2cea81b0b89a5f38481eb20f27b304a34625692dbe7166b74e0fb8ca",
+    "version": 1
+  },
   "telegram_trade_instruction": {
     "body_sha256": "4645b9f77713c678dc72633a08303b041c0627b578361067241343e77ba8d410",
     "sent_sha256": "4645b9f77713c678dc72633a08303b041c0627b578361067241343e77ba8d410",

@@ -242,6 +242,8 @@ def router_completer(
     *,
     organization_id: uuid.UUID,
     user_id: uuid.UUID,
+    response_name: str = "telegram_trade_instruction",
+    response_model: type[BaseModel] = LlmInstruction,
 ) -> Completer:
     """Tier B through ``ModelRouter`` with telemetry (prompt id, version and SHA-256)."""
 
@@ -283,9 +285,7 @@ def router_completer(
                     temperature=0.0,
                     prompt_id=prompt.id,
                     prompt_version=prompt.version,
-                    response_format=strict_response_format(
-                        "telegram_trade_instruction", LlmInstruction
-                    ),
+                    response_format=strict_response_format(response_name, response_model),
                 ),
                 [
                     LLMMessage(role="system", content=prompt.text),

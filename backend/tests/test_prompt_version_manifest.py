@@ -31,6 +31,7 @@ def _sent_texts() -> dict[str, str]:
     from app.interactive_agent.memory import PROPOSAL_PROMPT
     from app.services.narrative_service import load_prompt
     from app.services.research_idea_draft import DRAFT_PROMPT
+    from app.telegram_trade_instructions.control import PROMPT_NAME as CONTROL_PROMPT
     from app.telegram_trade_instructions.llm_fallback import PROMPT_NAME as TELEGRAM_PROMPT
 
     return {
@@ -48,6 +49,7 @@ def _sent_texts() -> dict[str, str]:
         "trading_analysis_narrative": load_prompt("trading_analysis_narrative"),
         # Sent verbatim as the system message (llm_fallback.router_completer).
         TELEGRAM_PROMPT: load_prompt_record(TELEGRAM_PROMPT).text,
+        CONTROL_PROMPT: load_prompt_record(CONTROL_PROMPT).text,
     }
 
 

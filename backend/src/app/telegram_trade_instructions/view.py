@@ -213,6 +213,11 @@ def _example(items: list[TelegramInstructionItem]) -> list[TelegramExchangeLine]
                 text=f"✅ Entered at {_grouped(level)} (BloFin trigger{filled})",
             )
         )
+    # Watchlist and status commands, sample data (telegram_trade_instructions.control).
+    from app.telegram_trade_instructions.control import sample_exchange
+
+    for speaker, text, button in sample_exchange():
+        lines.append(TelegramExchangeLine(speaker=speaker, text=text, button=button))
     skipped = next((i for i in items if i.state == "skipped"), None)
     if skipped is not None:
         lines.append(TelegramExchangeLine(speaker="owner", text=skipped.message))
