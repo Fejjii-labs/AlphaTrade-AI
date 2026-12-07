@@ -4,6 +4,9 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { api } from "@/lib/api";
 import { ApiError } from "@/lib/api/client";
 import {
   openPositionsApi,
@@ -149,7 +152,19 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function PositionCard({ position, stale, now }: { position: OpenPosition; stale: boolean; now: number }) {
+function PositionCard({
+  position,
+  stale,
+  now,
+  closing = false,
+  onClose,
+}: {
+  position: OpenPosition;
+  stale: boolean;
+  now: number;
+  closing?: boolean;
+  onClose?: () => void;
+}) {
   const pnl = stale ? null : num(position.unrealized_pnl);
   const percent = stale ? null : num(position.unrealized_pnl_percent);
   const r = stale ? null : num(position.unrealized_r);
@@ -223,11 +238,18 @@ function PositionCard({ position, stale, now }: { position: OpenPosition; stale:
       ) : (
         <p className="text-xs text-text-muted">No take-profit recorded.</p>
       )}
-      <div className="mt-2 flex flex-wrap gap-x-4 text-xs">
-        {position.can_close ? (
-          <Link href="/autonomous#open-bot-trades" className="inline-flex min-h-11 items-center text-accent hover:underline sm:min-h-0">
-            Close now on the Bot page
-          </Link>
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+        {position.can_close && onClose ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={closing}
+            data-testid="dashboard-close-now"
+            onClick={onClose}
+          >
+            {closing ? "Closing…" : "Close now"}
+          </Button>
         ) : null}
         <Link href={`/journal?trade_id=${encodeURIComponent(position.trade_id)}`} className="inline-flex min-h-11 items-center text-accent hover:underline sm:min-h-0">
           Open in Journal
@@ -238,6 +260,15 @@ function PositionCard({ position, stale, now }: { position: OpenPosition; stale:
 }
 
 type State = { data: DashboardOpenPositions | null; failed: boolean; hidden: boolean };
+type Pending = { kind: "one"; position: OpenPosition } | { kind: "all" };
+
+/** The Bot page's close request for one Dashboard position (matched by its Journal trade). */
+async function closeOne(position: OpenPosition): Promise<void> {
+  const trades = await api.autonomous.demoTrades();
+  const trade = trades.items.find((item) => item.journal_trade_id === position.trade_id);
+  if (!trade) throw new Error("This trade can't be closed from here. Use the Bot page.");
+  await api.autonomous.closeDemoTrade(trade.command_id);
+}
 
 /**
  * Open positions under the P&L calendar. Polls the saved-data endpoint every 15 s while
@@ -246,7 +277,33 @@ type State = { data: DashboardOpenPositions | null; failed: boolean; hidden: boo
  */
 export function OpenPositions({ refreshKey = 0, now }: { refreshKey?: number; now?: number }) {
   const [state, setState] = useState<State>({ data: null, failed: false, hidden: false });
+  const [reloadKey, setReloadKey] = useState(0);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [requested, setRequested] = useState<ReadonlySet<string>>(new Set());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const confirm = async () => {
+    if (!pending) return;
+    setBusy(true);
+    setSendError(null);
+    try {
+      const ids =
+        pending.kind === "one"
+          ? [pending.position.trade_id]
+          : (state.data?.items ?? []).filter((p) => p.can_close).map((p) => p.trade_id);
+      if (pending.kind === "one") await closeOne(pending.position);
+      else await api.autonomous.closeAllDemoTrades();
+      setRequested((current) => new Set([...current, ...ids]));
+      setPending(null);
+      setReloadKey((key) => key + 1);
+    } catch (err) {
+      setSendError(err instanceof Error && err.message ? err.message : "The close request could not be sent.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -292,10 +349,11 @@ export function OpenPositions({ refreshKey = 0, now }: { refreshKey?: number; no
       controller?.abort();
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [refreshKey]);
+  }, [refreshKey, reloadKey]);
 
   if (state.hidden) return null;
   const { data, failed } = state;
+  const closable = !!data && !data.sample && data.items.some((p) => p.can_close && !requested.has(p.trade_id));
   return (
     <section
       className="rounded-card border border-border-subtle bg-surface-1 p-3 sm:p-4"
@@ -308,6 +366,21 @@ export function OpenPositions({ refreshKey = 0, now }: { refreshKey?: number; no
           <Badge variant="warning" data-testid="open-positions-sample">Sample data · not a real account</Badge>
         ) : null}
         {data && failed ? <span className="text-xs text-text-muted">Couldn&apos;t refresh. Prices are on hold.</span> : null}
+        {closable ? (
+          <Button
+            type="button"
+            variant="destructive"
+            size="sm"
+            className="ml-auto"
+            data-testid="dashboard-close-all"
+            onClick={() => {
+              setSendError(null);
+              setPending({ kind: "all" });
+            }}
+          >
+            Close all
+          </Button>
+        ) : null}
       </div>
       {!data ? (
         <p className="text-sm text-text-muted">{failed ? "Open positions unavailable." : "Loading…"}</p>
@@ -322,6 +395,15 @@ export function OpenPositions({ refreshKey = 0, now }: { refreshKey?: number; no
                 position={position}
                 stale={failed || position.price.stale}
                 now={now ?? Date.now()}
+                closing={requested.has(position.trade_id)}
+                onClose={
+                  data.sample
+                    ? undefined
+                    : () => {
+                        setSendError(null);
+                        setPending({ kind: "one", position });
+                      }
+                }
               />
             ))}
           </ul>
@@ -330,6 +412,27 @@ export function OpenPositions({ refreshKey = 0, now }: { refreshKey?: number; no
           </p>
         </>
       )}
+      <ConfirmDialog
+        open={pending !== null}
+        title={
+          pending?.kind === "one"
+            ? `Close ${coinLabel(pending.position.symbol)} ${pending.position.direction} now?`
+            : "Close all bot trades now?"
+        }
+        description={
+          <>
+            The bot cancels {pending?.kind === "one" ? "this trade's" : "each trade's"} take-profit orders and closes
+            what is left at market with its own order on its next cycle. BloFin demo only; real money stays blocked.
+          </>
+        }
+        confirmLabel={pending?.kind === "one" ? "Close now" : "Close all"}
+        confirmVariant="destructive"
+        busy={busy}
+        error={sendError}
+        onConfirm={() => void confirm()}
+        onCancel={() => setPending(null)}
+        testId="dashboard-close-confirm"
+      />
     </section>
   );
 }

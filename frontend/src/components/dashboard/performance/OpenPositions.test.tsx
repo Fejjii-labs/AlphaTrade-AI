@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { api } from "@/lib/api";
 import { ApiError } from "@/lib/api/client";
 import {
   openPositionsApi,
@@ -19,6 +20,9 @@ import {
 } from "./OpenPositions";
 
 vi.mock("@/lib/api/dashboard-open-positions", () => ({ openPositionsApi: { latest: vi.fn() } }));
+vi.mock("@/lib/api", () => ({
+  api: { autonomous: { demoTrades: vi.fn(), closeDemoTrade: vi.fn(), closeAllDemoTrades: vi.fn() } },
+}));
 const latest = vi.mocked(openPositionsApi.latest);
 
 const NOW = Date.parse("2026-12-06T12:00:00Z");
@@ -113,12 +117,9 @@ describe("OpenPositions", () => {
       "aria-label",
       "Entry 100, Stop 100.5, TP1 110, TP2 120, TP3 130, Now 115",
     );
-    // The close action lives on the Bot page; this section only links to it.
-    expect(first.getByRole("link", { name: "Close now on the Bot page" })).toHaveAttribute(
-      "href",
-      "/autonomous#open-bot-trades",
-    );
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    // A closable bot trade gets "Close now" here, and the section a "Close all".
+    expect(first.getByRole("button", { name: "Close now" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Close all" })).toBeEnabled();
 
     const second = within(rows[1]!);
     for (const text of ["TAO", "Short", "Manual", "None recorded", "No take-profit recorded."]) {
@@ -127,7 +128,7 @@ describe("OpenPositions", () => {
     expect(second.getByTestId("open-position-pnl")).toHaveTextContent("−$8.00 · −2.00%");
     expect(second.getByTestId("open-position-pnl")).toHaveClass("text-danger");
     expect(second.getByTestId("open-position-price-source")).toHaveTextContent("Price · BloFin demo · 30 s ago");
-    expect(second.queryByRole("link", { name: "Close now on the Bot page" })).not.toBeInTheDocument();
+    expect(second.queryByRole("button", { name: "Close now" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("open-positions-sample")).not.toBeInTheDocument();
     expectNoIdentifiers(screen.getByTestId("open-positions"));
   });
@@ -179,7 +180,43 @@ describe("OpenPositions", () => {
       "Sample data · not a real account",
     );
     expect(screen.getByTestId("open-positions")).toHaveTextContent("Sample positions and prices for the demo.");
-    expect(screen.queryByRole("link", { name: "Close now on the Bot page" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Close now" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Close all" })).not.toBeInTheDocument();
+  });
+
+  it("closes one trade after a confirmation, through the Bot page's close request", async () => {
+    latest.mockResolvedValue(view([bot]));
+    vi.mocked(api.autonomous.demoTrades).mockResolvedValue({
+      enabled: true,
+      items: [
+        {
+          command_id: "cmd-1",
+          journal_trade_id: bot.trade_id,
+          symbol: "SOLUSDT",
+          direction: "long",
+          close_status: "none",
+        },
+      ],
+    } as never);
+    vi.mocked(api.autonomous.closeDemoTrade).mockResolvedValue({} as never);
+    render(<OpenPositions now={NOW} />);
+    (await screen.findByRole("button", { name: "Close now" })).click();
+    const dialog = await screen.findByTestId("dashboard-close-confirm");
+    expect(dialog).toHaveTextContent("Close SOL long now?");
+    within(dialog).getByRole("button", { name: "Close now" }).click();
+    await waitFor(() => expect(api.autonomous.closeDemoTrade).toHaveBeenCalledWith("cmd-1"));
+    expect(await screen.findByRole("button", { name: "Closing…" })).toBeDisabled();
+  });
+
+  it("closes all bot trades after a confirmation", async () => {
+    latest.mockResolvedValue(view([bot]));
+    vi.mocked(api.autonomous.closeAllDemoTrades).mockResolvedValue([] as never);
+    render(<OpenPositions now={NOW} />);
+    (await screen.findByRole("button", { name: "Close all" })).click();
+    const dialog = await screen.findByTestId("dashboard-close-confirm");
+    expect(dialog).toHaveTextContent("Close all bot trades now?");
+    within(dialog).getByRole("button", { name: "Close all" }).click();
+    await waitFor(() => expect(api.autonomous.closeAllDemoTrades).toHaveBeenCalledTimes(1));
   });
 
   it("refreshes every 15 seconds while visible and pauses while hidden", async () => {
