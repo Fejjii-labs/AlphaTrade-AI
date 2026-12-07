@@ -14,13 +14,18 @@ Examples::
     long ETH @3180 sl 3120 tp 3260 3340
     when BTC hits 98.5k short sl 99,200 if vol slows exp 4h
     long sol @180 sl 172 on 5m close above risk 0.5R
+    long ETH @3180 sl 3120 if funding is negative and OI rising 1% over 1h
     list | cancel ETH | cancel all
+
+Exchange-data phrases (funding, OI, long/short ratio, CVD) are read by
+``market_conditions.extract``; see that module for the few phrasings it knows.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Literal
@@ -40,6 +45,8 @@ from app.telegram_trade_instructions.contracts import (
     Side,
     TradeInstruction,
 )
+from app.telegram_trade_instructions.market_conditions import extract as extract_market_conditions
+from app.telegram_trade_instructions.market_conditions import protect_phrases
 
 MAX_TEXT_LENGTH = 300
 MAX_TARGETS = 3
@@ -189,8 +196,15 @@ def parse(
 _GROUPED = re.compile(r"(?<![\d.])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])")
 
 
+def normalized(text: str) -> str:
+    """The text as the grammar reads it (lower case, data phrases folded)."""
+
+    return _normalize(text)
+
+
 def _normalize(text: str, *, price: Decimal | None = None) -> str:
     lowered = _GROUPED.sub(lambda m: _grouped(m.group(0), price), text.strip().lower())
+    lowered = protect_phrases(lowered)
     lowered = lowered.replace("@", " @ ")
     lowered = re.sub(r"[,;:=]|(?<!s)/(?!usdt)", " ", lowered)
     return " ".join(lowered.split())
@@ -254,7 +268,12 @@ def _parse_cancel(rest: list[str], coins: frozenset[str]) -> ParseOutcome:
 
 
 def _parse_trade(text: str, coins: frozenset[str]) -> ParseOutcome:
+    market = extract_market_conditions(text)
+    if isinstance(market, str):
+        return NeedsInput("conditions", market)
+    data, text = market
     conditions, text = _conditions(text)
+    conditions = replace(conditions, data=data)
     risk, text = _risk(text)
     if isinstance(risk, NeedsInput):
         return risk
@@ -281,8 +300,8 @@ def _parse_trade(text: str, coins: frozenset[str]) -> ParseOutcome:
         return NeedsInput("conditions", "'instant' means no conditions; drop one of them.")
     if now and conditions.raw:
         return NeedsInput("entry", "'instant' needs an entry price; 'now' is already instant.")
-    if now and conditions.any:
-        return NeedsInput("entry", "Conditions need an entry price, not 'now'.")
+    if now and conditions.candle_any:
+        return NeedsInput("entry", "Candle conditions need an entry price, not 'now'.")
     if len(targets) > MAX_TARGETS:
         return NeedsInput("targets", f"At most {MAX_TARGETS} take-profit prices.")
     return TradeInstruction(

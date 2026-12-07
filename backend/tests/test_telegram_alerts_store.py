@@ -331,7 +331,7 @@ def test_card_shows_alerts_and_the_guest_demo_has_one(world: SimpleNamespace) ->
         session.add(models.Organization(id=guest, name="Guest", is_guest_sandbox=True))
         session.commit()
         ctx = SeedContext(session, _settings(), organization_id=guest, user_id=w.user, now=NOW)
-        assert seed_telegram_instructions(ctx) == 7
+        assert seed_telegram_instructions(ctx) == 8
         session.commit()
         demo = telegram_instructions_view(session, _settings(), organization_id=guest)
     assert demo.simulation and demo.alerts_enabled

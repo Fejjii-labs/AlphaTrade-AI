@@ -26,8 +26,10 @@ from app.schemas.telegram_instructions import (
     TelegramInstructionItem,
     TelegramInstructionsView,
 )
+from app.services.guest_demo_seed_telegram import DATA_SAMPLE_MESSAGE
 from app.telegram_trade_instructions.alert_store import alert_card_items
 from app.telegram_trade_instructions.alerts import KIND_ALERT
+from app.telegram_trade_instructions.market_conditions import describe_payload
 
 CARD_LIMIT = 20
 _SKIP_REASONS = {
@@ -163,6 +165,7 @@ def _conditions(row: TelegramTradeInstructionRow) -> list[str]:
         words.append("volume slows")
     if conditions.get("no_spike"):
         words.append("no big pump/dump")
+    words.extend(describe_payload(conditions.get("data")))
     return words
 
 
@@ -192,6 +195,32 @@ def _grouped(value: str) -> str:
         return format(Decimal(value).normalize(), ",f")
     except Exception:
         return value
+
+
+def _data_example(items: list[TelegramInstructionItem]) -> list[TelegramExchangeLine]:
+    """Exchange-data conditions in the sandbox: the reply and a waiting note, with
+    clearly labelled sample values (no exchange is read in the demo)."""
+
+    sample = next((i for i in items if i.message == DATA_SAMPLE_MESSAGE), None)
+    if sample is None:
+        return []
+    only_if = ", ".join(sample.conditions)
+    return [
+        TelegramExchangeLine(speaker="owner", text=sample.message),
+        TelegramExchangeLine(
+            speaker="bot",
+            text=f"✅ Armed: {sample.coin} {sample.side}\nEntry: {sample.entry}\n"
+            f"Stop: {sample.stop}\nOnly if: {only_if}",
+            button="Cancel",
+        ),
+        TelegramExchangeLine(
+            speaker="bot",
+            text="Waiting: your level is reached but the exchange data does not allow the "
+            "entry yet.\n✓ funding -0.0041% (needed below 0%)\n"
+            "✗ open interest +0.42% over 1h (needed +1% or more)\n"
+            "Data: sample values (simulation; the live bot reads Binance USD-M)",
+        ),
+    ]
 
 
 def _example(
@@ -235,6 +264,7 @@ def _example(
                 text=f"✅ Entered at {_grouped(level)} (BloFin trigger{filled})",
             )
         )
+    lines.extend(_data_example(items))
     alert = next((a for a in alerts if a.last_message), None)
     if alert is not None:
         lines.append(TelegramExchangeLine(speaker="owner", text=alert.message))

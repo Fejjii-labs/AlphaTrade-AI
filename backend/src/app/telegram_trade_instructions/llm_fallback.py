@@ -42,7 +42,17 @@ from app.telegram_trade_instructions.contracts import (
     Side,
     TradeInstruction,
 )
-from app.telegram_trade_instructions.parser import claims, message_coins, message_sides
+from app.telegram_trade_instructions.market_conditions import (
+    LlmMarketCondition,
+    MarketCondition,
+    condition_from_llm,
+)
+from app.telegram_trade_instructions.parser import (
+    claims,
+    message_coins,
+    message_sides,
+    normalized,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -70,6 +80,7 @@ class LlmInstruction(BaseModel):
     close_timeframe: Literal["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h"] | None
     close_direction: Literal["above", "below"] | None
     instant: bool
+    data_conditions: list[LlmMarketCondition] = Field(default_factory=list, max_length=4)
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +187,18 @@ def to_instruction(
         return NeedsInput("risk", "I couldn't read the risk. Use 'risk 0.5R' or 'risk $50'.")
     if (answer.close_timeframe is None) != (answer.close_direction is None):
         return NeedsInput("unreadable", _UNREADABLE)
+    data: list[MarketCondition] = []
+    text = normalized(message)
+    for item in answer.data_conditions:
+        built = condition_from_llm(item, message=text, numbers=numbers)
+        if isinstance(built, str):
+            return NeedsInput("conditions", built)
+        data.append(built)
+    if len({c.kind for c in data}) != len(data):
+        return NeedsInput("conditions", "Give each exchange-data condition once.")
+    candles = answer.volume_slows or answer.no_spike or answer.close_timeframe is not None
+    if kind is EntryKind.NOW and candles:
+        return NeedsInput("entry", "Candle conditions need an entry price, not 'now'.")
     minutes = answer.expiry_minutes
     return TradeInstruction(
         side=side,
@@ -196,6 +219,7 @@ def to_instruction(
             close_timeframe=answer.close_timeframe,
             close_direction=answer.close_direction,
             raw=answer.instant,
+            data=tuple(data),
         ),
     )
 

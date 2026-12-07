@@ -93,6 +93,8 @@ class ArmResult:
     # The plan as finally sent or watched (structure take-profits, guards), when it
     # differs from the validated one; the reply shows this one.
     plan: ArmedPlan | None = None
+    # A "now" entry gated on exchange data: the values it was entered on.
+    data_note: str | None = None
 
 
 class InstructionExecutor(Protocol):
@@ -500,6 +502,7 @@ class TradeInstructionInbound:
                     continue  # filled first (adopted) or not proven yet (next cycle)
                 expired += 1
                 continue
+            data = self._data_note(instruction_id)  # read before the watch is dropped
             if not self._venue_clear(view):
                 continue
             # Armed only: a trigger that won the race keeps its entry.
@@ -513,7 +516,8 @@ class TradeInstructionInbound:
                 finished=True,
             ):
                 expired += 1
-                self._replier.send(text=messages.format_expired(view))
+                last = f"\nLast exchange-data check:\n{data}" if data else ""
+                self._replier.send(text=messages.format_expired(view) + last)
         return expired
 
     def _list(self) -> _Reply:
@@ -652,6 +656,7 @@ class TradeInstructionInbound:
                     entered=entered,
                     on_venue=route == "venue",
                     note=result.message if route == "venue" else None,
+                    data_note=result.data_note,
                 ),
                 keyboard=None if entered else messages.cancel_keyboard(instruction_id),
             )
@@ -670,6 +675,12 @@ class TradeInstructionInbound:
             return
         now = self._clock()
         summary = messages.summary(view)
+        if result.state == "note":  # exchange data holds a reached level back
+            if view.state == STATE_ARMED and result.message:
+                self._replier.send(text=f"{result.message}\n{summary}")
+            return
+        data = self._data_note(instruction_id)
+        data_text = f"\n{data}" if data else ""
         if result.state == STATE_ENTERED:
             moved = self._store.transition(
                 instruction_id,
@@ -681,7 +692,9 @@ class TradeInstructionInbound:
             )
             if moved:
                 self._store.record(instruction_id, execution_command_id=result.execution_command_id)
-                self._replier.send(text=f"✅ Entered: {summary}\nCondition met: {_words(reason)}.")
+                self._replier.send(
+                    text=f"✅ Entered: {summary}\nCondition met: {_words(reason)}.{data_text}"
+                )
             return
         terminal = STATE_FAILED if result.state == STATE_FAILED else STATE_CANCELLED
         moved = self._store.transition(
@@ -695,7 +708,19 @@ class TradeInstructionInbound:
         )
         if moved:
             why = result.message or f"Skipped: {_words(result.reason or reason)}."
-            self._replier.send(text=f"{why}\n{summary}")
+            last = f"\nLast exchange-data check:\n{data}" if data and not result.message else ""
+            self._replier.send(text=f"{why}\n{summary}{last}")
+
+    def _data_note(self, instruction_id: UUID) -> str | None:
+        note = getattr(self._executor, "data_note", None)
+        if not callable(note):
+            return None
+        try:
+            text = note(instruction_id)
+        except Exception:
+            logger.warning("telegram_instruction_data_note_failed", exc_info=True)
+            return None
+        return text if isinstance(text, str) and text else None
 
     # ------------------------------------------------------------ BloFin triggers
 

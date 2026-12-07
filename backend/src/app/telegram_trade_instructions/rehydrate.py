@@ -23,6 +23,7 @@ from app.telegram_trade_instructions.contracts import (
     Side,
     TradeInstruction,
 )
+from app.telegram_trade_instructions.market_conditions import conditions_from_payload
 from app.telegram_trade_instructions.validation import ArmedPlan, MarketReference, PlannedTarget
 
 
@@ -62,6 +63,7 @@ def instruction_from_payload(
             close_timeframe=flags.get("close_timeframe"),
             close_direction=flags.get("close_direction"),
             raw=bool(flags.get("raw", False)),
+            data=conditions_from_payload(flags.get("data")),
         ),
     )
 
