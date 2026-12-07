@@ -503,7 +503,8 @@ def test_rejects_oversized_content() -> None:
         headers = _auth(test_client, "attach-a@test.example")
         trade_id = _create_trade(test_client, headers)
         resp = _upload(test_client, headers, trade_id, content=b"\x89PNG" + b"\x00" * 2048)
-        assert resp.status_code == 422
+        # Since #610 the upload is read in chunks and stops at the cap with 413.
+        assert resp.status_code == 413
         assert "maximum size" in resp.json()["error"]["message"]
 
 
