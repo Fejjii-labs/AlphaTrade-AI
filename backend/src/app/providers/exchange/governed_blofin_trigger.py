@@ -25,6 +25,7 @@ the governed demo ``BloFinClient``, which refuses any other host.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -139,6 +140,18 @@ def _paged(
         raise TriggerReadError("BloFin trigger read incomplete.") from exc
 
 
+def trigger_client_order_id(plan: object) -> str:
+    """The trigger's clientOrderId on BloFin (``AT`` + 30 hex), from the plan's
+    evidence id: the owner's instruction (``owner_plan``). Every plan built for that
+    instruction (the claim, or a re-claim adopting a late fill) reads the same algo
+    order; another instruction never shares it."""
+
+    evidence = tuple(getattr(plan, "evidence_ids", ()))
+    if len(evidence) != 1:
+        raise ValueError("A trigger plan names exactly one instruction.")
+    return "AT" + hashlib.sha256(f"telegram-trigger:{evidence[0]}".encode()).hexdigest()[:30]
+
+
 def trigger_send_deadline(plan: object, *, anchor: datetime | None) -> datetime:
     """The last moment a trigger plan's one POST could still start.
 
@@ -154,8 +167,14 @@ def trigger_send_deadline(plan: object, *, anchor: datetime | None) -> datetime:
     return min(valid_until, anchor + timedelta(seconds=TRIGGER_SEND_SECONDS))
 
 
+# History reads start this long before the plan (clock skew between us and BloFin
+# must never hide a trigger placed ~1 s after the plan); rows are filtered by our
+# client id anyway.
+READ_SKEW = timedelta(minutes=5)
+
+
 def _since(at: datetime) -> str:
-    return str(int(at.timestamp() * 1000))
+    return str(int((at - READ_SKEW).timestamp() * 1000))
 
 
 def place_trigger(

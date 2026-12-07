@@ -105,6 +105,10 @@ class TriggerVenue(Venue):
     # "lost_landed": the response is lost but the order rests on BloFin.
     algo_post: str = "ok"
     closes: list[dict[str, Any]] = field(default_factory=list)
+    # BloFin's clock this many ms behind ours (its createTime is earlier than our plan).
+    skew_ms: int = 0
+    # False: BloFin accepted the slippage close but it has not filled yet.
+    close_fills: bool = True
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -121,7 +125,8 @@ class TriggerVenue(Venue):
                 return httpx.Response(200, json={"code": "0", "data": data})
             if self.algo_post == "lost":
                 raise httpx.ReadTimeout("Response lost", request=request)
-            self.algo = {**body, "algoId": ALGO_ID, "createTime": _ms(self.clock())}
+            created = str(int(_ms(self.clock())) - self.skew_ms)
+            self.algo = {**body, "algoId": ALGO_ID, "createTime": created}
             self.algo_state = "live"
             if self.algo_post == "lost_landed":
                 raise httpx.ReadTimeout("Response lost", request=request)
@@ -141,8 +146,21 @@ class TriggerVenue(Venue):
             body = json.loads(request.content)
             # Only the reduce-only slippage close; never an entry on this route.
             assert body["reduceOnly"] == "true" and body["orderType"] == "market", body
+            assert self.position_open(), "a reduce-only close on a flat position"
             self.closes.append(body)
             return self._ok([{"orderId": "5000222", "clientOrderId": body["clientOrderId"]}])
+        if request.method == "GET" and path == "/api/v1/account/positions":
+            if not self.position_open():
+                return self._ok([])
+            assert self.algo is not None
+            size = self.algo["size"] if self.algo["side"] == "buy" else "-" + self.algo["size"]
+            row = {
+                "instId": "BTC-USDT",
+                "positions": size,
+                "positionSide": "net",
+                "marginMode": self.algo["marginMode"],
+            }
+            return self._ok([row])
         if request.method == "POST" and path == "/api/v1/trade/cancel-tpsl":
             body = json.loads(request.content)
             assert self.tpsl is not None
@@ -165,11 +183,15 @@ class TriggerVenue(Venue):
                 {"algoId": str(800000 - i), "clientOrderId": f"attest{i}", "state": "canceled"}
                 for i in range(self.noise)
             ]
+            begin = int(request.url.params.get("begin", "0"))
+            rows = [r for r in rows if int(r["createTime"]) >= begin]
             return self._page(request, rows + noise, "algoId")
         if request.method == "GET" and path == "/api/v1/trade/orders-history":
             rows = [] if self.fired is None else [self.fired]
             if self.closed_by_stop:
                 rows = [self._stop_close(), *rows]
+            if self.closes and self.close_fills:
+                rows = [self._slippage_close(), *rows]
             # Other activity on the coin before the fill (the exit proof starts at the
             # fired order, so these are never read as part of this trade).
             armed = int(self.algo["createTime"]) if self.algo is not None else 0
@@ -189,7 +211,7 @@ class TriggerVenue(Venue):
         if request.method == "GET" and path == "/api/v1/trade/orders-pending":
             return self._ok([])
         if request.method == "GET" and path == "/api/v1/trade/orders-tpsl-pending":
-            live = self.tpsl is not None and not (self.closed_by_stop or self.tpsl_cancelled)
+            live = self.tpsl is not None and self.position_open() and not self.tpsl_cancelled
             return self._ok([self.tpsl] if live else [])
         if request.method == "GET" and path == "/api/v1/trade/orders-tpsl-history":
             assert self.tpsl is not None and self.algo is not None
@@ -210,6 +232,29 @@ class TriggerVenue(Venue):
 
     def _ok(self, data: object) -> httpx.Response:
         return httpx.Response(200, json={"code": "0", "data": data})
+
+    def position_open(self) -> bool:
+        # BloFin removes the attached TP/SL when the position closes.
+        closed = bool(self.closes) and self.close_fills
+        return self.fired is not None and not self.closed_by_stop and not closed
+
+    def _slippage_close(self) -> dict[str, Any]:
+        assert self.fired is not None and self.tpsl is not None
+        return {
+            "orderId": "5000222",
+            "clientOrderId": self.closes[0]["clientOrderId"],
+            "instId": "BTC-USDT",
+            "orderCategory": "normal",
+            "orderType": "market",
+            "side": self.tpsl["side"],
+            "positionSide": "net",
+            "marginMode": self.tpsl["marginMode"],
+            "reduceOnly": "true",
+            "size": self.closes[0]["size"],
+            "filledSize": self.closes[0]["size"],
+            "state": "filled",
+            "createTime": str(int(self.fired["updateTime"]) + 60_000),
+        }
 
     def _page(self, request: httpx.Request, rows: list[dict[str, Any]], key: str) -> httpx.Response:
         """BloFin's paging: ``limit`` rows after the ``after`` id, newest first."""
@@ -296,7 +341,7 @@ class TriggerVenue(Venue):
 
     def _fill(self, order_id: str) -> dict[str, Any]:
         assert self.fired is not None and self.algo is not None
-        closing = order_id == "4000111"
+        closing = order_id in {"4000111", "5000222"}
         price = self.algo["attachAlgoOrders"][0]["slTriggerPrice"] if closing else self.fill_price
         return {
             "orderId": order_id,
@@ -376,9 +421,10 @@ class World:
             runtime, self.settings, FrozenClock(self.clock()), provider=self.provider
         )
 
-    def reconcile(self) -> str:
+    def reconcile(self, *, latest: bool = False) -> str:
+        order = ExecutionCommand.created_at.desc() if latest else ExecutionCommand.created_at
         with self.factory() as session:
-            command = session.scalar(select(ExecutionCommand).order_by(ExecutionCommand.created_at))
+            command = session.scalar(select(ExecutionCommand).order_by(order))
             assert command is not None
             return self.loop().reconcile_command(session, command_id=command.id)
 
@@ -526,11 +572,17 @@ def test_arm_claims_risk_and_rests_one_trigger_with_the_stop_attached() -> None:
     assert len(world.venue.algo_posts) == 1
     body = world.venue.algo_posts[0]
     with world.factory() as session:
+        from app.db.models import TradePlanRevision as PlanRow
         from app.db.models import VenueSubmitEffect
+        from app.providers.exchange.governed_blofin_trigger import trigger_client_order_id
+        from app.services.mappers.trade_plan_mapper import trade_plan_revision_to_schema
 
         effect = session.scalar(select(VenueSubmitEffect))
         assert effect is not None
-        client_order_id = effect.client_order_id
+        plan = trade_plan_revision_to_schema(session.scalar(select(PlanRow)))
+        # One venue id per instruction (a late fill can be adopted by a new command).
+        client_order_id = trigger_client_order_id(plan)
+        assert client_order_id.startswith("AT") and len(client_order_id) == 32
     assert body == {
         "instId": "BTC-USDT",
         "marginMode": "isolated",
@@ -930,7 +982,8 @@ def test_fill_beyond_the_stop_is_closed_at_once_and_the_owner_is_told() -> None:
     close = world.venue.closes[0]
     assert close["side"] == "sell" and close["reduceOnly"] == "true"
     assert close["size"] == world.venue.algo["size"]  # type: ignore[index]
-    assert world.reconcile() != "demo_trigger_fill_beyond_stop_closing"  # once
+    world.clock.now = EVALUATED_AT + timedelta(minutes=8)
+    assert world.reconcile() == "demo_closed_reconciled"  # the exit proof takes it on
     assert len(world.venue.closes) == 1
     world.inbound.reconcile_venue_triggers()
     assert "beyond your stop 60400" in world.replier.sent[-1]
@@ -950,3 +1003,117 @@ def test_fill_past_the_zone_keeps_the_trade_and_reports_the_actual_r() -> None:
     text = world.replier.sent[-1]
     assert "The fill slipped past your planned entry." in text
     assert "Your stop is now 1.28R away (planned 1R)." in text
+
+
+# ------------------------------------------------------------------- re-review of #662
+
+
+def test_beyond_stop_close_is_not_resent_after_a_restart() -> None:
+    world = _world()
+    world.send("long BTC @61000 sl 60400")
+    world.venue.fill_price = "60350"
+    world.venue.close_fills = False  # accepted, not filled yet: the position is still open
+    world.clock.now = EVALUATED_AT + timedelta(minutes=5)
+    world.venue.fire()
+    world.clock.now = EVALUATED_AT + timedelta(minutes=6)
+    assert world.reconcile() == "demo_trigger_fill_beyond_stop_closing"
+    # The process restarts; the attempt is a stored audit event, not process memory.
+    restarted = world.restart()
+    restarted.clock.now = EVALUATED_AT + timedelta(minutes=7)
+    assert restarted.reconcile() == "demo_filled_protected"
+    assert len(world.venue.closes) == 1
+
+
+def test_stop_firing_first_means_no_slippage_close() -> None:
+    world = _world()
+    world.send("long BTC @61000 sl 60400")
+    world.venue.fill_price = "60350"
+    world.clock.now = EVALUATED_AT + timedelta(minutes=5)
+    world.venue.fire()
+    world.venue.closed_by_stop = True  # BloFin's attached stop fired at once
+    world.clock.now = EVALUATED_AT + timedelta(minutes=8)
+    assert world.reconcile() == "demo_closed_reconciled"
+    assert world.venue.closes == []
+
+
+def test_history_reads_start_before_the_plan_for_clock_skew() -> None:
+    world = _world()
+    world.venue.skew_ms = 2000  # BloFin stamps the trigger 2 s before our plan starts
+    world.send("long BTC @61000 sl 60400")
+    assert world.send("cancel BTC", update_id=2).startswith("Cancelled:")
+    assert world.venue.algo_state == "canceled" and world.row().state == "cancelled"
+
+
+def test_a_slow_send_past_the_window_never_posts() -> None:
+    from app.services.venue_submit_dispatcher import VenueSubmitDispatcher
+
+    world = _world()
+    submit = world.provider.submit
+    gate = VenueSubmitDispatcher._verify_demo_send_gate
+
+    def slow_submit(**kwargs: object) -> str:
+        world.clock.now += timedelta(seconds=4)  # the arming snapshot is not reused
+        return submit(**kwargs)  # type: ignore[arg-type]
+
+    def slow_gate(self: VenueSubmitDispatcher, **kwargs: object) -> None:
+        world.clock.now += timedelta(seconds=7)  # authorized + 11 s; quote only 7 s old
+        gate(self, **kwargs)  # type: ignore[arg-type]
+
+    world.provider.submit = slow_submit  # type: ignore[method-assign]
+    VenueSubmitDispatcher._verify_demo_send_gate = slow_gate  # type: ignore[method-assign]
+    try:
+        world.send("long BTC @61000 sl 60400")
+    finally:
+        VenueSubmitDispatcher._verify_demo_send_gate = gate  # type: ignore[method-assign]
+    assert world.venue.algo_posts == []
+
+
+def _released_after_lost_response(world: World) -> None:
+    world.venue.algo_post = "lost"
+    world.send("long BTC @61000 sl 60400")
+    world.clock.now = EVALUATED_AT + timedelta(minutes=6)
+    assert world.reconcile() == "demo_venue_absent_retired"
+    assert not world.entry_claimed()
+    # The order lands on BloFin after all.
+    body = world.venue.algo_posts[0]
+    world.venue.algo = {**body, "algoId": ALGO_ID, "createTime": _ms(EVALUATED_AT)}
+    world.venue.algo_state = "live"
+
+
+def test_a_late_trigger_found_resting_is_cancelled() -> None:
+    world = _world()
+    _released_after_lost_response(world)
+    with world.factory() as session:
+        outcomes = world.loop().sweep_released_triggers(session, force=True)
+    assert outcomes == ("demo_late_trigger_cancelled",)
+    assert world.venue.algo_state == "canceled"
+    with world.factory() as session:  # handled once
+        assert world.loop().sweep_released_triggers(session, force=True) == ()
+    assert not world.entry_claimed()
+
+
+def test_a_late_trigger_that_filled_is_adopted_with_a_new_claim() -> None:
+    world = _world()
+    _released_after_lost_response(world)
+    world.clock.now = EVALUATED_AT + timedelta(minutes=7)
+    world.venue.fire()
+    world.clock.now = EVALUATED_AT + timedelta(minutes=8)
+    with world.factory() as session:
+        outcomes = world.loop().sweep_released_triggers(session, force=True)
+    assert outcomes == ("demo_late_trigger_adopted",)
+    assert world.entry_claimed()
+    # The new command reads the same BloFin order (one venue id per instruction).
+    assert world.reconcile(latest=True) == "demo_filled_protected"
+    with world.factory() as session:
+        trade = session.scalar(select(JournalTrade))
+        assert trade is not None and trade.strategy_label == "Telegram instruction"
+    assert world.venue.closes == []
+
+
+def test_turning_data_mode_off_cancels_resting_triggers() -> None:
+    world = _world()
+    world.send("long BTC @61000 sl 60400")
+    world.settings = world.settings.model_copy(update={"governed_demo_data_mode_enabled": False})
+    assert world.reconcile() == "demo_trigger_cancel_canceled"
+    world.executor._settings = world.settings
+    assert world.executor.venue_hold_reason() == "venue_triggers_disabled"

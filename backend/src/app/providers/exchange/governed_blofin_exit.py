@@ -190,7 +190,10 @@ def reconcile_demo_exit(
     if not entry.fills or entry.status not in {"filled", "canceled", "cancelled", "expired"}:
         return None  # A live entry remainder can still add exposure.
     from app.providers.exchange.governed_blofin_partial_exits import backup_stop_client_id
-    from app.providers.exchange.governed_blofin_trigger import venue_trigger
+    from app.providers.exchange.governed_blofin_trigger import (
+        trigger_client_order_id,
+        venue_trigger,
+    )
     from app.services.partial_exits.paper_terms import is_ladder_payload
 
     # A fired BloFin trigger (Telegram level instruction): BloFin's market order has an
@@ -276,7 +279,7 @@ def reconcile_demo_exit(
         if order_id == entry.order_id:
             entry_identity = (
                 row.get("clientOrderId") in (None, "")
-                and row.get("algoClientOrderId") == entry.client_order_id
+                and row.get("algoClientOrderId") == trigger_client_order_id(plan)
                 if fired_trigger
                 else row.get("clientOrderId") == entry.client_order_id
             )

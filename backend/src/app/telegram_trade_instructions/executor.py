@@ -755,12 +755,9 @@ class GovernedDemoInstructionExecutor:
         found = self._trigger_plan(command_id)
         if found is None:
             return VenueTriggerState("unreadable")
-        plan, client_order_id = found
+        plan, _ = found
         try:
-            status = self._get_provider().trigger_status(
-                plan=plan,  # type: ignore[arg-type]
-                client_order_id=client_order_id,
-            )
+            status = self._get_provider().trigger_status(plan=plan)  # type: ignore[arg-type]
         except Exception:
             logger.info("telegram_instruction_trigger_unreadable", exc_info=True)
             return VenueTriggerState("unreadable")
@@ -774,12 +771,9 @@ class GovernedDemoInstructionExecutor:
         found = self._trigger_plan(command_id)
         if found is None:
             return VenueTriggerState("unreadable")
-        plan, client_order_id = found
+        plan, _ = found
         try:
-            status = self._get_provider().cancel_trigger(
-                plan=plan,  # type: ignore[arg-type]
-                client_order_id=client_order_id,
-            )
+            status = self._get_provider().cancel_trigger(plan=plan)  # type: ignore[arg-type]
         except Exception:
             logger.warning("telegram_instruction_trigger_cancel_failed", exc_info=True)
             return VenueTriggerState("unreadable")
@@ -834,11 +828,13 @@ class GovernedDemoInstructionExecutor:
 
         from app.db.models import AccountRiskAccountingState
         from app.services.audit_service import AuditService
+        from app.services.demo_data_mode import demo_data_mode_enabled
         from app.services.risk.kill_switch import KillSwitchService
 
         if (
             _execution_refusal(self._settings) is not None
             or not self._settings.telegram_trade_venue_triggers_enabled
+            or not demo_data_mode_enabled(self._settings)
         ):
             return "venue_triggers_disabled"
         organization_id = UUID(self._settings.governed_blofin_demo_organization_id)

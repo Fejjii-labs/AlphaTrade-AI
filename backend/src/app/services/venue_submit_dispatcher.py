@@ -322,6 +322,7 @@ class VenueSubmitDispatcher:
         )
         effect = self._require_effect_locked(command_id)
         ensure_not_guest_organization(self._session, command.organization_id, what="venue_dispatch")
+        authorized_at = effect.dispatch_authorized_at
         if effect.state is not VenueSubmitEffectState.DISPATCH_AUTHORIZED:
             raise ConflictError("Demo send already consumed; reconciliation required.")
         if (
@@ -364,7 +365,17 @@ class VenueSubmitDispatcher:
         try:
             # The reused snapshot is passed only when given, so every existing
             # caller (and provider) sees exactly the call it saw before.
-            reuse = {} if venue_snapshot is None else {"snapshot": venue_snapshot}
+            reuse: dict[str, object] = (
+                {} if venue_snapshot is None else {"snapshot": venue_snapshot}
+            )
+            from app.providers.exchange.governed_blofin_trigger import (
+                trigger_send_deadline,
+                venue_trigger,
+            )
+
+            if venue_trigger(plan) is not None and authorized_at is not None:
+                # A trigger's POST must start within seconds of this authorization.
+                reuse["send_deadline"] = trigger_send_deadline(plan, anchor=_aware(authorized_at))
             provider.submit(
                 plan=plan,
                 client_order_id=snapshot.client_order_id,
@@ -781,6 +792,26 @@ class VenueSubmitDispatcher:
             remaining_quantity=new_remaining,
             weighted_price=weighted,
         )
+
+    def adopt_late_venue_order(self, *, command_id: uuid.UUID) -> VenueSubmitEffect:
+        """Record a freshly claimed command as sent because its venue order already
+        exists (a BloFin trigger that landed after its first claim was released as
+        venue-absent). Never POSTs: the same states as a real send (dispatch, then the
+        ambiguous marker, then acknowledged), so reconciliation reads it by its plan."""
+        now = _aware(self._clock())
+        ensure_db_transaction(self._session)
+        command = self._require_command(command_id)
+        self._epochs.lock_epoch(
+            organization_id=command.organization_id, account_id=command.account_id
+        )
+        effect = self._require_effect_locked(command_id)
+        if effect.state is not VenueSubmitEffectState.CREATED:
+            raise ConflictError("Only a fresh claim can adopt a late venue order.")
+        effect.dispatch_authorized_at = now
+        effect.attempt = int(effect.attempt) + 1
+        effect.dispatch_attempt = effect.attempt
+        self._mark_ambiguous(command_id=command_id, now=now)
+        return self._mark_acknowledged(command_id=command_id, now=now, source="blofin_demo")
 
     def release_venue_absent_send(
         self, *, command_id: uuid.UUID, venue_checked_at: datetime

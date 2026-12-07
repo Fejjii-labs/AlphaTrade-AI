@@ -30,6 +30,7 @@ Every shape below is reproduced by the fake venue in
 | Attached stop | `GET /api/v1/trade/orders-tpsl-pending` | a separate TP/SL with its own `tpslId`, `sourceOrderId` = the filled order id, `clientOrderId ""`, `size` = the full position, `reduceOnly true` |
 | Attached stop id | fired order vs resting TP/SL (measured again 7 Dec) | **they differ**: the fired order's `attachAlgoOrders` carried `tpslId "639db3f7d63e41b78acf53bb9a3bdc26"`, the resting TP/SL in `/orders-tpsl-pending` had `tpslId "10004840071"`. The only link is `sourceOrderId` (plus coin, closing side, reduce-only, blank client id) |
 | Cancel TP/SL | `POST /api/v1/trade/cancel-tpsl` | **not measured on demo**: its answer is ignored (an error too); only a read-back of `/orders-tpsl-pending` decides |
+| Paging / `begin` | algo pending/history and order lists | **not measured on demo**: we page with `after` = the last `algoId` / `orderId` / `tpslId` (100 per page, bounded) and pass `begin`; a full last page, an overlapping cursor or a budget run-out counts as unreadable, never as absent |
 | Close | reduce-only market close of the position | BloFin removed that TP/SL automatically |
 | Auth | every account/trade read | signed; unsigned answers 401 |
 
@@ -38,7 +39,8 @@ Every shape below is reproduced by the fake venue in
 At arming (`GovernedDemoInstructionExecutor.venue_route`), with the flag on **and
 demo data mode on** (`GOVERNED_DEMO_DATA_MODE_ENABLED=true`, one entry per coin; staging
 runs with it). Outside data mode the one-entry gate is account-wide, so a trigger
-resting for hours would block every bot entry: every level is then bot-watched.
+resting for hours would block every bot entry: every level is then bot-watched, and
+turning data mode off cancels triggers already resting (like the flag off).
 
 - a level with **no conditions to watch** rests on BloFin: no volume, candle-close
   or slice-through guard. A level that trades *against* the move into it gets the
@@ -79,7 +81,16 @@ position. So:
   resolved after dispatch (or claim) + 10 s + the 5 min venue-absence margin, not at
   the expiry: complete paged reads of the algo orders and their history then decide
   (present: adopted; absent: released, and the owner is told BloFin never received
-  it). Until then an `absent` read proves nothing and the row is kept.
+  it). Until then an `absent` read proves nothing and the row is kept. The provider
+  itself refuses to start the POST after dispatch authorization + 10 s (slow reads);
+- **one venue id per instruction**: the trigger's clientOrderId is derived from the
+  instruction (the plan's evidence id), not from the command, so a re-claim reads the
+  same BloFin order;
+- **late landing**: after a venue-absent release the governed loop sweeps those plans'
+  algo orders every 5 minutes until the instruction expires. Found resting: cancelled
+  (read back) and the owner paged. Found filled: adopted with a fresh claim on the same
+  plan terms (recorded as sent, never re-POSTed), or, if that claim blocks, closed at
+  once with one reduce-only order; the owner is paged. Handled once (audit event).
 
 ## 4. What rides on the trigger
 
@@ -99,13 +110,16 @@ position. So:
 ## 5. Adoption on fill
 
 Every venue read pages (`after` = last id, 100 per page, bounded) and the histories
-start at the plan's start (`begin`): a busy coin with hundreds of orders still finds
-the fired order. The exit proof starts at the fired market order's creation, not at
+start 5 minutes before the plan's start (`begin`; clock skew must never hide our
+order, which is picked out by its client id anyway): a busy coin with hundreds of
+orders still finds the fired order. The exit proof starts at the fired market order's creation, not at
 arming, so activity on the coin while the trigger rested is not read as this trade.
 
 Slippage: the fill is compared with the plan. Beyond the stop (a gap): the governed
-loop closes it at once with one reduce-only market order (client id `sx…`, once) and
-the owner is told. Past the zone but before the stop: the trade is kept and the owner
+loop closes it with one reduce-only market order (client id `sx…`) and the owner is
+told. Only after the exit proof found the trade still open and a fresh position read
+shows it open (a stop that fired first sends nothing); the attempt is an audit event
+stored before the order goes out, so a restart never sends it again. Past the zone but before the stop: the trade is kept and the owner
 is told the actual distance to the stop in R of the planned risk.
 
 - The governed loop reconciles the command like any bot entry:
@@ -148,4 +162,5 @@ Only rows with our exact client id are read as ours. The owner's own algo orders
 - A trigger resting for hours keeps its coin's one-entry slot (data mode only).
 - The claimed dollar risk covers the 30 bp allowance; a worse fill before the stop
   is kept and reported, not resized.
-- `cancel-tpsl` on demo is unmeasured (its answer is ignored; read-back decides).
+- `cancel-tpsl`, algo-order paging (`after` = algoId) and `begin` are unmeasured on
+  demo (answers ignored or reads treated as unreadable when incomplete).
