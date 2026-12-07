@@ -128,22 +128,29 @@ Stage timers on every instruction (stored on the row and logged as one
 `armed`, `order_sent`, `order_acknowledged`, `filled`.
 
 **R5 fast path** (`TELEGRAM_TRADE_FAST_PATH_ENABLED`, off by default): a
-background thread on its own demo client keeps the governed snapshot reads warm
-(account: positions, pending orders and TP/SL, USDT balance every 1.5 s, usable
-under 2 s; permissions, NET mode and margin mode every 15 s, usable under 30 s;
-contract terms, leverage-info and position tiers every 120 s, usable under
-300 s), and the demo WebSocket `books5` channel supplies the book when it is
+background thread on its own demo client keeps the governed snapshot reads warm.
+The account group holds everything that can change out of band (key
+permissions, NET mode, margin mode, leverage-info for every listed coin in one
+batch GET, positions, pending orders and TP/SL, USDT balance; 8 GETs, 7 of
+them concurrent) every 1.5 s, usable under 2.5 s from the start of the reads
+(the send's own reuse rule is 3 s). Public contract terms and position tiers
+are read every 120 s, usable under 300 s, and again at once when the margin
+mode changes. The demo WebSocket `books5` channel supplies the book when it is
 under 2 s old and deep enough for the risk-sized quantity (else one REST book
 read). The same checks build the same `DemoVenueSnapshot`; the send keeps the
-provider's 3 s reuse rule and 10 s POST staleness rule; any stale group or a
-check failing on warm reads takes the full read path, so refusals always come
-from a fresh read, and the claim's BLOCK stays final. A keep-warm GET every
-20 s keeps the order client's pooled connection open. Measured with a request
-counter: one POST per "now" message (was 11 GETs + 1 POST, plus 2 GETs for
-the risk budget). Cost while on: about 3 GETs per second on the demo account.
-In-process on the test database the entry took ~0.24 s to acknowledgement
-(snapshot 11 ms, claim ~125 ms, dispatch ~100 ms; venue simulated); on
-staging add one demo POST round trip (~0.3 s measured earlier).
+provider's 3 s reuse rule and 10 s POST staleness rule. Any stale group, or a
+check failing on warm reads, takes the full read path; a planner refusal on
+warm reads is checked once more on a fresh full read before the owner is told;
+the claim's BLOCK stays final. A rate-limit (429) or authentication error backs
+off 2 s doubling to 60 s, and the fast path falls back meanwhile. The warm
+thread and the feed run only in the Telegram runtime while it holds the lease
+with the kill switch off (section 2). A keep-warm GET every 20 s keeps the order
+client's pooled connection open. Measured with a request counter: one POST per
+"now" message (was 11 GETs + 1 POST, plus 2 GETs for the risk budget). Cost
+while on: about 5 GETs per second on the demo account (8 every 1.5 s, plus
+contract terms). In-process on the test database the entry took ~0.24 s to
+acknowledgement (snapshot 11 ms, claim ~125 ms, dispatch ~100 ms; venue
+simulated); on staging add one demo POST round trip (~0.3 s measured earlier).
 
 ### Deviation from the requested design: R1 is long polling, not a webhook
 

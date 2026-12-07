@@ -457,56 +457,64 @@ class GovernedDemoInstructionExecutor:
         fast = self._fast_snapshot(
             plan, side=side, leverage=leverage, margin_mode=margin_mode, risk_usd=risk_usd
         )
-        try:
-            snapshot = (
-                fast.snapshot
-                if fast is not None
-                else provider.snapshot(
-                    symbol=f"{instruction.coin}USDT",
-                    now=self._clock(),
-                    side=side,
-                    required_leverage=leverage,
-                    margin_mode=margin_mode,
+        while True:
+            try:
+                snapshot = (
+                    fast.snapshot
+                    if fast is not None
+                    else provider.snapshot(
+                        symbol=f"{instruction.coin}USDT",
+                        now=self._clock(),
+                        side=side,
+                        required_leverage=leverage,
+                        margin_mode=margin_mode,
+                    )
                 )
-            )
-        except Exception as exc:
-            from app.providers.exchange.demo_preflight import (
-                failure_diagnostics,
-                preflight_message,
-            )
+            except Exception as exc:
+                from app.providers.exchange.demo_preflight import (
+                    failure_diagnostics,
+                    preflight_message,
+                )
 
-            diagnostics = failure_diagnostics(exc, stage="snapshot")
-            return ArmResult(
-                state="refused",
-                reason="demo_preflight_refused",
-                message=f"Not sent: {preflight_message(diagnostics)}",
+                diagnostics = failure_diagnostics(exc, stage="snapshot")
+                return ArmResult(
+                    state="refused",
+                    reason="demo_preflight_refused",
+                    message=f"Not sent: {preflight_message(diagnostics)}",
+                )
+            stages.mark("snapshot")
+            logger.info(
+                "telegram_instruction_snapshot",
+                source="full" if fast is None else f"warm_{fast.book_source}_book",
+                ms=stages.stages["snapshot"],
+                ages=None if self._warm is None else self._warm.ages(),
             )
-        stages.mark("snapshot")
-        logger.info(
-            "telegram_instruction_snapshot",
-            source="full" if fast is None else f"warm_{fast.book_source}_book",
-            ms=stages.stages["snapshot"],
-            ages=None if self._warm is None else self._warm.ages(),
-        )
-        final = self._final_targets(plan, entry=snapshot.price)
-        request = OwnerPlanRequest(
-            instruction_id=instruction_id,
-            organization_id=UUID(settings.governed_blofin_demo_organization_id),
-            user_id=UUID(settings.governed_blofin_demo_user_id),
-            account_id=UUID(settings.governed_blofin_demo_account_id),
-            side=EntrySide.BUY if is_long else EntrySide.SELL,
-            stop=instruction.stop,
-            targets=tuple((t.price, t.fraction) for t in final.targets),
-            runner_fraction=final.runner_fraction,
-            runner_lookback_bars=5,
-            risk_usd=risk_usd,
-            leverage=leverage,
-            margin_mode=margin_mode,
-            now=self._clock(),
-            valid_for=timedelta(seconds=30),
-        )
-        semantic = build_owner_plan(request, snapshot)
-        stages.mark("planned")
+            final = self._final_targets(plan, entry=snapshot.price)
+            request = OwnerPlanRequest(
+                instruction_id=instruction_id,
+                organization_id=UUID(settings.governed_blofin_demo_organization_id),
+                user_id=UUID(settings.governed_blofin_demo_user_id),
+                account_id=UUID(settings.governed_blofin_demo_account_id),
+                side=EntrySide.BUY if is_long else EntrySide.SELL,
+                stop=instruction.stop,
+                targets=tuple((t.price, t.fraction) for t in final.targets),
+                runner_fraction=final.runner_fraction,
+                runner_lookback_bars=5,
+                risk_usd=risk_usd,
+                leverage=leverage,
+                margin_mode=margin_mode,
+                now=self._clock(),
+                valid_for=timedelta(seconds=30),
+            )
+            semantic = build_owner_plan(request, snapshot)
+            stages.mark("planned")
+            if isinstance(semantic, str) and fast is not None:
+                # A refusal on warm reads is checked once more on a fresh full read
+                # before the owner is told (the claim's BLOCK, later, stays final).
+                logger.info("telegram_fast_plan_refused_rechecking", reason=semantic)
+                fast = None
+                continue
+            break
         if isinstance(semantic, str):
             return _refused(semantic)
         command_id, blocked = self._claim(semantic, instruction_id, snapshot.venue_equity)
@@ -544,7 +552,7 @@ class GovernedDemoInstructionExecutor:
         """Warm reads + WebSocket book, or ``None`` (stale, thin or refused: full path)."""
 
         warm = self._warm
-        if warm is None:
+        if warm is None or not self._active:
             return None
         from app.schemas.trade_plan import EntrySide
 

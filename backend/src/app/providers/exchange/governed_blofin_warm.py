@@ -1,31 +1,36 @@
 """Governed BloFin DEMO snapshot from reads made ahead of time (Telegram "now" fast path).
 
 ``GovernedBloFinDemoProvider.snapshot`` reads 11 endpoints before an entry. The
-Telegram path keeps the same reads warm instead, in three groups with their own
-age bounds, and builds the identical ``DemoVenueSnapshot`` with the same checks
-(``demo_instrument_terms``, ``check_demo_*``, ``parse_demo_book``):
+Telegram path keeps the same reads warm instead and builds the identical
+``DemoVenueSnapshot`` with the same checks (``demo_instrument_terms``,
+``check_demo_*``, ``parse_demo_book``), in two groups:
 
-- settings: API key permissions, NET position mode, account margin mode;
-- instrument: contract terms, leverage-info and position tiers per coin;
-- account: positions, pending orders, pending TP/SL (the flat proof) and the
-  USDT balance, stamped with the time taken just before the reads, as
-  ``snapshot`` stamps ``account_observed_at``.
+- account (everything an operator or another client can change at any time):
+  API key permissions, NET position mode, account margin mode, leverage-info
+  for every listed coin (one ``batch-leverage-info`` GET), positions, pending
+  orders, pending TP/SL and the USDT balance. Read together, concurrently, and
+  stamped with the time taken just before the reads, as ``snapshot`` stamps
+  ``account_observed_at``;
+- instrument (public contract terms and position tiers per coin, in the
+  account's margin mode), which change only with a venue listing change.
 
 The send still applies the provider's own reuse rule (snapshot and account
 reads under ``REUSED_SNAPSHOT_MAX_AGE_SECONDS``) and the POST keeps its 10 s
 staleness rule, so nothing here loosens a check: it only moves the reads before
-the message. Every function raises ``ValueError`` like ``snapshot`` does; the
-caller then takes the full read path, whose refusal is the one shown.
+the message. Every function raises like ``snapshot`` does; the caller then takes
+the full read path, whose refusal is the one shown.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from app.providers.exchange.base import ExchangeBalance
+from app.providers.exchange.base import AccountLeverageInfo, ExchangeBalance
+from app.providers.exchange.blofin_account import _batch_inst_row, _to_decimal
 from app.providers.exchange.demo_order_book import parse_demo_book
 from app.providers.exchange.governed_blofin import (
     DemoVenueSnapshot,
@@ -44,11 +49,7 @@ from app.providers.exchange.governed_blofin import (
 from app.providers.exchange.mapping import to_blofin_inst_id
 from app.schemas.trade_plan import EntrySide
 
-
-@dataclass(frozen=True, slots=True)
-class WarmSettings:
-    native_account_uid: str | None
-    margin_mode: str
+MAX_BATCH_LEVERAGE_INSTRUMENTS = 20  # docs.blofin.com, GET Multiple Leverage
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +60,6 @@ class WarmInstrument:
     minimum: Decimal
     multiplier: Decimal
     maximum: Decimal
-    leverage: Decimal
     margin_mode: str
     maintenance_tiers: tuple[tuple[Decimal, Decimal], ...]
 
@@ -67,26 +67,94 @@ class WarmInstrument:
 @dataclass(frozen=True, slots=True)
 class WarmAccount:
     observed_at: datetime
+    native_account_uid: str | None
+    margin_mode: str
+    leverage: dict[str, Decimal]  # instrument -> leverage read in ``margin_mode``
     positions: tuple[dict[str, Any], ...]
     pending_orders: tuple[dict[str, Any], ...]
     pending_protection: tuple[dict[str, Any], ...]
     balance: ExchangeBalance
 
 
-def read_settings(provider: GovernedBloFinDemoProvider) -> WarmSettings:
-    """3 GETs: permissions (read/trade only, pinned account), NET mode, margin mode."""
+def read_account(
+    provider: GovernedBloFinDemoProvider, *, instruments: tuple[str, ...]
+) -> WarmAccount:
+    """8 GETs, the first 7 concurrently: permissions, NET mode, margin mode, positions,
+    pending orders, pending TP/SL, balance; then leverage-info for every coin at once."""
 
-    provider.verify_permissions()
-    if provider._account.get_position_mode().position_mode != "net_mode":
-        raise ValueError("Governed demo requires the existing NET account mode.")
-    mode = demo_account_margin_mode(provider._account.get_account_margin_mode(), None)
-    return WarmSettings(provider._account.native_account_uid, mode)
+    if len(instruments) > MAX_BATCH_LEVERAGE_INSTRUMENTS:
+        raise ValueError("Too many coins for one leverage-info read.")
+    client = provider._client
+    observed_at = provider._clock()
+
+    def position_mode() -> None:
+        if provider._account.get_position_mode().position_mode != "net_mode":
+            raise ValueError("Governed demo requires the existing NET account mode.")
+
+    def rows(endpoint: str, *, signed_params: dict[str, str] | None = None) -> Any:
+        return demo_account_rows(client.request("GET", endpoint, params=signed_params, signed=True))
+
+    with ThreadPoolExecutor(max_workers=7, thread_name_prefix="telegram-warm") as pool:
+        permissions = pool.submit(provider.verify_permissions)
+        mode = pool.submit(position_mode)
+        margin = pool.submit(provider._account.get_account_margin_mode)
+        positions = pool.submit(rows, "/api/v1/account/positions")
+        pending = pool.submit(rows, "/api/v1/trade/orders-pending", signed_params={"limit": "100"})
+        protection = pool.submit(
+            rows, "/api/v1/trade/orders-tpsl-pending", signed_params={"limit": "100"}
+        )
+        balance = pool.submit(provider._read_usdt_balance)
+        permissions.result()
+        mode.result()
+        margin_mode = demo_account_margin_mode(margin.result(), None)
+        account_rows = (positions.result(), pending.result(), protection.result())
+        usdt = balance.result()
+    leverage = read_leverage(provider, instruments=instruments, margin_mode=margin_mode)
+    return WarmAccount(
+        observed_at=observed_at,
+        native_account_uid=provider._account.native_account_uid,
+        margin_mode=margin_mode,
+        leverage=leverage,
+        positions=tuple(account_rows[0]),
+        pending_orders=tuple(account_rows[1]),
+        pending_protection=tuple(account_rows[2]),
+        balance=usdt,
+    )
+
+
+def read_leverage(
+    provider: GovernedBloFinDemoProvider, *, instruments: tuple[str, ...], margin_mode: str
+) -> dict[str, Decimal]:
+    """One ``batch-leverage-info`` GET; each row must repeat the account's margin mode."""
+
+    if not instruments:
+        return {}
+    data = provider._client.request(
+        "GET",
+        "/api/v1/account/batch-leverage-info",
+        params={"instId": ",".join(instruments), "marginMode": margin_mode},
+        signed=True,
+    )
+    leverage: dict[str, Decimal] = {}
+    for instrument in instruments:
+        row = _batch_inst_row(data, instrument)
+        venue_mode = row.get("marginMode")
+        supplied = venue_mode not in (None, "")
+        info = AccountLeverageInfo(
+            inst_id=instrument,
+            margin_mode=str(venue_mode).lower() if supplied else "",
+            leverage=_to_decimal(row.get("leverage", "0")),
+            margin_mode_supplied=supplied,
+        )
+        check_demo_leverage(info, observed_mode=margin_mode, required_leverage=None)
+        leverage[instrument] = info.leverage
+    return leverage
 
 
 def read_instrument(
     provider: GovernedBloFinDemoProvider, *, symbol: str, margin_mode: str
 ) -> WarmInstrument:
-    """3 GETs: instrument terms, leverage-info (in the account's mode), position tiers."""
+    """2 public GETs: instrument terms and position tiers (in the account's mode)."""
 
     instrument = to_blofin_inst_id(symbol)
     client = provider._client
@@ -94,8 +162,6 @@ def read_instrument(
         client.request("GET", "/api/v1/market/instruments", params={"instId": instrument}),
         symbol=symbol,
     )
-    leverage = provider._account.get_leverage_info(inst_id=instrument, margin_mode=margin_mode)
-    check_demo_leverage(leverage, observed_mode=margin_mode, required_leverage=None)
     tiers = _tier_sizes(
         client.request(
             "GET",
@@ -110,39 +176,15 @@ def read_instrument(
         minimum=minimum,
         multiplier=multiplier,
         maximum=maximum,
-        leverage=leverage.leverage,
         margin_mode=margin_mode,
         maintenance_tiers=tuple((tier_notional_floor(size), rate) for size, rate in tiers),
     )
 
 
-def read_account(provider: GovernedBloFinDemoProvider) -> WarmAccount:
-    """4 GETs: positions, pending orders, pending TP/SL, USDT balance (rows kept whole)."""
-
-    client = provider._client
-    observed_at = provider._clock()
-    positions = demo_account_rows(client.request("GET", "/api/v1/account/positions", signed=True))
-    pending = [
-        demo_account_rows(
-            client.request("GET", f"/api/v1/trade/{endpoint}", params={"limit": "100"}, signed=True)
-        )
-        for endpoint in ("orders-pending", "orders-tpsl-pending")
-    ]
-    balance = provider._read_usdt_balance()
-    return WarmAccount(
-        observed_at=observed_at,
-        positions=tuple(positions),
-        pending_orders=tuple(pending[0]),
-        pending_protection=tuple(pending[1]),
-        balance=balance,
-    )
-
-
 def assemble_snapshot(
     *,
-    settings: WarmSettings,
-    instrument: WarmInstrument,
     account: WarmAccount,
+    instrument: WarmInstrument,
     book: Any,
     received_at: datetime,
     side: EntrySide,
@@ -154,10 +196,13 @@ def assemble_snapshot(
 ) -> DemoVenueSnapshot:
     """The same checks ``snapshot`` runs, on reads made earlier and a book given here."""
 
-    check_demo_margin_mode(settings.margin_mode, margin_mode)
-    if instrument.margin_mode != settings.margin_mode:
-        raise ValueError("Demo leverage-info margin mode does not match the account.")
-    check_demo_required_leverage(instrument.leverage, required_leverage)
+    check_demo_margin_mode(account.margin_mode, margin_mode)
+    if instrument.margin_mode != account.margin_mode:
+        raise ValueError("Demo position tiers were read in another margin mode.")
+    leverage = account.leverage.get(instrument.instrument)
+    if leverage is None:
+        raise ValueError("Demo leverage-info unavailable for the instrument.")
+    check_demo_required_leverage(leverage, required_leverage)
     scope = instrument.instrument if flat_per_instrument else None
     check_demo_flat_positions(list(account.positions), scope)
     check_demo_no_pending(list(account.pending_orders), scope)
@@ -192,8 +237,8 @@ def assemble_snapshot(
         maximum=instrument.maximum,
         book=parsed,
         account_observed_at=account.observed_at,
-        native_account_uid=settings.native_account_uid,
-        account_leverage=instrument.leverage,
-        margin_mode=settings.margin_mode,
+        native_account_uid=account.native_account_uid,
+        account_leverage=leverage,
+        margin_mode=account.margin_mode,
         maintenance_tiers=instrument.maintenance_tiers,
     )

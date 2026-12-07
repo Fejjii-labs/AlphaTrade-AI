@@ -52,14 +52,27 @@ def _ws_book(size: str = "1000000", *, received_at: datetime = EVALUATED_AT) -> 
     return [row], received_at
 
 
-def _fast_world(*, warm_positions: list[dict[str, Any]] | None = None, **settings: object):
+def _fast_world(
+    *,
+    warm_positions: list[dict[str, Any]] | None = None,
+    warm_override: dict[str, Any] | None = None,
+    **settings: object,
+):
     factory, config, venue, _provider, executor = _world(**settings)
     warm_calls: list[str] = []
+    override = warm_override if warm_override is not None else {}
 
     def counted(request: httpx.Request) -> httpx.Response:
         warm_calls.append(f"{request.method} {request.url.path}")
         if warm_positions is not None and request.url.path.endswith("/account/positions"):
             return httpx.Response(200, json={"code": "0", "data": warm_positions})
+        for suffix, response in override.items():
+            if request.url.path.endswith(suffix):
+                return (
+                    response
+                    if isinstance(response, httpx.Response)
+                    else httpx.Response(200, json={"code": "0", "data": response})
+                )
         return venue.handle(request)
 
     warm_client = BloFinClient(
@@ -82,6 +95,7 @@ def _fast_world(*, warm_positions: list[dict[str, Any]] | None = None, **setting
     books: dict[str, Any] = {"BTC-USDT": _ws_book()}
     executor.attach_warm(warm, books=books.get)
     warm.refresh()
+    venue.warm_override = override  # type: ignore[attr-defined]
     return factory, venue, executor, warm, warm_calls, books, mono
 
 
@@ -104,7 +118,10 @@ def test_a_now_trade_costs_one_post_and_sends_the_same_order_as_the_full_path() 
     full, _ = _now_trade(full_executor)
     assert full.state == "entered"
     _factory, venue, executor, _warm, warm_calls, _books, _mono = _fast_world()
-    assert len(warm_calls) == 10  # settings 3 + instrument 3 + account 4
+    # Account group 8 (permissions, NET mode, margin mode, positions, pending orders,
+    # pending TP/SL, balance, batch leverage-info) + contract terms 2.
+    assert len(warm_calls) == 10
+    assert "GET /api/v1/account/batch-leverage-info" in warm_calls
     # The risk budget reads the warm balance: no venue request.
     venue.calls.clear()
     assert executor.risk_budget(RiskSpec()) == Decimal("100")
@@ -193,6 +210,8 @@ def test_composition_wires_the_fast_path_only_when_enabled(
         telegram_trade_coins=["BTC", "ETH"],
     )
     executor: Any = composition.build_governed_executor(settings, session_factory=None)  # type: ignore[arg-type]
+    assert started == []  # built in the Watcher session too: never started there
+    executor.activate()
     assert started == (["warm", "feed"] if enabled else ["feed"])
     assert (executor._warm is not None) is enabled
     feed = executor._monitor.feed
@@ -203,33 +222,33 @@ def test_composition_wires_the_fast_path_only_when_enabled(
 def test_reads_age_from_their_start_and_a_mode_change_drops_instrument_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from types import SimpleNamespace
+
     from app.telegram_trade_instructions import warm_state as module
-    from app.telegram_trade_instructions.warm_state import _SETTINGS_INTERVAL
 
     mono = _Mono()
-    modes = iter(["isolated", "cross"])
+    modes = iter(["isolated", "isolated", "cross"])
     instrument_reads: list[str] = []
 
-    def slow_settings(provider: object) -> Any:
-        mono.now += 1.0  # the read itself takes a second
-        return module.WarmSettings("uid", next(modes))
+    def slow_account(provider: object, *, instruments: tuple[str, ...]) -> Any:
+        mono.now += 1.0  # the reads themselves take a second
+        return SimpleNamespace(margin_mode=next(modes))
 
     def instrument(provider: object, *, symbol: str, margin_mode: str) -> Any:
         instrument_reads.append(margin_mode)
         return object()
 
-    monkeypatch.setattr(module, "read_settings", slow_settings)
+    monkeypatch.setattr(module, "read_account", slow_account)
     monkeypatch.setattr(module, "read_instrument", instrument)
-    monkeypatch.setattr(module, "read_account", lambda provider: None)
     warm = WarmDemoState(
         provider_factory=lambda: Any,  # type: ignore[arg-type,return-value]
         instruments=("BTC-USDT",),
         monotonic=mono,
     )
     warm.refresh()
-    assert warm.ages()["settings"] == 1.0  # stamped when the read started
-    mono.now += _SETTINGS_INTERVAL + 1
-    warm.refresh()  # margin mode changed: leverage and tiers are read again
+    assert warm.ages()["account"] == 1.0  # stamped when the reads started
+    warm.refresh()  # same mode: contract terms still fresh, not read again
+    warm.refresh()  # margin mode changed: tiers are read again in the new mode
     assert instrument_reads == ["isolated", "cross"]
 
 
@@ -240,7 +259,7 @@ def test_warm_reads_that_fail_leave_nothing_usable() -> None:
     warm = WarmDemoState(provider_factory=broken, instruments=("BTC-USDT",))
     warm.refresh()
     assert warm.equity() is None
-    assert warm.ages() == {"account": None, "settings": None}
+    assert warm.ages() == {"account": None}
 
 
 def test_keep_warm_runs_on_its_own_interval() -> None:
@@ -301,3 +320,94 @@ def test_feed_keeps_the_books5_top_of_book_in_the_rest_shape() -> None:
         feed.run_session()
     assert json.loads(connection.sent[-1])["args"] == [{"channel": "books5", "instId": "BTC-USDT"}]
     assert feed.order_book("BTC-USDT") is None
+
+
+@requires_postgres
+def test_an_out_of_band_leverage_change_is_refused_like_the_full_path() -> None:
+    """Final review D1 (reproduced 10x -> 25x): leverage is read with the account group,
+    so the fast path refuses what the full path refuses."""
+
+    _factory, venue, executor, warm, _calls, _books, mono = _fast_world()
+    venue.leverage = "25"  # changed on BloFin by hand; the bot is configured for 10x
+    mono.now += 1.5
+    warm.refresh()  # the next account pass (every 1.5 s) reads 25x
+    venue.calls.clear()
+    result, _ = _now_trade(executor)
+    assert (result.state, result.reason) == ("refused", "demo_preflight_refused")
+    assert venue.post_count == 0
+    assert venue.calls[-1] == "GET /api/v1/account/batch-leverage-info"  # the full path read it
+
+
+@requires_postgres
+def test_a_planner_refusal_on_warm_reads_is_rechecked_on_a_fresh_full_read() -> None:
+    """Warm balance said almost no margin; the venue has margin now: one full re-read."""
+
+    tiny = [{"currency": "USDT", "balance": "10000", "available": "5", "equity": "10000"}]
+    _factory, venue, executor, _warm, _calls, _books, _mono = _fast_world(
+        warm_override={"/account/balance": tiny}
+    )
+    venue.calls.clear()
+    result, _ = _now_trade(executor)
+    assert result.state == "entered", result
+    assert venue.calls[-1] == POST and len(venue.calls) == 12  # full read set, one POST
+
+
+def test_rate_limit_and_auth_errors_back_off_exponentially(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Final review D3: 2 s doubling to a 60 s cap; the fast path falls back meanwhile."""
+
+    from app.providers.exchange.errors import ExchangeAuthError, ExchangeRateLimitError
+    from app.telegram_trade_instructions import warm_state as module
+
+    mono = _Mono()
+    reads: list[float] = []
+    failures: list[Exception] = [ExchangeRateLimitError("429")] * 6 + [ExchangeAuthError("401")]
+
+    def account(provider: object, *, instruments: tuple[str, ...]) -> Any:
+        reads.append(mono.now)
+        if failures:
+            raise failures.pop(0)
+        from types import SimpleNamespace
+
+        return SimpleNamespace(margin_mode="isolated", balance=SimpleNamespace(equity=Decimal(1)))
+
+    monkeypatch.setattr(module, "read_account", account)
+    monkeypatch.setattr(module, "read_instrument", lambda provider, **_: object())
+    warm = WarmDemoState(
+        provider_factory=lambda: Any,  # type: ignore[arg-type,return-value]
+        instruments=("BTC-USDT",),
+        monotonic=mono,
+    )
+    delays = []
+    for _ in range(7):
+        warm.refresh()
+        assert warm.backing_off and warm.equity() is None
+        start = mono.now
+        warm.refresh()  # skipped while backing off: no read
+        while warm.backing_off:
+            mono.now += 0.5
+        delays.append(mono.now - start)
+    assert delays == [2.0, 4.0, 8.0, 16.0, 32.0, 60.0, 60.0]
+    assert len(reads) == 7
+    warm.refresh()  # success resets the back-off
+    assert not warm.backing_off and warm.equity() == Decimal(1)
+    assert warm._backoff_delay == 0.0
+
+
+def test_stopping_drops_every_warm_read() -> None:
+    from types import SimpleNamespace
+
+    warm = WarmDemoState(provider_factory=lambda: Any, instruments=())  # type: ignore[arg-type,return-value]
+    warm._account = module_stamped(SimpleNamespace(balance=SimpleNamespace(equity=Decimal(5))))
+    assert warm.equity() == Decimal(5)
+    warm.stop()
+    assert warm.equity() is None
+
+
+def module_stamped(value: Any) -> Any:
+    import time
+
+    from app.telegram_trade_instructions.warm_state import _Stamped
+
+    return _Stamped(value, time.monotonic())
