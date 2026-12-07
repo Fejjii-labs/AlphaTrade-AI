@@ -1,4 +1,4 @@
-"""Sample Telegram trade instructions for the guest demo (``telegram_trade_instructions``).
+"""Sample Telegram trade instructions and one market alert for the guest demo.
 
 A clearly labelled simulation: no Telegram message is sent, no order exists, and the
 rows only feed the Bot page "Telegram instructions" card in this sandbox. The bot id
@@ -10,12 +10,22 @@ from __future__ import annotations
 from datetime import timedelta
 from decimal import Decimal
 
+from app.candidate_alerts.content import ALERT_TIMEZONE
 from app.db.telegram_trade_instructions import TelegramTradeInstructionRow
 from app.services.guest_demo_seed_common import SeedContext
+from app.telegram_trade_instructions.alerts import KIND_ALERT, AlertArgs, AlertKind
 
 # (message, coin, side, kind, level, stop, direction, targets, state, reason, minutes ago,
 #  conditions, latency to order acknowledged in ms, route: "venue" = resting on BloFin as
 #  a trigger order, "watch" = watched by the bot, None for "now")
+# Exchange-data conditions (docs/telegram_market_conditions.md), stored as on a real row.
+DATA_SAMPLE_CONDITIONS: list[dict[str, object]] = [
+    {"kind": "funding", "comparator": "below", "threshold": "0", "window_minutes": None,
+     "candles": None, "timeframe": None, "coin": None},
+    {"kind": "open_interest_change", "comparator": "rising", "threshold": "1",
+     "window_minutes": 60, "candles": None, "timeframe": None, "coin": None},
+]  # fmt: skip
+DATA_SAMPLE_MESSAGE = "long ETH @3150 sl 3090 only if funding is negative and OI rising 1% over 1h"
 _SAMPLES: tuple[tuple[object, ...], ...] = (
     (
         "long ETH now sl 3120",
@@ -113,6 +123,22 @@ _SAMPLES: tuple[tuple[object, ...], ...] = (
         37,
         "venue",
     ),
+    (
+        DATA_SAMPLE_MESSAGE,
+        "ETH",
+        "long",
+        "level",
+        "3150",
+        "3090",
+        "falls_to",
+        ("3210", "3270"),
+        "armed",
+        None,
+        35,
+        {"volume_slows": True, "no_spike": True, "data": DATA_SAMPLE_CONDITIONS},
+        None,
+        "watch",
+    ),
 )
 
 
@@ -156,9 +182,52 @@ def seed_telegram_instructions(ctx: SeedContext) -> int:
                 latency_ms=_latency(latency, route),
             )
         )
+    rows.append(_sample_alert(ctx, bot_id, index=len(rows)))
     ctx.session.add_all(rows)
     ctx.session.flush()
     return len(rows)
+
+
+def _sample_alert(ctx: SeedContext, bot_id: str, *, index: int) -> TelegramTradeInstructionRow:
+    """One market alert (notify only, never trades) that has already sent its message."""
+
+    received = ctx.now - timedelta(minutes=50)
+    sent_at = received + timedelta(minutes=22)
+    clock = sent_at.astimezone(ALERT_TIMEZONE).strftime("%a %H:%M %Z")
+    args = AlertArgs(
+        coin="SOL", kind=AlertKind.PRICE_CROSS, price=Decimal("185"), direction="above"
+    )
+    return TelegramTradeInstructionRow(
+        id=ctx.uid("telegram-instruction", index),
+        organization_id=ctx.organization_id,
+        user_id=ctx.user_id,
+        bot_id=bot_id,
+        telegram_update_id=index + 1,
+        telegram_message_id=None,
+        received_at=received,
+        raw_text="tell me when SOL hits 185",
+        parser="grammar",
+        outcome="instruction",
+        parsed=args.to_payload(),
+        state="closed",
+        reason="alert_sent",
+        coin="SOL",
+        kind=KIND_ALERT,
+        level=Decimal("185"),
+        trigger_direction="rises_to",
+        plan={
+            "alert": {
+                "phase": "rearm",
+                "last_sent_at": sent_at.isoformat(),
+                "sent": 1,
+                "last_message": f"🔔 SOL rose to $185\nPrice $185.06 at {clock}\nAlert done.",
+            }
+        },
+        expires_at=received + timedelta(hours=8),
+        armed_at=received,
+        finished_at=sent_at,
+        latency_ms={"parsed": 1, "replied": 240},
+    )
 
 
 def _latency(latency: object, route: object) -> dict[str, int]:

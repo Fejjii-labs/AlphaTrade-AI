@@ -40,9 +40,9 @@
     "version": 2
   },
   "telegram_trade_instruction": {
-    "body_sha256": "4645b9f77713c678dc72633a08303b041c0627b578361067241343e77ba8d410",
-    "sent_sha256": "4645b9f77713c678dc72633a08303b041c0627b578361067241343e77ba8d410",
-    "version": 1
+    "body_sha256": "f45c497df90218042daec33bcd8a83e2f9ee1cc494253ea1423380eaa6f1a987",
+    "sent_sha256": "f45c497df90218042daec33bcd8a83e2f9ee1cc494253ea1423380eaa6f1a987",
+    "version": 2
   },
   "trading_analysis_narrative": {
     "body_sha256": "682f66d4524713728fd59967f4c801f0714643ef036b1de9a6d143dda17bc983",

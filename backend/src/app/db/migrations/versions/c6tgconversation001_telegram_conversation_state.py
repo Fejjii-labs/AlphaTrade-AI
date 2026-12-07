@@ -5,7 +5,7 @@ existing table changes. It holds the last few turns, the pending clarification
 and a window of the update ids handled (a re-delivered update is a no-op). Nothing here places, changes or cancels an order.
 
 Revision ID: c6tgconversation001
-Revises: c5ownerinstr001
+Revises: c6telegramalert001
 Create Date: 2026-12-07 12:00:00
 """
 
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c6tgconversation001"
-down_revision: str | None = "c5ownerinstr001"
+down_revision: str | None = "c6telegramalert001"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

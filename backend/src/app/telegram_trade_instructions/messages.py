@@ -14,6 +14,7 @@ from uuid import UUID
 
 from app.candidate_alerts.content import ALERT_TIMEZONE
 from app.telegram_trade_instructions.contracts import NeedsInput, Side
+from app.telegram_trade_instructions.market_conditions import describe_all
 from app.telegram_trade_instructions.validation import ArmedPlan, Refusal
 
 CALLBACK_PREFIX = "ti1:"
@@ -22,7 +23,9 @@ _R_QUANT = Decimal("0.01")
 
 HELP = (
     "Examples: 'long ETH now sl 3120', 'short BTC 98500 sl 99200 tp 97000', "
-    "'long ETH @3180 sl 3120 if vol slows exp 4h', 'list', 'cancel ETH', 'cancel all'."
+    "'long ETH @3180 sl 3120 if vol slows exp 4h', "
+    "'long ETH @3180 sl 3120 if funding is negative and OI rising 1% over 1h', "
+    "'list', 'cancel ETH', 'cancel all'."
 )
 
 
@@ -73,6 +76,7 @@ def format_armed(
     entered: bool = False,
     on_venue: bool = False,
     note: str | None = None,
+    data_note: str | None = None,
 ) -> str:
     instruction = plan.instruction
     head = "✅ Entered" if entered else "✅ Armed"
@@ -97,6 +101,8 @@ def format_armed(
     conditions = _condition_words(plan)
     if conditions:
         lines.append(f"Only if: {conditions}")
+    if data_note:
+        lines.append(f"Exchange data at entry:\n{data_note}")
     lines.append(f"Expires: {_clock(plan.expires_at)}")
     if not entered:
         lines.append("Tap Cancel to undo.")
@@ -253,6 +259,7 @@ def _condition_words(plan: ArmedPlan) -> str:
         words.append("volume slows")
     if conditions.no_spike:
         words.append("no big pump" if plan.instruction.side is Side.SHORT else "no big dump")
+    words.extend(describe_all(conditions.data))
     return ", ".join(words)
 
 
