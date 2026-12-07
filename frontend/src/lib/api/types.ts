@@ -1314,12 +1314,30 @@ export interface TelegramExchangeLine {
   button?: string | null;
 }
 
+/** A Telegram market alert (notify only, never trades), e.g. "SOL rises to $145". */
+export interface TelegramAlertItem {
+  id: string;
+  message: string;
+  coin: string;
+  watch: string;
+  repeat: boolean;
+  state: "watching" | "sent" | "expired" | "cancelled" | "failed";
+  sent: number;
+  last_sent_at?: string | null;
+  last_message?: string | null;
+  received_at: string;
+  expires_at?: string | null;
+}
+
 /** GET /autonomous/telegram-instructions: owner's instructions, or a guest sandbox's samples. */
 export interface TelegramInstructionsView {
   enabled: boolean;
   simulation: boolean;
   items: TelegramInstructionItem[];
   example: TelegramExchangeLine[];
+  /** TELEGRAM_MARKET_ALERTS_ENABLED (always true in the guest demo). */
+  alerts_enabled?: boolean;
+  alerts?: TelegramAlertItem[];
 }
 
 /**

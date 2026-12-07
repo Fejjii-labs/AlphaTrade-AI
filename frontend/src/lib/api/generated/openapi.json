@@ -56139,6 +56139,104 @@
         "title": "TelegramAlertDeliveryResponse",
         "type": "object"
       },
+      "TelegramAlertItem": {
+        "additionalProperties": false,
+        "description": "A Telegram market alert (notify only, never trades).",
+        "properties": {
+          "coin": {
+            "title": "Coin",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last alert sent.",
+            "title": "Last Message"
+          },
+          "last_sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sent At"
+          },
+          "message": {
+            "description": "The owner's Telegram message, as typed.",
+            "title": "Message",
+            "type": "string"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "repeat": {
+            "description": "Every time (with a cooldown) rather than once.",
+            "title": "Repeat",
+            "type": "boolean"
+          },
+          "sent": {
+            "default": 0,
+            "description": "Telegram messages sent for this alert.",
+            "title": "Sent",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "watching",
+              "sent",
+              "expired",
+              "cancelled",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "watch": {
+            "description": "What is watched, e.g. 'SOL rises to $145'.",
+            "title": "Watch",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "message",
+          "coin",
+          "watch",
+          "repeat",
+          "state",
+          "received_at"
+        ],
+        "title": "TelegramAlertItem",
+        "type": "object"
+      },
       "TelegramExchangeLine": {
         "additionalProperties": false,
         "properties": {
@@ -56338,6 +56436,20 @@
       "TelegramInstructionsView": {
         "additionalProperties": false,
         "properties": {
+          "alerts": {
+            "description": "Market alerts (notify only, never trade).",
+            "items": {
+              "$ref": "#/components/schemas/TelegramAlertItem"
+            },
+            "title": "Alerts",
+            "type": "array"
+          },
+          "alerts_enabled": {
+            "default": false,
+            "description": "TELEGRAM_MARKET_ALERTS_ENABLED on this deployment.",
+            "title": "Alerts Enabled",
+            "type": "boolean"
+          },
           "enabled": {
             "description": "TELEGRAM_TRADE_INSTRUCTIONS_ENABLED on this deployment.",
             "title": "Enabled",
