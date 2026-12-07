@@ -167,6 +167,9 @@ def build_governed_executor(
             keep_warm=executor.keep_warm,
         )
         executor.attach_warm(warm, books=feed.order_book)
-        warm.start()
-    feed.start()
+        executor.attach_lifecycle(start=warm.start, stop=warm.stop)
+    # Not started here: this is built wherever a projection is (the Telegram
+    # runtime and the Watcher session). Only the Telegram runtime activates it,
+    # while it holds the Telegram lease with the kill switch off.
+    executor.attach_lifecycle(start=feed.start, stop=feed.stop)
     return executor

@@ -137,6 +137,13 @@ class FakeStore:
             if row.state == "armed" and row.fields["expires_at"] > now
         ]
 
+    def stale_triggered(self, organization_id: UUID, *, before: datetime) -> list[UUID]:
+        return [
+            row.id
+            for row in self.rows.values()
+            if row.state == "triggered" and row.fields.get("triggered_at", NOW) <= before
+        ]
+
     def due_expired(self, *, now: datetime, limit: int = 50) -> list[tuple[UUID, UUID]]:
         return [
             (row.id, ORG)
@@ -512,6 +519,10 @@ class _FakeMonitor:
     def forget(self, instruction_id: UUID) -> None:
         self.forgotten.append(instruction_id)
 
+    def forget_all(self) -> None:
+        self.forgotten.extend(self.watched)
+        self.watched.clear()
+
 
 def _level_executor() -> tuple[Any, _FakeMonitor, list[tuple[UUID, ArmResult, str]]]:
     from app.telegram_trade_instructions.executor import GovernedDemoInstructionExecutor
@@ -786,3 +797,66 @@ def test_the_parser_price_hint_comes_from_the_live_feed_only() -> None:
     assert executor.cached_price("BTC-USDT") is None
     feed.live = False
     assert executor.cached_price("SOL-USDT") is None
+
+
+# --------------------------------------------------------------- final review (D2, D4)
+
+
+def test_an_inactive_replica_watches_nothing_and_cannot_trigger() -> None:
+    from app.telegram_trade_instructions.conditions import Decision
+
+    world = _world(FakeExecutor())
+    row = _resting_level(world)
+    executor, monitor, entered = _resumed_executor(world)
+    calls: list[str] = []
+    executor.attach_lifecycle(
+        start=lambda: calls.append("start"), stop=lambda: calls.append("stop")
+    )
+    _rebind(world, executor)
+    # Not active (lease elsewhere): a level is not armed here and rows are not resumed.
+    plan = _armed_level("long ETH @3180 sl 3120")
+    refused = executor.arm(plan, instruction_id=uuid4(), risk_usd=D("50"), stages=StageClock())
+    assert refused.state == "refused" and refused.reason == "feed_unavailable"
+    world.inbound.set_active(True)
+    assert calls == ["start"]
+    assert world.inbound.ensure_watching() == 1 and row.id in monitor.watched
+    # Lease lost: every watch is dropped; a late feed callback cannot reach the CAS.
+    world.inbound.set_active(False)
+    assert calls == ["start", "stop"] and monitor.watched == {}
+    executor.on_condition_met(row.id, Decision(True, "conditions_met"))
+    assert entered == [] and row.state == "armed"  # the lease holder resumes it
+
+
+class _Recovering(FakeExecutor):
+    def __init__(self, outcome: str) -> None:
+        super().__init__()
+        self.outcome = outcome
+        self.command = uuid4()
+
+    def recover_trigger(self, instruction_id: UUID) -> tuple[str, UUID | None]:
+        return self.outcome, (None if self.outcome == "unsent" else self.command)
+
+
+@pytest.mark.parametrize("outcome", ["entered", "unsent", "pending"])
+def test_a_row_left_triggered_is_adopted_or_failed_after_the_timeout(outcome: str) -> None:
+    from app.telegram_trade_instructions.inbound import TRIGGER_RECOVERY_SECONDS
+
+    executor = _Recovering(outcome)
+    world = _world(executor)
+    _send(world, "long ETH @3180 sl 3120")
+    (row,) = world.store.rows.values()
+    assert world.inbound.try_trigger(row.id)  # then the process died before the entry
+    world.clock.now = NOW + timedelta(seconds=TRIGGER_RECOVERY_SECONDS - 1)
+    row.fields["triggered_at"] = NOW
+    assert world.inbound.recover_triggered() == 0 or outcome != "pending"
+    world.clock.now = NOW + timedelta(seconds=TRIGGER_RECOVERY_SECONDS + 1)
+    world.inbound.recover_triggered()
+    if outcome == "entered":
+        assert row.state == "entered"
+        assert row.fields["execution_command_id"] == executor.command
+        assert "the order had gone out" in world.replier.sent[-1][0]
+    elif outcome == "unsent":
+        assert row.state == "failed" and row.fields["reason"] == "entry_interrupted"
+        assert "Nothing was sent" in world.replier.sent[-1][0]
+    else:
+        assert row.state == "triggered"  # still reconciling by client id

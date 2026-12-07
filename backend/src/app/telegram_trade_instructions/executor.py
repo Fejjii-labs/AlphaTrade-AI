@@ -118,6 +118,11 @@ class GovernedDemoInstructionExecutor:
         # Fast path ("now" trades): warm governed reads and the WebSocket book.
         self._warm: WarmDemoState | None = None
         self._books: Callable[[str], BookRows | None] | None = None
+        # Started/stopped by the Telegram runtime only while it holds the lease
+        # (attach_lifecycle). Without a lifecycle (tests) it is always active.
+        self._active = True
+        self._starts: list[Callable[[], None]] = []
+        self._stops: list[Callable[[], None]] = []
 
     # ------------------------------------------------------------ wiring
 
@@ -146,6 +151,49 @@ class GovernedDemoInstructionExecutor:
         self._client().request(
             "GET", "/api/v1/market/books", params={"instId": instrument, "size": "1"}
         )
+
+    def attach_lifecycle(self, *, start: Callable[[], None], stop: Callable[[], None]) -> None:
+        """Background parts (the demo feed) that run only while active."""
+
+        self._starts.append(start)
+        self._stops.append(stop)
+        self._active = False
+
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    def activate(self) -> None:
+        """Start the feed (Telegram runtime, lease held, kill switch off, flag on)."""
+
+        with self._lock:
+            if self._active:
+                return
+            self._active = True
+        for start in self._starts:
+            start()
+        logger.info("telegram_instruction_executor_active")
+
+    def deactivate(self) -> None:
+        """Stop the feed and every watch: this replica no longer holds the lease (or the
+        kill switch is on, or it shuts down). Rows stay armed in the database and the
+        lease holder resumes them; a watch left here could not win the trigger CAS
+        legitimately, so none is kept."""
+
+        with self._lock:
+            if not self._active:
+                return
+            self._active = False
+            self._pending.clear()
+        forget_all = getattr(self._monitor, "forget_all", None)
+        if callable(forget_all):
+            forget_all()
+        for stop in self._stops:
+            try:
+                stop()
+            except Exception:
+                logger.warning("telegram_instruction_stop_failed", exc_info=True)
+        logger.info("telegram_instruction_executor_inactive")
 
     def attach_trigger(self, try_trigger: TryTrigger) -> None:
         """The row's armed -> triggered compare-and-set, run before every level entry."""
@@ -240,7 +288,11 @@ class GovernedDemoInstructionExecutor:
         """Watch an armed row again after a restart, with the guards it was armed with
         and its original arming time (a stop traded meanwhile still skips it)."""
 
-        if _execution_refusal(self._settings) is not None or self._monitor is None:
+        if (
+            _execution_refusal(self._settings) is not None
+            or self._monitor is None
+            or not self._active
+        ):
             return False
         if self.watching(instruction_id):
             return True
@@ -249,7 +301,7 @@ class GovernedDemoInstructionExecutor:
         return True
 
     def _watch(self, plan: ArmedPlan, *, instruction_id: UUID, risk_usd: Decimal) -> ArmResult:
-        if self._monitor is None:
+        if self._monitor is None or not self._active:
             return ArmResult(
                 state="refused",
                 reason="feed_unavailable",
@@ -286,8 +338,55 @@ class GovernedDemoInstructionExecutor:
         self._levels_prewarm(instruction.instrument)
         monitor.watch(instruction_id, instruction.instrument, watched)  # type: ignore[attr-defined]
 
+    def recover_trigger(self, instruction_id: UUID) -> tuple[str, UUID | None]:
+        """A row left ``triggered`` (crash between the trigger CAS and the entry).
+
+        Read the claim made under ``telegram-instruction:<id>`` and its venue send:
+        ``("entered", command)`` when the order went out (the governed loop owns it
+        from here, reconciling by client id), ``("unsent", None)`` when nothing was
+        or can be sent, ``("pending", command)`` while the send is still being
+        reconciled by client id (asked again next cycle).
+        """
+
+        from sqlalchemy import select
+
+        from app.db.models import ExecutionIdempotencyBinding, VenueSubmitEffect
+        from app.schemas.execution_protocol import (
+            ExecutionCommandOutcome,
+            VenueSubmitEffectState,
+        )
+
+        key = f"telegram-instruction:{instruction_id}"
+        with self._factory() as session:
+            binding = session.scalar(
+                select(ExecutionIdempotencyBinding).where(
+                    ExecutionIdempotencyBinding.opaque_key == key
+                )
+            )
+            if binding is None or binding.command_id is None:
+                return "unsent", None
+            if binding.outcome is not ExecutionCommandOutcome.ALLOW:
+                return "unsent", None
+            command_id = binding.command_id
+            effect = session.scalar(
+                select(VenueSubmitEffect).where(VenueSubmitEffect.command_id == command_id)
+            )
+        if effect is None or effect.state in {
+            VenueSubmitEffectState.CREATED,
+            VenueSubmitEffectState.LEASED,
+            VenueSubmitEffectState.PROVEN_UNSENT,
+        }:
+            return "unsent", None  # no POST was allowed to start
+        if effect.state is VenueSubmitEffectState.SEND_ATTEMPTED:
+            if effect.reconciliation_disposition == "REJECTED":
+                return "unsent", None
+            return "entered", command_id
+        return "pending", command_id
+
     def on_condition_met(self, instruction_id: UUID, decision: Decision) -> None:
         with self._lock:
+            if not self._active:
+                return
             pending = self._pending.pop(instruction_id, None)
             if pending is None:
                 return

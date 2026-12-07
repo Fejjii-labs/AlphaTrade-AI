@@ -326,7 +326,10 @@ class BloFinCandleFeed:
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
-            return
+            if not self._stop.is_set():
+                return
+            # Restarted right after stop(): let the old session finish first.
+            self._thread.join(timeout=5.0)
         self._stop.clear()
         self._thread = threading.Thread(target=self.run, name="blofin-candle-feed", daemon=True)
         self._thread.start()

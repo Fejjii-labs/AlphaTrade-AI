@@ -102,6 +102,17 @@ and arming time they were armed with. A row that cannot be watched again (feed
 off, unreadable plan) becomes `failed` (`watch_lost`) and the owner is told
 nothing was sent.
 
+The demo feed and the watches run only in the Telegram runtime, only while it
+holds the Telegram lease with the kill switch off; they stop on lease loss, kill
+switch and shutdown (a replica without the lease watches nothing, so only the
+lease holder can win the trigger CAS). The executor is also built inside the
+Watcher session's projection, where it is never started. A row still
+`triggered` 120 s after its trigger had its entry interrupted: the claim made
+under `telegram-instruction:<id>` and its venue send decide it. An order that
+went out is adopted (`entered`; the governed loop owns it), one still being
+reconciled by client id is asked about again next cycle, and otherwise the row
+becomes `failed` and the owner is told nothing was sent.
+
 ## 3. Latency routes
 
 | Route | What | Budget (target) | How measured |
