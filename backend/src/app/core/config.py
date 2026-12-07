@@ -237,6 +237,15 @@ class Settings(BaseSettings):
     # always included. ``degraded_repeat``, clock skew, and ``arming_refused``
     # stay logs-only and cannot be listed here.
     telegram_safety_alert_allowlist: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    # Owner control commands from the bound chat (app.telegram_trade_instructions.control).
+    # Watchlist: "watch SOL instead of TAO", "add SOL", "stop watching TAO"; applied at
+    # once through the Settings > Watchlist store, with an Undo button. Off by default.
+    telegram_watchlist_commands_enabled: bool = False
+    # Status: "what's open?", "P&L today?", "status", "what are you watching?". Read-only.
+    telegram_status_commands_enabled: bool = False
+    # Status questions the fast grammar does not read go to the tier B model to pick one
+    # of the status replies (one call each); anything else still goes to the agent chat.
+    telegram_status_llm_fallback_enabled: bool = False
     # Telegram trade instructions (docs/plans/2026-12-06-telegram-trade-instructions.md).
     # Off by default. When on, instruction-shaped messages from the bound owner chat
     # are parsed and answered by app.telegram_trade_instructions instead of the agent.
