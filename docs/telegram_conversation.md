@@ -1,0 +1,111 @@
+# Telegram as a conversation
+
+Flag: `TELEGRAM_CONVERSATION_ENABLED` (default off). Needs
+`TELEGRAM_TRADE_INSTRUCTIONS_ENABLED`; the Telegram runtime, the bound owner chat
+and the BloFin demo executor are the same as for trade instructions
+(`docs/plans/2026-12-06-telegram-trade-instructions.md`). Demo account only.
+
+The owner writes the way people talk. The bot reads what they mean, acts, or asks
+one short question. With the flag on, the old paper-agent chat reply no longer
+answers the owner chat. SFP spotter buttons and the Cancel/Undo callbacks work as
+before.
+
+## Routing
+
+Every text message from the bound owner chat goes to `ConversationRouter`
+(`backend/src/app/telegram_conversation/router.py`):
+
+1. **Fast path, no model call.** The grammar in `telegram_trade_instructions/parser.py`
+   claims only unambiguous exact commands: `list`, `cancel all`, `cancel <coin>` and a
+   fully specified order such as `long ETH now sl 1467`. They run at once.
+2. **Brain.** Everything else, and any fast-path parse error (for example
+   "long ETH now, stop at 1467", which the grammar misreads), goes to one model call:
+   `ModelRouter`, fast tier `LLM_TIER_B_MODEL`, prompt
+   `backend/prompts/telegram_conversation.txt`. It returns a structured decision:
+   `execute` (an intent with arguments), `ask` (a clarifying question), `answer`
+   (from the snapshot) or `chat`.
+3. The decision is a proposal. The handler checks it against the owner's own words
+   and builds **typed objects** (`TradeInstruction`, `CancelCommand`, `ListCommand`)
+   that go through the same validators, risk claim and executor as a typed command
+   (`TradeInstructionInbound.run_outcome`). Model text is never run.
+
+Anything that does not parse, names an unknown intent, carries unknown or invalid
+arguments or an unavailable model does nothing; the owner gets a short reply and the
+exact commands keep working.
+
+## The brain never invents a price
+
+`intents.handle_trade` accepts a field only when the owner's words back it:
+
+- the coin (spoken names such as "ethereum", "ether", "bitcoin", "solana" count) and
+  the side (long/buy, short/sell) must be in the owner's text;
+- `now` needs a now-word ("now", "right away", "market"); a level needs a price the
+  owner wrote; numbers like `1.5k` and `1,467` are read;
+- a stop is a price the owner wrote, a percent the owner wrote (resolved from the
+  current price and quoted: "Stop at 1,477.5 (1.5% below ETH now)."), or a described
+  stop ("under the last low"), resolved from the bot's chart code
+  (`StructureLevels.stop_level`, the last confirmed swing low or high) and quoted
+  before acting. No confirmation step, as the owner chose;
+- no stop at all is a question, never a default:
+  "ETH long now, where should the stop go? E.g. 1,477.5 (1.5% below) or below the
+  last swing low at 1,452". The example numbers come from code, and the owner may
+  approve one ("yes, the swing low one").
+
+A model reply that quotes a price-like number found neither in the snapshot nor in
+the conversation is replaced by the plain facts.
+
+## Conversation state
+
+`telegram_conversation_state` (one row per bot and chat, additive migration
+`c6tgconversation001`): the last 10 turns, one pending clarification (the intent, the
+arguments understood so far, the owner's words they came from, expiring after 15
+minutes) and the last update id handled, so a re-delivered update is a no-op. A
+pending question is dropped when the owner starts a new request (a different side or
+coin) or when it expires. "1467" as a reply completes the pending trade because the
+brain gets the pending question and the earlier words are still valid grounding.
+
+## Snapshot
+
+Each brain call carries a compact, read-only snapshot: armed instructions, open demo
+trades, watched coins, current prices of mentioned and open coins, kill switch and
+daily loss limit state. It lets the owner ask "how's my ETH trade?" or say "cancel
+that". Each source is best effort and left out when it fails.
+
+## Intent registry
+
+`telegram_conversation/registry.py`. An intent is `IntentSpec(name, description,
+args_model, handler, args_hint)`:
+
+- `args_model`: a pydantic model with `extra="forbid"`; `args_json` from the brain
+  is validated against it.
+- `handler(ctx: IntentContext, args) -> IntentOutcome`: `ctx.grounding` is the
+  owner's words in play (use it to check every coin, side and number),
+  `ctx.services` reaches the pipeline (`run`), prices and the chart. Return
+  `IntentOutcome(kind="done", reply=...)`, or `kind="ask"` with `pending_args` to keep
+  a partly built intent. Build typed objects and run them through the existing
+  validator/executor; never splice model text into a command.
+- `description` and `args_hint` are rendered into the prompt (`{{INTENTS}}`).
+
+Today: `trade`, `list`, `cancel` (`intents.default_registry`). Branches adding more
+(`claude/telegram-control-gate`: close/modify, `claude/tg-watchlist-status`,
+`claude/tg-alerts`, `claude/tg-strategy-control`, `claude/tg-market-conditions`)
+register their intent in `default_registry()` with its own args model and handler.
+
+**Prompt provenance.** The system prompt sent is the file body with the registered
+intents rendered in. `ModelRouter` records the SHA-256 of that exact text on
+`ModelCallAttempt.system_prompt_sha256`; instruction rows made by the brain carry the
+same id, version and hash. Bump `# version` in the prompt file whenever the body or a
+registered description changes; `test_prompt_text_is_pinned_so_a_change_forces_a_version_bump`
+pins the rendered hash and fails until you do.
+
+## Latency and logs
+
+The fast path makes no model call. The brain uses the fast tier. Stage timings
+(`fast_path`, `snapshot`, `brain`, `handler`, then the instruction stages down to
+`replied`) are logged as `telegram_conversation_latency` and stored on instruction
+rows.
+
+## Demo parity
+
+Telegram-only; no app screen. The flag is off by default and nothing changes for the
+guest demo.

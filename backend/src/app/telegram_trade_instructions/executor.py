@@ -238,6 +238,15 @@ class GovernedDemoInstructionExecutor:
             return None
         return reference.price if reference.is_live else None
 
+    def structure_stop(self, instrument: str, *, is_long: bool, price: Decimal) -> Decimal | None:
+        """The last swing low (long) or high (short) beyond ``price``: a stop the owner
+        described as "under the low". None when the chart has none."""
+
+        try:
+            return self._levels.stop_level(instrument=instrument, is_long=is_long, price=price)
+        except Exception:
+            return None
+
     def reference(self, instrument: str) -> MarketReference:
         monitor = self._monitor
         feed = getattr(monitor, "feed", None)
@@ -824,12 +833,7 @@ class GovernedDemoInstructionExecutor:
         """Why no trigger may keep resting: kill switch, daily loss lock or the feature
         switched off. None while it may rest."""
 
-        from sqlalchemy import select
-
-        from app.db.models import AccountRiskAccountingState
-        from app.services.audit_service import AuditService
         from app.services.demo_data_mode import demo_data_mode_enabled
-        from app.services.risk.kill_switch import KillSwitchService
 
         if (
             _execution_refusal(self._settings) is not None
@@ -837,6 +841,18 @@ class GovernedDemoInstructionExecutor:
             or not demo_data_mode_enabled(self._settings)
         ):
             return "venue_triggers_disabled"
+        return self.trading_hold_reason()
+
+    def trading_hold_reason(self) -> str | None:
+        """``kill_switch`` or ``daily_loss_lock`` while new entries are blocked, else None
+        (a read for the conversational snapshot and the venue hold above)."""
+
+        from sqlalchemy import select
+
+        from app.db.models import AccountRiskAccountingState
+        from app.services.audit_service import AuditService
+        from app.services.risk.kill_switch import KillSwitchService
+
         organization_id = UUID(self._settings.governed_blofin_demo_organization_id)
         with self._factory() as session:
             kill = KillSwitchService(session, AuditService(session), self._settings)

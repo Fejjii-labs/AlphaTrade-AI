@@ -246,6 +246,11 @@ class Settings(BaseSettings):
     # tier B model (LLM_TIER_B_MODEL) to fill the same structured instruction.
     # Off by default (each fallback is one model call).
     telegram_trade_llm_fallback_enabled: bool = False
+    # Conversational Telegram (docs/telegram_conversation.md): every message from the
+    # bound owner chat goes to a tiny exact-command fast path, then to an LLM brain
+    # (LLM_TIER_B_MODEL) that acts, asks or answers. Replaces the paper-agent chat
+    # reply for the owner chat. Needs TELEGRAM_TRADE_INSTRUCTIONS_ENABLED. Off by default.
+    telegram_conversation_enabled: bool = False
     # Coins an instruction may name (base coin, USDT perpetual on BloFin demo).
     telegram_trade_coins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["BTC", "ETH", "SOL", "ZEC", "TAO", "HYPE"]

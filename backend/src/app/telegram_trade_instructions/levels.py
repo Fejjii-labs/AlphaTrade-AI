@@ -78,6 +78,25 @@ class StructureLevels:
     def prewarm(self, instrument: str) -> None:
         self.candles(instrument)
 
+    def stop_level(self, *, instrument: str, is_long: bool, price: Decimal) -> Decimal | None:
+        """The nearest confirmed swing low below ``price`` (long) or swing high above it
+        (short) on the next chart up, or None. A stop goes just beyond the last swing."""
+
+        from app.services.automated_paper_loop import htf_swing_levels
+
+        try:
+            candles = self.candles(instrument)
+        except Exception:
+            return None
+        bars = tuple(_Bar(c.open_time, c.high, c.low) for c in candles)
+        # ``is_long=False`` gives the swing lows; ``True`` the swing highs.
+        swings = htf_swing_levels(cast(Any, bars), is_long=not is_long)
+        if is_long:
+            below = [level for level in swings if level < price]
+            return max(below) if below else None
+        above = [level for level in swings if level > price]
+        return min(above) if above else None
+
     def ladder(
         self,
         *,

@@ -114,6 +114,16 @@ def build_trade_instruction_inbound(
         ),
         executor=executor,
     )
+    if settings.telegram_conversation_enabled:
+        _attach_conversation(
+            inbound,
+            settings,
+            session_factory,
+            organization_id=organization_id,
+            user_id=user_id,
+            bot_id=bot_id,
+            chat_id=chat_id,
+        )
     attach = getattr(executor, "attach_events", None)
     if callable(attach):
         attach(inbound.executor_event)
@@ -121,6 +131,91 @@ def build_trade_instruction_inbound(
     if callable(attach_trigger):
         attach_trigger(inbound.try_trigger)
     return inbound
+
+
+def _attach_conversation(
+    inbound: TradeInstructionInbound,
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    *,
+    organization_id: UUID,
+    user_id: UUID,
+    bot_id: str,
+    chat_id: str,
+) -> None:
+    """Conversational Telegram (``TELEGRAM_CONVERSATION_ENABLED``): every owner message
+    goes to the exact-command fast path, then to the brain (tier B)."""
+
+    from datetime import UTC, datetime
+
+    from app.telegram_conversation.brain import ConversationBrain, router_completer
+    from app.telegram_conversation.intents import default_registry
+    from app.telegram_conversation.router import ConversationRouter
+    from app.telegram_conversation.services import ConversationServices
+    from app.telegram_conversation.snapshot import SnapshotBuilder
+    from app.telegram_conversation.state import DbConversationStore
+
+    registry = default_registry()
+    brain = ConversationBrain(
+        registry,
+        complete=router_completer(
+            settings, session_factory, organization_id=organization_id, user_id=user_id
+        ),
+    )
+    hold = getattr(inbound.executor, "trading_hold_reason", None)
+    snapshots = SnapshotBuilder(
+        services=ConversationServices(inbound),
+        clock=lambda: datetime.now(UTC),
+        positions=_open_trades_source(session_factory, organization_id),
+        hold_reason=hold if callable(hold) else None,
+    )
+    inbound.attach_conversation(
+        ConversationRouter(
+            inbound=inbound,
+            brain=brain,
+            registry=registry,
+            store=DbConversationStore(
+                session_factory, organization_id=organization_id, bot_id=bot_id, chat_id=chat_id
+            ),
+            snapshots=snapshots,
+        )
+    )
+
+
+def _open_trades_source(session_factory: sessionmaker[Session], organization_id: UUID):  # type: ignore[no-untyped-def]
+    """Open demo trades for the brain's snapshot (read-only)."""
+
+    def read() -> list[dict[str, object]]:
+        from sqlalchemy import select
+
+        from app.db.models import PaperTrade
+        from app.schemas.common import PaperTradeStatus
+
+        with session_factory() as session:
+            rows = session.scalars(
+                select(PaperTrade)
+                .where(
+                    PaperTrade.organization_id == organization_id,
+                    PaperTrade.status == PaperTradeStatus.OPEN,
+                )
+                .order_by(PaperTrade.entry_time.desc())
+                .limit(12)
+            )
+            return [
+                {
+                    "coin": row.symbol.split("-")[0].split("/")[0].removesuffix("USDT"),
+                    "side": getattr(row.direction, "value", str(row.direction)),
+                    "entry": None
+                    if row.entry_price is None
+                    else format(row.entry_price.normalize(), "f"),
+                    "stop": None
+                    if row.stop_loss is None
+                    else format(row.stop_loss.normalize(), "f"),
+                }
+                for row in rows
+            ]
+
+    return read
 
 
 def build_governed_executor(
