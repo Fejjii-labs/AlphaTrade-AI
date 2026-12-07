@@ -54,7 +54,7 @@ MAX_TARGETS = 3
 _SIDES = {"long": Side.LONG, "buy": Side.LONG, "short": Side.SHORT, "sell": Side.SHORT}
 # The bot's coins (watchlist defaults and the market watcher's symbols). Callers
 # pass the configured list (``TELEGRAM_TRADE_COINS``); this is the fallback.
-DEFAULT_COINS: frozenset[str] = frozenset({"BTC", "ETH", "SOL", "ZEC", "TAO", "HYPE"})
+DEFAULT_COINS: frozenset[str] = frozenset({"BTC", "ZEC", "ETH", "SOL", "XRP"})
 _COIN_SUFFIXES = ("usdt-perp", "usdtperp", "-usdt", "/usdt", "usdt", "-perp", "perp", ".p")
 _NOW_WORDS = frozenset({"now", "market", "mkt"})
 _LEVEL_WORDS = frozenset({"@", "at", "hits", "hit", "reaches", "reach", "touches", "touch", "to"})

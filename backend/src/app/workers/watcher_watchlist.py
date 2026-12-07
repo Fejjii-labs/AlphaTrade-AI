@@ -33,8 +33,8 @@ DEFAULT_WATCHLIST_SYMBOLS = (
     "BTCUSDT",
     "ZECUSDT",
     "ETHUSDT",
-    "TAOUSDT",
-    "HYPEUSDT",
+    "SOLUSDT",
+    "XRPUSDT",
 )
 _SLOT_POSITIONS = (1, 2, 3, 4, 5)
 

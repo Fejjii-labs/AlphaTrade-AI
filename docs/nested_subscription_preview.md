@@ -5,7 +5,7 @@ Send only `{"baseline_version_id": "<existing owner version UUID>"}` with the ex
 Bearer token. Organization and owner identity come from authentication; another
 owner's or tenant's baseline returns 404. A non-Nested or non-15m baseline is refused.
 
-The result proposes BTCUSDT, ETHUSDT, ZECUSDT, TAOUSDT and HYPEUSDT, each long/short
+The result proposes BTCUSDT, ZECUSDT, ETHUSDT, SOLUSDT and XRPUSDT, each long/short
 15m, by copying the baseline's exact provisional relative parameters. It reports
 the source version/hash, each proposed spec/hash, a stable preview hash and exact
 existing-version state. Previewing creates no strategy, version, compiled artifact,
