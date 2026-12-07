@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from uuid import UUID
 
@@ -121,6 +121,23 @@ def read_day_pnl(
         daily_stop_percent=stop,
         kill_switch_on=kill_switch_on(session, settings, organization_id),
     )
+
+
+def read_trade_venues(session: Session, trade_ids: Sequence[UUID]) -> dict[UUID, str | None]:
+    """Where each bot trade runs: "BloFin" (demo venue), "paper" (internal simulator) or None."""
+
+    from app.services.partial_exits.flags import BLOFIN_DEMO_VENUE, PAPER_INTERNAL_VENUE
+
+    if not trade_ids:
+        return {}
+    names = {BLOFIN_DEMO_VENUE: "BloFin", PAPER_INTERNAL_VENUE: "paper"}
+    rows = session.execute(
+        select(JournalTrade.id, TradePlanRevision.execution_venue)
+        .join(ExecutionCommand, ExecutionCommand.id == JournalTrade.execution_lifecycle_id)
+        .join(TradePlanRevision, TradePlanRevision.id == ExecutionCommand.revision_id)
+        .where(JournalTrade.id.in_(list(trade_ids)))
+    ).all()
+    return {trade_id: names.get(str(venue)) for trade_id, venue in rows}
 
 
 def kill_switch_on(session: Session, settings: Settings, organization_id: UUID) -> bool:
@@ -269,21 +286,31 @@ def _budget(
             AccountRiskAccountingState.account_id == scope[2],
         )
     )
-    today = now.astimezone(UTC).date()
-    if (
-        accounting is None
-        or accounting.demo_equity_baseline is None
-        or accounting.demo_equity_baseline <= 0
-        or accounting.demo_equity_baseline_date != today
-    ):
+    if accounting is None:
         return None, None, stop
-    baseline = Decimal(str(accounting.demo_equity_baseline))
-    last = accounting.demo_equity_last
-    last_at = accounting.demo_equity_last_at
-    if last is None or last_at is None or _aware(last_at).date() != today:
-        return baseline, None, stop
-    drawdown = (baseline - Decimal(str(last))) / baseline * 100
-    return baseline, _money(max(drawdown, Decimal("0"))), stop
+    from app.services.risk_policy.equity_stop import evaluate_equity_stop
+
+    last, last_at = accounting.demo_equity_last, accounting.demo_equity_last_at
+    today = now.astimezone(UTC).date()
+    fresh = last if last_at is not None and _aware(last_at).date() == today else None
+    # The account equity stop's own verdict (the kill switch trips on it), so the budget
+    # shown here is the drawdown it judges: the stop level does not change the figure.
+    verdict = evaluate_equity_stop(
+        threshold_percent=Decimal("5"),
+        grace=timedelta(seconds=settings.account_equity_stop_baseline_grace_seconds),
+        baseline=accounting.demo_equity_baseline,
+        baseline_day=accounting.demo_equity_baseline_date,
+        equity=None if fresh is None else Decimal(str(fresh)),
+        now=now,
+        last_equity=last,
+        last_equity_at=last_at,
+        carry_window=timedelta(seconds=settings.account_equity_stop_baseline_carry_seconds),
+    )
+    if verdict.baseline is None:
+        return None, None, stop
+    if verdict.drawdown_percent is None:
+        return verdict.baseline, None, stop
+    return verdict.baseline, _money(max(verdict.drawdown_percent, Decimal("0"))), stop
 
 
 def _aware(moment: datetime) -> datetime:

@@ -24,16 +24,21 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID, uuid4
 
-import httpx
 import structlog
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.errors import ConflictError
 from app.db.models import AuditLog
+from app.market_contracts.adapters.bybit_usdt_perpetual import (
+    BYBIT_ALLOWED_HOSTS,
+    BYBIT_ALLOWED_PATHS,
+    BYBIT_CATEGORY,
+)
+from app.market_contracts.adapters.http import ReadOnlyHttpGetClient
 from app.market_contracts.errors import WrongInstrumentError
 from app.market_contracts.identity import require_linear_usdt_symbol
 from app.workers.watcher_watchlist import (
@@ -160,23 +165,44 @@ class CoinCheck:
 class CoinChecker(Protocol):
     def check(self, coin: str) -> CoinCheck: ...
 
+    def is_known(self, coin: str) -> bool:
+        """Is this a coin the venue catalogs already read name? No network call."""
+        ...
+
 
 VenueRead = Callable[[str], CoinCheck]
+_CATALOG_TTL_SECONDS = 600.0
+_BYBIT_COOLDOWN_SECONDS = 300.0
 
 
 class VenueCoinChecker:
-    """Binance USD-M and Bybit linear (market data + failover) and BloFin (demo client).
+    """Binance USD-M, Bybit linear (market data and its failover) and BloFin (demo client).
 
     Each venue answers listed, not listed, or could not be reached; only "listed on
-    all three" passes. Public GETs only, plus one BloFin instrument GET.
+    all three" passes. Public GETs only. Binance and BloFin are read as one catalog
+    each and kept for ten minutes. Bybit goes through the market-data HTTP client
+    (host and path allowlist, request budget, no retries); when Bybit is blocked or
+    rate limited the checker refuses without asking again for five minutes.
     """
 
-    def __init__(self, settings: Settings, *, reads: Sequence[VenueRead] | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        reads: Sequence[VenueRead] | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._settings = settings
         self._reads = (
             tuple(reads) if reads is not None else (self._binance, self._bybit, self._blofin)
         )
+        self._monotonic = monotonic
         self._binance_book: tuple[float, dict[str, object]] | None = None
+        self._binance_coins: frozenset[str] = frozenset()
+        self._blofin_book: tuple[float, dict[str, object]] | None = None
+        self._blofin_provider: Any = None
+        self._bybit_http: ReadOnlyHttpGetClient | None = None
+        self._bybit_down_until = 0.0
 
     def check(self, coin: str) -> CoinCheck:
         try:
@@ -189,6 +215,19 @@ class VenueCoinChecker:
                 return result
         return CoinCheck(True)
 
+    def is_known(self, coin: str) -> bool:
+        """Listed in a catalog this checker already holds (never reads the network)."""
+
+        if coin in self._binance_coins:
+            return True
+        book = self._blofin_book
+        return book is not None and coin in book[1]
+
+    def close(self) -> None:
+        if self._bybit_http is not None:
+            self._bybit_http.close()
+            self._bybit_http = None
+
     def _binance(self, coin: str) -> CoinCheck:
         from app.market_contracts.adapters.binance_rest_gate import process_binance_rest_gate
         from app.market_contracts.contract_discovery import fetch_binance_usdm_exchange_info
@@ -198,12 +237,13 @@ class VenueCoinChecker:
         )
 
         cached = self._binance_book
-        if cached is None or time.monotonic() - cached[0] > 600:
+        if cached is None or self._monotonic() - cached[0] > _CATALOG_TTL_SECONDS:
             try:
                 payload = fetch_binance_usdm_exchange_info(rest_gate=process_binance_rest_gate())
             except ContractProviderUnreachableError:
                 return CoinCheck(False, f"I couldn't reach Binance to check {coin}.")
-            cached = self._binance_book = (time.monotonic(), payload)
+            cached = self._binance_book = (self._monotonic(), payload)
+            self._binance_coins = _binance_coins(payload)
         try:
             contract_from_binance_exchange_info(cached[1], requested_symbol=f"{coin}USDT")
         except Exception:
@@ -213,42 +253,91 @@ class VenueCoinChecker:
     def _bybit(self, coin: str) -> CoinCheck:
         from app.market_contracts.provider_contracts import contract_from_bybit_instruments
 
-        url = self._settings.bybit_perpetual_base_url.rstrip("/") + "/v5/market/instruments-info"
+        unreachable = CoinCheck(False, f"I couldn't reach Bybit to check {coin}.")
+        if self._monotonic() < self._bybit_down_until:
+            return unreachable
         try:
-            response = httpx.get(
-                url,
-                params={"category": "linear", "symbol": f"{coin}USDT"},
-                timeout=8.0,
-                follow_redirects=False,
+            payload = self._bybit_client().get_json(
+                "/v5/market/instruments-info",
+                {"category": BYBIT_CATEGORY, "symbol": f"{coin}USDT"},
             )
-            payload = response.json() if response.status_code == 200 else None
-        except (httpx.HTTPError, ValueError):
-            payload = None
-        if not isinstance(payload, dict):
-            return CoinCheck(False, f"I couldn't reach Bybit to check {coin}.")
+        except Exception as exc:  # 403/451, 429/418, network, budget: all fail closed
+            self._bybit_down_until = self._monotonic() + _BYBIT_COOLDOWN_SECONDS
+            logger.info("telegram_watchlist_bybit_read_failed", error_class=type(exc).__name__)
+            return unreachable
+        if not isinstance(payload, dict) or str(payload.get("retCode", "")) != "0":
+            self._bybit_down_until = self._monotonic() + _BYBIT_COOLDOWN_SECONDS
+            return unreachable
         try:
             contract_from_bybit_instruments(payload, requested_symbol=f"{coin}USDT")
         except Exception:
             return CoinCheck(False, f"{coin} isn't a trading USDT perpetual on Bybit.")
         return CoinCheck(True)
 
-    def _blofin(self, coin: str) -> CoinCheck:
-        from app.providers.exchange.governed_blofin import demo_instrument_terms
-        from app.telegram_trade_instructions.executor import governed_demo_provider_factory
-
-        try:
-            provider = governed_demo_provider_factory(self._settings)()
-            payload = provider._client.request(
-                "GET", "/api/v1/market/instruments", params={"instId": f"{coin}-USDT"}
+    def _bybit_client(self) -> ReadOnlyHttpGetClient:
+        if self._bybit_http is None:
+            self._bybit_http = ReadOnlyHttpGetClient(
+                base_url=self._settings.bybit_perpetual_base_url,
+                timeout_seconds=8.0,
+                allowed_hosts=BYBIT_ALLOWED_HOSTS,
+                allowed_paths=BYBIT_ALLOWED_PATHS,
+                failure_label="Bybit USDT perpetual",
+                max_retries=0,
+                fail_fast_rate_limits=True,
+                weight_per_minute=240,
             )
+        return self._bybit_http
+
+    def _blofin(self, coin: str) -> CoinCheck:
+        try:
+            listed = self._blofin_listing()
         except Exception as exc:
             logger.info("telegram_watchlist_blofin_read_failed", error_class=type(exc).__name__)
             return CoinCheck(False, f"I couldn't read {coin} on BloFin.")
-        try:
-            demo_instrument_terms(payload, symbol=f"{coin}USDT")
-        except Exception:
+        if coin not in listed:
             return CoinCheck(False, f"{coin} isn't a USDT perpetual on BloFin.")
         return CoinCheck(True)
+
+    def _blofin_listing(self) -> dict[str, object]:
+        """Live linear USDT perpetuals on BloFin (base coin -> instrument), one public read.
+
+        One demo client serves every read (it opens and closes its own connection per
+        request), and the instrument list is kept for ten minutes."""
+
+        cached = self._blofin_book
+        if cached is not None and self._monotonic() - cached[0] <= _CATALOG_TTL_SECONDS:
+            return cached[1]
+        if self._blofin_provider is None:
+            from app.providers.exchange.blofin_account import BloFinAccountProvider
+            from app.providers.exchange.factory import build_blofin_client
+
+            self._blofin_provider = BloFinAccountProvider(build_blofin_client(self._settings))
+        listed: dict[str, object] = {}
+        for item in self._blofin_provider.get_instruments():
+            if (
+                item.active
+                and item.quote_currency == "USDT"
+                and item.instrument_type in {"SWAP", "PERPETUAL"}
+                and item.inst_id == f"{item.base_currency}-USDT"
+            ):
+                listed[item.base_currency] = item
+        self._blofin_book = (self._monotonic(), listed)
+        return listed
+
+
+def _binance_coins(payload: dict[str, object]) -> frozenset[str]:
+    rows = payload.get("symbols")
+    if not isinstance(rows, list):
+        return frozenset()
+    return frozenset(
+        str(row["baseAsset"])
+        for row in rows
+        if isinstance(row, dict)
+        and row.get("status") == "TRADING"
+        and row.get("contractType") == "PERPETUAL"
+        and row.get("quoteAsset") == "USDT"
+        and row.get("baseAsset")
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -348,7 +437,11 @@ class WatchlistControlStore:
         self._session.commit()
         return AppliedChange(change_id, plan.before, config_slots(config), config.revision)
 
-    def undo(self, change_id: UUID) -> UndoOutcome:
+    def _undo_target(
+        self, change_id: UUID
+    ) -> tuple[UndoOutcome, None] | tuple[None, tuple[tuple[str, bool], ...]]:
+        """The slots an undo would restore, or the outcome that already stops it."""
+
         row = self._session.get(AuditLog, change_id)
         if (
             row is None
@@ -357,11 +450,26 @@ class WatchlistControlStore:
             or not isinstance(row.before, dict)
             or not isinstance(row.after, dict)
         ):
-            return UndoOutcome("not_found")
+            return UndoOutcome("not_found"), None
+        if self.load().revision != row.after.get("revision"):
+            return UndoOutcome("changed_since"), None
+        return None, tuple((str(s), bool(e)) for s, e in row.before.get("slots", []))
+
+    def undo_readds(self, change_id: UUID) -> UndoOutcome | tuple[str, ...]:
+        """Coins an undo would watch again that are not watched now (they need the same
+        venue check as a forward change), or the outcome that already stops the undo."""
+
+        stopped, restore = self._undo_target(change_id)
+        if stopped is not None or restore is None:
+            return stopped or UndoOutcome("not_found")
+        now = watched(config_slots(self.load()))
+        return tuple(coin for coin in watched(restore) if coin not in now)
+
+    def undo(self, change_id: UUID) -> UndoOutcome:
+        stopped, restore = self._undo_target(change_id)
+        if stopped is not None or restore is None:
+            return stopped or UndoOutcome("not_found")
         current = self.load()
-        if current.revision != row.after.get("revision"):
-            return UndoOutcome("changed_since")
-        restore = tuple((str(s), bool(e)) for s, e in row.before.get("slots", []))
         plan = WatchlistPlan(before=config_slots(current), after=restore, removed=(), added=())
         try:
             applied = self.apply(plan, expected_revision=current.revision, action="undo")

@@ -20,6 +20,7 @@ LLM brain calls as tools (``watchlist_replace(coins_out, coins_in)`` and so on).
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -65,6 +66,7 @@ KNOWN_COINS = frozenset(
 _NOT_COINS = frozenset(
     {"i", "ok", "okay", "tp", "sl", "pnl", "usd", "usdt", "the", "a", "and", "or", "it", "all"}
 )
+_TARGET_LABEL = re.compile(r"^(?:tp|sl|r)\d+$")  # TP1, SL2, R3: trade levels, never coins
 _SUFFIXES = ("usdt-perp", "usdtperp", "-usdt", "/usdt", "usdt", "-perp", "perp", ".p")
 _COIN_SHAPE = re.compile(r"^[a-z0-9]{2,12}$")
 _SEPARATORS = re.compile(r"\s*(?:,|&|\+|\band\b)\s*")
@@ -133,7 +135,7 @@ def coin_token(raw: str, original: str | None = None) -> str | None:
             token = token[: -len(suffix)]
             suffixed = True
             break
-    if not _COIN_SHAPE.match(token) or token in _NOT_COINS:
+    if not _COIN_SHAPE.match(token) or token in _NOT_COINS or _TARGET_LABEL.match(token):
         return None
     typed = (original or raw).strip().lstrip("$")
     capitals = typed[:1].isalpha() and typed.upper() == typed
@@ -142,8 +144,26 @@ def coin_token(raw: str, original: str | None = None) -> str | None:
     return None
 
 
-def _coin_list(fragment: str, original_text: str) -> tuple[str, ...] | None:
-    """Coins in ``SOL and LINK`` / ``SOL, LINK & ARB``; None when any part is not a coin."""
+KnownCoin = Callable[[str], bool]
+
+
+def _explicit_coin(raw: str) -> bool:
+    """A token that names a coin without needing a catalog: well known, ``$sol`` or suffixed."""
+
+    token = raw.strip().lower()
+    if token.startswith("$") or token in KNOWN_COINS:
+        return True
+    return any(token.endswith(suffix) and len(token) > len(suffix) + 1 for suffix in _SUFFIXES)
+
+
+def _coin_list(
+    fragment: str, original_text: str, known: KnownCoin | None = None
+) -> tuple[str, ...] | None:
+    """Coins in ``SOL and LINK`` / ``SOL, LINK & ARB``; None when any part is not a coin.
+
+    With ``known``, a word that is only coin-shaped (typed in capitals, such as ``TP2``)
+    must also be a coin the caller knows (a catalog or the current watchlist).
+    """
 
     fragment = _LIST_TAIL.sub("", fragment.strip())
     parts = [part for part in _SEPARATORS.split(fragment) if part.strip()]
@@ -160,12 +180,17 @@ def _coin_list(fragment: str, original_text: str) -> tuple[str, ...] | None:
         coin = coin_token(words[0], originals.get(words[0]))
         if coin is None:
             return None
+        if known is not None and not _explicit_coin(words[0]) and not known(coin):
+            return None
         coins.append(coin)
     return tuple(coins)
 
 
-def parse_control(text: str) -> ControlIntent | None:
-    """A control intent for an exact command form, else None (not ours)."""
+def parse_control(text: str, known: KnownCoin | None = None) -> ControlIntent | None:
+    """A control intent for an exact command form, else None (not ours).
+
+    ``known`` (optional) says whether a coin-shaped word is really a coin; it is asked
+    only for words not recognised by themselves, so a plain ``add SOL`` never needs it."""
 
     if not text or len(text) > MAX_COMMAND_LENGTH:
         return None
@@ -175,18 +200,21 @@ def parse_control(text: str) -> ControlIntent | None:
             return StatusQuery(kind)
     if question:
         return None  # "should I watch SOL?" or "add SOL?" is a question for the chat
-    change = _change(value, text)
+    change = _change(value, text, known)
     if change is None:
         return None
     return _checked(change)
 
 
-def _change(value: str, original: str) -> WatchlistChange | None:
+def _change(value: str, original: str, known: KnownCoin | None) -> WatchlistChange | None:
     for pattern, order in _CHANGE_FORMS:
         found = pattern.match(value)
         if found is None:
             continue
-        first, second = _coin_list(found["a"], original), _coin_list(found["b"], original)
+        first, second = (
+            _coin_list(found["a"], original, known),
+            _coin_list(found["b"], original, known),
+        )
         if first is None or second is None:
             return None
         if order == "in_out":
@@ -194,11 +222,11 @@ def _change(value: str, original: str) -> WatchlistChange | None:
         return WatchlistChange(coins_out=first, coins_in=second)
     found = _REMOVE.match(value)
     if found is not None:
-        coins = _coin_list(found["a"], original)
+        coins = _coin_list(found["a"], original, known)
         return None if coins is None else WatchlistChange(coins_out=coins, coins_in=())
     found = _ADD.match(value)
     if found is not None:
-        coins = _coin_list(found["a"], original)
+        coins = _coin_list(found["a"], original, known)
         return None if coins is None else WatchlistChange(coins_out=(), coins_in=coins)
     return None
 

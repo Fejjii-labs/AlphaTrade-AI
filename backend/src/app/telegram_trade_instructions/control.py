@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal, Protocol
@@ -45,6 +45,7 @@ from app.telegram_trade_instructions.control_grammar import (
 from app.telegram_trade_instructions.control_watchlist import (
     UNDO_PREFIX,
     CoinChecker,
+    UndoOutcome,
     WatchlistControlStore,
     WatchlistRefusal,
     config_slots,
@@ -59,6 +60,7 @@ logger = structlog.get_logger(__name__)
 
 PROMPT_NAME = "telegram_control_intent"
 _NOT_CHANGED = "Watchlist not changed: "
+_NOT_READ = "I didn't catch that. Try: what's open? · P&L today? · status · watchlist"
 
 
 # --------------------------------------------------------------------------- #
@@ -161,14 +163,21 @@ _STATUS_WORDS = re.compile(
     r"kill ?switch|status|watching|watchlist|doing today|made today|up today|down today)(?!\w)",
     re.IGNORECASE,
 )
-_SIDE_AND_NUMBER = re.compile(r"(?<!\w)(?:long|short|buy|sell)(?!\w).*\d", re.IGNORECASE)
+# A message that gives, closes or moves a trade (or names a side or a stop/target) is never a
+# status question, whatever else it says: it goes to the trade path or to chat.
+_TRADE_WORDS = re.compile(
+    r"(?<!\w)(?:long|short|buy|sell|close|closing|exit|enter|flip|reduce|cancel|move|moving|"
+    r"trail|trailing|raise|lower|tighten|breakeven|stop[- ]?loss|take[- ]?profit|"
+    r"sl|tp\d?|market order|limit order)(?!\w)",
+    re.IGNORECASE,
+)
 
 
 def status_shaped(text: str) -> bool:
     return (
         0 < len(text) <= 160
         and _STATUS_WORDS.search(text) is not None
-        and _SIDE_AND_NUMBER.search(text) is None
+        and _TRADE_WORDS.search(text) is None
     )
 
 
@@ -208,12 +217,6 @@ class Replier(Protocol):
     def edit(self, *, message_id: str, text: str) -> None: ...
 
 
-@dataclass(slots=True)
-class _Cache:
-    text: str | None = None
-    intent: ControlIntent | None = None
-
-
 class TelegramControlCommands:
     """Claims exact control commands (and, with the LLM fallback, status questions)."""
 
@@ -237,7 +240,6 @@ class TelegramControlCommands:
         self._checker = checker
         self._llm = llm
         self._clock = clock
-        self._cache = _Cache()
 
     @property
     def watchlist_enabled(self) -> bool:
@@ -250,35 +252,46 @@ class TelegramControlCommands:
     # Routing ---------------------------------------------------------------- #
 
     def claims_message(self, text: str) -> bool:
-        return self._intent(text) is not None
+        """Is this message ours? Decided without the model: it runs before the controller's
+        sender, rate-limit and replay checks. A status wording only the model can read is
+        claimed when it looks like one (``status_shaped``); the model runs in
+        ``handle_message``, after those checks."""
+
+        return self._grammar_intent(text) is not None or self._llm_candidate(text)
 
     def is_instruction_callback(self, data: str | None) -> bool:
         return self.watchlist_enabled and bool(data) and str(data).startswith(UNDO_PREFIX)
 
-    def _intent(self, text: str) -> ControlIntent | None:
-        if self._cache.text == text:
-            return self._cache.intent
-        intent = self._read(text)
-        self._cache = _Cache(text=text, intent=intent)
-        return intent
-
-    def _read(self, text: str) -> ControlIntent | None:
+    def _grammar_intent(self, text: str) -> ControlIntent | None:
         if not (self.watchlist_enabled or self.status_enabled):
             return None
-        intent = parse_control(text)
+        intent = parse_control(text, self._known_coin)
         if isinstance(intent, StatusQuery):
             allowed = self.status_enabled or (intent.kind == "watching" and self.watchlist_enabled)
             return intent if allowed else None
         if intent is not None:
             return intent if self.watchlist_enabled else None
-        if (
+        return None
+
+    def _llm_candidate(self, text: str) -> bool:
+        return (
             self._llm is not None
             and self.status_enabled
             and self._settings.telegram_status_llm_fallback_enabled
             and status_shaped(text)
-        ):
-            return self._llm.read(text)
-        return None
+        )
+
+    def _known_coin(self, coin: str) -> bool:
+        """A coin-shaped word counts when a venue catalog lists it or it is watched now."""
+
+        if self._checker.is_known(coin):
+            return True
+        try:
+            with self._sessions() as session:
+                return coin in watched(config_slots(self._store(session).load()))
+        except Exception:
+            logger.warning("telegram_control_watchlist_read_failed", exc_info=True)
+            return False
 
     def handle_message(
         self,
@@ -289,10 +302,14 @@ class TelegramControlCommands:
         sent_at_epoch: int | None = None,
         received_monotonic: float | None = None,
     ) -> bool:
-        intent = self._intent(text)
-        self._cache = _Cache()
+        intent = self._grammar_intent(text)
         if intent is None:
-            return False
+            if not self._llm_candidate(text) or self._llm is None:
+                return False
+            intent = self._llm.read(text)  # the controller's checks have passed by now
+            if intent is None:
+                self._replier.send(text=_NOT_READ)
+                return True
         reply = self.run(intent)
         self._replier.send(text=reply.text, keyboard=reply.keyboard)
         logger.info("telegram_control_command", kind=type(intent).__name__)
@@ -370,10 +387,12 @@ class TelegramControlCommands:
             except WatchlistValidationError as exc:
                 session.rollback()
                 return ControlReply(_NOT_CHANGED + str(exc))
-            still_open = self._open_coins(session, coins_out)
+            venues = self._open_venues(session, coins_out)
         keyboard = undo_keyboard(self._settings, self._organization_id, applied.change_id)
         return ControlReply(
-            format_changed(watched(plan.before), watched(applied.after), coins_out, still_open),
+            format_changed(
+                watched(plan.before), watched(applied.after), coins_out, tuple(venues), venues
+            ),
             keyboard,
         )
 
@@ -381,6 +400,11 @@ class TelegramControlCommands:
         change_id = parse_undo_callback(self._settings, self._organization_id, data)
         if change_id is None or not self.watchlist_enabled:
             self._replier.answer_callback(callback_query_id=callback_query_id, text="Not found.")
+            return
+        refusal = self._undo_refusal(change_id)
+        if refusal is not None:
+            self._replier.answer_callback(callback_query_id=callback_query_id, text="Can't undo.")
+            self._replier.send(text=f"Can't undo: {refusal}")
             return
         with self._sessions() as session:
             store = self._store(session)
@@ -405,6 +429,22 @@ class TelegramControlCommands:
             return
         self._replier.answer_callback(callback_query_id=callback_query_id, text="Not found.")
 
+    def _undo_refusal(self, change_id: UUID) -> str | None:
+        """Why an Undo may not run, by the rules of a forward change: paper only, and every
+        coin it would watch again must still pass the venue check."""
+
+        if self._settings.real_trading_enabled or self._settings.enable_real_trading:
+            return "watchlist changes stay paper-only."
+        with self._sessions() as session:
+            readds = self._store(session).undo_readds(change_id)
+        if isinstance(readds, UndoOutcome):
+            return None  # not found / changed since: `undo` answers those itself
+        for coin in readds:
+            verdict = self._checker.check(coin)
+            if not verdict.ok:
+                return verdict.reason or f"{coin} is unavailable."
+        return None
+
     def _store(self, session: Session) -> WatchlistControlStore:
         return WatchlistControlStore(
             session,
@@ -413,9 +453,11 @@ class TelegramControlCommands:
             clock=self._clock,
         )
 
-    def _open_coins(self, session: Session, coins: Sequence[str]) -> tuple[str, ...]:
+    def _open_venues(self, session: Session, coins: Sequence[str]) -> dict[str, str | None]:
+        """Removed coins that still have an open trade, with the venue it runs on."""
+
         if not coins:
-            return ()
+            return {}
         try:
             positions = status_view.read_open_positions(
                 session,
@@ -423,11 +465,23 @@ class TelegramControlCommands:
                 organization_id=self._organization_id,
                 user_id=self._user_id,
             )
+            venue_by_trade = status_view.read_trade_venues(
+                session, [item.trade_id for item in positions.items if item.kind == "bot"]
+            )
         except Exception:
             logger.warning("telegram_control_open_positions_failed", exc_info=True)
-            return ()
-        held = {status_view._coin(item.symbol) for item in positions.items}
-        return tuple(coin for coin in coins if coin in held)
+            return {}
+        found: dict[str, str | None] = {}
+        for item in positions.items:
+            coin = status_view._coin(item.symbol)
+            if coin not in coins:
+                continue
+            venue = "BloFin" if item.kind == "manual" else venue_by_trade.get(item.trade_id)
+            if found.get(coin) in (None, venue):
+                found[coin] = venue
+            else:
+                found[coin] = None  # two open trades on different venues
+        return {coin: found[coin] for coin in coins if coin in found}
 
     # Status ----------------------------------------------------------------- #
 
@@ -484,7 +538,11 @@ def format_changed(
     after: Sequence[str],
     removed: Sequence[str],
     still_open: Sequence[str],
+    venues: Mapping[str, str | None] | None = None,
 ) -> str:
+    """The reply to a change. ``venues`` names where each still-open trade runs ("BloFin",
+    "paper"); a venue that is unknown gets wording that claims no venue."""
+
     lines = [
         "✅ Watchlist updated",
         f"Was: {', '.join(before) or 'nothing'}",
@@ -494,9 +552,10 @@ def format_changed(
         if still_open:
             names = ", ".join(still_open)
             trades = "trade keeps" if len(still_open) == 1 else "trades keep"
+            where = _where_exits_stay({(venues or {}).get(coin) for coin in still_open})
             lines.append(
-                f"Your open {names} {trades} being managed: stop and targets stay on "
-                "BloFin. The watchlist only decides where the bot looks for new entries."
+                f"Your open {names} {trades} being managed: stop and targets stay {where}. "
+                "The watchlist only decides where the bot looks for new entries."
             )
         else:
             lines.append(
@@ -505,6 +564,14 @@ def format_changed(
             )
     lines.append("Tap Undo to put it back.")
     return "\n".join(lines)
+
+
+def _where_exits_stay(venues: set[str | None]) -> str:
+    if venues == {"BloFin"}:
+        return "on BloFin"
+    if venues == {"paper"}:
+        return "in the paper simulator"
+    return "where they are"
 
 
 # --------------------------------------------------------------------------- #
@@ -608,7 +675,11 @@ def sample_exchange() -> list[tuple[Literal["owner", "bot"], str, str | None]]:
     after = ("BTC", "ZEC", "ETH", "SOL", "LINK")
     return [
         ("owner", "Watch SOL and LINK instead of TAO and HYPE", None),
-        ("bot", format_changed(before, after, ("TAO", "HYPE"), ("TAO",)), "Undo"),
+        (
+            "bot",
+            format_changed(before, after, ("TAO", "HYPE"), ("TAO",), {"TAO": "BloFin"}),
+            "Undo",
+        ),
         ("owner", "what's open?", None),
         ("bot", status_view.format_open(positions), None),
         ("owner", "P&L today?", None),

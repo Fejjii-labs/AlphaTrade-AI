@@ -228,9 +228,15 @@ def test_planning_refusals() -> None:
 
 
 class FakeChecker:
-    def __init__(self, unknown: tuple[str, ...] = ("FAKE",)) -> None:
-        self.unknown = unknown
+    def __init__(
+        self, unknown: tuple[str, ...] = ("FAKE",), not_listed: tuple[str, ...] = ("TP1", "TP2")
+    ) -> None:
+        self.unknown = unknown  # refused by the venue check
+        self.not_listed = not_listed  # not in any catalog: capitalised words that aren't coins
         self.checked: list[str] = []
+
+    def is_known(self, coin: str) -> bool:
+        return coin not in self.not_listed
 
     def check(self, coin: str) -> CoinCheck:
         self.checked.append(coin)
@@ -559,23 +565,61 @@ def test_llm_picks_a_status_reply_for_other_wordings(env: Env) -> None:
 
     reader = StatusIntentReader(complete=complete)
     handler, replier = _handler(env, llm=reader, telegram_status_llm_fallback_enabled=True)
-    assert _say(handler, "how's my profit looking for the day")
+    wording = "how's my profit looking for the day"
+    # Claiming is decided without the model; it runs only when the message is handled.
+    assert handler.claims_message(wording) and calls == []
+    assert handler.handle_message(update_id=1, message_id="m", text=wording)
     assert replier.sent[-1][0].startswith("P&L today (UTC)")
-    assert not handler.claims_message("are my trades doing ok vs the backtest")
-    assert not handler.claims_message("why is BTC pumping")  # not status-shaped: no call
+    assert calls == [wording]
+    # A wording the model reads as "other" gets a short pointer, never a guess.
+    assert _say(handler, "are my trades doing ok vs the backtest")
+    assert "I didn't catch that" in replier.sent[-1][0]
+    assert not handler.claims_message("why is BTC pumping")  # not status-shaped
     assert not handler.claims_message("long ETH 3100 sl 3000 if the trade looks good")
-    assert calls == [
-        "how's my profit looking for the day",
-        "are my trades doing ok vs the backtest",
-    ]
+    assert calls == [wording, "are my trades doing ok vs the backtest"]
     off, _ = _handler(env, llm=reader)  # fallback flag off
-    assert not off.claims_message("how's my profit looking for the day")
+    assert not off.claims_message(wording)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "what's open on ETH, long it now",
+        "how are my open trades, close the SOL one",
+        "any open positions? move my stop to breakeven",
+        "what's my pnl, then buy BTC",
+        "trades open now? sell half",
+    ],
+)
+def test_mixed_status_and_trade_wordings_are_not_claimed(env: Env, text: str) -> None:
+    calls: list[str] = []
+    reader = StatusIntentReader(complete=lambda m, p, c: calls.append(m) or '{"intent": "open"}')
+    handler, replier = _handler(env, llm=reader, telegram_status_llm_fallback_enabled=True)
+    assert not status_shaped(text)
+    assert not handler.claims_message(text)  # goes on to the trade path or to chat
+    assert not handler.handle_message(update_id=1, message_id="m", text=text)
+    assert calls == [] and replier.sent == []
 
 
 def test_status_shaped_gate() -> None:
     assert status_shaped("how are my open trades doing")
     assert not status_shaped("why is BTC pumping")
     assert not status_shaped("short SOL 190 sl 195 if the trade fails")
+    assert not status_shaped("what's open on ETH, long it now")
+
+
+def test_capitalised_levels_are_not_claimed_as_coins(env: Env) -> None:
+    handler, replier = _handler(env)
+    for text in ("remove TP2", "add TP1", "replace TP1 with TP2", "stop watching SL"):
+        assert not handler.claims_message(text), text
+    assert handler.claims_message("remove TAO")  # watched now
+    assert handler.claims_message("add SOL")  # well known
+    assert handler.claims_message("add FAKE")  # a catalog lists it; the venue check decides
+    assert handler.claims_message("add NEWUSDT") and handler.claims_message("add new-perp")
+    unlisted, _ = _handler(env, checker=FakeChecker(not_listed=("FRESH",)))
+    assert not unlisted.claims_message("add FRESH")
+    assert unlisted.claims_message("add FRESH2")
+    assert replier.sent == []
 
 
 # --------------------------------------------------------------------------- #
@@ -634,45 +678,222 @@ def test_venue_checker_reads_real_payload_shapes(env: Env, monkeypatch: pytest.M
     monkeypatch.setattr(contract_discovery, "fetch_binance_usdm_exchange_info", unreachable)
     assert not VenueCoinChecker(env.settings)._binance("SOL").ok
 
-    class Response:
-        status_code = 200
+    from app.market_contracts.adapters.bybit_usdt_perpetual import (
+        BYBIT_ALLOWED_HOSTS,
+        BYBIT_ALLOWED_PATHS,
+    )
+    from app.market_contracts.adapters.http import ReadOnlyHttpGetClient
 
-        @staticmethod
-        def json() -> dict[str, object]:
-            return {"result": {"category": "linear", "list": [
-                {"symbol": "SOLUSDT", "contractType": "LinearPerpetual", "quoteCoin": "USDT",
-                 "status": "Trading", "baseCoin": "SOL"}]}}  # fmt: skip
+    requests: list[httpx.Request] = []
 
-    monkeypatch.setattr(httpx, "get", lambda *a, **k: Response())
+    def bybit_client(respond: Any) -> ReadOnlyHttpGetClient:
+        def handle(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return respond(request)
+
+        return ReadOnlyHttpGetClient(
+            base_url="https://api.bybit.com",
+            timeout_seconds=2.0,
+            transport=httpx.MockTransport(handle),
+            allowed_hosts=BYBIT_ALLOWED_HOSTS,
+            allowed_paths=BYBIT_ALLOWED_PATHS,
+            max_retries=0,
+            fail_fast_rate_limits=True,
+            weight_per_minute=240,
+        )
+
+    def listed(request: httpx.Request) -> httpx.Response:
+        symbol = request.url.params["symbol"]
+        rows = (
+            [{"symbol": "SOLUSDT", "contractType": "LinearPerpetual", "quoteCoin": "USDT",
+              "status": "Trading", "baseCoin": "SOL"}]
+            if symbol == "SOLUSDT"
+            else []
+        )  # fmt: skip
+        return httpx.Response(
+            200, json={"retCode": 0, "result": {"category": "linear", "list": rows}}
+        )
+
+    clock = [1000.0]
+    checker = VenueCoinChecker(env.settings, monotonic=lambda: clock[0])
+    checker._bybit_http = bybit_client(listed)
     assert checker._bybit("SOL").ok
     assert not checker._bybit("LINK").ok
+    assert requests[0].url.path == "/v5/market/instruments-info"  # the budgeted market client
 
-    def down(*a: Any, **k: Any) -> Any:
+    # Blocked (403) or unreachable: refuse in clear words, then stop asking for a while.
+    requests.clear()
+    checker = VenueCoinChecker(env.settings, monotonic=lambda: clock[0])
+    checker._bybit_http = bybit_client(lambda request: httpx.Response(403))
+    unreachable = CoinCheck(False, "I couldn't reach Bybit to check SOL.")
+    assert checker._bybit("SOL") == unreachable
+    assert checker._bybit("SOL") == unreachable and len(requests) == 1
+    clock[0] += 301
+    assert checker._bybit("SOL") == unreachable and len(requests) == 2
+
+    def down(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("down")
 
-    monkeypatch.setattr(httpx, "get", down)
-    assert checker._bybit("SOL") == CoinCheck(False, "I couldn't reach Bybit to check SOL.")
+    checker = VenueCoinChecker(env.settings, monotonic=lambda: clock[0])
+    checker._bybit_http = bybit_client(down)
+    assert checker._bybit("SOL") == unreachable
+    checker.close()
 
-    class Client:
-        def __init__(self, rows: list[dict[str, object]]) -> None:
-            self.rows = rows
-            self.calls: list[tuple[str, str]] = []
-
-        def request(self, method: str, path: str, params: dict[str, str]) -> object:
-            self.calls.append((method, path))
-            return {"code": "0", "data": self.rows}
-
-    client = Client([])
+    class Item:
+        def __init__(self, base: str, *, quote: str = "USDT", active: bool = True) -> None:
+            self.base_currency, self.quote_currency, self.active = base, quote, active
+            self.inst_id = f"{base}-{quote}"
+            self.instrument_type = "SWAP"
 
     class Provider:
-        _client = client
+        reads = 0
 
-    monkeypatch.setattr(
-        "app.telegram_trade_instructions.executor.governed_demo_provider_factory",
-        lambda settings: lambda: Provider(),
+        def get_instruments(self) -> list[Item]:
+            Provider.reads += 1
+            return [Item("SOL"), Item("DEAD", active=False), Item("EUR", quote="USD")]
+
+    built: list[object] = []
+
+    def build_client(settings: object, **kwargs: object) -> object:
+        built.append(settings)
+        return object()
+
+    import app.providers.exchange.blofin_account as blofin_account
+
+    monkeypatch.setattr("app.providers.exchange.factory.build_blofin_client", build_client)
+    monkeypatch.setattr(blofin_account, "BloFinAccountProvider", lambda client: Provider())
+    checker = VenueCoinChecker(env.settings, monotonic=lambda: clock[0])
+    assert checker._blofin("SOL").ok
+    assert checker._blofin("DEAD") == CoinCheck(False, "DEAD isn't a USDT perpetual on BloFin.")
+    assert not checker._blofin("EUR").ok
+    # One demo client and one instrument read serve every coin; nothing is kept open.
+    assert len(built) == 1 and Provider.reads == 1
+    assert checker.is_known("SOL") and not checker.is_known("DEAD")
+    clock[0] += 601
+    assert checker._blofin("SOL").ok and Provider.reads == 2 and len(built) == 1
+
+    def refused(settings: object, **kwargs: object) -> object:
+        raise RuntimeError("no credentials")
+
+    monkeypatch.setattr("app.providers.exchange.factory.build_blofin_client", refused)
+    assert VenueCoinChecker(env.settings)._blofin("SOL") == CoinCheck(
+        False, "I couldn't read SOL on BloFin."
     )
-    assert checker._blofin("SOL") == CoinCheck(False, "SOL isn't a USDT perpetual on BloFin.")
-    assert client.calls == [("GET", "/api/v1/market/instruments")]  # reads only
+
+
+# --------------------------------------------------------------------------- #
+# Wording per trade venue, Undo rules, P&L figures
+# --------------------------------------------------------------------------- #
+
+
+def test_changed_reply_names_the_venue_each_open_trade_runs_on() -> None:
+    from app.telegram_trade_instructions.control import format_changed
+
+    def reply(venues: dict[str, str | None]) -> str:
+        return format_changed(("A",), ("B",), ("TAO",), tuple(venues), venues)
+
+    assert "stop and targets stay on BloFin." in reply({"TAO": "BloFin"})
+    paper = reply({"TAO": "paper"})
+    assert "stop and targets stay in the paper simulator." in paper and "BloFin" not in paper
+    unknown = reply({"TAO": None})
+    assert "stop and targets stay where they are." in unknown and "BloFin" not in unknown
+    assert "BloFin" not in format_changed(("A",), ("B",), ("TAO",), ("TAO",))
+
+
+def test_open_trade_on_the_paper_venue_is_worded_as_paper(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handler, replier = _handler(env)
+    assert _say(handler, "replace HYPE with SOL")
+    _bot_trade(env)
+    _feed(monkeypatch, "104")
+    with env.factory() as session:
+        [trade_id] = [
+            item.trade_id
+            for item in control_status.read_open_positions(
+                session, env.settings, organization_id=SOFIEN_ORG, user_id=SOFIEN_USER
+            ).items
+        ]
+        assert control_status.read_trade_venues(session, [trade_id]) == {trade_id: "BloFin"}
+    monkeypatch.setattr(
+        control_status, "read_trade_venues", lambda session, ids: dict.fromkeys(ids, "paper")
+    )
+    assert _say(handler, "stop watching SOL")
+    text = replier.sent[-1][0]
+    assert "stop and targets stay in the paper simulator." in text and "BloFin" not in text
+
+
+def test_undo_follows_the_rules_of_a_forward_change(env: Env) -> None:
+    checker = FakeChecker(unknown=())
+    handler, replier = _handler(env, checker=checker)
+    assert _say(handler, "stop watching TAO")
+    assert _say(handler, "add SOL")
+    assert _say(handler, "stop watching SOL")
+    data = _undo_data(replier)  # would watch SOL again
+    checker.checked.clear()
+    checker.unknown = ("SOL",)  # delisted since
+    handler.handle_callback(message_id="900", callback_query_id="cb", data=data)
+    assert replier.answers[-1] == "Can't undo."
+    assert replier.sent[-1][0] == "Can't undo: SOL isn't a trading USDT perpetual on Binance."
+    assert checker.checked == ["SOL"] and "SOL" not in _watched(env)
+    checker.unknown = ()
+    live, live_replier = _handler(
+        env, checker=checker, enable_real_trading=True
+    )  # real trading anywhere on: nothing changes
+    live.handle_callback(message_id="900", callback_query_id="cb", data=data)
+    assert live_replier.answers == ["Can't undo."], live_replier.answers
+    assert live_replier.sent[-1][0] == "Can't undo: watchlist changes stay paper-only."
+    assert "SOL" not in _watched(env)
+    handler.handle_callback(message_id="900", callback_query_id="cb", data=data)
+    assert replier.answers[-1] == "Undone." and "SOL" in _watched(env)
+    assert checker.checked == ["SOL", "SOL"]
+
+
+def test_day_pnl_matches_the_dashboard_and_the_equity_stop(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The figures come from the dashboard's own numbers and the equity stop's own verdict."""
+
+    from app.services.risk_policy.equity_stop import evaluate_equity_stop
+
+    command_id, _ = _bot_trade(env)
+    fill = {"event_kind": "fill", "fill_kind": "target"}
+    _exit(env, command_id, "f1", 5, **fill, leg_order=1, quantity=D("0.3"), price=D("110"))
+    _feed(monkeypatch, "104")
+    with env.factory() as session:
+        session.execute(sql("PRAGMA foreign_keys=OFF"))  # no execution account row
+        session.add(
+            BotRiskSettings(
+                id=1, risk_per_trade_pct=D("1"), daily_stop_pct=D("5"), grade_risk_overrides={},
+                grades_gate_entries=False, leverage=10, margin_mode="isolated",
+            )
+        )  # fmt: skip
+        session.add(
+            AccountRiskAccountingState(
+                organization_id=SOFIEN_ORG, account_id=ACCOUNT, max_notional=D("1000"),
+                max_daily_loss=D("100"), max_trade_slots=5, max_symbol_notional=D("1000"),
+                demo_equity_baseline=D("2000"), demo_equity_baseline_date=NOW.date(),
+                demo_equity_last=D("1937.5"), demo_equity_last_at=NOW,
+            )
+        )  # fmt: skip
+        session.commit()
+        positions = control_status.read_open_positions(
+            session, env.settings, organization_id=SOFIEN_ORG, user_id=SOFIEN_USER
+        )
+        day = control_status.read_day_pnl(
+            session, env.settings, organization_id=SOFIEN_ORG, positions=positions, now=NOW
+        )
+    [item] = positions.items
+    assert item.realized_pnl is not None and item.unrealized_pnl is not None
+    assert day.realised == item.realized_pnl == D("3.00")  # the dashboard's partial-exit $
+    assert day.unrealised == item.unrealized_pnl
+    verdict = evaluate_equity_stop(
+        threshold_percent=D("5"), grace=timedelta(0), baseline=D("2000"),
+        baseline_day=NOW.date(), equity=D("1937.5"), now=NOW,
+    )  # fmt: skip
+    assert verdict.drawdown_percent == D("3.125")
+    assert day.start_equity == D("2000")
+    assert day.budget_used_percent == D("3.12")  # the stop's 3.125, to two places (half even)
 
 
 # --------------------------------------------------------------------------- #
@@ -736,6 +957,166 @@ def test_controller_routes_control_commands_before_trade_instructions(
     assert control.callbacks == ["tw1:u:" + "0" * 32 + ":" + "0" * 16]
     assert instructions.messages == ["long ETH now sl 3120"]
     assert chat == ["should I watch SOL?"]
+
+
+class _CountingModel:
+    """A status model that records every call (it must never run before the checks)."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def __call__(self, message: str, prompt: Any, correlation: str) -> str:
+        self.calls.append(message)
+        return '{"intent": "status"}'
+
+
+def _control_world(
+    env: Env, updates: tuple[Any, ...]
+) -> tuple[Any, TelegramControlCommands, Any, _CountingModel, FakeReplier]:
+    """The activation controller with the real control handler (LLM fallback on) and a
+    fake trade-instruction handler behind it."""
+
+    from tests.test_telegram_paper_activation import _world
+    from tests.test_telegram_trade_instructions_routing import _FakeInstructions
+
+    model = _CountingModel()
+    handler, replier = _handler(
+        env, llm=StatusIntentReader(complete=model), telegram_status_llm_fallback_enabled=True
+    )
+    world = _world(updates=updates)
+    instructions = _FakeInstructions()
+    world.controller._control_commands = handler  # type: ignore[assignment]
+    world.controller._trade_instructions = instructions  # type: ignore[assignment]
+    world.controller.arm()
+    return world, handler, instructions, model, replier
+
+
+WORDING = "how's my profit looking for the day"
+
+
+def test_controller_ignores_a_non_owner_before_any_model_call(env: Env) -> None:
+    from tests.test_telegram_trade_instructions_routing import _message
+
+    world, _, instructions, model, replier = _control_world(
+        env,
+        (
+            _message(11, WORDING, user="someone-else"),
+            _message(12, "add SOL", user="someone-else"),
+            _message(13, "status", user="someone-else"),
+        ),
+    )
+    result = world.controller.poll_once()
+    assert (result.applied, result.rejected) == (0, 3)
+    assert model.calls == [] and replier.sent == [] and _watched(env) == DEFAULT
+    assert instructions.messages == []
+
+
+def test_controller_ignores_an_unbound_chat_before_any_model_call(env: Env) -> None:
+    from tests.test_telegram_trade_instructions_routing import _message
+
+    world, _, _, model, replier = _control_world(
+        env, (_message(21, WORDING, chat="999"), _message(22, "add SOL", chat="999"))
+    )
+    result = world.controller.poll_once()
+    assert (result.applied, result.rejected) == (0, 2)
+    assert model.calls == [] and replier.sent == [] and _watched(env) == DEFAULT
+
+
+def test_controller_replayed_update_is_a_no_op(env: Env) -> None:
+    from app.telegram_activation.controller import TelegramPaperActivation
+    from app.telegram_activation.cursor import InMemoryActivationCursorStore
+    from tests.test_telegram_trade_instructions_routing import _message
+
+    world, handler, _, model, replier = _control_world(
+        env, (_message(31, WORDING), _message(32, "stop watching TAO"))
+    )
+    first = world.controller.poll_once()
+    assert first.applied == 2 and model.calls == [WORDING] and len(replier.sent) == 2
+    # The cursor is lost, so both updates arrive again: the replay receipt stops them.
+    again = TelegramPaperActivation(
+        settings=world.settings,
+        agent=world.agent,
+        recipient=world.recipient,
+        clock=world.clock,
+        outbound_ready=True,
+        update_source=world.source,
+        cursor_store=InMemoryActivationCursorStore(),
+    )
+    again._control_commands = handler  # type: ignore[assignment]
+    again.arm()
+    replay = again.poll_once()
+    assert replay.replayed == 2 and replay.applied == 0
+    assert model.calls == [WORDING] and len(replier.sent) == 2  # no second model call or reply
+    assert _watched(env) == ("BTC", "ZEC", "ETH", "HYPE")  # TAO removed once
+
+
+def test_controller_rate_limited_update_is_deferred_without_a_model_call(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.telegram_security.errors import TelegramRateLimitedError
+    from tests.test_telegram_trade_instructions_routing import _message
+
+    world, _, _, model, replier = _control_world(env, (_message(41, WORDING),))
+
+    def limited(**kwargs: object) -> None:
+        raise TelegramRateLimitedError(scope="chat")
+
+    monkeypatch.setattr(world.agent.protocol, "receive_private_message", limited)
+    result = world.controller.poll_once()
+    assert (result.deferred, result.applied) == (1, 0)
+    assert model.calls == [] and replier.sent == []
+    cursor = world.controller.cursor_store.get_cursor(bot_id=world.recipient.bot_id)
+    assert cursor is None  # kept, so the update is fetched again later
+
+
+def test_controller_runs_the_model_only_after_the_checks_and_in_order(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.telegram_paper_agent.errors import PaperTelegramTenantError
+    from tests.test_telegram_trade_instructions_routing import _message
+
+    world, _, instructions, model, replier = _control_world(
+        env,
+        (
+            _message(51, "long ETH now sl 3120"),
+            _message(52, "what's open on ETH, long it now"),
+            _message(53, WORDING),
+            _message(54, "add TP1"),
+            _message(55, "status"),
+        ),
+    )
+    chat: list[str] = []
+
+    def _agent_message(**kwargs: object) -> None:
+        chat.append(str(kwargs.get("text")))
+        raise PaperTelegramTenantError("not under test")
+
+    monkeypatch.setattr(world.agent, "handle_inbound_message", _agent_message)
+    checked: list[str] = []
+    receive = world.agent.protocol.receive_private_message
+
+    def spy(**kwargs: Any) -> Any:
+        checked.append(f"checks:{kwargs['text']}")
+        return receive(**kwargs)
+
+    monkeypatch.setattr(world.agent.protocol, "receive_private_message", spy)
+    original = model.__call__
+
+    class Ordered(_CountingModel):
+        def __call__(self, message: str, prompt: Any, correlation: str) -> str:
+            checked.append(f"model:{message}")
+            return original(message, prompt, correlation)
+
+    world.controller._control_commands._llm = StatusIntentReader(complete=Ordered())  # type: ignore[union-attr]
+    world.controller.poll_once()
+    assert instructions.messages == ["long ETH now sl 3120"]  # trade path, not the model
+    assert chat == ["what's open on ETH, long it now", "add TP1"]  # trade-shaped or not a coin
+    assert len(replier.sent) == 2  # the model's reading, then the grammar's "status"
+    assert all(text.startswith("P&L today (UTC)") for text, _ in replier.sent)
+    assert checked.index(f"checks:{WORDING}") < checked.index(f"model:{WORDING}")
+    assert checked.count(f"model:{WORDING}") == 1 and not any(
+        item.startswith("model:") and WORDING not in item for item in checked
+    )
 
 
 def test_guest_sample_shows_the_commands_with_sample_data() -> None:
