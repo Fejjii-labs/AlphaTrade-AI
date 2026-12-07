@@ -31,7 +31,7 @@ from app.services.day_review_sim import PlanInput, SimResult, simulate
 
 SAMPLE_RUN_TITLE = "Stop to break-even after TP1 (sample)"
 SAMPLE_RUN_FILE = "frontend/public/research-lab/sample/sample-run.json"
-SAMPLE_COINS = ("BTCUSDT", "ETHUSDT", "ZECUSDT", "TAOUSDT", "HYPEUSDT")
+SAMPLE_COINS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "ZECUSDT")
 _TIMEFRAMES = {"15m": 15, "30m": 30, "1h": 60}
 _SEED = 20261206
 _FIRST = datetime(2026, 11, 13, tzinfo=UTC)

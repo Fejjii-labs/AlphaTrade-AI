@@ -28,7 +28,7 @@ Research (read-only, sample data only):
   candles; the candle route answers a guest with those candles, never an exchange read.
 - **Ideas** shows three made-up sample ideas (`services/research_ideas_sample.py`).
 - **Results** lists the real lab runs (public, static) without charts, plus a **Sample run (demo)**
-  section: made-up Nested trades on the same sample candles (BTC, ETH, ZEC, TAO, HYPE), replayed with
+  section: made-up Nested trades on the same sample candles (BTC, ETH, SOL, XRP, ZEC), replayed with
   the current ladder and with the sample idea "Stop to break-even after TP1"
   (`services/research_results_sample.py`, committed as
   `frontend/public/research-lab/sample/sample-run.json`; regenerate with
