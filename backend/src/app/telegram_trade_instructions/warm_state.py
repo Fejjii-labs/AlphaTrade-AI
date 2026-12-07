@@ -282,6 +282,11 @@ class WarmDemoState:
         equity = account.balance.equity
         return equity if isinstance(equity, Decimal) else None
 
+    def tick_size(self, instrument: str) -> Decimal | None:
+        with self._lock:
+            stamped = self._instrument.get(instrument)
+        return None if stamped is None else stamped.value.tick
+
     def contract_multiplier(self, instrument: str) -> Decimal | None:
         with self._lock:
             stamped = self._instrument.get(instrument)

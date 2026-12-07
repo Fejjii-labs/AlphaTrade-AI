@@ -3106,11 +3106,14 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         # The owner's "Close now": runs under the kill switch, pause and loss lock.
         close = self._demo_close(session, command)
         close_requested = close.open
-        before: DemoExitRecord | None = None
+        recorder: _AddedRecorder | None = None
         try:
-            store = self._demo_ladder_store(session, command, terms)
+            store: DemoExitStore = self._demo_ladder_store(session, command, terms)
             if demo_ladder_pages_enabled(self._settings):
-                before = store.load(command.id)  # what is new after the step gets a message
+                # What this step newly records gets a message (nothing a replay,
+                # a restart or a competing worker recorded).
+                recorder = _AddedRecorder(store)
+                store = recorder
             backup_stop = bool(getattr(self._settings, "governed_demo_ladder_backup_stop", False))
             # With the backup stop off, nothing changes: no entry identity is passed.
             venue = (
@@ -3170,8 +3173,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             ",".join(report.placed),
             ",".join(report.alerts),
         )
-        if before is not None:
-            self._queue_ladder_update(session, command, plan, terms, before, store)
+        if recorder is not None:
+            self._queue_ladder_update(session, command, plan, terms, recorder)
         if close_requested:
             self._follow_owner_close(
                 session, command, plan, report, now, close.stuck_since, close.stuck_spells
@@ -3320,8 +3323,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         command: ExecutionCommand,
         plan: PlanRevision,
         terms: PartialExitTerms,
-        before: DemoExitRecord,
-        store: DemoExitStore,
+        recorder: _AddedRecorder,
     ) -> None:
         """Queue the take-profit / stop update for what this step newly recorded.
 
@@ -3332,13 +3334,14 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         """
 
         try:
-            after = store.load(command.id)
+            after = recorder.load(command.id)
             state = rebuild_position_state(
                 terms.open_state(), fills=after.fills, stop_moves=after.stop_moves
             )
+            # Everything recorded but not added by this step counts as already announced.
             update = ladder_update(
-                before_fill_ids=frozenset(fill.fill_id for fill in before.fills),
-                before_move_keys=frozenset(move.key for move in before.stop_moves),
+                before_fill_ids=frozenset(f.fill_id for f in after.fills) - recorder.fill_ids,
+                before_move_keys=frozenset(m.key for m in after.stop_moves) - recorder.move_keys,
                 after=state,
             )
             if update is None:
@@ -4149,6 +4152,35 @@ def _page_ladder_stopped(
         return
     _STOPPED_PAGED.add((command.id, problem))
     _alert_ladder_problem(settings, session, command, plan, problem)
+
+
+class _AddedRecorder:
+    """Wraps the exit store and remembers what THIS step's ``save`` newly added.
+
+    "New" for the take-profit / stop message must mean "this step inserted it", not
+    "it was missing from a snapshot read before the step". The step does venue I/O
+    between that early read and its save; a second worker that records the same fill
+    meanwhile would otherwise make this one announce it again (two identical "TP2
+    hit" messages in the same minute). Each ``save`` first re-reads the record (the
+    same view the repository's idempotent append uses), so a fill another worker
+    already recorded is not added here.
+    """
+
+    def __init__(self, inner: DemoExitStore) -> None:
+        self._inner = inner
+        self.fill_ids: set[str] = set()
+        self.move_keys: set[str] = set()
+
+    def load(self, command_id: UUID) -> DemoExitRecord:
+        return self._inner.load(command_id)
+
+    def save(self, command_id: UUID, record: DemoExitRecord) -> None:
+        current = self._inner.load(command_id)
+        known_fills = {fill.fill_id for fill in current.fills}
+        known_moves = {move.key for move in current.stop_moves}
+        self.fill_ids |= {f.fill_id for f in record.fills if f.fill_id not in known_fills}
+        self.move_keys |= {m.key for m in record.stop_moves if m.key not in known_moves}
+        self._inner.save(command_id, record)
 
 
 def _clear_ladder_stopped(command_id: UUID) -> None:

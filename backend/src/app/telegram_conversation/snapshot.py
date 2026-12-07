@@ -1,0 +1,117 @@
+"""A compact picture of the account for the brain: what is open, armed and risky.
+
+Read-only and best-effort: each source may be missing or fail, and the snapshot
+then simply leaves that part out. It is data for the brain to quote ("how's my
+ETH trade?"); nothing in it is an instruction.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+import structlog
+
+from app.telegram_conversation.services import ConversationServices
+from app.telegram_trade_instructions import messages
+
+logger = structlog.get_logger(__name__)
+
+_MAX_PRICE_COINS = 4
+_MAX_ITEMS = 12
+
+PositionsSource = Callable[[], list[dict[str, Any]]]
+HoldSource = Callable[[], str | None]
+
+
+@dataclass(slots=True)
+class Snapshot:
+    data: dict[str, Any] = field(default_factory=dict)
+
+    def summary(self) -> str:
+        """The same facts as plain words (used when a model reply quotes a number it
+        cannot back)."""
+
+        lines: list[str] = []
+        armed = self.data.get("armed") or []
+        trades = self.data.get("open_trades") or []
+        if armed:
+            lines.append("Armed: " + "; ".join(str(item["text"]) for item in armed))
+        if trades:
+            lines.append(
+                "Open trades: "
+                + "; ".join(
+                    f"{t['coin']} {t['side']}, entry {t['entry']}, stop {t['stop']}" for t in trades
+                )
+            )
+        if not armed and not trades:
+            lines.append("Nothing armed and no open trades.")
+        if self.data.get("kill_switch"):
+            lines.append("The kill switch is on: no new entries.")
+        if self.data.get("daily_loss_limit_reached"):
+            lines.append("The daily loss limit is reached: no new entries today.")
+        return "\n".join(lines)
+
+
+class SnapshotBuilder:
+    def __init__(
+        self,
+        *,
+        services: ConversationServices,
+        clock: Callable[[], datetime],
+        positions: PositionsSource | None = None,
+        hold_reason: HoldSource | None = None,
+    ) -> None:
+        self._services = services
+        self._clock = clock
+        self._positions = positions
+        self._hold_reason = hold_reason
+
+    def build(self, mentioned: set[str]) -> Snapshot:
+        services = self._services
+        data: dict[str, Any] = {
+            "time_utc": self._clock().strftime("%Y-%m-%d %H:%M"),
+            "watched_coins": sorted(services.coins),
+        }
+        coins: list[str] = sorted(mentioned)
+        try:
+            views = services.open_views()
+        except Exception:
+            logger.warning("telegram_conversation_snapshot_armed_failed", exc_info=True)
+            views = []
+        data["armed"] = [
+            {
+                "coin": view.coin,
+                "side": view.side,
+                "state": view.state,
+                "text": messages.summary(view),
+            }
+            for view in views[:_MAX_ITEMS]
+        ]
+        trades: list[dict[str, Any]] = []
+        if self._positions is not None:
+            try:
+                trades = self._positions()[:_MAX_ITEMS]
+            except Exception:
+                logger.warning("telegram_conversation_snapshot_positions_failed", exc_info=True)
+        data["open_trades"] = trades
+        for coin in [v.coin for v in views] + [str(t.get("coin", "")) for t in trades]:
+            if coin and coin not in coins:
+                coins.append(coin)
+        prices: dict[str, str] = {}
+        for coin in coins[:_MAX_PRICE_COINS]:
+            price = services.reference_price(coin)
+            if price is not None:
+                prices[coin] = messages.format_price(price)
+        data["prices"] = prices
+        hold = None
+        if self._hold_reason is not None:
+            try:
+                hold = self._hold_reason()
+            except Exception:
+                logger.warning("telegram_conversation_snapshot_hold_failed", exc_info=True)
+        data["kill_switch"] = hold == "kill_switch"
+        data["daily_loss_limit_reached"] = hold == "daily_loss_lock"
+        return Snapshot(data)

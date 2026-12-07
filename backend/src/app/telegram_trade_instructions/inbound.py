@@ -17,13 +17,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID
 
 import httpx
 import structlog
 
 from app.core.config import Settings
+from app.core.prompt_registry import PromptRecord
 from app.db.telegram_trade_instructions import (
     OPEN_STATES,
     STATE_ANSWERED,
@@ -41,6 +42,7 @@ from app.telegram_trade_instructions.contracts import (
     ListCommand,
     NeedsInput,
     NotAnInstruction,
+    ParseOutcome,
     RiskSpec,
     TradeInstruction,
 )
@@ -60,6 +62,20 @@ if TYPE_CHECKING:
     from app.telegram_trade_instructions.alert_hook import AlertHook
 
 logger = structlog.get_logger(__name__)
+
+
+class ConversationHandler(Protocol):
+    """The conversational router (``app.telegram_conversation``); owns every owner message."""
+
+    def handle_message(
+        self,
+        *,
+        update_id: int,
+        message_id: str | None,
+        text: str,
+        received_monotonic: float | None = None,
+        sent_at_epoch: int | None = None,
+    ) -> bool: ...
 
 
 class StageClock:
@@ -179,6 +195,63 @@ class TradeInstructionInbound:
         self._clock = clock
         self._llm = llm
         self._catalog = catalog
+        self._conversation: ConversationHandler | None = None
+        # Owner control and strategy handlers the conversation's intents call (the
+        # controller keeps its own exact-command routing to the same objects).
+        self._control: Any = None
+        self._strategy: Any = None
+
+    def attach_control(self, *, control: Any = None, strategy: Any = None) -> None:
+        """The watchlist/status handler and the strategy-control hook (for brain intents)."""
+
+        self._control = control
+        self._strategy = strategy
+
+    @property
+    def control(self) -> Any:
+        return self._control
+
+    @property
+    def strategy(self) -> Any:
+        return self._strategy
+
+    @property
+    def alerts(self) -> AlertHook | None:
+        return self._alerts
+
+    @property
+    def settings(self) -> Settings:
+        return self._settings
+
+    def attach_conversation(self, conversation: ConversationHandler | None) -> None:
+        """Route every owner message through the conversational brain (flag on)."""
+
+        self._conversation = conversation
+
+    @property
+    def conversation_enabled(self) -> bool:
+        return self._conversation is not None
+
+    @property
+    def executor(self) -> InstructionExecutor | None:
+        return self._executor
+
+    @property
+    def store(self) -> InstructionStore:
+        return self._store
+
+    @property
+    def recipient(self) -> InstructionRecipient:
+        return self._recipient
+
+    def send_text(self, text: str, keyboard: dict[str, object] | None = None) -> None:
+        """A reply in the owner chat (the conversational router's answers), with an
+        optional inline keyboard (an Undo button)."""
+
+        self._replier.send(text=text, keyboard=keyboard)
+
+    def price_hint(self, coin: str) -> Decimal | None:
+        return self._price_hint(coin)
 
     @property
     def limits(self) -> InstructionLimits:
@@ -221,6 +294,8 @@ class TradeInstructionInbound:
         return value if isinstance(value, Decimal) else None
 
     def claims_message(self, text: str) -> bool:
+        if self._conversation is not None:
+            return bool(text.strip())  # the owner chat is a conversation, not a grammar
         if self._alerts is not None and self._alerts.claims(text):
             return True
         if not self._settings.telegram_trade_instructions_enabled:
@@ -253,6 +328,14 @@ class TradeInstructionInbound:
         send-to-receive lag is recorded with one-second resolution.
         """
 
+        if self._conversation is not None:
+            return self._conversation.handle_message(
+                update_id=update_id,
+                message_id=message_id,
+                text=text,
+                received_monotonic=received_monotonic,
+                sent_at_epoch=sent_at_epoch,
+            )
         stages = StageClock(received_monotonic)
         alert = None if self._alerts is None else self._alerts.read(text)
         coins = self.coins_for(text)
@@ -275,6 +358,76 @@ class TradeInstructionInbound:
             llm_read = self._llm.read(text, coins=coins)
             outcome = llm_read.outcome
             stages.mark("llm")
+        return self._execute(
+            outcome,  # type: ignore[arg-type]  # alert outcomes are handled in _execute_reply
+            update_id=update_id,
+            message_id=message_id,
+            text=text,
+            stages=stages,
+            llm_prompt=None if llm_read is None else llm_read.prompt,
+        )
+
+    def run_outcome(
+        self,
+        outcome: ParseOutcome,
+        *,
+        update_id: int,
+        message_id: str | None,
+        text: str,
+        stages: StageClock,
+        parser: str = "grammar",
+        prompt: PromptRecord | None = None,
+        note: str | None = None,
+    ) -> str | None:
+        """Run an already-read outcome through the same validators and executor as a typed
+        instruction (the conversational router calls this; it never builds a command from
+        model text). Sends the reply and returns its text; None for a replayed update."""
+
+        return self._execute_reply(
+            outcome,
+            update_id=update_id,
+            message_id=message_id,
+            text=text,
+            stages=stages,
+            llm_prompt=prompt,
+            parser=parser,
+            note=note,
+        )
+
+    def _execute(
+        self,
+        outcome: ParseOutcome,
+        *,
+        update_id: int,
+        message_id: str | None,
+        text: str,
+        stages: StageClock,
+        llm_prompt: PromptRecord | None,
+    ) -> bool:
+        self._execute_reply(
+            outcome,
+            update_id=update_id,
+            message_id=message_id,
+            text=text,
+            stages=stages,
+            llm_prompt=llm_prompt,
+            parser="grammar" if llm_prompt is None else "llm",
+            note=None,
+        )
+        return True
+
+    def _execute_reply(
+        self,
+        outcome: ParseOutcome,
+        *,
+        update_id: int,
+        message_id: str | None,
+        text: str,
+        stages: StageClock,
+        llm_prompt: PromptRecord | None,
+        parser: str,
+        note: str | None,
+    ) -> str | None:
         recipient = self._recipient
         instruction_id = self._store.claim_update(
             organization_id=recipient.organization_id,
@@ -284,18 +437,18 @@ class TradeInstructionInbound:
             message_id=message_id,
             received_at=self._clock(),
             raw_text=text,
-            parser="grammar" if llm_read is None else "llm",
+            parser=parser,
         )
         if instruction_id is None:
             logger.info("telegram_instruction_replayed", update_id=update_id)
-            return True
-        if llm_read is not None:
+            return None
+        if llm_prompt is not None:
             # Prompt provenance: the exact system prompt the model was given.
             self._store.record(
                 instruction_id,
-                prompt_id=llm_read.prompt.id,
-                prompt_version=str(llm_read.prompt.version),
-                prompt_sha256=llm_read.prompt.sha256,
+                prompt_id=llm_prompt.id,
+                prompt_version=str(llm_prompt.version),
+                prompt_sha256=llm_prompt.sha256,
             )
         if self._alerts is not None and self._alerts.handles(outcome):
             reply = _Reply(*self._alerts.answer(instruction_id, outcome))  # type: ignore[arg-type]
@@ -325,11 +478,13 @@ class TradeInstructionInbound:
                 state=STATE_REFUSED,
                 reason="needs_unreadable",
             )
+        if note:
+            reply.text = f"{note}\n{reply.text}"
         self._replier.send(text=reply.text, keyboard=reply.keyboard)
         stages.mark("replied")
         self._store.add_latency(instruction_id, stages.stages)
         logger.info("telegram_instruction_latency", **stages.stages)
-        return True
+        return reply.text
 
     def handle_callback(self, *, message_id: str | None, callback_query_id: str, data: str) -> None:
         if self._alerts is not None and self._alerts.is_callback(data):

@@ -40,6 +40,7 @@ from app.telegram_security.clock import Clock, SystemClock
 from app.telegram_security.protocol import TelegramSecurityProtocol
 from app.telegram_security.transport import TelegramTransport
 from app.telegram_trade_instructions.composition import build_trade_instruction_inbound
+from app.telegram_trade_instructions.control import build_control_commands
 from app.telegram_trade_instructions.strategy_control import build_strategy_control_inbound
 from app.workers.watcher_paper import WatcherPaperScanReport
 
@@ -142,6 +143,20 @@ def build_controlled_scan_hook(
         enabled=True,
     )
     source = update_source or _update_source(settings)
+    control_commands = build_control_commands(
+        settings,
+        session_factory,
+        organization_id=recipient.organization_id,
+        user_id=recipient.user_id,
+        chat_id=recipient.chat_id,
+    )
+    strategy_control = build_strategy_control_inbound(
+        settings,
+        session_factory,
+        organization_id=recipient.organization_id,
+        user_id=recipient.user_id,
+        chat_id=recipient.chat_id,
+    )
     controller = TelegramPaperActivation(
         settings=settings,
         agent=agent,
@@ -160,14 +175,11 @@ def build_controlled_scan_hook(
             bot_id=recipient.bot_id,
             chat_id=recipient.chat_id,
             build_executor=True,
+            control_commands=control_commands,
+            strategy_control=strategy_control,
         ),
-        strategy_control=build_strategy_control_inbound(
-            settings,
-            session_factory,
-            organization_id=recipient.organization_id,
-            user_id=recipient.user_id,
-            chat_id=recipient.chat_id,
-        ),
+        control_commands=control_commands,
+        strategy_control=strategy_control,
     )
     controller.arm()
     return ControlledProjection(
