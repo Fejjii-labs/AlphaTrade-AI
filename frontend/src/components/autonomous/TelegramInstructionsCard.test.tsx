@@ -2,9 +2,14 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api";
-import type { TelegramInstructionItem, TelegramInstructionsView } from "@/lib/api/types";
+import type { TelegramAlertItem, TelegramInstructionItem, TelegramInstructionsView } from "@/lib/api/types";
 
-import { TelegramInstructionsCard, instructionRouteText, instructionStateText } from "./TelegramInstructionsCard";
+import {
+  TelegramInstructionsCard,
+  alertStateText,
+  instructionRouteText,
+  instructionStateText,
+} from "./TelegramInstructionsCard";
 
 const auth = { membershipRole: "owner" as string | null, organization: { id: "org" } as Record<string, unknown> };
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => auth }));
@@ -135,6 +140,39 @@ describe("TelegramInstructionsCard", () => {
     expect(instructionRouteText(item("x", { route: "venue" }))).toBe("on BloFin");
     expect(instructionRouteText(item("x", { route: "bot" }))).toBe("watched by bot");
     expect(instructionRouteText(item("x"))).toBeNull();
+  });
+
+  it("lists market alerts (notify only) and their state", async () => {
+    const alert = (id: string, overrides: Partial<TelegramAlertItem> = {}): TelegramAlertItem => ({
+      id,
+      message: "tell me when SOL hits 145",
+      coin: "SOL",
+      watch: "SOL rises to $145",
+      repeat: false,
+      state: "watching",
+      sent: 0,
+      received_at: "2026-12-07T14:00:00Z",
+      expires_at: "2026-12-07T23:59:59Z",
+      ...overrides,
+    });
+    vi.spyOn(api.autonomous, "telegramInstructions").mockResolvedValue(
+      view({
+        alerts_enabled: true,
+        alerts: [
+          alert("a"),
+          alert("b", { watch: "HYPE volume spike (5m)", repeat: true, sent: 3 }),
+        ],
+      }),
+    );
+    render(<TelegramInstructionsCard />);
+    const alerts = await screen.findByTestId("telegram-alerts");
+    expect(alerts).toHaveTextContent("Alerts · notify only, never trade");
+    expect(alerts).toHaveTextContent("🔔 SOL rises to $145");
+    expect(alerts).toHaveTextContent("Watching · once");
+    expect(alerts).toHaveTextContent("Watching · every time · sent 3×");
+    // With alerts and no trade instructions, the empty-trades line is not shown.
+    expect(screen.getByTestId("telegram-instructions")).not.toHaveTextContent("No Telegram instructions yet.");
+    expect(alertStateText(alert("x", { state: "sent" }))).toBe("Sent · once");
   });
 
   it("state text", () => {

@@ -48,6 +48,11 @@ test("guest demo: login, populated dashboard, main pages", async ({ page }) => {
   await expect(page.getByTestId("performance-empty")).toHaveCount(0);
   await expectCalmPage(page, blocked);
 
+  // Today's status strip: percent of equity, sample figures, labelled as sample data.
+  await expect(page.getByTestId("dashboard-strip-pnl")).toContainText(/Today [−+]?\d+\.\d% · /);
+  await expect(page.getByTestId("dashboard-strip-budget")).toContainText(/Daily budget used [\d.]+% of 5%/);
+  await expect(page.getByTestId("dashboard-strip-source")).toHaveText("Sample data");
+
   // Nothing that reaches outside the sandbox is offered.
   await expect(page.getByText("Real money")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /kill switch|pause/i })).toHaveCount(0);
@@ -77,6 +82,10 @@ test("guest demo: login, populated dashboard, main pages", async ({ page }) => {
 
   await page.goto("/autonomous");
   await expect(page.getByTestId("bot-readonly-note")).toBeVisible();
+  // Trading limits: the same percent rows as the owner's page, with sample data.
+  await expect(page.getByTestId("demo-limits-equity")).toContainText("Sample data");
+  await expect(page.getByTestId("demo-limit-budget")).toContainText("5%");
+  await expect(page.getByTestId("demo-limit-kill-progress")).toContainText(/% of \d+%/);
   // Price source: a labelled sample, on Binance after a sample switch to Bybit and back.
   await expect(page.getByTestId("price-source-simulation")).toBeVisible();
   await expect(page.getByTestId("price-source-now")).toHaveText("Binance");

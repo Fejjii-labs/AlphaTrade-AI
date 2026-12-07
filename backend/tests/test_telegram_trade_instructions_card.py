@@ -115,10 +115,12 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
         ctx = SeedContext(
             session, _settings(False), organization_id=guest, user_id=world.user, now=NOW
         )
-        assert seed_telegram_instructions(ctx) == 7
+        assert seed_telegram_instructions(ctx) == 9  # eight trades, one alert
         session.commit()
         view = telegram_instructions_view(session, _settings(False), organization_id=guest)
         owner = telegram_instructions_view(session, _settings(False), organization_id=world.org)
+        flagged = _settings(False).model_copy(update={"telegram_strategy_control_enabled": True})
+        owner_flagged = telegram_instructions_view(session, flagged, organization_id=world.org)
     assert view.simulation and view.enabled
     states = {item.state for item in view.items}
     assert {"entered", "skipped", "watching", "expired", "cancelled"} == states
@@ -138,6 +140,24 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
     assert texts[3] == "long ETH @3300 sl 3240 instant"
     assert "Resting on BloFin at 3,300 (fills instantly when touched)" in texts[4]
     assert texts[5] == "✅ Entered at 3,300 (BloFin trigger, filled in 37 ms)"
-    assert texts[-1].startswith("Skipped: price sliced through the level")
+    assert any(text.startswith("Skipped: price sliced through the level") for text in texts)
+    # Exchange-data conditions (demo parity): one sample with labelled sample values.
+    data = next(item for item in view.items if item.message.endswith("over 1h"))
+    assert data.state == "watching" and data.conditions == [
+        "volume slows",
+        "no big pump/dump",
+        "funding is negative",
+        "open interest up at least 1% over the last 1h",
+    ]
+    at = texts.index(data.message)
+    assert "Only if: volume slows, no big pump/dump, funding is negative" in texts[at + 1]
+    assert "✗ open interest +0.42% over 1h" in texts[at + 2] and "simulation" in texts[at + 2]
+    # Per-coin strategy control, as a labelled sample exchange with its Undo button.
+    strategy = texts.index("turn off Nested on HYPE")
+    assert view.example[strategy + 1].button == "Undo"
+    # A1 (demo parity): a coin outside the bot's own list.
+    assert any(item.coin == "LINK" and item.state == "entered" for item in view.items)
     # The guest's samples never leak into another organization.
     assert owner.items == []
+    # The sample exchange is for guests only, even with the strategy-control flag on.
+    assert owner_flagged.example == [] and not owner_flagged.simulation

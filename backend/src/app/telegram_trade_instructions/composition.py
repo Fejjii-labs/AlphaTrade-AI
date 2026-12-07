@@ -74,7 +74,9 @@ def build_trade_instruction_inbound(
     executor: InstructionExecutor | None = None,
     build_executor: bool = False,
 ) -> TradeInstructionInbound | None:
-    if not settings.telegram_trade_instructions_enabled:
+    if not (
+        settings.telegram_trade_instructions_enabled or settings.telegram_market_alerts_enabled
+    ):
         return None
     if not settings.telegram_bot_token.strip():
         logger.warning("telegram_instructions_no_bot_token")
@@ -109,12 +111,18 @@ def build_trade_instruction_inbound(
         from app.telegram_trade_instructions.coin_catalog import BloFinCoinCatalog
 
         catalog = BloFinCoinCatalog(ttl_seconds=settings.telegram_trade_coin_catalog_ttl_seconds)
+    replier = BotApiReplier(settings, chat_id=chat_id)
+    from app.telegram_trade_instructions.alert_hook import build_alert_hook
+
     inbound = TradeInstructionInbound(
         settings=settings,
         llm=llm,
         catalog=catalog,
         store=InstructionStore(session_factory),
-        replier=BotApiReplier(settings, chat_id=chat_id),
+        replier=replier,
+        alerts=build_alert_hook(
+            settings, session_factory, replier=replier, organization_id=organization_id
+        ),
         recipient=InstructionRecipient(
             organization_id=organization_id, user_id=user_id, bot_id=bot_id, chat_id=chat_id
         ),
@@ -147,15 +155,28 @@ def build_governed_executor(
         provider_factory=governed_demo_provider_factory(settings),
     )
     monitors: list[ConditionMonitor] = []
+    market = None
+    if settings.telegram_market_conditions_enabled:
+        from app.telegram_trade_instructions.market_data import build_market_conditions_feed
+
+        market = build_market_conditions_feed(settings)
     feed = BloFinCandleFeed(
         on_close=lambda *closed: monitors[0].on_candle_close(*closed),
         on_update=lambda *pushed: monitors[0].on_candle_update(*pushed),
     )
     monitor = ConditionMonitor(
-        feed, on_met=executor.on_condition_met, on_skip=executor.on_condition_skipped
+        feed,
+        on_met=executor.on_condition_met,
+        on_skip=executor.on_condition_skipped,
+        market=market,
+        on_note=executor.on_condition_note,
     )
     monitors.append(monitor)
     executor.attach_monitor(monitor)
+    if market is not None:
+        # Exchange data for watched coins only; started and stopped with the feed.
+        executor.attach_market(market)
+        executor.attach_lifecycle(start=market.start, stop=market.stop)
     if settings.telegram_trade_fast_path_enabled:
         from app.services.demo_data_mode import demo_data_mode_enabled
         from app.telegram_trade_instructions.warm_state import WarmDemoState

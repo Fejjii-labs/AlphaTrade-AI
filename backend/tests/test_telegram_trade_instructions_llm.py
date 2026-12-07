@@ -89,7 +89,7 @@ def test_owner_message_fails_the_grammar_and_the_model_fills_it() -> None:
     assert trade.conditions.volume_slows and trade.conditions.no_spike
     prompt = load_prompt_record("telegram_trade_instruction")
     assert seen == [(OWNER_MESSAGE, prompt)]
-    assert read.prompt.sha256 == prompt.sha256 and read.prompt.version == 1
+    assert read.prompt.sha256 == prompt.sha256 and read.prompt.version == 2
 
 
 def test_a_price_not_in_the_message_is_never_traded() -> None:
