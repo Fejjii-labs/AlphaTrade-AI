@@ -190,7 +190,9 @@ def read_account_facts(
                 "result": getattr(trade.result, "value", str(trade.result)),
                 "pnl_usd": None if trade.net_pnl is None else _money(Decimal(trade.net_pnl)),
                 "r": None if r is None else _r(r),
-                "closed_at_utc": trade.exit_time.astimezone(UTC).strftime("%Y-%m-%d %H:%M"),
+                "closed_at_utc": None
+                if trade.exit_time is None
+                else trade.exit_time.astimezone(UTC).strftime("%Y-%m-%d %H:%M"),
                 "exit_reason": trade.exit_reason,
             }
         )
