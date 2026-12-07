@@ -137,5 +137,9 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
     assert "Resting on BloFin at 3,300 (fills instantly when touched)" in texts[4]
     assert texts[5] == "✅ Entered at 3,300 (BloFin trigger, filled in 37 ms)"
     assert texts[-1].startswith("Skipped: price sliced through the level")
+    # A3 (demo parity): the trade-control commands as a sample exchange.
+    assert "move ETH stop to break-even" in texts and "close ETH now" in texts
+    assert any(text.startswith("I can't close part of ETH yet") for text in texts)
+    assert any("Stop moved to break-even: 3,151.6" in text for text in texts)
     # The guest's samples never leak into another organization.
     assert owner.items == []

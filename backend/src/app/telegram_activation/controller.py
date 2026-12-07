@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
@@ -54,6 +54,7 @@ from app.telegram_security.hashing import hash_secret, payload_binding_hash
 
 if TYPE_CHECKING:
     from app.services.sfp_spotter import SfpSpotterInbound
+    from app.telegram_control_registry import TelegramCommandHandler
     from app.telegram_trade_instructions.inbound import TradeInstructionInbound
     from app.workers.watcher_paper import WatcherPaperScanReport
 
@@ -77,6 +78,7 @@ class TelegramPaperActivation:
         candidate_loader: Callable[[UUID], Candidate | None] | None = None,
         sfp_spotter: SfpSpotterInbound | None = None,
         trade_instructions: TradeInstructionInbound | None = None,
+        command_handlers: Sequence[TelegramCommandHandler] = (),
     ) -> None:
         self._settings = settings
         self._agent = agent
@@ -88,6 +90,7 @@ class TelegramPaperActivation:
         self._candidate_loader = candidate_loader
         self._sfp_spotter = sfp_spotter
         self._trade_instructions = trade_instructions
+        self._command_handlers = tuple(command_handlers)
         self._armed = False
         self._webhook_mounted = False
 
@@ -280,6 +283,9 @@ class TelegramPaperActivation:
         spotter = self._apply_sfp_spotter(update)
         if spotter is not None:
             return spotter
+        command = self._apply_command_handlers(update)
+        if command is not None:
+            return command
         instruction = self._apply_trade_instruction(update)
         if instruction is not None:
             return instruction
@@ -351,6 +357,54 @@ class TelegramPaperActivation:
             return "rejected"
         self._advance(update.update_id)
         self._audit("inbound_applied", reason="sfp_spotter")
+        return "applied"
+
+    def _apply_command_handlers(self, update: ParsedTelegramUpdate) -> str | None:
+        """Registered command handlers (``app.telegram_control_registry``), in order;
+        None when none claims the update. Same sender checks as trade instructions."""
+
+        for handler in self._command_handlers:
+            if update.kind == "callback_query":
+                if not handler.is_callback(update.callback_data):
+                    continue
+            elif update.kind != "message" or not handler.claims_message(update.text):
+                continue
+            return self._run_handler(update, handler, reason="telegram_command")
+        return None
+
+    def _run_handler(
+        self, update: ParsedTelegramUpdate, handler: TelegramCommandHandler, *, reason: str
+    ) -> str:
+        if not self._agent.enabled:
+            # Agent-wide state, not a bad update: keep the cursor so it is retried.
+            raise PaperTelegramDisabledError()
+        refused = self._instruction_sender_refusal(update)
+        if refused == "replayed":
+            self._advance(update.update_id)
+            self._audit("inbound_replayed", reason=reason)
+            return "replayed"
+        if refused is not None:
+            self._reject_update(update, reason=refused)
+            return "rejected"
+        try:
+            if update.kind == "callback_query":
+                handler.handle_callback(
+                    message_id=update.reply_to_message_id,
+                    callback_query_id=update.callback_query_id or "",
+                    data=update.callback_data or "",
+                )
+            else:
+                handler.handle_message(
+                    update_id=update.update_id,
+                    message_id=update.message_id,
+                    text=update.text,
+                    sent_at_epoch=update.sent_at_epoch,
+                )
+        except Exception:
+            self._reject_update(update, reason=f"{reason}_failed")
+            return "rejected"
+        self._advance(update.update_id)
+        self._audit("inbound_applied", reason=reason)
         return "applied"
 
     def _apply_trade_instruction(self, update: ParsedTelegramUpdate) -> str | None:

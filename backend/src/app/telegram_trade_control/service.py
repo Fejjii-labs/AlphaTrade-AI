@@ -1,0 +1,443 @@
+"""What each trade-control intent does (A3). BloFin DEMO ladder trades only.
+
+Every intent runs these checks first, fresh per message: the feature flag, demo partial
+exits on (which need the demo exchange mode and real trading off), the bound recipient's
+organization is the configured governed demo organization and the recipient is an
+owner of it. Then it reads the open positions exactly as the dashboard does
+(``services/dashboard/open_positions.py``) and acts only on the coin's open bot
+**ladder** trades:
+
+- close now: the owner "Close now" request (``open_demo_close_request``); the next
+  ladder step sends one reduce-only market close. Part of a position is refused for
+  now (a ladder's targets are sized for the whole position).
+- close at a level: on the profit side, a close-at-level request the ladder step checks
+  against the mark; on the stop side, a stop move to that level (it rests on BloFin as
+  the backup stop).
+- move stop: a price or break-even, only when it tightens the current stop and is not
+  already past the price; the ladder step applies it and the backup stop follows.
+
+The owner's manual trades are read-only: the reply says to close them on BloFin. No
+venue call is made here (one public ticker read on the demo host when the saved price
+is stale). Requests are audit events carrying the Telegram update (``source_key``), so a
+replayed message records nothing twice.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from uuid import UUID
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.core.config import Settings
+from app.db.models import ExecutionCommand, JournalTrade, Membership
+from app.schemas.common import MembershipRole
+from app.schemas.dashboard_open_positions import OpenPosition
+from app.security.tenant import TenantContext
+from app.telegram_trade_control.intents import CloseAtLevelArgs, CloseTradeArgs, MoveStopArgs
+
+logger = structlog.get_logger(__name__)
+
+PriceOf = Callable[[str], Decimal | None]
+_CYCLE_WORDS = "on its next step (within about 15 s)"
+
+
+@dataclass(frozen=True, slots=True)
+class ControlReply:
+    """The Telegram answer and a short outcome code (logged; never shown)."""
+
+    text: str
+    outcome: str
+
+
+@dataclass(frozen=True, slots=True)
+class ControlRecipient:
+    organization_id: UUID
+    user_id: UUID
+
+
+def public_last_price(instrument: str) -> Decimal | None:
+    """``GET /api/v1/market/tickers`` on the BloFin demo host (public, no key)."""
+
+    import httpx
+
+    from app.core.exchange_safety import assert_demo_host
+    from app.telegram_trade_instructions.feed import DEMO_PUBLIC_REST_URL
+
+    assert_demo_host(DEMO_PUBLIC_REST_URL)
+    response = httpx.get(
+        f"{DEMO_PUBLIC_REST_URL}/api/v1/market/tickers", params={"instId": instrument}, timeout=3.0
+    )
+    response.raise_for_status()
+    payload = response.json()
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    row = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
+    try:
+        price = Decimal(str(row.get("last")))
+    except (InvalidOperation, ValueError):
+        return None
+    return price if price.is_finite() and price > 0 else None
+
+
+def control_refusal(settings: Settings, organization_id: UUID) -> str | None:
+    """Why no trade-control request may be recorded, or None."""
+
+    from app.services.partial_exits.flags import BLOFIN_DEMO_VENUE, partial_exits_enabled
+
+    if not settings.telegram_trade_control_enabled:
+        return "Trade control from Telegram isn't switched on."
+    if not partial_exits_enabled(settings, BLOFIN_DEMO_VENUE):
+        return "The bot can't manage demo trades right now (demo partial exits are off)."
+    if settings.governed_blofin_demo_organization_id != str(organization_id):
+        return "This chat isn't bound to the bot's demo account."
+    return None
+
+
+class TradeControlService:
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        session_factory: sessionmaker[Session],
+        recipient: ControlRecipient,
+        price_of: PriceOf | None = None,
+    ) -> None:
+        self._settings = settings
+        self._factory = session_factory
+        self._recipient = recipient
+        self._price_of = price_of if price_of is not None else _safe_public_price
+
+    # ------------------------------------------------------------------ intents
+
+    def close_trade(self, args: CloseTradeArgs, *, source_key: str | None) -> ControlReply:
+        from app.services.demo_close_requests import demo_close_state, open_demo_close_request
+
+        with self._factory() as session:
+            refused = self._refusal(session)
+            if refused is not None:
+                return refused
+            positions = self._positions(session, args.coin)
+            if isinstance(positions, ControlReply):
+                return positions
+            if args.fraction < 1:
+                coin = args.coin or "the trade"
+                return ControlReply(
+                    f"I can't close part of {coin} yet: the bot's take-profit ladder is sized "
+                    f"for the whole position, so closing {_share(args.fraction)} would leave "
+                    "its targets larger than what's left. Say 'close "
+                    f"{coin} now' to close all of it, or 'move {coin} stop to break-even' "
+                    "to protect it.",
+                    "close_part_refused",
+                )
+            lines: list[str] = []
+            already = 0
+            for position, command in positions:
+                before = demo_close_state(
+                    session, organization_id=command.organization_id, command_id=command.id
+                )
+                already += before.open
+                open_demo_close_request(
+                    session,
+                    command=command,
+                    symbol=position.symbol,
+                    user_id=self._recipient.user_id,
+                    extra={"source": "telegram", **_source(source_key)},
+                )
+                lines.append(f"{_name(position)}{_pnl_words(position)}")
+            session.commit()
+        head = "Closing now" if len(lines) == 1 else f"Closing {len(lines)} trades now"
+        text = f"{head}: " + "; ".join(lines)
+        text += f".\nThe bot sends one market close {_CYCLE_WORDS}; you'll get its close message."
+        if already == len(lines):
+            text = "Already closing: " + "; ".join(lines) + "."
+        return ControlReply(text, "close_requested")
+
+    def close_at_level(self, args: CloseAtLevelArgs, *, source_key: str | None) -> ControlReply:
+        from app.services.demo_owner_requests import request_close_at
+
+        with self._factory() as session:
+            refused = self._refusal(session)
+            if refused is not None:
+                return refused
+            positions = self._positions(session, args.coin)
+            if isinstance(positions, ControlReply):
+                return positions
+            if len(positions) > 1:
+                return _ambiguous(args.coin, positions)
+            ((position, command),) = positions
+            if args.level is None:
+                request_close_at(
+                    session,
+                    command=command,
+                    user_id=self._recipient.user_id,
+                    level=None,
+                    source_key=source_key,
+                )
+                session.commit()
+                return ControlReply(
+                    f"Cancelled the close-at-level on {_name(position)}.", "close_at_cancelled"
+                )
+            price = self._price(position)
+            if price is None:
+                return _no_price(position)
+            long = position.direction == "long"
+            level = args.level
+            if level == price:
+                return ControlReply(
+                    f"{_p(level)} is the price now. Say 'close {args.coin} now' to close it.",
+                    "close_at_is_market",
+                )
+            profit_side = level > price if long else level < price
+            if not profit_side:
+                # On the stop side: the same as moving the stop there (rests on BloFin).
+                stop_args = MoveStopArgs(coin=args.coin, stop=level)
+                return self._move_stop(
+                    session, position, command, stop_args, source_key, price, close_at=True
+                )
+            request_close_at(
+                session,
+                command=command,
+                user_id=self._recipient.user_id,
+                level=level,
+                direction="above" if long else "below",
+                source_key=source_key,
+            )
+            session.commit()
+        verb = "rises to" if long else "falls to"
+        return ControlReply(
+            f"OK: I'll close {_name(position)} when the price {verb} {_p(level)} "
+            f"(now {_p(price)}){_at_level_words(position, level)}.\n"
+            "The bot checks it every step (about 15 s) and closes at market. Your stop stays "
+            "where it is. Say 'cancel close "
+            f"{args.coin}' to drop it.",
+            "close_at_requested",
+        )
+
+    def move_stop(self, args: MoveStopArgs, *, source_key: str | None) -> ControlReply:
+        if args.breakeven == (args.stop is not None):
+            return ControlReply(
+                "Give a stop price or say break-even, e.g. 'move ETH stop to 3120'.",
+                "stop_unreadable",
+            )
+        with self._factory() as session:
+            refused = self._refusal(session)
+            if refused is not None:
+                return refused
+            positions = self._positions(session, args.coin)
+            if isinstance(positions, ControlReply):
+                return positions
+            if len(positions) > 1:
+                return _ambiguous(args.coin, positions)
+            ((position, command),) = positions
+            price = self._price(position)
+            if price is None:
+                return _no_price(position)
+            return self._move_stop(session, position, command, args, source_key, price)
+
+    # ------------------------------------------------------------------ internals
+
+    def _move_stop(
+        self,
+        session: Session,
+        position: OpenPosition,
+        command: ExecutionCommand,
+        args: MoveStopArgs,
+        source_key: str | None,
+        price: Decimal,
+        *,
+        close_at: bool = False,
+    ) -> ControlReply:
+        from app.services.demo_owner_requests import request_owner_stop_move
+
+        long = position.direction == "long"
+        current = position.stop_price
+        level = position.entry_price if args.breakeven else args.stop
+        assert level is not None
+        what = "break-even" if args.breakeven else _p(level)
+        if (level >= price) if long else (level <= price):
+            side = "below" if long else "above"
+            return ControlReply(
+                f"A stop at {what} would close {_name(position)} at once: the price is "
+                f"{_p(price)} and a {position.direction}'s stop must be {side} it. Say 'close "
+                f"{_coin(position)} now' to close it.",
+                "stop_past_price",
+            )
+        if current is not None and ((level <= current) if long else (level >= current)):
+            return ControlReply(
+                f"Not moved: {what} is not tighter than the current stop {_p(current)} on "
+                f"{_name(position)}. From Telegram the stop only ever moves closer to the price "
+                "(it never loosens).",
+                "stop_not_tighter",
+            )
+        request_owner_stop_move(
+            session,
+            command=command,
+            user_id=self._recipient.user_id,
+            stop=None if args.breakeven else level,
+            breakeven=args.breakeven,
+            source_key=source_key,
+        )
+        session.commit()
+        moved_from = f" (from {_p(current)})" if current is not None else ""
+        head = (
+            f"OK: closing {_name(position)} if the price reaches {what}: the stop moves there"
+            if close_at
+            else f"OK: moving the stop on {_name(position)} to {what}{moved_from}"
+        )
+        if args.breakeven:
+            head += " (entry plus costs)"
+        return ControlReply(
+            f"{head}{_at_level_words(position, level)}.\nThe bot moves it {_CYCLE_WORDS} and "
+            "the stop resting on BloFin follows, so it fills on touch.",
+            "stop_move_requested",
+        )
+
+    def _refusal(self, session: Session) -> ControlReply | None:
+        reason = control_refusal(self._settings, self._recipient.organization_id)
+        if reason is not None:
+            return ControlReply(reason, "refused")
+        role = session.scalar(
+            select(Membership.role).where(
+                Membership.organization_id == self._recipient.organization_id,
+                Membership.user_id == self._recipient.user_id,
+            )
+        )
+        if role != MembershipRole.OWNER:
+            return ControlReply("Only the account owner can change trades.", "not_owner")
+        return None
+
+    def _positions(
+        self, session: Session, coin: str | None
+    ) -> list[tuple[OpenPosition, ExecutionCommand]] | ControlReply:
+        """The coin's open bot ladder trades with their commands, or the reply saying why
+        there are none (no trade, a manual trade, a trade the bot cannot close)."""
+
+        from app.services.dashboard.open_positions import open_positions
+
+        tenant = TenantContext(
+            user_id=self._recipient.user_id,
+            organization_id=self._recipient.organization_id,
+            email="",
+            membership_role=MembershipRole.OWNER,
+        )
+        view = open_positions(session, self._settings, tenant, demo_marks=True)
+        on_coin = [p for p in view.items if coin is None or _coin(p) == coin]
+        bots = [p for p in on_coin if p.kind == "bot" and p.can_close]
+        if not bots:
+            what = f"{coin} " if coin else ""
+            manual = [p for p in on_coin if p.kind == "manual"]
+            if manual:
+                return ControlReply(
+                    f"{_name(manual[0])} is your own manual trade on BloFin, not a bot trade. "
+                    "The bot can't change it; close or move it on BloFin.",
+                    "manual_trade",
+                )
+            if on_coin:
+                return ControlReply(
+                    f"{_name(on_coin[0])} isn't a bot ladder trade, so the bot can't close or "
+                    "move it from here. Use the Bot page or BloFin.",
+                    "not_closable",
+                )
+            return ControlReply(f"No open {what}bot trade.", "no_trade")
+        commands = _commands(session, [p.trade_id for p in bots])
+        found = [(p, commands[p.trade_id]) for p in bots if p.trade_id in commands]
+        if not found:
+            return ControlReply(f"No open {coin or ''} bot trade.".replace("  ", " "), "no_trade")
+        return found
+
+    def _price(self, position: OpenPosition) -> Decimal | None:
+        if position.price.value is not None and not position.price.stale:
+            return position.price.value
+        return self._price_of(f"{_coin(position)}-USDT")
+
+
+def _safe_public_price(instrument: str) -> Decimal | None:
+    try:
+        return public_last_price(instrument)
+    except Exception as exc:
+        logger.warning("telegram_control_price_unreadable", error_class=type(exc).__name__)
+        return None
+
+
+def _commands(session: Session, trade_ids: Sequence[UUID]) -> dict[UUID, ExecutionCommand]:
+    rows = session.execute(
+        select(JournalTrade.id, ExecutionCommand)
+        .join(ExecutionCommand, ExecutionCommand.id == JournalTrade.execution_lifecycle_id)
+        .where(JournalTrade.id.in_(list(trade_ids)))
+    ).all()
+    return {trade_id: command for trade_id, command in rows}  # noqa: C416
+
+
+def _source(source_key: str | None) -> dict[str, object]:
+    return {"source_key": source_key} if source_key else {}
+
+
+def _coin(position: OpenPosition) -> str:
+    symbol = position.symbol.upper().replace("-", "")
+    return symbol[:-4] if symbol.endswith("USDT") and len(symbol) > 4 else symbol
+
+
+def _name(position: OpenPosition) -> str:
+    return f"{_coin(position)} {position.direction}"
+
+
+def _p(value: Decimal) -> str:
+    return format(value.normalize(), ",f")
+
+
+def _share(fraction: Decimal) -> str:
+    return "half" if fraction == Decimal("0.5") else f"{format((fraction * 100).normalize(), 'f')}%"
+
+
+def _money(value: Decimal) -> str:
+    sign = "+" if value > 0 else "-" if value < 0 else ""
+    return f"{sign}${abs(value):,.2f}"
+
+
+def _r_per_dollar(position: OpenPosition) -> Decimal | None:
+    pnl, r = position.unrealized_pnl, position.unrealized_r
+    if pnl is None or r is None or r == 0 or pnl == 0:
+        return None
+    return r / pnl
+
+
+def _pnl_words(position: OpenPosition) -> str:
+    pnl = position.unrealized_pnl
+    if pnl is None:
+        return ""
+    r = position.unrealized_r
+    return f" ({_money(pnl)}" + (f", {r:+.2f}R)" if r is not None else ")")
+
+
+def _at_level_words(position: OpenPosition, level: Decimal) -> str:
+    """What the open size makes or loses at ``level``: $ with R next to it."""
+
+    if position.quantity is None:
+        return ""
+    sign = Decimal("1") if position.direction == "long" else Decimal("-1")
+    dollars = (level - position.entry_price) * sign * position.quantity
+    per = _r_per_dollar(position)
+    r = f", {dollars * per:+.2f}R" if per is not None else ""
+    return f"; at {_p(level)} that is {_money(dollars)}{r} on what's open"
+
+
+def _ambiguous(
+    coin: str, positions: Sequence[tuple[OpenPosition, ExecutionCommand]]
+) -> ControlReply:
+    return ControlReply(
+        f"There are {len(positions)} open {coin} bot trades; I won't guess which one. "
+        "Use the Bot page for this one.",
+        "ambiguous",
+    )
+
+
+def _no_price(position: OpenPosition) -> ControlReply:
+    return ControlReply(
+        f"I can't read a fresh {_coin(position)} price right now, so nothing was changed. "
+        "Try again in a moment.",
+        "price_unavailable",
+    )
