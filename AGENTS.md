@@ -27,6 +27,18 @@ After any push that follows a review comment or a merge from `main`, re-run the
 full backend gate locally before you rely on CI.
 All trading, secrets, and git safety rules in `.cursor/rules/` still apply.
 
+## LLM tracing (Langfuse, optional)
+
+Agent turns, model and embedding calls, and tool calls emit OpenTelemetry spans to a
+self-hosted Langfuse only when `LANGFUSE_ENABLED=true` (default off; see
+`docs/observability.md`). Route every new model call through `ModelRouter` so it is
+traced and costed. Never put secrets, user/org/account ids or balances on span
+attributes; prompt and completion text export stays behind
+`LANGFUSE_EXPORT_PROMPT_TEXT` (default `false`). Install with
+`uv sync --extra dev --extra tracing`; local Langfuse via `make langfuse-up`; tests via
+`make test-tracing` (in-memory exporter, no network). Never point `LANGFUSE_HOST` at
+Langfuse Cloud.
+
 ## Agent Reports
 
 After completing ANY task, prompt, or investigation — including a stop for

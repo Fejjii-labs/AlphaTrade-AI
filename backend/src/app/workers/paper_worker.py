@@ -1120,6 +1120,9 @@ def run_paper_worker_process(*, once: bool = False) -> str:
 
     settings = load_worker_process_settings(WorkerBootRole.PAPER_WORKER)
     configure_logging(log_level=settings.log_level, json_logs=settings.log_json)
+    from app.observability.tracing import configure_tracing
+
+    configure_tracing(settings)
     assert_execution_capable_composition_root(settings)
     disarmed = settings_are_disarmed_paper_worker(settings)
     from app.observability.run_marker import claim_run_marker, clear_run_marker

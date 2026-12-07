@@ -14,6 +14,12 @@ import httpx2
 import structlog
 from openai import OpenAI
 
+from app.observability.tracing import (
+    generation_usage,
+    mark_error,
+    trace_span,
+    tracing_enabled,
+)
 from app.providers.base import BaseMockProvider, ProviderHealth, ProviderKind, ProviderStatus
 from app.providers.embedding_dimensions import (
     MOCK_EMBEDDINGS_DIMENSIONS,
@@ -168,6 +174,38 @@ class OpenAIEmbeddingsProvider:
         return self.embed_with_metadata(texts).vectors
 
     def embed_with_metadata(self, texts: list[str]) -> EmbeddingResult:
+        if not texts or not tracing_enabled():
+            return self._embed(texts)
+        from app.services.cost_estimator import estimate_model_cost
+
+        with trace_span(
+            "llm embeddings",
+            observation_type="embedding",
+            attributes={
+                "gen_ai.operation.name": "embeddings",
+                "gen_ai.system": self.name,
+                "gen_ai.request.model": self._model,
+                "langfuse.observation.metadata.batch_size": len(texts),
+            },
+        ) as span:
+            result = self._embed(texts)
+            generation_usage(
+                span,
+                input_tokens=result.input_tokens,
+                resolved_model=result.model,
+                latency_ms=result.latency_ms,
+                fallback_used=result.fallback_used,
+                cost=estimate_model_cost(
+                    model=result.model, input_tokens=result.input_tokens, output_tokens=0
+                )
+                if result.input_tokens
+                else None,
+            )
+            if result.fallback_used:
+                mark_error(span, code="embedding_fallback")
+            return result
+
+    def _embed(self, texts: list[str]) -> EmbeddingResult:
         from app.core.errors import ServiceUnavailableError
 
         if not texts:

@@ -20,6 +20,7 @@ from app.agents.routing import (
     route_after_risk,
 )
 from app.agents.runtime import AgentRuntime
+from app.observability.tracing import set_span_attributes, trace_span, traced, tracing_enabled
 
 # Per-request dependencies travel in the invoke config, never in the compiled graph.
 RUNTIME_CONFIG_KEY = "agent_runtime"
@@ -36,6 +37,7 @@ def _invoke_runtime(config: RunnableConfig) -> AgentRuntime:
 
 
 def _wrap(name: str) -> Callable[[dict[str, Any], RunnableConfig], dict[str, Any]]:
+    @traced(f"agent.node.{name}")
     def _node(state: dict[str, Any], config: RunnableConfig) -> dict[str, Any]:
         from app.services.turn_context import current_turn
 
@@ -183,4 +185,26 @@ def get_agent_graph() -> CompiledStateGraph[Any, Any, Any, Any]:
 def invoke_agent_graph(state: dict[str, Any], runtime: AgentRuntime) -> dict[str, Any]:
     """Run one turn on the shared graph with this request's runtime."""
     config: RunnableConfig = {"configurable": {RUNTIME_CONFIG_KEY: runtime}}
-    return cast(dict[str, Any], get_agent_graph().invoke(state, config=config))
+    if not tracing_enabled():
+        return cast(dict[str, Any], get_agent_graph().invoke(state, config=config))
+    with trace_span("agent.turn", observation_type="agent") as span:
+        result = cast(dict[str, Any], get_agent_graph().invoke(state, config=config))
+        set_span_attributes(
+            span,
+            {
+                "langfuse.trace.name": "agent_turn",
+                "langfuse.observation.metadata.intent": _str_or_none(result.get("intent")),
+                "langfuse.observation.metadata.message_class": _str_or_none(
+                    result.get("message_class")
+                ),
+                "langfuse.observation.metadata.safety_verdict": _str_or_none(
+                    result.get("safety_verdict")
+                ),
+                "langfuse.observation.metadata.risk_level": _str_or_none(result.get("risk_level")),
+            },
+        )
+        return result
+
+
+def _str_or_none(value: object) -> str | None:
+    return None if value is None else str(getattr(value, "value", value))

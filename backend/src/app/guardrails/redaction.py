@@ -222,6 +222,11 @@ def _is_sensitive_key(key: object, raw: object) -> bool:
     return not (is_scalar and _SCALAR_EXEMPT_KEY.fullmatch(key))
 
 
+def is_sensitive_key(key: object, raw: object) -> bool:
+    """Public form of the key test used by :func:`redact_mapping` (logs and traces)."""
+    return _is_sensitive_key(key, raw)
+
+
 def redact_text(value: str) -> str:
     """Redact secrets and sensitive patterns from a string."""
     if not value:

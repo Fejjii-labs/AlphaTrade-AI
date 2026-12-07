@@ -273,7 +273,7 @@ class VoiceLedger:
             raise VoiceUnavailableError("voice_response_cap_exhausted")
         return left
 
-    def response_done(self, response: dict[str, Any]) -> None:
+    def response_done(self, response: dict[str, Any]) -> tuple[int, int, Decimal | None] | None:
         # Never called with a client event. Only the authenticated upstream WS is trusted.
         response_id = str(response.get("id", ""))
         usage = response.get("usage")
@@ -318,7 +318,7 @@ class VoiceLedger:
             if item is None:
                 raise VoiceUnavailableError("unadmitted_provider_response")
             if item.get("state") == "done":
-                return
+                return None
             item.update(
                 state="done", usage=usage, estimated_cost=str(cost) if cost is not None else None
             )
@@ -349,6 +349,7 @@ class VoiceLedger:
                     )
                 )
             session.commit()
+        return input_tokens, output_tokens, cost
 
     def tool(self, call_id: str, body: dict[str, Any]) -> tuple[str, bool]:
         def remember(_row: VoiceSessionReservation, data: dict[str, Any]) -> tuple[str, bool]:

@@ -19,6 +19,13 @@ import httpx2
 import structlog
 from openai import APIStatusError, APITimeoutError, OpenAI
 
+from app.observability.tracing import (
+    generation_usage,
+    mark_error,
+    set_span_io,
+    trace_span,
+    tracing_enabled,
+)
 from app.providers.base import BaseMockProvider, ProviderHealth, ProviderKind, ProviderStatus
 
 logger = structlog.get_logger(__name__)
@@ -660,6 +667,21 @@ class OpenAILLMProvider:
 
     def _probe_generation(self) -> tuple[bool, str]:
         """Cheap generation probe used only by ``status()`` (not agent chat)."""
+        if not tracing_enabled():
+            return self._run_generation_probe()
+        with trace_span(
+            "llm provider_probe",
+            observation_type="generation",
+            attributes={
+                "gen_ai.request.model": self._default_model,
+                "gen_ai.system": self.name,
+                "langfuse.observation.metadata.prompt_id": "provider_probe",
+            },
+        ) as span:
+            return self._run_generation_probe(span)
+
+    def _run_generation_probe(self, span: Any = None) -> tuple[bool, str]:
+        started = time.perf_counter() if span is not None else 0.0
         request = LLMCompletionRequest(
             messages=[LLMMessage(role="user", content=_GENERATION_PROBE_PROMPT)],
             model=self._default_model,
@@ -676,7 +698,7 @@ class OpenAILLMProvider:
                     timeout_seconds=_GENERATION_PROBE_TIMEOUT_SECONDS,
                     max_retries=_GENERATION_PROBE_MAX_RETRIES,
                 )
-                content, _, _, _, _, _ = self._parse_responses_payload(
+                content, incoming, outgoing, _, cached, resolved = self._parse_responses_payload(
                     payload, fallback_model=model
                 )
             else:
@@ -686,10 +708,11 @@ class OpenAILLMProvider:
                     timeout_seconds=_GENERATION_PROBE_TIMEOUT_SECONDS,
                     max_retries=_GENERATION_PROBE_MAX_RETRIES,
                 )
-                content, _, _, _, _, _ = self._parse_chat_completions_payload(
-                    payload, fallback_model=model
+                content, incoming, outgoing, _, cached, resolved = (
+                    self._parse_chat_completions_payload(payload, fallback_model=model)
                 )
         except Exception as exc:
+            mark_error(span, exc, code="generation_probe_failed")
             details = _sanitize_openai_http_error(exc)
             logger.warning(
                 "openai_llm_generation_probe_failed",
@@ -698,7 +721,25 @@ class OpenAILLMProvider:
                 http_status=details.get("http_status"),
             )
             return False, str(details.get("reason") or "generation_failed")
+        if span is not None:
+            from app.services.cost_estimator import estimate_model_cost
+
+            generation_usage(
+                span,
+                input_tokens=incoming,
+                output_tokens=outgoing,
+                resolved_model=resolved,
+                latency_ms=(time.perf_counter() - started) * 1000,
+                cost=estimate_model_cost(
+                    model=resolved,
+                    input_tokens=incoming,
+                    output_tokens=outgoing,
+                    cached_input_tokens=cached,
+                ),
+            )
+            set_span_io(span, input_value=_GENERATION_PROBE_PROMPT, output_value=content)
         if not content.strip():
+            mark_error(span, code="empty_generation")
             return False, "empty_generation"
         return True, "generation_ok"
 

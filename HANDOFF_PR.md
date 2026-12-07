@@ -1,0 +1,59 @@
+## Handoff
+
+Codex continued the interrupted Langfuse tracing track on `claude/langfuse-tracing`. The coordinator owns the push, draft PR, and review. The backend full gate is pending merge review.
+
+### What changed
+
+- `backend/src/app/observability/tracing.py` initializes an optional OpenTelemetry provider and sends scrubbed batches to self-hosted Langfuse over OTLP/HTTP. The default preserves prompt provenance and withholds prompt and completion text. Account identifiers and credentials are scrubbed before export. Tool payloads, embedding text, and voice audio and transcripts stay out of traces.
+- `agents/graph.py`, `interactive_agent/turn_runtime.py`, and `telegram_conversation/router.py` trace turns, nodes, capture, and Telegram intent handling. `services/model_router.py` traces logical model tasks and provider attempts using existing usage, cost, and fallback records. `tools/registry.py` traces registry calls. The candidate-alert gateway renders deterministic alerts.
+- `providers/llm.py`, `providers/embeddings.py`, and `services/narrative_service.py` cover the remaining direct provider probe, embedding, and legacy narrative paths. `agent_voice/` and `api/routes/agent_voice.py` trace both voice routes and reuse existing usage receipts. The voice execution-import boundary test still passes.
+- `main.py`, the worker and Telegram entry points, and the capture evaluator configure tracing from Settings. Config and env examples retire the unused LangSmith key. `backend/pyproject.toml`, `backend/uv.lock`, and `Makefile` add the optional dependencies and local commands.
+- `docs/observability.md`, `AGENTS.md`, and `deploy/langfuse/` cover configuration, local setup, and limitations. `CLAUDE.md` already delegates to the canonical `AGENTS.md`. This backend-only observability change has no user-facing surface or guest demo variation.
+
+### Enable locally
+
+1. Copy `deploy/langfuse/.env.example` to `deploy/langfuse/.env` and fill in the local placeholders. Run `make langfuse-up` and create a project in the local UI at `http://localhost:3100`.
+2. Set `LANGFUSE_ENABLED=true`, `LANGFUSE_HOST=http://localhost:3100`, and the local project key variables in the backend environment. Leave `LANGFUSE_EXPORT_PROMPT_TEXT=false` for provenance-only tracing.
+3. From `backend/`, run `uv sync --extra dev --extra tracing` and restart the API or worker. From the root, run `make test-tracing` for in-memory validation and `make langfuse-down` to stop the stack.
+
+### Validation
+
+The commands below run from `backend/` unless otherwise noted.
+
+```bash
+uv run --offline --no-sync pytest -rs --tb=short \
+  tests/test_langfuse_tracing.py tests/test_model_defaults_consistency.py \
+  tests/test_config.py tests/test_phase2_model_router.py tests/test_llm_cost_config.py \
+  tests/test_agent_graph.py tests/test_agent_graph_compile_once.py tests/test_tool_registry.py \
+  tests/test_provider_integration.py tests/test_providers_status.py \
+  tests/test_at013_provider_fail_closed.py tests/test_narrative.py \
+  tests/test_narrative_strict_schema.py tests/test_agent_capture.py \
+  tests/test_agent_capture_strict_schema.py tests/test_agent_provider_evaluation.py \
+  tests/test_interactive_agent_foundation.py tests/test_agent_voice_gate.py \
+  tests/test_agent_voice_hands_free.py tests/test_agent_voice_knowledge_retrieval.py \
+  tests/test_telegram_conversation.py tests/test_telegram_conversation_routing.py \
+  tests/test_telegram_conversation_guards.py tests/test_uvicorn_access_log_redaction.py
+```
+
+497 passed and 36 skipped on the first clean run. The 36 skips required disposable PostgreSQL and were exercised in the next command.
+
+```bash
+EXPERIMENT_TEST_POSTGRES_URL="$fixture_dsn" uv run --offline --no-sync pytest -rs --tb=short tests/test_agent_provider_evaluation.py tests/test_agent_voice_knowledge_retrieval.py
+uv run --offline --no-sync pytest --tb=short tests/test_langfuse_tracing.py tests/test_model_defaults_consistency.py
+uv run --offline --no-sync mypy
+uv run --offline --no-sync mypy src/app/observability/tracing.py tests/test_langfuse_tracing.py src/app/core/config.py src/app/services/cost_estimator.py src/app/services/llm_cost_startup.py
+uv lock --check --offline
+```
+
+- The PostgreSQL rerun passed all 77 tests, including the 36 earlier skips, against a disposable loopback `postgres:16` container. The tracing and settings rerun passed all 27 tests.
+- The configured strict mypy gate passed on 76 sources. The explicit tracing, config, and cost check passed on five sources. An expanded strict check over all 26 changed Python files showed the same 62 baseline diagnostics in existing voice and tool code, with zero new diagnostics.
+- From the repo root, `git ls-files -m -o --exclude-standard -z -- 'backend/*.py' | xargs -0 -r backend/.venv/bin/ruff check` and the same file list piped to `backend/.venv/bin/ruff format --check` passed on all 26 Python files. `git diff --check` passed. The locked dependency graph resolved 106 packages offline.
+- Parsed the separate Compose YAML and checked six services, loopback-only published ports, and disabled usage telemetry. The OTLP transport test decoded a scrubbed protobuf request and verified redirects are disabled without opening a socket.
+- `gitleaks git --staged --redact --no-banner` reported zero leaks.
+- During iteration, the extra `pytest --disable-socket` flag conflicted with the suite's existing loopback allowlist, yielding 496 setup errors. The rerun used the repository's built-in network guard. One intermediate regression run caught the voice dependency boundary failure, which was fixed and revalidated.
+
+### Known gaps and next steps
+
+- Starting the Langfuse stack and rendering a trace in its UI are not established. Docker Compose was unavailable on this host. The first end-to-end check should use the separate local stack with tracing enabled and mock providers.
+- Pattern redaction can miss unlabeled arbitrary private text. Leave prompt text export off unless performing controlled local debugging. SDK-internal retries share an attempt span, and GPT Live receipts report session-wide duration and cost.
+- Before requesting merge review, the coordinator should run the full backend gate on the review head, check the local Langfuse UI, and submit the head for Griller review.

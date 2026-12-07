@@ -9,10 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from app.core.config import Settings
+from typing import Any, Protocol
 
 _PRICING_SOURCE = "OpenAI pricing"
 _PRICING_CHECKED = "2026-10-23"
@@ -71,7 +68,13 @@ def model_has_cost_entry(model: str | None) -> bool:
     return bool(name) and name in MODEL_COST_TABLE
 
 
-def configured_llm_models(settings: Settings) -> tuple[str, ...]:
+class _ConfiguredModels(Protocol):
+    llm_model: str
+    llm_tier_a_model: str
+    llm_tier_b_model: str
+
+
+def configured_llm_models(settings: _ConfiguredModels) -> tuple[str, ...]:
     """Models referenced by router and base provider settings (deduped, ordered)."""
     names = [
         str(settings.llm_model or "").strip(),

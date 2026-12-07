@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.core.config import Settings, get_settings
+from app.observability.tracing import mark_error, set_span_attributes, trace_span, tracing_enabled
 from app.schemas.common import ToolRiskLevel
 from app.schemas.tools import ToolOutput, ToolSpec
 from app.services.market_data_service import MarketDataService
@@ -266,6 +267,27 @@ class ToolRegistry:
         ]
 
     def execute(self, name: str, arguments: dict[str, Any]) -> ToolOutput:
+        if not tracing_enabled():
+            return self._execute(name, arguments)
+        tool_name = name if self.get(name) is not None else "unknown"
+
+        with trace_span(
+            f"tool {tool_name}", observation_type="tool", attributes={"gen_ai.tool.name": tool_name}
+        ) as span:
+            output = self._execute(name, arguments)
+            set_span_attributes(
+                span,
+                {
+                    "langfuse.observation.metadata.success": output.success,
+                    "langfuse.observation.metadata.used_fallback": output.used_fallback,
+                    "langfuse.observation.metadata.latency_ms": output.latency_ms,
+                },
+            )
+            if not output.success:
+                mark_error(span, code="tool_failed")
+            return output
+
+    def _execute(self, name: str, arguments: dict[str, Any]) -> ToolOutput:
         from app.core.operation_policy import get_operation_decision
         from app.schemas.agent import OperationClass
         from app.tools.fail_closed import ToolFailureCode, fail_closed
