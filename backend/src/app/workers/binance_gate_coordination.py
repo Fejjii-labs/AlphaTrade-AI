@@ -17,6 +17,14 @@ adds two cross-instance facts on top of the process gate:
   proceeds and keeps trying to take the lease. Lease times use the database
   clock.
 
+When reads open (the lease is taken at start, a standby ends, or the standby
+wait runs out) the coordinator restarts the gate's aggTrades boot spacing and
+calls ``on_reads_open``; the worker uses it to ramp the shared request budget
+(``READS_OPEN_RAMP_SHARE`` for ``READS_OPEN_RAMP_SECONDS``). Binance's minute
+window still holds the previous instance's weight, which a new budget cannot
+see; before this the standby used up the boot spacing and the new instance
+then read at full budget (429s right after the 7 Dec 2026 08:56 redeploy).
+
 The lease applies at startup only; it is not mutual exclusion. A holder that
 loses its lease (heartbeat stalled past the TTL) logs
 ``binance_market_lease_lost`` and keeps reading, and a waiter reads after max
@@ -59,6 +67,9 @@ logger = structlog.get_logger(__name__)
 
 # While in standby, look for the lease more often than the heartbeat.
 _STANDBY_POLL_SECONDS = 5.0
+# After reads open, the shared budget runs at this share for one minute window.
+READS_OPEN_RAMP_SECONDS = 60.0
+READS_OPEN_RAMP_SHARE = 0.5
 
 
 class BinanceGateCoordinator:
@@ -77,8 +88,10 @@ class BinanceGateCoordinator:
         max_wait_seconds: float = 240.0,
         now: Callable[[], datetime] | None = None,
         monotonic: Callable[[], float] = time.monotonic,
+        on_reads_open: Callable[[], None] | None = None,
     ) -> None:
         self._gate = gate
+        self._on_reads_open = on_reads_open
         self._factory = session_factory
         self.owner = owner[:80]
         self._persist = persistence_enabled
@@ -109,6 +122,8 @@ class BinanceGateCoordinator:
             self._adopt_shared_deadline()
         if self._lease:
             self._step_lease(starting=True)
+        else:
+            self._reads_opened(reason="lease_disabled")
         self._thread = threading.Thread(
             target=self._run, name="binance-gate-coordination", daemon=True
         )
@@ -145,8 +160,11 @@ class BinanceGateCoordinator:
     def _run(self) -> None:
         while not self._stop.is_set():
             interval = self._heartbeat
-            if self._in_standby():
-                interval = min(interval, _STANDBY_POLL_SECONDS)
+            if self._in_standby() and self._standby_until is not None:
+                # Wake when the standby wait runs out too, so the read ramp starts
+                # when reads open, not up to one poll later.
+                left = self._standby_until - self._monotonic()
+                interval = min(interval, _STANDBY_POLL_SECONDS, max(left, 0.0) + 0.01)
             self._wake.wait(interval)
             self._wake.clear()
             if self._stop.is_set():
@@ -228,6 +246,8 @@ class BinanceGateCoordinator:
             logger.warning("binance_market_lease_unavailable", error_type=type(exc).__name__)
             if self._in_standby():
                 self._end_standby(reason="lease_store_unavailable")
+            elif starting:
+                self._reads_opened(reason="lease_store_unavailable")
             return
         if claim.acquired:
             if not self.lease_held:
@@ -235,6 +255,8 @@ class BinanceGateCoordinator:
             self.lease_held = True
             if self._standby_until is not None:
                 self._end_standby(reason="lease_acquired")
+            elif starting:
+                self._reads_opened(reason="lease_acquired")
             return
         if self.lease_held:
             logger.warning("binance_market_lease_lost", holder=claim.holder)
@@ -259,6 +281,10 @@ class BinanceGateCoordinator:
                 holder=claim.holder,
                 max_wait_seconds=self._max_wait,
             )
+            self._reads_opened(reason="lease_wait_expired")
+        elif starting:
+            # No standby (max wait 0): reads open now.
+            self._reads_opened(reason="no_standby")
 
     def _in_standby(self) -> bool:
         return self._standby_until is not None and self._monotonic() < self._standby_until
@@ -272,6 +298,25 @@ class BinanceGateCoordinator:
         self._standby_until = None
         self._gate.release_hold()
         logger.info("binance_market_reads_resumed", reason=reason, waited_seconds=waited)
+        self._reads_opened(reason=reason)
+
+    def _reads_opened(self, *, reason: str) -> None:
+        """Restart the boot spacing and ramp the budget. Never raises."""
+
+        self._gate.restart_boot_ramp()
+        if self._on_reads_open is None:
+            return
+        try:
+            self._on_reads_open()
+        except Exception as exc:
+            logger.warning("binance_reads_open_ramp_failed", error_type=type(exc).__name__)
+            return
+        logger.info(
+            "binance_reads_open_ramp",
+            reason=reason,
+            share=READS_OPEN_RAMP_SHARE,
+            seconds=READS_OPEN_RAMP_SECONDS,
+        )
 
 
 def start_binance_gate_coordination(
@@ -308,12 +353,21 @@ def start_binance_gate_coordination(
             lease_ttl_seconds=settings.binance_market_lease_ttl_seconds,
             heartbeat_seconds=settings.binance_market_lease_heartbeat_seconds,
             max_wait_seconds=settings.binance_market_lease_max_wait_seconds,
+            on_reads_open=lambda: _ramp_shared_budget(settings),
         )
         coordinator.start()
     except Exception as exc:
         logger.warning("binance_gate_coordination_unavailable", error_type=type(exc).__name__)
         return None
     return coordinator
+
+
+def _ramp_shared_budget(settings: Settings) -> None:
+    from app.market_contracts.adapters.evidence_pool import shared_binance_evidence_pool
+
+    shared_binance_evidence_pool(settings).budget.start_ramp(
+        READS_OPEN_RAMP_SECONDS, READS_OPEN_RAMP_SHARE
+    )
 
 
 def _instance_owner() -> str:
