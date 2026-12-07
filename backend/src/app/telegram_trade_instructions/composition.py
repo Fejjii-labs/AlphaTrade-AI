@@ -166,7 +166,7 @@ def _attach_conversation(
     snapshots = SnapshotBuilder(
         services=ConversationServices(inbound),
         clock=lambda: datetime.now(UTC),
-        positions=_open_trades_source(session_factory, organization_id),
+        positions=_open_trades_source(session_factory, organization_id, settings),
         hold_reason=hold if callable(hold) else None,
     )
     inbound.attach_conversation(
@@ -182,23 +182,38 @@ def _attach_conversation(
     )
 
 
-def _open_trades_source(session_factory: sessionmaker[Session], organization_id: UUID):  # type: ignore[no-untyped-def]
-    """Open demo trades for the brain's snapshot (read-only)."""
+def _open_trades_source(  # type: ignore[no-untyped-def]
+    session_factory: sessionmaker[Session], organization_id: UUID, settings: Settings
+):
+    """Open trades of the BloFin demo (practice) account only, for the brain's snapshot
+    (read-only): Journal trades whose execution belongs to the governed demo account.
+    Paper, manual-elsewhere or other-account trades are never shown as "your trades"."""
 
     def read() -> list[dict[str, object]]:
         from sqlalchemy import select
 
-        from app.db.models import PaperTrade
-        from app.schemas.common import PaperTradeStatus
+        from app.db.models import ExecutionCommand, JournalTrade
+        from app.schemas.common import JournalTradeStatus
 
+        try:
+            demo_org = UUID(settings.governed_blofin_demo_organization_id)
+            demo_account = UUID(settings.governed_blofin_demo_account_id)
+        except (TypeError, ValueError):
+            return []
+        if demo_org != organization_id:
+            return []
         with session_factory() as session:
             rows = session.scalars(
-                select(PaperTrade)
+                select(JournalTrade)
+                .join(ExecutionCommand, ExecutionCommand.id == JournalTrade.execution_lifecycle_id)
                 .where(
-                    PaperTrade.organization_id == organization_id,
-                    PaperTrade.status == PaperTradeStatus.OPEN,
+                    JournalTrade.organization_id == organization_id,
+                    JournalTrade.status == JournalTradeStatus.OPEN,
+                    JournalTrade.entry_price.is_not(None),
+                    ExecutionCommand.organization_id == organization_id,
+                    ExecutionCommand.account_id == demo_account,
                 )
-                .order_by(PaperTrade.entry_time.desc())
+                .order_by(JournalTrade.entry_time.desc())
                 .limit(12)
             )
             return [
@@ -209,8 +224,8 @@ def _open_trades_source(session_factory: sessionmaker[Session], organization_id:
                     if row.entry_price is None
                     else format(row.entry_price.normalize(), "f"),
                     "stop": None
-                    if row.stop_loss is None
-                    else format(row.stop_loss.normalize(), "f"),
+                    if row.planned_stop_price is None
+                    else format(row.planned_stop_price.normalize(), "f"),
                 }
                 for row in rows
             ]

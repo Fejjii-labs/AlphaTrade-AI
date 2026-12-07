@@ -136,6 +136,7 @@ class GovernedDemoInstructionExecutor:
         self._firing: set[UUID] = set()
         # Fast path ("now" trades): warm governed reads and the WebSocket book.
         self._warm: WarmDemoState | None = None
+        self._ticks: dict[str, Decimal] = {}
         self._books: Callable[[str], BookRows | None] | None = None
         # Started/stopped by the Telegram runtime only while it holds the lease
         # (attach_lifecycle). Without a lifecycle (tests) it is always active.
@@ -246,6 +247,31 @@ class GovernedDemoInstructionExecutor:
             return self._levels.stop_level(instrument=instrument, is_long=is_long, price=price)
         except Exception:
             return None
+
+    def tick_size(self, instrument: str) -> Decimal | None:
+        """The instrument's price tick (warm read, else one cached public read), or None."""
+
+        if self._warm is not None:
+            warm_tick = self._warm.tick_size(instrument)
+            if warm_tick is not None:
+                return warm_tick
+        cached = self._ticks.get(instrument)
+        if cached is not None:
+            return cached
+        try:
+            from app.providers.exchange.governed_blofin import demo_instrument_terms
+
+            symbol = instrument.replace("-", "")
+            tick = demo_instrument_terms(
+                self._client().request(
+                    "GET", "/api/v1/market/instruments", params={"instId": instrument}
+                ),
+                symbol=symbol,
+            )[0]
+        except Exception:
+            return None
+        self._ticks[instrument] = tick
+        return tick
 
     def reference(self, instrument: str) -> MarketReference:
         monitor = self._monitor

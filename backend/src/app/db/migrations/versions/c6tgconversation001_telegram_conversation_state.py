@@ -2,7 +2,7 @@
 
 One new table, ``telegram_conversation_state`` (one row per bot and chat); no
 existing table changes. It holds the last few turns, the pending clarification
-and the last update id handled. Nothing here places, changes or cancels an order.
+and a window of the update ids handled (a re-delivered update is a no-op). Nothing here places, changes or cancels an order.
 
 Revision ID: c6tgconversation001
 Revises: c5ownerinstr001
@@ -32,6 +32,7 @@ def upgrade() -> None:
         sa.Column("bot_id", sa.String(length=64), nullable=False),
         sa.Column("chat_id", sa.String(length=64), nullable=False),
         sa.Column("last_update_id", sa.BigInteger(), nullable=False),
+        sa.Column("recent_update_ids", sa.JSON(), nullable=False),
         sa.Column("turns", sa.JSON(), nullable=False),
         sa.Column("pending", sa.JSON(), nullable=True),
         sa.Column("pending_expires_at", sa.DateTime(timezone=True), nullable=True),

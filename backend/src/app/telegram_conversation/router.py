@@ -27,6 +27,7 @@ from app.telegram_conversation.registry import IntentContext, IntentOutcome, Int
 from app.telegram_conversation.services import ConversationServices
 from app.telegram_conversation.snapshot import Snapshot, SnapshotBuilder
 from app.telegram_conversation.state import PENDING_TTL, ConversationStore, Pending
+from app.telegram_conversation.wording import ABANDON, is_affirmative, order_refusal
 from app.telegram_trade_instructions.contracts import (
     CancelCommand,
     ListCommand,
@@ -47,6 +48,14 @@ _NO_BRAIN = (
     "I can't think that through right now. Short commands still work: "
     "'long ETH now sl 1467', 'list', 'cancel ETH'."
 )
+
+
+def _without_private(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _without_private(v) for k, v in value.items() if not str(k).startswith("_")}
+    if isinstance(value, list):
+        return [_without_private(v) for v in value]
+    return value
 
 
 class ConversationRouter:
@@ -149,6 +158,12 @@ class ConversationRouter:
     ) -> str | None:
         coins = self._inbound.coins
         pending: Pending | None = state.pending
+        # A pending question counts only while it is the bot's last message; any other
+        # turn (an answer, chit-chat, a fast-path command) has ended it.
+        if pending is not None and not self._is_last_bot_turn(state, pending):
+            pending = None
+        state.pending = None  # re-created below only when this turn asks again
+        current = canonicalize(text, coins)
         grounding = self._grounding(text, pending)
         if self._brain is None:
             return self._say(_NO_BRAIN)
@@ -172,7 +187,11 @@ class ConversationRouter:
 
         if decision.action == "execute":
             spec = self._registry.get(decision.intent)
-            args = self._parse_args(spec, decision.args_json)
+            args_json = decision.args_json
+            abandon = self._registry.get("abandon")
+            if abandon is not None and ABANDON.search(current):
+                spec, args_json = abandon, None  # "forget it" only ever drops the question
+            args = self._parse_args(spec, args_json)
             if spec is None or args is None:
                 logger.info("telegram_conversation_bad_decision", intent=decision.intent)
                 return self._say(UNCLEAR)
@@ -185,6 +204,9 @@ class ConversationRouter:
                 services=self._services,
                 pending=pending,
                 prompt=read.prompt,
+                current=current,
+                refusal=order_refusal(current),
+                approved=pending is not None and is_affirmative(current),
             )
             try:
                 result = spec.handler(ctx, args)
@@ -201,7 +223,9 @@ class ConversationRouter:
         if decision.action == "ask":
             args_dict = self._args_dict(decision.args_json)
             spec = self._registry.get(decision.intent)
-            if spec is not None and args_dict is not None:
+            # A question or a musing never opens a trade that a later bare number could finish.
+            held_back = spec is not None and spec.name == "trade" and order_refusal(current)
+            if spec is not None and args_dict is not None and not held_back:
                 state.pending = Pending(
                     intent=spec.name,
                     args=args_dict,
@@ -222,6 +246,8 @@ class ConversationRouter:
                 source_text=result.source_text or "",
                 question=result.reply,
                 expires_at=now + PENDING_TTL,
+                offered=result.offered,
+                confirm=result.confirm,
             )
             return self._say(result.reply)
         state.pending = None
@@ -253,14 +279,22 @@ class ConversationRouter:
         return current if new_request else f"{previous} {current}".strip()
 
     @staticmethod
+    def _is_last_bot_turn(state: Any, pending: Pending) -> bool:
+        last = state.turns[-1] if state.turns else None
+        return bool(last is not None and last.role == "bot" and last.text == pending.question[:400])
+
+    @staticmethod
     def _args_dict(raw: str | None) -> dict[str, Any] | None:
+        """The model's args as a dict, with every private (underscore) key removed: only
+        code writes those (offered values), never the model."""
+
         if raw is None or not raw.strip():
             return {}
         try:
             value = json.loads(raw)
         except ValueError:
             return None
-        return value if isinstance(value, dict) else None
+        return _without_private(value) if isinstance(value, dict) else None
 
     def _parse_args(self, spec: Any, raw: str | None) -> Any:
         if spec is None:
@@ -280,7 +314,9 @@ class ConversationRouter:
         """A reply may only quote numbers the owner or the snapshot gave; otherwise the
         plain facts are sent instead."""
 
-        sources = [json.dumps(snapshot.data, default=str), text]
+        armed = len(snapshot.data.get("armed") or [])
+        counts = f"{armed} {len(snapshot.data.get('open_trades') or [])}"
+        sources = [json.dumps(snapshot.data, default=str), counts, text]
         if pending is not None:
             sources.append(pending.question)
         sources.extend(turn.text for turn in turns)

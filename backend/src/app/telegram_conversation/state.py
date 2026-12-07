@@ -15,12 +15,13 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol
 from uuid import UUID
 
-from sqlalchemy import update
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.telegram_conversation import TelegramConversationStateRow
 
 MAX_TURNS = 10
+RECENT_UPDATE_IDS = 200
 PENDING_TTL = timedelta(minutes=15)
 _MAX_TURN_CHARS = 400
 
@@ -46,6 +47,12 @@ class Pending:
     source_text: str
     question: str
     expires_at: datetime
+    # Numbers (and "swing") the BOT offered in ``question``, written by code only: the
+    # model never sees them and never writes them. They count only when the owner's
+    # next message is a plain yes (``wording.is_affirmative``).
+    offered: tuple[str, ...] = ()
+    # ``question`` is "Do you want me to place it?" and ``args`` was built by code.
+    confirm: bool = False
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -53,6 +60,8 @@ class Pending:
             "args": self.args,
             "source_text": self.source_text[:_MAX_TURN_CHARS],
             "question": self.question[:_MAX_TURN_CHARS],
+            "offered": list(self.offered),
+            "confirm": self.confirm,
         }
 
 
@@ -61,6 +70,7 @@ class ConversationState:
     turns: list[Turn] = field(default_factory=list)
     pending: Pending | None = None
     last_update_id: int = 0
+    recent_update_ids: list[int] = field(default_factory=list)
 
     def remember(self, role: str, text: str, at: datetime) -> None:
         self.turns.append(Turn(role, text[:_MAX_TURN_CHARS], at.isoformat()))
@@ -69,7 +79,8 @@ class ConversationState:
 
 class ConversationStore(Protocol):
     def claim(self, update_id: int) -> bool:
-        """True the first time this update id is seen (ids only grow); False for a replay."""
+        """True the first time this update id is seen; False for a replay. A window of
+        recent ids is kept (ids need not arrive in order)."""
         ...
 
     def load(self, now: datetime) -> ConversationState:
@@ -77,6 +88,18 @@ class ConversationStore(Protocol):
         ...
 
     def save(self, state: ConversationState, now: datetime) -> None: ...
+
+
+def _is_replay(recent: list[int], update_id: int) -> bool:
+    """Seen already, or older than the whole window (too old to tell: treat as a replay)."""
+
+    if update_id in recent:
+        return True
+    return len(recent) >= RECENT_UPDATE_IDS and update_id < min(recent)
+
+
+def _with_id(recent: list[int], update_id: int) -> list[int]:
+    return sorted([*recent, update_id])[-RECENT_UPDATE_IDS:]
 
 
 class InMemoryConversationStore:
@@ -87,9 +110,10 @@ class InMemoryConversationStore:
 
     def claim(self, update_id: int) -> bool:
         with self._lock:
-            if update_id <= self._state.last_update_id:
+            if _is_replay(self._state.recent_update_ids, update_id):
                 return False
-            self._state.last_update_id = update_id
+            self._state.recent_update_ids = _with_id(self._state.recent_update_ids, update_id)
+            self._state.last_update_id = max(self._state.last_update_id, update_id)
             return True
 
     def load(self, now: datetime) -> ConversationState:
@@ -98,7 +122,10 @@ class InMemoryConversationStore:
             if state.pending is not None and state.pending.expires_at <= now:
                 state.pending = None
             return ConversationState(
-                turns=list(state.turns), pending=state.pending, last_update_id=state.last_update_id
+                turns=list(state.turns),
+                pending=state.pending,
+                last_update_id=state.last_update_id,
+                recent_update_ids=list(state.recent_update_ids),
             )
 
     def save(self, state: ConversationState, now: datetime) -> None:
@@ -107,6 +134,7 @@ class InMemoryConversationStore:
                 turns=list(state.turns[-MAX_TURNS:]),
                 pending=state.pending,
                 last_update_id=max(state.last_update_id, self._state.last_update_id),
+                recent_update_ids=list(self._state.recent_update_ids),
             )
 
 
@@ -127,7 +155,6 @@ class DbConversationStore:
         self._chat_id = chat_id
 
     def _row(self, session: Session) -> TelegramConversationStateRow:
-        from sqlalchemy import select
         from sqlalchemy.exc import IntegrityError
 
         query = select(TelegramConversationStateRow).where(
@@ -142,6 +169,7 @@ class DbConversationStore:
             bot_id=self._bot_id,
             chat_id=self._chat_id,
             last_update_id=0,
+            recent_update_ids=[],
             turns=[],
         )
         session.add(row)
@@ -157,16 +185,21 @@ class DbConversationStore:
     def claim(self, update_id: int) -> bool:
         with self._factory() as session:
             row = self._row(session)
-            result = session.execute(
-                update(TelegramConversationStateRow)
-                .where(
-                    TelegramConversationStateRow.id == row.id,
-                    TelegramConversationStateRow.last_update_id < update_id,
-                )
-                .values(last_update_id=update_id)
+            # Lock the row so two replicas cannot both claim the same update id.
+            locked = session.scalar(
+                select(TelegramConversationStateRow)
+                .where(TelegramConversationStateRow.id == row.id)
+                .with_for_update()
             )
+            assert locked is not None
+            recent = [int(i) for i in (locked.recent_update_ids or [])]
+            if _is_replay(recent, update_id):
+                session.rollback()
+                return False
+            locked.recent_update_ids = _with_id(recent, update_id)
+            locked.last_update_id = max(locked.last_update_id, update_id)
             session.commit()
-            return bool(result.rowcount)  # type: ignore[attr-defined]
+            return True
 
     def load(self, now: datetime) -> ConversationState:
         with self._factory() as session:
@@ -189,9 +222,14 @@ class DbConversationStore:
                         source_text=str(data.get("source_text", "")),
                         question=str(data.get("question", "")),
                         expires_at=expires,
+                        offered=tuple(str(v) for v in (data.get("offered") or [])),
+                        confirm=bool(data.get("confirm", False)),
                     )
             return ConversationState(
-                turns=turns[-MAX_TURNS:], pending=pending, last_update_id=row.last_update_id
+                turns=turns[-MAX_TURNS:],
+                pending=pending,
+                last_update_id=row.last_update_id,
+                recent_update_ids=[int(i) for i in (row.recent_update_ids or [])],
             )
 
     def save(self, state: ConversationState, now: datetime) -> None:

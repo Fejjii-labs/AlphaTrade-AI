@@ -126,6 +126,7 @@ _ADDED_AFTER_MOVE = {
     "agent_memory_proposal",
     "research_idea_draft",
     "telegram_trade_instruction",
+    "telegram_conversation",
 }
 
 

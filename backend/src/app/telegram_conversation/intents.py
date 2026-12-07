@@ -5,9 +5,17 @@ only proposes; this code accepts a field only when the owner's own words back it
 
 - coin and side must be written in the owner's text (spoken names count),
 - "now" needs a now-word; a level needs a price the owner wrote,
-- a stop is a price the owner wrote, a percent the owner wrote (resolved here from
-  the current price) or "structure" (the last swing low or high, from the bot's own
-  chart code, quoted back in the reply). No stop at all is a question, never a default.
+- a stop is a price the owner wrote (a number NOT next to a percent sign), a percent the
+  owner wrote WITH "%" or "percent" next to it (resolved here from the current price,
+  rounded to the tick toward the entry) or "structure" (the owner wrote swing, low, high,
+  structure, support or resistance; the last swing from the bot's own chart code, one
+  tick beyond it, quoted back in the reply). No stop at all is a question, never a default.
+- the half-risk 0.5 is usable for the risk field only, never for a price or a stop.
+- a question ("should I...?"), a musing ("maybe", "thinking about") or a negation
+  ("not now", "don't") never places anything; at most the bot asks "Do you want me to
+  place it?" and a plain yes then counts.
+- offered numbers (the bot's own suggestions) are written by code and count only when the
+  owner's next message is a plain yes to that very question.
 
 The result is a typed ``TradeInstruction`` run through the unchanged validators,
 risk claim and executor (``ConversationServices.run``).
@@ -15,12 +23,11 @@ risk claim and executor (``ConversationServices.run``).
 
 from __future__ import annotations
 
-import re
 from datetime import timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.telegram_conversation.aliases import ALL_WORDS, NOW_WORDS
 from app.telegram_conversation.registry import (
@@ -28,6 +35,15 @@ from app.telegram_conversation.registry import (
     IntentOutcome,
     IntentRegistry,
     IntentSpec,
+)
+from app.telegram_conversation.wording import (
+    ABANDON,
+    HALF_RISK,
+    STRUCTURE_WORDS,
+    negates_all,
+    order_refusal,
+    percent_numbers,
+    without_percents,
 )
 from app.telegram_trade_instructions.contracts import (
     CancelCommand,
@@ -42,13 +58,6 @@ from app.telegram_trade_instructions.llm_fallback import _decimal, _risk, messag
 from app.telegram_trade_instructions.messages import format_price
 from app.telegram_trade_instructions.parser import message_coins, message_sides
 
-# The owner agreeing to a number the bot offered ("yes", "the first one", "use the swing").
-_APPROVAL = re.compile(
-    r"(?<!\w)(?:yes|yep|yeah|ok|okay|sure|fine|go|do\s+it|go\s+ahead|first|second|"
-    r"that\s+one|that|swing|structure|percent|use\s+it)(?!\w)",
-    re.IGNORECASE,
-)
-_HALF_RISK = re.compile(r"(?<!\w)half\s+(?:the\s+)?(?:normal\s+)?risk(?!\w)", re.IGNORECASE)
 _DEFAULT_PERCENT = Decimal("1.5")
 _MAX_PERCENT = Decimal("50")
 
@@ -90,18 +99,84 @@ class ListArgs(_Strict):
     pass
 
 
+class AbandonArgs(_Strict):
+    pass
+
+
 def _round_like(value: Decimal, like: Decimal) -> Decimal:
     exponent = like.as_tuple().exponent
     places = 2 if not isinstance(exponent, int) or exponent >= 0 else min(-exponent, 8)
     return value.quantize(Decimal(1).scaleb(-max(places, 2)))
 
 
+def _to_tick(value: Decimal, tick: Decimal | None, *, like: Decimal, up: bool) -> Decimal:
+    """``value`` on the coin's tick grid, rounded up or down (``up``); with no tick known,
+    two or more decimals like the reference price."""
+
+    if tick is None or tick <= 0:
+        return _round_like(value, like)
+    return (value / tick).to_integral_value(rounding=ROUND_CEILING if up else ROUND_FLOOR) * tick
+
+
 def _ask(question: str, args: dict[str, object], ctx: IntentContext) -> IntentOutcome:
     return IntentOutcome(kind="ask", reply=question, pending_args=args, source_text=ctx.grounding)
 
 
+_NOT_PLACED_NEGATED = (
+    "Understood, I haven't placed anything. Tell me the order when you want it, "
+    "for example 'long ETH @1480 sl 1460'."
+)
+_NOT_PLACED_QUESTION = (
+    "I haven't placed anything. If you want it, tell me as an order, "
+    "for example 'long ETH now sl 1467'."
+)
+
+
+def _offer_tokens(pending: object) -> tuple[set[Decimal], set[Decimal], bool]:
+    """(offered prices, offered percents, swing offered) from the bot's own last question."""
+
+    prices: set[Decimal] = set()
+    percents: set[Decimal] = set()
+    swing = False
+    for raw in getattr(pending, "offered", ()):
+        kind, _, value = str(raw).partition(":")
+        if kind == "swing":
+            swing = True
+            continue
+        try:
+            number = Decimal(value).normalize()
+        except ArithmeticError:
+            continue
+        (percents if kind == "pct" else prices).add(number)
+    return prices, percents, swing
+
+
 def handle_trade(ctx: IntentContext, args: TradeArgs) -> IntentOutcome:
     svc = ctx.services
+    pending = ctx.pending if ctx.pending is not None and ctx.pending.intent == "trade" else None
+    approved = ctx.approved and pending is not None
+    if approved and pending is not None and pending.confirm:
+        # "Do you want me to place it?" answered yes: run what CODE stored, not the model's echo.
+        try:
+            args = TradeArgs.model_validate(pending.args)
+        except ValidationError:
+            return IntentOutcome(kind="done", reply=_NOT_PLACED_QUESTION)
+    refusal = None if approved else ctx.refusal
+    if refusal == "negated":
+        return IntentOutcome(kind="done", reply=_NOT_PLACED_NEGATED)
+    hold_back = refusal is not None  # a question or a musing: at most ask to place it
+
+    def ask(question: str, kept: dict[str, object], offered: tuple[str, ...] = ()) -> IntentOutcome:
+        if hold_back:
+            return IntentOutcome(kind="done", reply=_NOT_PLACED_QUESTION)
+        return IntentOutcome(
+            kind="ask",
+            reply=question,
+            pending_args=kept,
+            source_text=ctx.grounding,
+            offered=offered,
+        )
+
     text = ctx.grounding
     coins = svc.coins
     partial: dict[str, object] = args.model_dump(exclude_none=True, exclude_defaults=True)
@@ -111,40 +186,42 @@ def handle_trade(ctx: IntentContext, args: TradeArgs) -> IntentOutcome:
     if coin is None and len(named) == 1:
         coin = next(iter(named))
     if coin is None or coin not in coins or coin not in named:
-        return _ask(f"Which coin? I trade {', '.join(sorted(coins))}.", partial, ctx)
+        return ask(f"Which coin? I trade {', '.join(sorted(coins))}.", partial)
     partial["coin"] = coin
 
     sides = message_sides(text)
     side = Side(args.side) if args.side else (next(iter(sides)) if len(sides) == 1 else None)
     if side is None or sides != {side}:
-        return _ask(f"Long or short {coin}?", partial, ctx)
+        return ask(f"Long or short {coin}?", partial)
     partial["side"] = side.value
 
-    numbers = message_numbers(text)
-    if ctx.pending is not None and _APPROVAL.search(ctx.text):
-        for offered in ctx.pending.args.get("_offered", []):
-            try:
-                numbers.add(Decimal(str(offered)).normalize())
-            except ArithmeticError:
-                continue
-
-    if _HALF_RISK.search(text):
-        numbers.add(Decimal("0.5"))  # "half risk" is the owner's own 0.5R
+    # Prices and stops come from numbers NOT next to a percent sign; percents from the ones
+    # that are; the half-risk 0.5 belongs to the risk field alone.
+    prices = message_numbers(without_percents(text))
+    percents = percent_numbers(text)
+    risk_numbers = message_numbers(text)
+    if HALF_RISK.search(text):
+        risk_numbers.add(Decimal("0.5"))
+    offered_prices: set[Decimal] = set()
+    offered_percents: set[Decimal] = set()
+    offered_swing = False
+    if approved:
+        offered_prices, offered_percents, offered_swing = _offer_tokens(pending)
 
     entry = args.entry
     if entry is None:
         entry = "now" if NOW_WORDS.search(text) and args.level is None else None
     if entry is None:
-        return _ask(f"{coin} {side.value}: enter now, or at what price?", partial, ctx)
+        return ask(f"{coin} {side.value}: enter now, or at what price?", partial)
     level: Decimal | None = None
     if entry == "now":
         if NOW_WORDS.search(text) is None or args.level is not None:
-            return _ask(f"{coin} {side.value}: enter now, or at what price?", partial, ctx)
+            return ask(f"{coin} {side.value}: enter now, or at what price?", partial)
         kind = EntryKind.NOW
     else:
-        level = _decimal(args.level, numbers)
+        level = _decimal(args.level, prices)
         if level is None:
-            return _ask(f"At what price should I enter {coin} {side.value}?", partial, ctx)
+            return ask(f"At what price should I enter {coin} {side.value}?", partial)
         kind = EntryKind.LEVEL
     partial["entry"] = entry
     if level is not None:
@@ -153,33 +230,38 @@ def handle_trade(ctx: IntentContext, args: TradeArgs) -> IntentOutcome:
 
     base = level if level is not None else svc.reference_price(coin)
     stop, note, question = _resolve_stop(
-        args, ctx, coin=coin, side=side, base=base, numbers=numbers, entry_words=entry_words
+        args,
+        ctx,
+        coin=coin,
+        side=side,
+        base=base,
+        entry_words=entry_words,
+        prices=prices | offered_prices,
+        percents=percents | offered_percents,
+        structure_ok=STRUCTURE_WORDS.search(text) is not None or offered_swing,
     )
     if stop is None:
         assert question is not None
         keep = {k: v for k, v in partial.items() if k != "stop"}
-        keep["_offered"] = question[1]
-        return _ask(question[0], keep, ctx)
+        return ask(question[0], keep, question[1])
 
     targets: list[Decimal] = []
     for raw in args.targets:
-        target = _decimal(raw, numbers)
+        target = _decimal(raw, prices)
         if target is None:
-            return _ask(
+            return ask(
                 "I couldn't match the take-profit prices to your words. Which prices?",
                 {k: v for k, v in partial.items() if k != "targets"},
-                ctx,
             )
         targets.append(target)
-    risk = _risk(args, numbers)  # type: ignore[arg-type]
+    risk = _risk(args, risk_numbers)  # type: ignore[arg-type]
     if risk is None:
-        return _ask(
+        return ask(
             "How much should I risk? For example half risk, 0.5R, or $50.",
             {k: v for k, v in partial.items() if k not in ("risk_r", "risk_usd")},
-            ctx,
         )
     if (args.close_timeframe is None) != (args.close_direction is None):
-        return _ask("Which candle close should I wait for, and above or below?", partial, ctx)
+        return ask("Which candle close should I wait for, and above or below?", partial)
     conditions = Conditions(
         volume_slows=args.volume_slows,
         no_spike=args.no_spike,
@@ -188,10 +270,20 @@ def handle_trade(ctx: IntentContext, args: TradeArgs) -> IntentOutcome:
         raw=args.instant,
     )
     if kind is EntryKind.NOW and (conditions.any or conditions.raw):
-        return _ask(
+        return ask(
             f"Conditions need a price level. At what price should I enter {coin} {side.value}?",
             {k: v for k, v in partial.items() if k != "entry"},
-            ctx,
+        )
+    if hold_back:
+        # Everything checks out against the owner's words, but the message was a question:
+        # keep what code verified and ask; only a plain yes to THIS question places it.
+        summary = f"{coin} {side.value} {entry_words}, stop {format_price(stop)}"
+        return IntentOutcome(
+            kind="ask",
+            reply=f"{summary}. Do you want me to place it?",
+            pending_args=partial,
+            source_text=ctx.grounding,
+            confirm=True,
         )
     minutes = args.expiry_minutes
     instruction = TradeInstruction(
@@ -228,22 +320,26 @@ def _resolve_stop(
     coin: str,
     side: Side,
     base: Decimal | None,
-    numbers: set[Decimal],
     entry_words: str,
-) -> tuple[Decimal | None, str | None, tuple[str, list[str]] | None]:
-    """(stop, note shown in the reply, None) or (None, None, (question, offered numbers))."""
+    prices: set[Decimal],
+    percents: set[Decimal],
+    structure_ok: bool,
+) -> tuple[Decimal | None, str | None, tuple[str, tuple[str, ...]] | None]:
+    """(stop, note shown in the reply, None) or (None, None, (question, offered tokens))."""
 
     spec = args.stop
     is_long = side is Side.LONG
+    svc = ctx.services
     if spec is not None and spec.kind == "price":
-        price = _decimal(spec.value, numbers)
+        price = _decimal(spec.value, prices)
         if price is not None:
             return price, None, None
     elif spec is not None and spec.kind == "percent":
-        percent = _decimal(spec.value, numbers)
+        percent = _decimal(spec.value, percents)
         if percent is not None and 0 < percent <= _MAX_PERCENT and base is not None:
             factor = (Decimal(100) - percent) if is_long else (Decimal(100) + percent)
-            price = _round_like(base * factor / 100, base)
+            # Toward the entry (up for a long, down for a short): never wider than asked.
+            price = _to_tick(base * factor / 100, svc.tick_size(coin), like=base, up=is_long)
             where = "below" if is_long else "above"
             subject = "the entry" if "at" in entry_words else f"{coin} now"
             note = f"Stop at {format_price(price)} ({percent.normalize():f}% {where} {subject})."
@@ -252,24 +348,30 @@ def _resolve_stop(
             return (
                 None,
                 None,
-                (f"I can't read the {coin} price right now. Give the stop as a price.", []),
+                (f"I can't read the {coin} price right now. Give the stop as a price.", ()),
             )
-    elif spec is not None and spec.kind == "structure":
+    elif spec is not None and spec.kind == "structure" and structure_ok:
         swing = None
         if base is not None:
-            swing = ctx.services.structure_stop(coin, is_long=is_long, price=base)
+            swing = svc.structure_stop(coin, is_long=is_long, price=base)
         if swing is not None:
+            tick = svc.tick_size(coin)
+            stop = swing - tick if (tick and is_long) else swing + tick if tick else swing
             what = "low" if is_long else "high"
             where = "below" if is_long else "above"
-            note = f"Stop at {format_price(swing)}, {where} the last swing {what}."
-            return swing, note, None
+            beyond = "one tick " if tick else ""
+            note = (
+                f"Stop at {format_price(stop)}, {beyond}{where} the last swing {what} "
+                f"at {format_price(swing)}."
+            )
+            return stop, note, None
         return (
             None,
             None,
             (
                 f"I couldn't find a clear swing level for {coin}. "
                 "Give the stop as a price or a percent.",
-                [],
+                (),
             ),
         )
     return None, None, _stop_question(ctx, coin=coin, side=side, base=base, entry_words=entry_words)
@@ -277,57 +379,81 @@ def _resolve_stop(
 
 def _stop_question(
     ctx: IntentContext, *, coin: str, side: Side, base: Decimal | None, entry_words: str
-) -> tuple[str, list[str]]:
+) -> tuple[str, tuple[str, ...]]:
     is_long = side is Side.LONG
     where = "below" if is_long else "above"
     head = f"{coin.upper()} {side.value} {entry_words}, where should the stop go?"
     if base is None:
-        return f"{head} Give a price, or a percent like 1.5% {where}.", []
-    pct_price = _round_like(
+        return f"{head} Give a price, or a percent like 1.5% {where}.", ()
+    pct_price = _to_tick(
         base
         * ((Decimal(100) - _DEFAULT_PERCENT) if is_long else (Decimal(100) + _DEFAULT_PERCENT))
         / 100,
-        base,
+        ctx.services.tick_size(coin),
+        like=base,
+        up=is_long,
     )
-    offered = [str(_DEFAULT_PERCENT), str(pct_price)]
+    offered = [f"pct:{_DEFAULT_PERCENT}", f"price:{pct_price}"]
     text = f"{head} E.g. {format_price(pct_price)} ({_DEFAULT_PERCENT}% {where})"
     swing = ctx.services.structure_stop(coin, is_long=is_long, price=base)
     if swing is not None:
         what = "low" if is_long else "high"
         text += f" or {where} the last swing {what} at {format_price(swing)}"
-        offered.append(str(swing))
-    return text, offered
+        offered += ["swing", f"price:{swing}"]
+    return text, tuple(offered)
+
+
+_NOTHING_CANCELLED = "Nothing cancelled. To cancel, say 'cancel ETH' or 'cancel all'."
+
+
+def handle_abandon(ctx: IntentContext, args: AbandonArgs) -> IntentOutcome:
+    """ "Forget it" / "never mind": drop the question in progress and nothing else."""
+
+    if ctx.pending is None:
+        return IntentOutcome(
+            kind="done", reply="Nothing was pending. Your armed instructions are unchanged."
+        )
+    return IntentOutcome(
+        kind="done", reply="Okay, dropped it. Nothing placed and nothing cancelled."
+    )
 
 
 def handle_cancel(ctx: IntentContext, args: CancelArgs) -> IntentOutcome:
     svc = ctx.services
     coins = svc.coins
+    current = ctx.current or ctx.text
+    if ABANDON.search(current):
+        return handle_abandon(ctx, AbandonArgs())
+    refusal = order_refusal(current, ignore_not_all=True)
+    if refusal is not None and not ctx.approved:
+        return IntentOutcome(kind="done", reply=_NOTHING_CANCELLED)
     views = svc.open_views()
     armed_coins = sorted({view.coin for view in views})
-    coin = args.coin.strip().upper() if args.coin else None
-    named = message_coins(ctx.grounding, coins)
-    if coin is not None and coin not in coins:
-        return IntentOutcome(kind="done", reply=f"I don't trade {coin}.")
-    if coin is None:
-        if ALL_WORDS.search(ctx.text):
-            target = CancelCommand(coin=None)
-        elif len(named) == 1:
-            target = CancelCommand(coin=next(iter(named)))
-        elif len(armed_coins) == 1:
-            target = CancelCommand(coin=armed_coins[0])  # "cancel that": the only one open
-        elif not armed_coins:
-            return IntentOutcome(kind="done", reply="Nothing to cancel.")
-        else:
-            return _ask(
-                f"Which one: {', '.join(armed_coins)}? Or say cancel all.",
-                {},
-                ctx,
-            )
-    else:
-        # A coin the brain read from context ("that") must be open, or be named by the owner.
-        if coin not in named and coin not in armed_coins:
+    # Coins come from THIS message only; the owner's own words beat the model's coin.
+    named = message_coins(current, coins)
+    wants_all = ALL_WORDS.search(current) is not None and not negates_all(current)
+    model_coin = args.coin.strip().upper() if args.coin else None
+    if model_coin is not None and model_coin not in coins:
+        return IntentOutcome(kind="done", reply=f"I don't trade {model_coin}.")
+    if len(named) > 1:
+        names = ", ".join(sorted(named))
+        return _ask(f"Which one: {names}? Say one coin, or cancel all.", {}, ctx)
+    if named:
+        coin = next(iter(named))  # the model's coin is used only when it is the named one
+        if coin not in armed_coins:
             return IntentOutcome(kind="done", reply=f"I have no open {coin} instruction.")
         target = CancelCommand(coin=coin)
+    elif wants_all:
+        target = CancelCommand(coin=None)
+    elif ctx.pending is not None and ctx.pending.intent == "trade":
+        # "cancel that" while a question is open: the thing just discussed is that question.
+        return handle_abandon(ctx, AbandonArgs())
+    elif not armed_coins:
+        return IntentOutcome(kind="done", reply="Nothing to cancel.")
+    elif len(armed_coins) == 1 and (model_coin is None or model_coin == armed_coins[0]):
+        target = CancelCommand(coin=armed_coins[0])  # "cancel that": the only one open
+    else:
+        return _ask(f"Which one: {', '.join(armed_coins)}? Or say cancel all.", {}, ctx)
     reply = svc.run(
         target,
         update_id=ctx.update_id,
@@ -384,6 +510,18 @@ def default_registry() -> IntentRegistry:
     )
     registry.register(
         IntentSpec(
+            name="abandon",
+            description=(
+                "Drop the question in progress only ('forget it', 'never mind', 'scrap that'). "
+                "It places nothing and cancels nothing."
+            ),
+            args_model=AbandonArgs,
+            handler=handle_abandon,
+            args_hint="{}",
+        )
+    )
+    registry.register(
+        IntentSpec(
             name="cancel",
             description=(
                 "Cancel armed instructions that have not triggered: one coin, or all. "
@@ -391,7 +529,8 @@ def default_registry() -> IntentRegistry:
             ),
             args_model=CancelArgs,
             handler=handle_cancel,
-            args_hint='{"coin":"ETH"|null}  (null means all, only if the owner said all)',
+            args_hint='{"coin":"ETH"|null}  (the coin the owner named in THIS message; null only '
+            "for all, and only if the owner said all)",
         )
     )
     return registry

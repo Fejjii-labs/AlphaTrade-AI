@@ -68,6 +68,9 @@ class ConversationExecutor(FakeExecutor):
     def structure_stop(self, instrument: str, *, is_long: bool, price: Decimal) -> Decimal | None:
         return self.swing
 
+    def tick_size(self, instrument: str) -> Decimal | None:
+        return D("0.1")
+
     def trading_hold_reason(self) -> str | None:
         return self.hold
 
@@ -293,7 +296,7 @@ def test_fast_path_parse_error_goes_to_the_brain_not_to_a_refusal() -> None:
         (
             "long ETH now, stop under the last low",
             {"stop": {"kind": "structure", "value": None}},
-            ("ETH", "long", "now", D("1452")),
+            ("ETH", "long", "now", D("1451.9")),  # one tick beyond the swing low at 1452
         ),
     ],
 )
@@ -327,8 +330,8 @@ def test_a_percent_stop_is_resolved_and_quoted_before_acting() -> None:
 def test_a_descriptive_stop_states_the_resolved_swing_and_acts() -> None:
     chat = make_chat()
     reply = chat.say("long ETH now, stop under the last low", trade(stop={"kind": "structure"}))
-    assert reply.splitlines()[0] == "Stop at 1,452, below the last swing low."
-    assert chat.executor.armed[0].instruction.stop == D("1452")
+    assert reply.splitlines()[0] == ("Stop at 1,451.9, one tick below the last swing low at 1,452.")
+    assert chat.executor.armed[0].instruction.stop == D("1451.9")
 
 
 def test_a_descriptive_stop_with_no_chart_level_asks_instead_of_guessing() -> None:
@@ -459,7 +462,7 @@ def test_cancel_for_a_coin_that_is_not_open_cancels_nothing() -> None:
     chat = make_chat()
     _arm_eth_level(chat)
     reply = chat.say("cancel the sol one", decision(intent="cancel", args={"coin": "BTC"}))
-    assert reply == "I have no open BTC instruction."
+    assert reply == "I have no open SOL instruction."  # the owner's word beats the model's
     assert chat.executor.cancelled == []
 
 
@@ -561,7 +564,10 @@ def test_prompt_provenance_is_recorded_on_the_row_and_matches_the_text_sent() ->
 
 # sha256 of the rendered conversation prompt per "# version". Change the prompt body or an
 # intent description and this fails: bump the version in the prompt file, add the new hash.
-PINNED_PROMPT_SHA = {1: "99d76140fecd7cc5cf62145f2f687ef624981661f7dbd9aaa183c8d8f76bddb2"}
+PINNED_PROMPT_SHA = {
+    1: "99d76140fecd7cc5cf62145f2f687ef624981661f7dbd9aaa183c8d8f76bddb2",
+    2: "ed6e0840427280ab511215aff2a09ef0efd78933a5763c123488b036089da206",
+}
 
 
 def test_prompt_text_is_pinned_so_a_change_forces_a_version_bump() -> None:
@@ -705,7 +711,9 @@ def test_db_store_round_trips_turns_pending_and_replays() -> None:
     factory = sessionmaker(engine, expire_on_commit=False)
     store = DbConversationStore(factory, organization_id=ORG, bot_id="bot", chat_id="42")
     now = Clock().now
-    assert store.claim(10) is True and store.claim(10) is False and store.claim(9) is False
+    # A window of recent ids, not a high-water mark: an older id not seen yet still counts.
+    assert store.claim(10) is True and store.claim(10) is False
+    assert store.claim(9) is True and store.claim(9) is False
     state = ConversationState()
     state.remember("owner", "long ethereum now", now)
     state.pending = Pending(
@@ -749,9 +757,12 @@ def test_without_the_flag_chat_still_goes_to_the_agent() -> None:
 
 
 def test_ungrounded_number_check() -> None:
-    assert not ungrounded_numbers("ETH is at about 1,500, up 2.5%", "price 1500.71")
+    assert not ungrounded_numbers("ETH is at about 1,500, up 2.5%", "price 1500.71 2.5%")
     assert ungrounded_numbers("ETH is at 1,999", "price 1500.71")
-    assert not ungrounded_numbers("You have 2 trades and risk $50", "")
+    # Numbers under 100 are checked too (exact match): a made-up percent or risk is caught.
+    assert ungrounded_numbers("ETH is up 7.5% today", "price 1500.71")
+    assert ungrounded_numbers("You have 3 trades and risk $50", "2 trades")
+    assert not ungrounded_numbers("You have 2 trades and risk $50", "2 trades, risk $50")
 
 
 def test_controller_sends_every_owner_message_to_the_conversation_not_the_agent(

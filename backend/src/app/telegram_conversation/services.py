@@ -46,6 +46,18 @@ class ConversationServices:
             logger.warning("telegram_conversation_price_unavailable", coin=coin)
             return None
 
+    def tick_size(self, coin: str) -> Decimal | None:
+        """The coin's price tick on the demo venue, or None when unknown."""
+
+        method = getattr(self._inbound.executor, "tick_size", None)
+        if not callable(method):
+            return None
+        try:
+            value = method(f"{coin}-USDT")
+        except Exception:
+            return None
+        return value if isinstance(value, Decimal) and value > 0 else None
+
     def structure_stop(self, coin: str, *, is_long: bool, price: Decimal) -> Decimal | None:
         """The last swing low (long) or high (short) beyond ``price``, or None."""
 

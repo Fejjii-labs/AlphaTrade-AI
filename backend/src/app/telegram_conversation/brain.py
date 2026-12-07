@@ -114,10 +114,11 @@ class ConversationBrain:
 
 
 def ungrounded_numbers(reply: str, *sources: str) -> bool:
-    """True when ``reply`` states a price-like number that none of ``sources`` contains.
+    """True when ``reply`` states a number that none of ``sources`` contains.
 
-    Small numbers (counts, percents, dollar risk under three digits) are ignored; a
-    number within half a percent of a source number counts as backed ("about 1,500").
+    Every number counts, small ones too (a percent, a risk amount, a count): under 100 it
+    must equal a source number exactly; from three digits up a number within half a percent
+    of a source number counts as backed ("about 1,500").
     """
 
     known: list[Decimal] = []
@@ -129,14 +130,14 @@ def ungrounded_numbers(reply: str, *sources: str) -> bool:
                 continue
     for token in _NUMBER.findall(reply):
         digits = re.sub(r"\D", "", token)
-        if len(digits.lstrip("0")) < 3:
-            continue
         try:
             value = Decimal(token.replace(",", "").rstrip("."))
         except InvalidOperation:
             continue
+        loose = len(digits.lstrip("0")) >= 3
         if not any(
-            value == k or (k != 0 and abs(value - k) / abs(k) <= Decimal("0.005")) for k in known
+            value == k or (loose and k != 0 and abs(value - k) / abs(k) <= Decimal("0.005"))
+            for k in known
         ):
             return True
     return False

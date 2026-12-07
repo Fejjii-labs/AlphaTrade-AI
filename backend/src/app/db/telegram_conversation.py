@@ -29,6 +29,7 @@ class TelegramConversationStateRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     bot_id: Mapped[str] = mapped_column(String(64), nullable=False)
     chat_id: Mapped[str] = mapped_column(String(64), nullable=False)
     last_update_id: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    recent_update_ids: Mapped[list[Any]] = mapped_column(JSON, nullable=False, default=list)
     turns: Mapped[list[Any]] = mapped_column(JSON, nullable=False, default=list)
     pending: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     pending_expires_at: Mapped[datetime | None] = mapped_column(

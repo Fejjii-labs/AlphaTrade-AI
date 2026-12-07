@@ -41,6 +41,11 @@ class IntentContext:
     services: ConversationServices
     pending: Pending | None = None
     prompt: Any = None  # PromptRecord of the system text sent (provenance)
+    current: str = ""  # this message alone (spoken coin names written as tickers)
+    # Plain-code reading of the CURRENT message (``wording``): why it is not an order
+    # ("question", "musing", "negated") and whether it is a plain yes to the pending question.
+    refusal: str | None = None
+    approved: bool = False
 
 
 @dataclass(slots=True)
@@ -53,6 +58,8 @@ class IntentOutcome:
     sent: bool = False
     pending_args: dict[str, Any] | None = None
     source_text: str | None = None
+    offered: tuple[str, ...] = ()  # numbers the bot put in its question (code-written)
+    confirm: bool = False  # the question is "Do you want me to place it?"
 
 
 Handler = Callable[[IntentContext, Any], IntentOutcome]

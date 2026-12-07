@@ -31,6 +31,9 @@ def _sent_texts() -> dict[str, str]:
     from app.interactive_agent.memory import PROPOSAL_PROMPT
     from app.services.narrative_service import load_prompt
     from app.services.research_idea_draft import DRAFT_PROMPT
+    from app.telegram_conversation.brain import PROMPT_NAME as CONVERSATION_PROMPT
+    from app.telegram_conversation.brain import render_prompt as render_conversation_prompt
+    from app.telegram_conversation.intents import default_registry
     from app.telegram_trade_instructions.llm_fallback import PROMPT_NAME as TELEGRAM_PROMPT
 
     return {
@@ -48,6 +51,9 @@ def _sent_texts() -> dict[str, str]:
         "trading_analysis_narrative": load_prompt("trading_analysis_narrative"),
         # Sent verbatim as the system message (llm_fallback.router_completer).
         TELEGRAM_PROMPT: load_prompt_record(TELEGRAM_PROMPT).text,
+        # The intent list is rendered into the text (ConversationBrain), so a fragment
+        # (an intent description) moves the sent hash without touching the body.
+        CONVERSATION_PROMPT: render_conversation_prompt(default_registry()).text,
     }
 
 
