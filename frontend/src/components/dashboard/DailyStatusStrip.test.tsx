@@ -9,14 +9,14 @@ import { DailyStatusStrip } from "./DailyStatusStrip";
 const open = { known: true, blocked: false };
 
 function strip(data: TradingLimitsOverview | null, killSwitch = open, loading = false) {
-  render(<DailyStatusStrip limits={{ loading, data }} killSwitch={killSwitch} alerts={<span>3 alerts</span>} />);
+  render(<DailyStatusStrip limits={{ loading, data }} killSwitch={killSwitch} />);
   return screen.getByTestId("dashboard-status-strip");
 }
 
 describe("DailyStatusStrip", () => {
   afterEach(cleanup);
 
-  it("shows pause state, P&L in percent with dollars, budget use, source and alerts", () => {
+  it("shows pause state, P&L in percent with dollars, budget use and source", () => {
     const section = strip(demoLimits);
     expect(screen.getByTestId("dashboard-strip-kill-switch")).toHaveTextContent("Not paused");
     expect(screen.getByTestId("dashboard-strip-pnl")).toHaveTextContent("Today −1.0% · −$1,272");
@@ -24,8 +24,7 @@ describe("DailyStatusStrip", () => {
     expect(budget).toHaveTextContent("Daily budget used 1% of 5%");
     expect(budget.className).not.toMatch(/warning|danger/);
     expect(screen.getByTestId("dashboard-strip-source")).toHaveTextContent("Practice account · as of 14:28 UTC");
-    expect(section).toHaveTextContent("3 alerts");
-    expect(section).not.toHaveTextContent(/Locked|Loss limit reached/);
+    expect(section).not.toHaveTextContent(/Locked|Loss limit reached|alerts/);
   });
 
   it("warns once a full-size trade no longer fits, by the server's own rule", () => {

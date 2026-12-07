@@ -67,9 +67,7 @@ test("compact native Dashboard shows readable rows without coverage diagnostics 
   await expect(activity).not.toContainText("Stale at read");
   await expect(activity).not.toContainText("incomplete coverage");
   await expect(activity).not.toContainText("History coverage");
-  const alerts = page.getByTestId("dashboard-status-strip").getByTestId("dashboard-strip-alerts");
-  await expect(alerts).toHaveText("No alerts");
-  await expect(alerts).toHaveAttribute("href", "/settings/alerts");
+  await expect(page.getByTestId("dashboard-strip-alerts")).toHaveCount(0);
   await expect(page.getByTestId("dashboard-attention")).toHaveCount(0);
   await expect(page.getByTestId("dashboard-daily-review")).toHaveCount(0);
   await expect(page.getByRole("combobox", { name: "Other trade scopes" })).toHaveCount(0);

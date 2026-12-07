@@ -1,9 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { SectionHeader } from "@/components/ui/section-header";
 import { useAsyncData } from "@/hooks/useAsyncData";
@@ -72,29 +69,6 @@ export function AttentionContent({
 function validQueue(data: AttentionQueue | null | undefined): data is AttentionQueue {
   return data?.schema_version === "AttentionQueue/v1"
     && Array.isArray(data.items) && Array.isArray(data.limitations);
-}
-
-/** Compact alert count for the Dashboard strip; opens Settings > Alerts. */
-export function AttentionBadge() {
-  const loader = useCallback(() => api.dashboard.attention(), []);
-  const { data, loading, error } = useAsyncData(loader, []);
-  if (loading) return null;
-  const now = Date.now();
-  const items = !error && validQueue(data)
-    ? data.items.filter((item) => item.expires_at == null || Date.parse(item.expires_at) > now)
-    : null;
-  const urgent = items?.some((item) => item.severity === "critical" || item.severity === "high");
-  return (
-    <Link href="/settings/alerts" data-testid="dashboard-strip-alerts" className="inline-flex">
-      <Badge variant={items == null ? "warning" : items.length === 0 ? "muted" : urgent ? "danger" : "warning"}>
-        {items == null
-          ? "Alerts unavailable"
-          : items.length === 0
-            ? "No alerts"
-            : `${items.length} alert${items.length === 1 ? "" : "s"}`}
-      </Badge>
-    </Link>
-  );
 }
 
 export function AttentionCard({ limit, collapsible }: { limit?: number; collapsible?: boolean } = {}) {
