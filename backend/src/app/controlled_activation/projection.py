@@ -143,6 +143,20 @@ def build_controlled_scan_hook(
         enabled=True,
     )
     source = update_source or _update_source(settings)
+    control_commands = build_control_commands(
+        settings,
+        session_factory,
+        organization_id=recipient.organization_id,
+        user_id=recipient.user_id,
+        chat_id=recipient.chat_id,
+    )
+    strategy_control = build_strategy_control_inbound(
+        settings,
+        session_factory,
+        organization_id=recipient.organization_id,
+        user_id=recipient.user_id,
+        chat_id=recipient.chat_id,
+    )
     controller = TelegramPaperActivation(
         settings=settings,
         agent=agent,
@@ -161,21 +175,11 @@ def build_controlled_scan_hook(
             bot_id=recipient.bot_id,
             chat_id=recipient.chat_id,
             build_executor=True,
+            control_commands=control_commands,
+            strategy_control=strategy_control,
         ),
-        control_commands=build_control_commands(
-            settings,
-            session_factory,
-            organization_id=recipient.organization_id,
-            user_id=recipient.user_id,
-            chat_id=recipient.chat_id,
-        ),
-        strategy_control=build_strategy_control_inbound(
-            settings,
-            session_factory,
-            organization_id=recipient.organization_id,
-            user_id=recipient.user_id,
-            chat_id=recipient.chat_id,
-        ),
+        control_commands=control_commands,
+        strategy_control=strategy_control,
     )
     controller.arm()
     return ControlledProjection(

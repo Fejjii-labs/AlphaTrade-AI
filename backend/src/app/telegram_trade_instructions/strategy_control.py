@@ -725,10 +725,17 @@ class StrategyControlInbound:
         )
         if intent is None:
             return
-        reply = self._control.run(intent, message=text, update_id=update_id)
+        self.run_intent(intent, message=text, update_id=update_id)
+
+    def run_intent(self, intent: StrategyIntent, *, message: str, update_id: int) -> str | None:
+        """Run a typed intent (an exact command, or the conversation's ``strategy_control``
+        and ``strategy_status``) and send the reply with its Undo button. Returns the reply
+        text; None for a replayed update."""
+
+        reply = self._control.run(intent, message=message, update_id=update_id)
         if reply is None:
             logger.info("telegram_strategy_control_replayed", update_id=update_id)
-            return
+            return None
         keyboard = None
         if reply.audit_id is not None:
             data = undo_callback_data(
@@ -736,6 +743,10 @@ class StrategyControlInbound:
             )
             keyboard = {"inline_keyboard": [[{"text": "Undo", "callback_data": data}]]}
         self._replier.send(text=reply.text, keyboard=keyboard)
+        return reply.text
+
+    def known_coins(self) -> frozenset[str]:
+        return self._control.known_coins() | self._listed
 
     def handle_callback(self, *, message_id: str | None, callback_query_id: str, data: str) -> None:
         audit_id = parse_undo_callback(data, organization_id=self._org, bot_token=self._token)

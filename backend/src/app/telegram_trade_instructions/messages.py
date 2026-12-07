@@ -263,6 +263,12 @@ def _condition_words(plan: ArmedPlan) -> str:
     return ", ".join(words)
 
 
+def format_price(value: Decimal) -> str:
+    """3180 -> 3,180; 1467.5 -> 1,467.5 (for replies that quote a price)."""
+
+    return _grouped(value)
+
+
 def _price(value: Decimal | None) -> str:
     if value is None:
         return "?"

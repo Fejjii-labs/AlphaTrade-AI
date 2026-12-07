@@ -287,12 +287,24 @@ class TelegramPaperActivation:
         spotter = self._apply_sfp_spotter(update)
         if spotter is not None:
             return spotter
-        instruction = self._apply_trade_instruction(update)
-        if instruction is not None:
-            return instruction
-        control = self._apply_strategy_control(update)
-        if control is not None:
-            return control
+        if self._conversation_owns_chat():
+            # The conversation takes every message the trade-instruction handler is
+            # offered, so the exact strategy commands (and their Undo) go first; the
+            # watchlist/status commands already do (``_owning_handler``) and the alert
+            # commands are read by the conversation's own fast path.
+            control = self._apply_strategy_control(update)
+            if control is not None:
+                return control
+            instruction = self._apply_trade_instruction(update)
+            if instruction is not None:
+                return instruction
+        else:
+            instruction = self._apply_trade_instruction(update)
+            if instruction is not None:
+                return instruction
+            control = self._apply_strategy_control(update)
+            if control is not None:
+                return control
         try:
             if update.kind == "message":
                 outcome = self._agent.handle_inbound_message(
@@ -333,6 +345,10 @@ class TelegramPaperActivation:
         disposition = "replayed" if replayed else "applied"
         self._audit("inbound_applied" if disposition == "applied" else "inbound_replayed")
         return disposition
+
+    def _conversation_owns_chat(self) -> bool:
+        handler = self._trade_instructions
+        return handler is not None and bool(getattr(handler, "conversation_enabled", False))
 
     def _apply_sfp_spotter(self, update: ParsedTelegramUpdate) -> str | None:
         """SFP spotter Take/Skip presses from the bound chat; None for other updates.

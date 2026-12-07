@@ -73,6 +73,8 @@ def build_trade_instruction_inbound(
     chat_id: str,
     executor: InstructionExecutor | None = None,
     build_executor: bool = False,
+    control_commands: object | None = None,
+    strategy_control: object | None = None,
 ) -> TradeInstructionInbound | None:
     if not (
         settings.telegram_trade_instructions_enabled or settings.telegram_market_alerts_enabled
@@ -122,6 +124,17 @@ def build_trade_instruction_inbound(
         ),
         executor=executor,
     )
+    inbound.attach_control(control=control_commands, strategy=strategy_control)
+    if settings.telegram_conversation_enabled:
+        _attach_conversation(
+            inbound,
+            settings,
+            session_factory,
+            organization_id=organization_id,
+            user_id=user_id,
+            bot_id=bot_id,
+            chat_id=chat_id,
+        )
     attach = getattr(executor, "attach_events", None)
     if callable(attach):
         attach(inbound.executor_event)
@@ -129,6 +142,107 @@ def build_trade_instruction_inbound(
     if callable(attach_trigger):
         attach_trigger(inbound.try_trigger)
     return inbound
+
+
+def _attach_conversation(
+    inbound: TradeInstructionInbound,
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    *,
+    organization_id: UUID,
+    user_id: UUID,
+    bot_id: str,
+    chat_id: str,
+) -> None:
+    """Conversational Telegram (``TELEGRAM_CONVERSATION_ENABLED``): every owner message
+    goes to the exact-command fast path, then to the brain (tier B)."""
+
+    from datetime import UTC, datetime
+
+    from app.telegram_conversation.brain import ConversationBrain, router_completer
+    from app.telegram_conversation.intents import default_registry
+    from app.telegram_conversation.registry import ConversationFeatures
+    from app.telegram_conversation.router import ConversationRouter
+    from app.telegram_conversation.services import ConversationServices
+    from app.telegram_conversation.snapshot import SnapshotBuilder
+    from app.telegram_conversation.state import DbConversationStore
+
+    registry = default_registry(ConversationFeatures.from_settings(settings))
+    brain = ConversationBrain(
+        registry,
+        complete=router_completer(
+            settings, session_factory, organization_id=organization_id, user_id=user_id
+        ),
+    )
+    hold = getattr(inbound.executor, "trading_hold_reason", None)
+    snapshots = SnapshotBuilder(
+        services=ConversationServices(inbound),
+        clock=lambda: datetime.now(UTC),
+        positions=_open_trades_source(session_factory, organization_id, settings),
+        hold_reason=hold if callable(hold) else None,
+    )
+    inbound.attach_conversation(
+        ConversationRouter(
+            inbound=inbound,
+            brain=brain,
+            registry=registry,
+            store=DbConversationStore(
+                session_factory, organization_id=organization_id, bot_id=bot_id, chat_id=chat_id
+            ),
+            snapshots=snapshots,
+        )
+    )
+
+
+def _open_trades_source(  # type: ignore[no-untyped-def]
+    session_factory: sessionmaker[Session], organization_id: UUID, settings: Settings
+):
+    """Open trades of the BloFin demo (practice) account only, for the brain's snapshot
+    (read-only): Journal trades whose execution belongs to the governed demo account.
+    Paper, manual-elsewhere or other-account trades are never shown as "your trades"."""
+
+    def read() -> list[dict[str, object]]:
+        from sqlalchemy import select
+
+        from app.db.models import ExecutionCommand, JournalTrade
+        from app.schemas.common import JournalTradeStatus
+
+        try:
+            demo_org = UUID(settings.governed_blofin_demo_organization_id)
+            demo_account = UUID(settings.governed_blofin_demo_account_id)
+        except (TypeError, ValueError):
+            return []
+        if demo_org != organization_id:
+            return []
+        with session_factory() as session:
+            rows = session.scalars(
+                select(JournalTrade)
+                .join(ExecutionCommand, ExecutionCommand.id == JournalTrade.execution_lifecycle_id)
+                .where(
+                    JournalTrade.organization_id == organization_id,
+                    JournalTrade.status == JournalTradeStatus.OPEN,
+                    JournalTrade.entry_price.is_not(None),
+                    ExecutionCommand.organization_id == organization_id,
+                    ExecutionCommand.account_id == demo_account,
+                )
+                .order_by(JournalTrade.entry_time.desc())
+                .limit(12)
+            )
+            return [
+                {
+                    "coin": row.symbol.split("-")[0].split("/")[0].removesuffix("USDT"),
+                    "side": getattr(row.direction, "value", str(row.direction)),
+                    "entry": None
+                    if row.entry_price is None
+                    else format(row.entry_price.normalize(), "f"),
+                    "stop": None
+                    if row.planned_stop_price is None
+                    else format(row.planned_stop_price.normalize(), "f"),
+                }
+                for row in rows
+            ]
+
+    return read
 
 
 def build_governed_executor(

@@ -338,7 +338,7 @@ def test_a_ban_message_says_what_happens_when_no_backup_takes_over(monkeypatch) 
     _ban(gate, now)
     publisher.observe(now=now)
     assert [code for code, _ in pages] == ["market_data_banned"]
-    assert "No backup source is configured" in pages[0][1]
+    assert "No backup source is set up" in pages[0][1]
 
     publisher, gate, _symbols, pages = _publisher(monkeypatch, backup=True)
     _ban(gate, now)
