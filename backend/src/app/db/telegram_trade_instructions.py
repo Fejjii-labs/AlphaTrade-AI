@@ -76,7 +76,8 @@ class TelegramTradeInstructionRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "side IS NULL OR side IN ('long', 'short')", name="ck_telegram_trade_instructions_side"
         ),
         CheckConstraint(
-            "kind IS NULL OR kind IN ('now', 'level')", name="ck_telegram_trade_instructions_kind"
+            "kind IS NULL OR kind IN ('now', 'level', 'alert')",
+            name="ck_telegram_trade_instructions_kind",
         ),
         CheckConstraint(
             "parser IN ('grammar', 'llm')", name="ck_telegram_trade_instructions_parser"
@@ -108,6 +109,7 @@ class TelegramTradeInstructionRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     reason: Mapped[str | None] = mapped_column(String(80), nullable=True)
     coin: Mapped[str | None] = mapped_column(String(20), nullable=True)
     side: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    # ``now`` | ``level`` | ``alert`` (a market alert: notify only, never trades).
     kind: Mapped[str | None] = mapped_column(String(8), nullable=True)
     level: Mapped[Decimal | None] = mapped_column(_PRICE, nullable=True)
     stop: Mapped[Decimal | None] = mapped_column(_PRICE, nullable=True)

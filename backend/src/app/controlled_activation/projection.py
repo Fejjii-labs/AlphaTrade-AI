@@ -41,6 +41,7 @@ from app.telegram_security.clock import Clock, SystemClock
 from app.telegram_security.protocol import TelegramSecurityProtocol
 from app.telegram_security.transport import TelegramTransport
 from app.telegram_trade_instructions.composition import build_trade_instruction_inbound
+from app.telegram_trade_instructions.strategy_control import build_strategy_control_inbound
 from app.workers.watcher_paper import WatcherPaperScanReport
 
 
@@ -160,6 +161,13 @@ def build_controlled_scan_hook(
             bot_id=recipient.bot_id,
             chat_id=recipient.chat_id,
             build_executor=True,
+        ),
+        strategy_control=build_strategy_control_inbound(
+            settings,
+            session_factory,
+            organization_id=recipient.organization_id,
+            user_id=recipient.user_id,
+            chat_id=recipient.chat_id,
         ),
         command_handlers=build_command_handlers(
             settings,

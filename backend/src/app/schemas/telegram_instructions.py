@@ -45,6 +45,24 @@ class TelegramInstructionItem(BaseModel):
     )
 
 
+class TelegramAlertItem(BaseModel):
+    """A Telegram market alert (notify only, never trades)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    message: str = Field(description="The owner's Telegram message, as typed.")
+    coin: str
+    watch: str = Field(description="What is watched, e.g. 'SOL rises to $145'.")
+    repeat: bool = Field(description="Every time (with a cooldown) rather than once.")
+    state: Literal["watching", "sent", "expired", "cancelled", "failed"]
+    sent: int = Field(default=0, description="Telegram messages sent for this alert.")
+    last_sent_at: datetime | None = None
+    last_message: str | None = Field(default=None, description="The last alert sent.")
+    received_at: datetime
+    expires_at: datetime | None = None
+
+
 class TelegramExchangeLine(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -61,4 +79,10 @@ class TelegramInstructionsView(BaseModel):
     items: list[TelegramInstructionItem]
     example: list[TelegramExchangeLine] = Field(
         default_factory=list, description="Guest sandbox only: a sample Telegram exchange."
+    )
+    alerts_enabled: bool = Field(
+        default=False, description="TELEGRAM_MARKET_ALERTS_ENABLED on this deployment."
+    )
+    alerts: list[TelegramAlertItem] = Field(
+        default_factory=list, description="Market alerts (notify only, never trade)."
     )
