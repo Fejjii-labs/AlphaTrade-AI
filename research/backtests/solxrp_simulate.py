@@ -1,0 +1,32 @@
+"""SOL/XRP backtest, step 2: replay signals with the live exits only (research only).
+
+Runs ``bt3y_simulate.main`` unchanged, but (a) knows the SOLUSDT/XRPUSDT tick sizes and
+(b) replays one scenario per strategy, the live exits:
+- D-line  ``B|live|0|5|live``  market entry, the detector's own ladder (TP1 halfway to the
+          structure, TP2 structure, TP3 next-chart swing), no break-even, 5-candle runner trail;
+- Nested  ``B|0.75|0|5|first`` TP1 0.75R, TP2/TP3 first of measured move / higher-chart swing,
+          no break-even, 5-candle trail;
+- SFP     the same stepped ladder as Nested (``B|0.75|0|5|first``).
+Results go to <data_root>/out/sim_<family>_<SYMBOL>.npz/.json, as bt3y_simulate writes them.
+(``bt3y_common.COINS`` is not touched, so the older three-year outputs stay reproducible.)
+
+Usage: python -I solxrp_simulate.py <data_root> <SYMBOL> [family,...]
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import bt3y_common  # noqa: E402
+import bt3y_simulate  # noqa: E402
+
+bt3y_common.TICK.update({"SOLUSDT": 0.01, "XRPUSDT": 0.0001})
+
+LIVE = {"dline": ["B|live|0|5|live"], "nested": ["B|0.75|0|5|first"], "sfp": ["B|0.75|0|5|first"]}
+bt3y_simulate.scenarios = lambda family: LIVE[family]
+
+if __name__ == "__main__":
+    bt3y_simulate.main()

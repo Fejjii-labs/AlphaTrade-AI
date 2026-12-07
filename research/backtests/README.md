@@ -127,3 +127,10 @@ Signals come from `sfp_nested_study.py` as above, on BTC, ETH and ZEC data from 
 |---|---|
 | `nfc_simulate.py` | Replays Nested N2+ signals with the live ladder (`B|0.75|0|5|first`, plus a break-even sensitivity) at 0, 3 and 5 bps slippage; stores the 4h trend per signal |
 | `nfc_analyze.py` | The pre-registered tables: per variant, per year, per coin, pass rule at 3 bps |
+
+## SOL and XRP check (`solxrp_*.py`)
+
+Results: `docs/strategies/sol_xrp_backtest_2026-12-07.md`. Wrappers around the scripts above (none of them edited): `solxrp_signals.py` adds the SOL/XRP tick sizes and runs the detectors (Nested, SFP, D-line 1h); `solxrp_simulate.py` runs `bt3y_simulate.py` with the live exits only; `solxrp_analyze.py` prints per-coin and per-year R tables with the live filters (D-line stop >= 1.5
+## SOL and XRP check (`solxrp_*.py`)
+
+Results: `docs/strategies/sol_xrp_backtest_2026-12-07.md`. Wrappers around the scripts above (none of them edited): `solxrp_signals.py` adds the SOL/XRP tick sizes and runs the detectors (Nested, SFP, D-line 1h); `solxrp_simulate.py` runs `bt3y_simulate.py` with the live exits only; `solxrp_analyze.py` prints per-coin and per-year R tables with the live filters (D-line stop >= 1.5%, Nested N2+, Nested 15m with the 4h trend). Commands are in section 5 of the report.
