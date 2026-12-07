@@ -14,7 +14,10 @@ owner of it. Then it reads the open positions exactly as the dashboard does
   against the mark; on the stop side, a stop move to that level (it rests on BloFin as
   the backup stop).
 - move stop: a price or break-even, only when it tightens the current stop and is not
-  already past the price; the ladder step applies it and the backup stop follows.
+  already past a fresh BloFin price; a price is rounded to the tick away from the market
+  (as the ladder does), break-even is the ladder's own level (entry plus costs); the
+  ladder step applies it, and tells the owner if it later skips it. The reply says the
+  stop rests on BloFin only when the BloFin backup stop is on.
 
 The owner's manual trades are read-only: the reply says to close them on BloFin. No
 venue call is made here (one public ticker read on the demo host when the saved price
@@ -26,7 +29,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
 from uuid import UUID
 
 import structlog
@@ -38,7 +41,12 @@ from app.db.models import ExecutionCommand, JournalTrade, Membership
 from app.schemas.common import MembershipRole
 from app.schemas.dashboard_open_positions import OpenPosition
 from app.security.tenant import TenantContext
-from app.telegram_trade_control.intents import CloseAtLevelArgs, CloseTradeArgs, MoveStopArgs
+from app.telegram_trade_control.intents import (
+    CloseAtLevelArgs,
+    CloseTradeArgs,
+    MoveStopArgs,
+    WhichCoinArgs,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -120,6 +128,8 @@ class TradeControlService:
             refused = self._refusal(session)
             if refused is not None:
                 return refused
+            if args.coin is None and not args.all_trades:
+                return ControlReply("Which coin should I close?", "which_coin")
             positions = self._positions(session, args.coin)
             if isinstance(positions, ControlReply):
                 return positions
@@ -155,6 +165,19 @@ class TradeControlService:
         if already == len(lines):
             text = "Already closing: " + "; ".join(lines) + "."
         return ControlReply(text, "close_requested")
+
+    def which_coin(self, args: WhichCoinArgs) -> ControlReply:
+        """No coin was given: ask which one, naming what is open. Changes nothing."""
+
+        with self._factory() as session:
+            refused = self._refusal(session)
+            if refused is not None:
+                return refused
+            positions = self._positions(session, None)
+            if isinstance(positions, ControlReply):
+                return positions
+            coins = sorted({_coin(position) for position, _ in positions})
+        return ControlReply(f"Which coin? (you have {', '.join(coins)} open)", "which_coin")
 
     def close_at_level(self, args: CloseAtLevelArgs, *, source_key: str | None) -> ControlReply:
         from app.services.demo_owner_requests import request_close_at
@@ -251,17 +274,40 @@ class TradeControlService:
         *,
         close_at: bool = False,
     ) -> ControlReply:
-        from app.services.demo_owner_requests import request_owner_stop_move
+        from app.services.demo_owner_requests import (
+            ladder_stop_terms,
+            pending_owner_stop_request,
+            request_owner_stop_move,
+        )
 
         long = position.direction == "long"
         current = position.stop_price
-        level = position.entry_price if args.breakeven else args.stop
-        assert level is not None
-        what = "break-even" if args.breakeven else _p(level)
+        terms = ladder_stop_terms(session, command=command)
+        if terms is None:
+            return ControlReply(
+                f"I can't read the bot's exit plan for {_name(position)}, so nothing was "
+                "changed. Use the Bot page for this one.",
+                "ladder_terms_unreadable",
+            )
+        note = ""
+        if args.breakeven:
+            level = terms.breakeven  # the ladder's own level: entry plus costs, on the tick
+            what = f"break-even ({_p(level)}, entry plus costs)"
+        else:
+            assert args.stop is not None
+            # The ladder rounds a stop to the tick away from the market, so it never sits
+            # closer to the price than asked; the checks below use that rounded level.
+            rounding = ROUND_FLOOR if long else ROUND_CEILING
+            level = (args.stop / terms.tick_size).to_integral_value(rounding) * terms.tick_size
+            what = _p(level)
+            if level != args.stop:
+                note = f" (your {_p(args.stop)} rounded to BloFin's {_p(terms.tick_size)} tick)"
+        if level <= 0:
+            return ControlReply("That stop is not a valid price.", "stop_unreadable")
         if (level >= price) if long else (level <= price):
             side = "below" if long else "above"
             return ControlReply(
-                f"A stop at {what} would close {_name(position)} at once: the price is "
+                f"A stop at {what} would close {_name(position)} at once: the BloFin price is "
                 f"{_p(price)} and a {position.direction}'s stop must be {side} it. Say 'close "
                 f"{_coin(position)} now' to close it.",
                 "stop_past_price",
@@ -273,6 +319,9 @@ class TradeControlService:
                 "(it never loosens).",
                 "stop_not_tighter",
             )
+        pending = pending_owner_stop_request(
+            session, command=command, applied_keys=_applied_move_keys(session, command)
+        )
         request_owner_stop_move(
             session,
             command=command,
@@ -288,11 +337,23 @@ class TradeControlService:
             if close_at
             else f"OK: moving the stop on {_name(position)} to {what}{moved_from}"
         )
-        if args.breakeven:
-            head += " (entry plus costs)"
+        if self._settings.governed_demo_ladder_backup_stop:
+            follow = "the stop resting on BloFin follows, so it fills on touch."
+        else:
+            follow = (
+                "the bot watches the price and closes at market when it reaches it "
+                "(no stop is placed on BloFin)."
+            )
+        earlier = ""
+        if pending is not None and pending.sequence != 0:
+            was = "break-even" if pending.breakeven else _p(pending.stop or Decimal(0))
+            earlier = (
+                f"\nNote: your earlier request to move it to {was} isn't applied yet; "
+                "requests are applied in order, and a looser one is skipped."
+            )
         return ControlReply(
-            f"{head}{_at_level_words(position, level)}.\nThe bot moves it {_CYCLE_WORDS} and "
-            "the stop resting on BloFin follows, so it fills on touch.",
+            f"{head}{note}{_at_level_words(position, level)}.\nThe bot moves it {_CYCLE_WORDS} "
+            f"and {follow}{earlier}",
             "stop_move_requested",
         )
 
@@ -350,9 +411,22 @@ class TradeControlService:
         return found
 
     def _price(self, position: OpenPosition) -> Decimal | None:
-        if position.price.value is not None and not position.price.stale:
-            return position.price.value
+        """A fresh BloFin ticker read for the instrument (never the dashboard's mark, which
+        can be two minutes old or from another source): the price a stop is checked against."""
+
         return self._price_of(f"{_coin(position)}-USDT")
+
+
+def _applied_move_keys(session: Session, command: ExecutionCommand) -> frozenset[str]:
+    from app.repositories.position_exit_events import PositionExitEventRepository
+    from app.services.partial_exits.flags import BLOFIN_DEMO_VENUE
+
+    _fills, moves = PositionExitEventRepository(session).load(
+        organization_id=command.organization_id,
+        execution_lifecycle_id=command.id,
+        venue=BLOFIN_DEMO_VENUE,
+    )
+    return frozenset(move.key for move in moves)
 
 
 def _safe_public_price(instrument: str) -> Decimal | None:

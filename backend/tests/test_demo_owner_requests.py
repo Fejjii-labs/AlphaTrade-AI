@@ -130,3 +130,51 @@ def test_a_stop_request_needs_one_positive_level(
         request_owner_stop_move(
             session, command=command, user_id=SOFIEN_USER, stop=stop, breakeven=breakeven
         )
+
+
+def test_a_skipped_stop_request_is_recorded_once_and_is_not_a_request(env: Env) -> None:
+    from app.services.demo_owner_requests import (
+        owner_stop_skips,
+        pending_owner_stop_request,
+        record_owner_stop_skip,
+    )
+
+    command = _command(env)
+    with env.factory() as session:
+        request_owner_stop_move(session, command=command, user_id=SOFIEN_USER, stop=D("98"))
+        request_owner_stop_move(session, command=command, user_id=SOFIEN_USER, stop=D("93"))
+        session.commit()
+        requests = owner_stop_requests(
+            session, organization_id=command.organization_id, command_id=command.id
+        )
+        assert [r.sequence for r in requests] == [1, 2]
+        # Request 1 is applied by the ladder, request 2 is waiting: it is the pending one.
+        pending = pending_owner_stop_request(
+            session, command=command, applied_keys=frozenset({"owner:1"})
+        )
+        assert pending is not None and pending.sequence == 2
+        assert record_owner_stop_skip(
+            session, command=command, request=requests[1], reason="not_tighter", detail="x"
+        )
+        assert not record_owner_stop_skip(
+            session, command=command, request=requests[1], reason="not_tighter", detail="x"
+        )
+        session.commit()
+        assert owner_stop_skips(
+            session, organization_id=command.organization_id, command_id=command.id
+        ) == {2: "not_tighter"}
+        # The answer is not a request: still two requests, none pending, next sequence is 3.
+        again = owner_stop_requests(
+            session, organization_id=command.organization_id, command_id=command.id
+        )
+        assert [r.sequence for r in again] == [1, 2]
+        assert (
+            pending_owner_stop_request(
+                session, command=command, applied_keys=frozenset({"owner:1"})
+            )
+            is None
+        )
+        assert (
+            request_owner_stop_move(session, command=command, user_id=SOFIEN_USER, stop=D("99"))
+            == 3
+        )

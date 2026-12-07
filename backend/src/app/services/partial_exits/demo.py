@@ -148,6 +148,19 @@ def _after_moves(state: PositionExitState, at: datetime) -> datetime:
     return at if latest is None or at > latest else latest + _AFTER
 
 
+@dataclass(frozen=True, slots=True)
+class OwnerStopSkip:
+    """An owner stop move the ladder will not apply, and why (told to the owner once)."""
+
+    sequence: int
+    reason: str
+    detail: str
+
+
+def _plain(value: Decimal) -> str:
+    return format(value.normalize(), "f")
+
+
 def plan_owner_moves(
     state: PositionExitState, requests: Sequence[OwnerStopTarget]
 ) -> tuple[StopMove, ...]:
@@ -158,8 +171,17 @@ def plan_owner_moves(
     level (entry plus costs, ``breakeven_stop``). A level that is not tighter than the
     current stop is skipped: Telegram never loosens a stop."""
 
+    return plan_owner_moves_detailed(state, requests)[0]
+
+
+def plan_owner_moves_detailed(
+    state: PositionExitState, requests: Sequence[OwnerStopTarget]
+) -> tuple[tuple[StopMove, ...], tuple[OwnerStopSkip, ...]]:
+    """``plan_owner_moves`` plus the requests it did not apply, each with its reason."""
+
     long = state.direction is TradeDirection.LONG
     moves: list[StopMove] = []
+    skips: list[OwnerStopSkip] = []
     working = state
     for request in sorted(requests, key=lambda item: item.sequence):
         key = f"{OWNER_MOVE_PREFIX}{request.sequence}"
@@ -179,9 +201,18 @@ def plan_owner_moves(
         else:
             level = None
         current = working.current_stop
-        if level is None or level <= 0 or level == current:
+        if level is None or level <= 0:
+            skips.append(OwnerStopSkip(request.sequence, "unreadable", "the level was unreadable"))
             continue
-        if tighter_stop(working.direction, current, level) != level:
+        what = "break-even" if request.breakeven else _plain(level)
+        if level == current or tighter_stop(working.direction, current, level) != level:
+            skips.append(
+                OwnerStopSkip(
+                    request.sequence,
+                    "not_tighter",
+                    f"{what} is not tighter than the stop now at {_plain(current)}",
+                )
+            )
             continue  # looser: never applied
         move = StopMove(
             key=key,
@@ -195,7 +226,11 @@ def plan_owner_moves(
         if outcome.status == "applied":
             working = outcome.state
             moves.append(move)
-    return tuple(moves)
+        else:
+            skips.append(
+                OwnerStopSkip(request.sequence, "refused", f"{what} was refused by the ladder")
+            )
+    return tuple(moves), tuple(skips)
 
 
 def _crossed(mark: Decimal, stop: Decimal, *, long: bool) -> bool:
@@ -329,6 +364,8 @@ class GovernedDemoPartialExitManager:
         self._backup_stop = backup_stop
         self._breakeven = breakeven
         self._resting_targets = resting_targets
+        # Owner stop moves the latest step did not apply (the caller tells the owner once).
+        self.owner_skips: tuple[OwnerStopSkip, ...] = ()
 
     @staticmethod
     def client_prefix(command_id: UUID) -> str:
@@ -356,6 +393,7 @@ class GovernedDemoPartialExitManager:
         or raised). ``owner_cancelled_resting``: resting orders earlier owner closes
         cancelled, which never count as failed resting attempts. ``owner_stops``: the
         owner's stop move requests (applied only where they tighten)."""
+        self.owner_skips = ()
         if not partial_exits_enabled(self._settings, BLOFIN_DEMO_VENUE):
             return DemoStepReport("disabled")
         hold = self._hold(position.organization_id)
@@ -452,7 +490,8 @@ class GovernedDemoPartialExitManager:
             state, terms, bars, evaluated_at, breakeven=self._breakeven
         ):
             state = apply_stop_move(state, move).state
-        for move in plan_owner_moves(state, owner_stops):
+        owner_moves, self.owner_skips = plan_owner_moves_detailed(state, owner_stops)
+        for move in owner_moves:
             state = apply_stop_move(state, move).state
         record = replace(record, stop_moves=state.stop_moves)
         self._store.save(command_id, record)

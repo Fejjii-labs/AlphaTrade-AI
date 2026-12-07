@@ -316,3 +316,43 @@ def queue_demo_ladder_update_telegram(
         ),
     )
     return True
+
+
+def queue_owner_stop_skipped_telegram(
+    session: Session,
+    settings: Settings,
+    *,
+    organization_id: UUID,
+    trade_key: UUID,
+    sequence: int,
+    symbol: str,
+    detail: str,
+) -> bool:
+    """Queue "Stop move not applied: <reason>" for an owner stop move the ladder skipped
+    (sent after commit, once per request). False when off, switched off or a guest sandbox."""
+
+    from app.core.guest_sandbox import organization_is_guest
+    from app.services.notifications.message_switches import telegram_message_switched_on
+    from app.services.paper_exit_monitor import ExitMonitorAlert
+    from app.services.safety_alerts import queue_safety_alert
+
+    if not demo_ladder_pages_enabled(settings):
+        return False
+    if organization_is_guest(session, organization_id):
+        return False
+    if not telegram_message_switched_on(session, organization_id, DEMO_TRADE_UPDATE):
+        return False
+    queue_safety_alert(
+        session,
+        settings,
+        ExitMonitorAlert(
+            code=DEMO_TRADE_UPDATE,
+            severity="info",
+            message=f"Stop move not applied: {_coin(symbol)}: {_text(detail, 160)}. "
+            "The stop stays where it was.",
+            fields={"dedup_key": f"{DEMO_TRADE_UPDATE}:{trade_key}:stop_skipped:{sequence}"},
+            telegram_verbatim=True,
+            background=True,
+        ),
+    )
+    return True

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 if TYPE_CHECKING:
     from app.telegram_trade_control.service import ControlReply, TradeControlService
@@ -33,16 +33,36 @@ def _coin(value: object) -> object:
 
 
 class CloseTradeArgs(BaseModel):
-    """Close an open bot trade now. ``coin`` None closes every open bot trade."""
+    """Close an open bot trade now: one coin, or every open bot trade only when the owner
+    said so (``all_trades``). A missing coin never means "all"."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     coin: str | None = Field(default=None, pattern=_COIN_PATTERN)
-    # Share of the position to close: 1 = all. Anything below 1 is refused for now
-    # (a ladder's targets are sized for the whole position; plan A3).
-    fraction: Decimal = Field(default=Decimal("1"), gt=0, le=1)
+    # True only for "close all": then no coin and the whole of each position.
+    all_trades: bool = False
+    # Share of the position to close: 1 = all. Always stated (no default, so a model's
+    # tool call must say it); anything below 1 is refused for now (a ladder's targets are
+    # sized for the whole position; plan A3).
+    fraction: Decimal = Field(gt=0, le=1)
 
     _norm = field_validator("coin", mode="before")(_coin)
+
+    @model_validator(mode="after")
+    def _one_target(self) -> CloseTradeArgs:
+        if self.all_trades and (self.coin is not None or self.fraction != 1):
+            raise ValueError("all_trades closes every trade whole: no coin, fraction 1")
+        if not self.all_trades and self.coin is None:
+            raise ValueError("a coin is required unless all_trades is true")
+        return self
+
+
+class WhichCoinArgs(BaseModel):
+    """The owner gave an action with no coin ("close it", "move stop to be"): asks which."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    action: str = Field(default="close", pattern=r"^(close|close_at|stop)$")
 
 
 class CloseAtLevelArgs(BaseModel):
@@ -102,8 +122,9 @@ TRADE_CONTROL_INTENTS: tuple[IntentSpec, ...] = (
     IntentSpec(
         "close_trade",
         CloseTradeArgs,
-        "Close an open bot trade on a coin now (or every open bot trade when no coin); "
-        "fraction 1 = the whole position.",
+        "Close an open bot trade on a coin now; set all_trades true (and no coin) only when the "
+        "owner said to close all of them. A coin is required otherwise. fraction is required: "
+        "1 = the whole position.",
         _close,
     ),
     IntentSpec(
@@ -120,4 +141,18 @@ TRADE_CONTROL_INTENTS: tuple[IntentSpec, ...] = (
         _move_stop,
     ),
 )
-INTENTS_BY_NAME = {spec.name: spec for spec in TRADE_CONTROL_INTENTS}
+
+
+def _which_coin(
+    service: TradeControlService, args: BaseModel, source_key: str | None
+) -> ControlReply:
+    assert isinstance(args, WhichCoinArgs)
+    return service.which_coin(args)
+
+
+# Not offered to a model: the exact-command reader's answer when no coin was given.
+INTENTS_BY_NAME = {spec.name: spec for spec in TRADE_CONTROL_INTENTS} | {
+    "which_coin": IntentSpec(
+        "which_coin", WhichCoinArgs, "Ask which coin the owner means; changes nothing.", _which_coin
+    )
+}

@@ -35,8 +35,12 @@ from app.schemas.audit import AuditRecordCreate
 from app.schemas.common import ActorType, AuditEventType
 from app.services.audit_service import AuditService
 from app.services.demo_close_requests import RESOURCE_TYPE, open_demo_close_request
+from app.services.partial_exits.demo import OWNER_MOVE_PREFIX
 
 CloseAtDirection = Literal["above", "below"]
+# The ladder's answer to a stop move it did not apply is stored as one more event of the
+# request's own type (no new audit event type, so no schema or API contract change).
+SKIPPED_OPERATION = "governed_demo_stop_move_skipped"
 _SCAN_LIMIT = 200
 
 
@@ -109,6 +113,8 @@ def owner_stop_requests(
         command_id=command_id,
         action=AuditEventType.DEMO_STOP_MOVE_REQUESTED,
     ):
+        if meta.get("operation") == SKIPPED_OPERATION:
+            continue  # the ladder's answer to a request, not a request
         sequence = _int(meta.get("sequence"))
         breakeven = meta.get("breakeven") is True
         stop = None if breakeven else _decimal(meta.get("stop"))
@@ -302,3 +308,126 @@ def trigger_close_at(
         },
     )
     return state.open
+
+
+def owner_stop_skips(
+    session: Session, *, organization_id: UUID, command_id: UUID
+) -> dict[int, str]:
+    """Request sequence -> reason the ladder did not apply it (already told to the owner)."""
+
+    skips: dict[int, str] = {}
+    for meta, _ in _events(
+        session,
+        organization_id=organization_id,
+        command_id=command_id,
+        action=AuditEventType.DEMO_STOP_MOVE_REQUESTED,
+    ):
+        if meta.get("operation") == SKIPPED_OPERATION and _int(meta.get("sequence")) > 0:
+            skips[_int(meta.get("sequence"))] = str(meta.get("reason") or "not_applied")
+    return skips
+
+
+def record_owner_stop_skip(
+    session: Session,
+    *,
+    command: ExecutionCommand,
+    request: OwnerStopRequest,
+    reason: str,
+    detail: str,
+    at: datetime | None = None,
+) -> bool:
+    """Worker side: the ladder will not apply this request. Recorded once per request;
+    False when it already was. The caller commits and sends the follow-up."""
+
+    if request.sequence in owner_stop_skips(
+        session, organization_id=command.organization_id, command_id=command.id
+    ):
+        return False
+    AuditService(session, strict_mode=True).record(
+        AuditRecordCreate(
+            request_id=f"{command.id}:{AuditEventType.DEMO_STOP_MOVE_REQUESTED.value}:"
+            f"{request.sequence}:skipped"[:64],
+            trace_id=str(command.id),
+            event_type=AuditEventType.DEMO_STOP_MOVE_REQUESTED,
+            resource_type=RESOURCE_TYPE,
+            resource_id=str(command.id),
+            actor_type=ActorType.SYSTEM,
+            organization_id=command.organization_id,
+            user_id=command.user_id,
+            timestamp=at,
+            metadata={
+                "operation": SKIPPED_OPERATION,
+                "sequence": request.sequence,
+                "reason": reason,
+                "detail": detail[:200],
+            },
+        )
+    )
+    return True
+
+
+def pending_owner_stop_request(
+    session: Session, *, command: ExecutionCommand, applied_keys: frozenset[str]
+) -> OwnerStopRequest | None:
+    """The latest owner stop request the ladder has neither applied nor skipped yet."""
+
+    skipped = owner_stop_skips(
+        session, organization_id=command.organization_id, command_id=command.id
+    )
+    waiting = [
+        request
+        for request in owner_stop_requests(
+            session, organization_id=command.organization_id, command_id=command.id
+        )
+        if f"{OWNER_MOVE_PREFIX}{request.sequence}" not in applied_keys
+        and request.sequence not in skipped
+    ]
+    return waiting[-1] if waiting else None
+
+
+@dataclass(frozen=True, slots=True)
+class LadderStopTerms:
+    """What the ladder itself uses for this trade's stop: the tick and break-even level."""
+
+    tick_size: Decimal
+    breakeven: Decimal
+
+
+def ladder_stop_terms(session: Session, *, command: ExecutionCommand) -> LadderStopTerms | None:
+    """The ladder's tick size and break-even price (``breakeven_stop``: entry plus costs,
+    the function the ladder's own break-even move uses), from the trade's stored plan and
+    Journal row. None when the plan is not a readable ladder."""
+
+    from app.db.models import JournalTrade, TradePlanRevision
+    from app.services.journal_trade_service import coins_per_contract
+    from app.services.partial_exits.paper_terms import (
+        PartialExitTerms,
+        parse_partial_exit_terms,
+    )
+    from app.services.partial_exits.position import breakeven_stop
+
+    plan = session.get(TradePlanRevision, command.revision_id)
+    trade = session.scalar(
+        select(JournalTrade).where(JournalTrade.execution_lifecycle_id == command.id)
+    )
+    if plan is None or trade is None or trade.entry_price is None:
+        return None
+    payload = plan.semantic_payload
+    size = _decimal(trade.size)
+    if not isinstance(payload, dict) or size is None:
+        return None
+    terms = parse_partial_exit_terms(
+        payload,
+        direction=trade.direction,
+        entry_price=trade.entry_price,
+        position_size=size / coins_per_contract(plan),
+    )
+    if not isinstance(terms, PartialExitTerms):
+        return None
+    level = breakeven_stop(
+        direction=terms.direction,
+        entry_price=terms.entry_price,
+        cost_per_unit=terms.cost_per_unit,
+        tick_size=terms.tick_size,
+    )
+    return LadderStopTerms(tick_size=terms.tick_size, breakeven=level)

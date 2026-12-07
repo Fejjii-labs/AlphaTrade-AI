@@ -588,3 +588,30 @@ def test_the_open_page_falls_back_to_r_only_when_the_dollars_cannot_be_worked_ou
         patched.setattr(demo_trade_telegram, "target_net_dollars", broken)
         page = _queued_open_page(patched).splitlines()
         assert page[3] == "Stop: 95 (risk $5.00)" and page[4] == r_only
+
+
+def test_a_skipped_owner_stop_move_is_told_once_per_request(db: SimpleNamespace) -> None:
+    from app.services.demo_ladder_telegram import queue_owner_stop_skipped_telegram
+
+    def queue(session: Any, org: uuid.UUID, sequence: int = 1) -> bool:
+        return queue_owner_stop_skipped_telegram(
+            session,
+            _settings(),
+            organization_id=org,
+            trade_key=COMMAND,
+            sequence=sequence,
+            symbol="ETH-USDT",
+            detail="93 is not tighter than the stop now at 95",
+        )
+
+    with db.factory() as session:
+        assert queue(session, db.org)
+        ((_, alert),) = session.info[_QUEUE_KEY]
+        assert alert.message.startswith("Stop move not applied: ETH: 93 is not tighter")
+        assert alert.fields["dedup_key"].endswith("stop_skipped:1")
+    with db.factory() as session:
+        assert not queue(session, db.guest)
+        assert session.info.get(_QUEUE_KEY, []) == []
+    _switch(db, TelegramMessageSwitches(trade_updates=False))
+    with db.factory() as session:
+        assert not queue(session, db.org)

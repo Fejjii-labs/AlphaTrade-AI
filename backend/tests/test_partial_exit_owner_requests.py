@@ -247,3 +247,52 @@ def test_owner_request_values_are_checked() -> None:
             level=D("100"),
             direction=None,
         )
+
+
+def test_skipped_owner_moves_say_why() -> None:
+    from app.services.partial_exits.demo import plan_owner_moves_detailed
+
+    state = _terms(TradeDirection.LONG).open_state()
+    moves, skips = plan_owner_moves_detailed(state, [_req(1, "93"), _req(2, "99"), _req(3, "97")])
+    assert [m.key for m in moves] == ["owner:2"]
+    assert [(s.sequence, s.reason) for s in skips] == [(1, "not_tighter"), (3, "not_tighter")]
+    assert "93 is not tighter than the stop now at 95" in skips[0].detail
+    # Equal to the stop is skipped too, and break-even below the stop says so.
+    _, equal = plan_owner_moves_detailed(state, [_req(4, "95")])
+    assert [s.reason for s in equal] == ["not_tighter"]
+
+
+def test_loop_tells_the_owner_once_when_the_ladder_skips_a_stop_move(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loop, store, _venue, _notes = _close_loop()
+    loop._demo_close = lambda session, command: DemoCloseState()
+    request = OwnerStopRequest(1, D("93"), False, T0)  # looser than the stop at 95
+    monkeypatch.setattr(
+        demo_owner_requests, "owner_stop_requests", lambda session, **kw: (request,)
+    )
+    monkeypatch.setattr(demo_owner_requests, "close_at_request", lambda session, **kw: None)
+    recorded: list[tuple[int, str]] = []
+    told: list[str] = []
+    monkeypatch.setattr(
+        demo_owner_requests,
+        "record_owner_stop_skip",
+        lambda session, *, command, request, reason, detail, at=None: (
+            recorded.append((request.sequence, reason)) or len(recorded) == 1
+        ),
+    )
+    from app.services import demo_ladder_telegram
+
+    monkeypatch.setattr(
+        demo_ladder_telegram,
+        "queue_owner_stop_skipped_telegram",
+        lambda session, settings, **kw: told.append(kw["detail"]) or True,
+    )
+    session = SimpleNamespace(commit=lambda: None, rollback=lambda: None)
+    plan, command, evidence = _ladder_inputs()
+    plan.execution_instrument = "ETH-USDT"
+    loop._manage_demo_ladder(session, command, plan, evidence)
+    loop._manage_demo_ladder(session, command, plan, evidence)  # next cycle: already recorded
+    assert recorded == [(1, "not_tighter"), (1, "not_tighter")]
+    assert len(told) == 1 and "93 is not tighter than the stop now at 95" in told[0]
+    assert store.load(COMMAND).stop_moves == ()

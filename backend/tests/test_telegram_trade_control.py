@@ -326,7 +326,7 @@ def test_intent_arguments_are_strict() -> None:
         CloseAtLevelArgs(coin="ETH", level=D("-1"))
     with pytest.raises(ValueError):
         MoveStopArgs.model_validate({"coin": "ETH", "stop": "98", "extra": 1})
-    assert CloseTradeArgs(coin="btcusdt").coin == "BTC"
+    assert CloseTradeArgs(coin="btcusdt", fraction=D(1)).coin == "BTC"
     assert INTENTS_BY_NAME["close_trade"].args is CloseTradeArgs
 
 
@@ -337,7 +337,9 @@ def test_a_failing_intent_changes_nothing_and_says_so(env: Env) -> None:
         raise RuntimeError("db down")
 
     world.service._positions = boom  # type: ignore[method-assign]
-    reply = run_intent(world.service, "close_trade", CloseTradeArgs(coin="ETH"), source_key=None)
+    reply = run_intent(
+        world.service, "close_trade", CloseTradeArgs(coin="ETH", fraction=D(1)), source_key=None
+    )
     assert reply.outcome == "error" and "nothing was changed" in reply.text
 
 
@@ -361,3 +363,112 @@ def test_registry_builds_the_handler_only_with_the_flag(env: Env) -> None:
     (handler,) = build()
     assert isinstance(handler, TradeControlHandler)
     assert handler.claims_message("close ETH now") and not handler.claims_message("hello")
+
+
+# --------------------------------------------------------------------------- review fixes
+
+
+def test_which_coin_names_the_single_open_trade_and_records_nothing(env: Env) -> None:
+    command = _seed(env)
+    world = World(env)
+    for text in ("move stop to be", "move sl to be", "move stop to 3120", "close one", "close now",
+                 "close it", "close half"):  # fmt: skip
+        assert world.say(text) == "Which coin? (you have ETH open)"
+    assert _actions(env, command) == []
+
+
+def test_which_coin_lists_several_and_says_when_nothing_is_open(env: Env) -> None:
+    world = World(env)
+    assert world.say("close it") == "No open bot trade."
+    _seed(env)
+    _seed(env, symbol="SOL-USDT")
+    assert world.say("close it") == "Which coin? (you have ETH, SOL open)"
+
+
+def test_close_half_of_a_coin_hits_the_half_close_refusal_with_its_reason(env: Env) -> None:
+    command = _seed(env)
+    reply = World(env).say("close half ETH")
+    assert "can't close part of ETH yet" in reply and "take-profit ladder is sized" in reply
+    assert _actions(env, command) == []
+
+
+def test_a_missing_coin_never_closes_everything(env: Env) -> None:
+    first, second = _seed(env), _seed(env, symbol="BTC-USDT")
+    world = World(env)
+    assert world.say("close it").startswith("Which coin?")
+    with pytest.raises(ValueError):
+        CloseTradeArgs.model_validate({"fraction": "1"})
+    # A typed call without a coin is refused by the intent, not run as "all".
+    reply = run_intent(
+        world.service,
+        "close_trade",
+        CloseTradeArgs.model_construct(coin=None, all_trades=False, fraction=D(1)),
+        source_key=None,
+    )
+    assert reply.outcome == "which_coin"
+    assert _actions(env, first) == [] and _actions(env, second) == []
+
+
+def test_break_even_is_checked_against_the_ladders_level_not_the_entry(env: Env) -> None:
+    command = _seed(env)
+    # Entry 100, the ladder's break-even is 100.5 (entry plus costs): at 100.3 a stop
+    # there would close the trade at once, though 100.3 is above the entry.
+    reply = World(env, price="100.3").say("ETH stop to break-even")
+    assert "would close ETH long at once" in reply and "100.5" in reply
+    assert _actions(env, command) == []
+    reply = World(env, price="101").say("ETH stop to break-even", update_id=2)
+    assert "break-even (100.5, entry plus costs)" in reply
+    with env.factory() as session:
+        (request,) = owner_stop_requests(session, organization_id=SOFIEN_ORG, command_id=command)
+    assert request.breakeven
+
+
+def test_the_reply_says_rests_on_blofin_only_when_the_backup_stop_is_on(env: Env) -> None:
+    _seed(env)
+    off = World(env).say("move ETH stop to 98")
+    assert "the bot watches the price" in off and "resting on BloFin" not in off
+    assert "no stop is placed on BloFin" in off
+    _seed(env, symbol="SOL-USDT")
+    on = World(env, governed_demo_ladder_backup_stop=True).say("move SOL stop to 98", update_id=2)
+    assert "the stop resting on BloFin follows" in on
+
+
+def test_a_price_is_rounded_to_the_tick_away_from_the_market(env: Env) -> None:
+    command = _seed(env)
+    reply = World(env).say("move ETH stop to 98.07")
+    assert "to 98 (from 95)" in reply and "rounded to BloFin's 0.1 tick" in reply
+    with env.factory() as session:
+        (request,) = owner_stop_requests(session, organization_id=SOFIEN_ORG, command_id=command)
+    assert request.stop == D("98")  # a long's stop rounds down: never nearer the price
+
+
+def test_rounding_decides_the_not_tighter_check(env: Env) -> None:
+    _seed(env)
+    # 95.04 rounds down to 95.0 for a long: equal to the stop, not tighter.
+    assert World(env).say("ETH stop 95.04").startswith("Not moved")
+
+
+def test_the_check_uses_a_fresh_blofin_ticker_for_the_instrument(env: Env) -> None:
+    _seed(env)
+    world = World(env)
+    asked: list[str] = []
+    world.service._price_of = lambda instrument: asked.append(instrument) or D("104")  # type: ignore[assignment,func-returns-value]
+    # The dashboard's mark may read otherwise; the BloFin ticker (104) decides.
+    assert "would close ETH long at once" in world.say("ETH stop to 104.5")
+    assert asked == ["ETH-USDT"]
+
+
+def test_a_pending_earlier_request_is_mentioned(env: Env) -> None:
+    command = _seed(env)
+    world = World(env)
+    world.say("move ETH stop to 97", update_id=1)
+    reply = world.say("move ETH stop to 98", update_id=2)
+    assert "your earlier request to move it to 97 isn't applied yet" in reply
+    assert (
+        "earlier request"
+        not in World(env).say("move ETH stop to 99", update_id=3).split("Note:")[0]
+    )
+    with env.factory() as session:
+        assert (
+            len(owner_stop_requests(session, organization_id=SOFIEN_ORG, command_id=command)) == 3
+        )

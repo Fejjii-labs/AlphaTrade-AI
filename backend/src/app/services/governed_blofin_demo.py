@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from types import SimpleNamespace
@@ -3162,6 +3162,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             return "demo_ladder_unavailable"
         for problem in report.alerts:
             _alert_ladder_problem(self._settings, session, command, plan, problem)
+        self._tell_owner_stop_skips(session, command, plan, manager.owner_skips)
         if report.status == "held" and report.reason == "venue_position_mismatch":
             since = _MISMATCH_SINCE.setdefault(command.id, now)
             if now - since >= MISMATCH_ALERT_AFTER:
@@ -3193,6 +3194,60 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         if report.status == "closed":
             return "demo_ladder_flat_awaiting_exit_proof"
         return f"demo_ladder_{report.status}"
+
+    def _tell_owner_stop_skips(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        skips: Sequence[object],
+    ) -> None:
+        """The ladder did not apply an owner's stop move: record it once and tell the owner
+        ("Stop move not applied: <reason>"). Fail-soft; a database error is re-raised."""
+
+        if not skips:
+            return
+        from app.services.demo_ladder_telegram import queue_owner_stop_skipped_telegram
+        from app.services.demo_owner_requests import (
+            owner_stop_requests,
+            record_owner_stop_skip,
+        )
+
+        try:
+            requests = {
+                request.sequence: request
+                for request in owner_stop_requests(
+                    session, organization_id=command.organization_id, command_id=command.id
+                )
+            }
+            for skip in skips:
+                request = requests.get(getattr(skip, "sequence", 0))
+                if request is None:
+                    continue
+                if record_owner_stop_skip(
+                    session,
+                    command=command,
+                    request=request,
+                    reason=str(getattr(skip, "reason", "")),
+                    detail=str(getattr(skip, "detail", "")),
+                    at=self._clock.now(),
+                ):
+                    queue_owner_stop_skipped_telegram(
+                        session,
+                        self._settings,
+                        organization_id=command.organization_id,
+                        trade_key=command.id,
+                        sequence=request.sequence,
+                        symbol=plan.execution_instrument,
+                        detail=str(getattr(skip, "detail", "")),
+                    )
+            session.commit()
+        except SQLAlchemyError:
+            raise
+        except Exception:
+            logger.warning(
+                "demo_stop_move_skip_notice_failed command_id=%s", command.id, exc_info=True
+            )
 
     def _demo_close(self, session: Session, command: ExecutionCommand) -> DemoCloseState:
         """The owner's close request for this trade. An unreadable record reads as none."""
