@@ -113,6 +113,23 @@ _SAMPLES: tuple[tuple[object, ...], ...] = (
         37,
         "venue",
     ),
+    # A1 (any BloFin coin): LINK is not on the bot's own list.
+    (
+        "long LINK now sl 14.2",
+        "LINK",
+        "long",
+        "now",
+        None,
+        "14.2",
+        None,
+        ("14.9", "15.4"),
+        "entered",
+        None,
+        300,
+        {},
+        450,
+        None,
+    ),
 )
 
 
