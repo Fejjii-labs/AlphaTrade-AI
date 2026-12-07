@@ -41,9 +41,9 @@ class CloseTradeArgs(BaseModel):
     coin: str | None = Field(default=None, pattern=_COIN_PATTERN)
     # True only for "close all": then no coin and the whole of each position.
     all_trades: bool = False
-    # Share of the position to close: 1 = all. Always stated (no default, so a model's
-    # tool call must say it); anything below 1 is refused for now (a ladder's targets are
-    # sized for the whole position; plan A3).
+    # Share of the open position to close: 1 = all, below 1 = that share, rounded down to the
+    # lot (the ladder step resizes the take-profits). Always stated (no default, so a model's
+    # tool call must say it).
     fraction: Decimal = Field(gt=0, le=1)
 
     _norm = field_validator("coin", mode="before")(_coin)
@@ -124,7 +124,7 @@ TRADE_CONTROL_INTENTS: tuple[IntentSpec, ...] = (
         CloseTradeArgs,
         "Close an open bot trade on a coin now; set all_trades true (and no coin) only when the "
         "owner said to close all of them. A coin is required otherwise. fraction is required: "
-        "1 = the whole position.",
+        "1 = the whole position, below 1 = that share of it (half = 0.5).",
         _close,
     ),
     IntentSpec(

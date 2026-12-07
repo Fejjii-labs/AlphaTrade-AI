@@ -70,9 +70,26 @@ CONTROL_SAMPLE: tuple[tuple[str, str], ...] = (
     ("owner", "close half ETH"),
     (
         "bot",
-        "I can't close part of ETH yet: the bot's take-profit ladder is sized for the whole "
-        "position, so closing half would leave its targets larger than what's left. Say "
-        "'close ETH now' to close all of it, or 'move ETH stop to break-even' to protect it.",
+        "OK: closing 0.26 ETH (half of your ETH long, rounded down to BloFin's step) at "
+        "market, leaving 0.27.\nThe bot sends it on its next step (within about 15 s), then "
+        "resizes your take-profits to what's left. Your stop stays where it is and covers all "
+        "of it. You'll get a message when it's done.",
+    ),
+    (
+        "bot",
+        "Closed 49% of ETH long as you asked: 0.26 ETH at 3,205 (+$14.30 on this part, after "
+        "est. fees).\nStill open: 0.27 ETH. Take-profits resized to what's left; the stop at "
+        "3,151.6 covers all of it.",
+    ),
+    ("owner", "close a third and move the stop to 3,180"),
+    (
+        "bot",
+        "OK: closing 0.09 ETH (a third of your ETH long) at market, leaving 0.18.\nThe bot "
+        "sends it on its next step (within about 15 s), then resizes your take-profits to "
+        "what's left. Your stop stays where it is and covers all of it. You'll get a message "
+        "when it's done.\n\nOK: moving the stop on ETH long to 3,180 (from 3,151.6); at 3,180 "
+        "that is +$5.40, +0.18R on what's open.\nThe bot moves it on its next step (within "
+        "about 15 s) and the stop resting on BloFin follows, so it fills on touch.",
     ),
     ("owner", "close ETH now"),
     (

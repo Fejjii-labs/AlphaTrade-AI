@@ -170,3 +170,19 @@ def test_a_missing_coin_never_means_all() -> None:
     assert (
         "fraction" in schema["required"] and schema["properties"]["all_trades"]["default"] is False
     )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "close half and move the stop to break-even",
+        "close half of ETH and move the stop to break-even",
+        "take a third off ETH and put the stop at 3150",
+        "close 30% of SOL then move SOL stop to 140",
+    ],
+)
+def test_a_message_with_two_orders_is_left_to_the_brain(text: str) -> None:
+    """Several orders in one message are the conversation layer's job (ordered steps, each
+    checked); the exact-command reader must not claim part of them."""
+
+    assert read_command(text) is None

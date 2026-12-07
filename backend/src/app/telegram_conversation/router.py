@@ -10,6 +10,13 @@
    is a proposal: ``intents`` validates it against the owner's words and builds
    typed objects; nothing the model writes is ever run as text.
 
+Several intents in one message ("close half and move the stop to break-even"): the brain
+returns an ordered ``steps`` list. Every step is first CHECKED against the owner's words with
+the same guards as a single intent (nothing runs while any step is unclear, refused by
+``wording.order_refusal`` or missing a coin), then run in order. The run stops at the first
+step the trade-control service refuses or fails; one reply says what was done and what was not.
+There is no confirmation step: the message is the confirmation.
+
 Stage timings (fast path, snapshot, brain, handler, reply) are logged per message.
 """
 
@@ -17,6 +24,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -24,7 +32,11 @@ import structlog
 from pydantic import ValidationError
 
 from app.telegram_conversation.aliases import canonicalize, coins_named
-from app.telegram_conversation.brain import ConversationBrain, ungrounded_numbers, user_payload
+from app.telegram_conversation.brain import (
+    ConversationBrain,
+    ungrounded_numbers,
+    user_payload,
+)
 from app.telegram_conversation.registry import IntentContext, IntentOutcome, IntentRegistry
 from app.telegram_conversation.services import ConversationServices
 from app.telegram_conversation.snapshot import Snapshot, SnapshotBuilder
@@ -49,6 +61,17 @@ _NO_BRAIN = (
     "I can't think that through right now. Short commands still work: "
     "'long ETH now sl 1467', 'list', 'cancel ETH'."
 )
+
+
+ONE_AT_A_TIME = (
+    "I can chain closing, closing at a price and moving a stop in one message. "
+    "Send anything else as its own message."
+)
+NOT_DONE_MULTI = "I haven't changed anything. If you want those, tell me as a request."
+
+
+def _lower_first(text: str) -> str:
+    return text[:1].lower() + text[1:]
 
 
 def _without_private(value: Any) -> Any:
@@ -198,9 +221,34 @@ class ConversationRouter:
             return self._say(_NO_BRAIN)
 
         if decision.action == "execute":
+            steps = [(step.intent, step.args_json) for step in decision.steps or []]
+            abandon = self._registry.get("abandon")
+            if len(steps) > 1 and not (abandon is not None and ABANDON.search(current)):
+                return self._multi_step(
+                    state,
+                    steps,
+                    IntentContext(
+                        text=text,
+                        grounding=grounding,
+                        update_id=update_id,
+                        message_id=message_id,
+                        stages=stages,
+                        services=self._services,
+                        pending=pending,
+                        prompt=read.prompt,
+                        current=current,
+                        refusal=order_refusal(current),
+                        approved=False,
+                        plan_only=True,
+                    ),
+                    now=now,
+                )
+            if len(steps) == 1:  # one step is just a single intent
+                decision = decision.model_copy(
+                    update={"intent": steps[0][0], "args_json": steps[0][1]}
+                )
             spec = self._registry.get(decision.intent)
             args_json = decision.args_json
-            abandon = self._registry.get("abandon")
             if abandon is not None and ABANDON.search(current):
                 spec, args_json = abandon, None  # "forget it" only ever drops the question
             args = self._parse_args(spec, args_json)
@@ -247,6 +295,70 @@ class ConversationRouter:
                 )
         return self._say(reply)
 
+    def _multi_step(
+        self,
+        state: Any,
+        steps: list[tuple[str, str | None]],
+        ctx: IntentContext,
+        *,
+        now: datetime,
+    ) -> str | None:
+        """Two or more intents from one message: check all, then run in order, stop at the
+        first that fails or is refused, and answer once."""
+
+        specs: list[tuple[Any, Any]] = []
+        for name, args_json in steps:
+            spec = self._registry.get(name)
+            args = self._parse_args(spec, args_json)
+            if spec is None or args is None:
+                logger.info("telegram_conversation_bad_decision", intent=name)
+                return self._say(UNCLEAR)
+            if not spec.plannable:
+                return self._say(ONE_AT_A_TIME)
+            specs.append((spec, args))
+        if ctx.refusal in ("question", "musing"):
+            # A question or a thought is not an order: nothing runs, nothing is stored.
+            return self._say(NOT_DONE_MULTI)
+
+        plans: list[IntentOutcome] = []
+        for spec, args in specs:  # phase 1: check every step against the owner's words
+            try:
+                checked = spec.handler(ctx, args)
+            except Exception:
+                logger.error("telegram_conversation_handler_failed", exc_info=True)
+                return self._say("Something went wrong on my side. Nothing was changed.")
+            if checked.kind == "plan" and checked.run is not None:
+                plans.append(checked)
+                continue
+            # A question, a refusal or a missing detail: nothing has run yet.
+            if checked.kind == "ask":
+                state.pending = None
+                return self._after_handler(
+                    state, replace(checked, multi=True), intent=spec.name, now=now
+                )
+            return self._after_handler(state, checked, intent=spec.name, now=now)
+
+        state.pending = None
+        ctx.stages.mark("handler")
+        done: list[str] = []
+        for index, plan in enumerate(plans):  # phase 2: run in order
+            try:
+                assert plan.run is not None
+                result = plan.run()
+            except Exception:
+                logger.error("telegram_conversation_handler_failed", exc_info=True)
+                result = IntentOutcome(
+                    kind="done", reply="Something went wrong on my side.", failed=True
+                )
+            if result.reply:
+                done.append(result.reply)
+            if result.failed or result.kind != "done":
+                left = [_lower_first(p.summary) for p in plans[index + 1 :] if p.summary]
+                if left:
+                    done.append("I stopped there, so I haven't done: " + "; ".join(left) + ".")
+                break
+        return self._say("\n\n".join(done)) if done else None
+
     def _after_handler(
         self, state: Any, result: IntentOutcome, *, intent: str, now: datetime
     ) -> str | None:
@@ -260,6 +372,7 @@ class ConversationRouter:
                 expires_at=now + PENDING_TTL,
                 offered=result.offered,
                 confirm=result.confirm,
+                multi=result.multi,
             )
             return self._say(result.reply)
         state.pending = None

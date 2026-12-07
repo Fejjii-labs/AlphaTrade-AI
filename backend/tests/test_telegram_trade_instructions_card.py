@@ -143,7 +143,10 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
     assert any(text.startswith("Skipped: price sliced through the level") for text in texts)
     # A3 (demo parity): the trade-control commands as a sample exchange.
     assert "move ETH stop to break-even" in texts and "close ETH now" in texts
-    assert any(text.startswith("I can't close part of ETH yet") for text in texts)
+    # Partial close and a two-step message (demo parity), with their sample answers.
+    assert "close half ETH" in texts and "close a third and move the stop to 3,180" in texts
+    assert any(text.startswith("OK: closing 0.26 ETH (half of your ETH long") for text in texts)
+    assert any(text.startswith("Closed 49% of ETH long as you asked") for text in texts)
     assert any("Stop moved to break-even: 3,151.6" in text for text in texts)
     # Exchange-data conditions (demo parity): one sample with labelled sample values.
     data = next(item for item in view.items if item.message.endswith("over 1h"))

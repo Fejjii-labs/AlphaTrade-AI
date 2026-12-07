@@ -8,8 +8,12 @@ owner of it. Then it reads the open positions exactly as the dashboard does
 **ladder** trades:
 
 - close now: the owner "Close now" request (``open_demo_close_request``); the next
-  ladder step sends one reduce-only market close. Part of a position is refused for
-  now (a ladder's targets are sized for the whole position).
+  ladder step sends one reduce-only market close.
+- close part ("close half of ETH"): a partial close request (``request_partial_close``)
+  for that share of what is open, sized here (rounded down to the lot; refused plainly when
+  it rounds to nothing or would leave less than the minimum, then "close all" is offered);
+  the next ladder step sends ONE reduce-only market order, resizes the take-profits to what
+  is left and rests them again. One at a time per trade.
 - close at a level: on the profit side, a close-at-level request the ladder step checks
   against the mark; on the stop side, a stop move to that level (it rests on BloFin as
   the backup stop).
@@ -52,6 +56,16 @@ logger = structlog.get_logger(__name__)
 
 PriceOf = Callable[[str], Decimal | None]
 _CYCLE_WORDS = "on its next step (within about 15 s)"
+_DONE_OUTCOMES = frozenset(
+    {
+        "close_requested",
+        "close_part_requested",
+        "close_part_replayed",
+        "close_at_requested",
+        "close_at_cancelled",
+        "stop_move_requested",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +74,12 @@ class ControlReply:
 
     text: str
     outcome: str
+
+    @property
+    def ok(self) -> bool:
+        """The request was recorded (or already was): what was asked is under way."""
+
+        return self.outcome in _DONE_OUTCOMES
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,15 +154,7 @@ class TradeControlService:
             if isinstance(positions, ControlReply):
                 return positions
             if args.fraction < 1:
-                coin = args.coin or "the trade"
-                return ControlReply(
-                    f"I can't close part of {coin} yet: the bot's take-profit ladder is sized "
-                    f"for the whole position, so closing {_share(args.fraction)} would leave "
-                    "its targets larger than what's left. Say 'close "
-                    f"{coin} now' to close all of it, or 'move {coin} stop to break-even' "
-                    "to protect it.",
-                    "close_part_refused",
-                )
+                return self._close_part(session, args, positions, source_key)
             lines: list[str] = []
             already = 0
             for position, command in positions:
@@ -165,6 +177,111 @@ class TradeControlService:
         if already == len(lines):
             text = "Already closing: " + "; ".join(lines) + "."
         return ControlReply(text, "close_requested")
+
+    def _close_part(
+        self,
+        session: Session,
+        args: CloseTradeArgs,
+        positions: Sequence[tuple[OpenPosition, ExecutionCommand]],
+        source_key: str | None,
+    ) -> ControlReply:
+        """Part of one open bot trade: sized and checked here, sent by the ladder step.
+
+        The share is of what is open now, rounded DOWN to BloFin's lot. Refused plainly when
+        it rounds to nothing, is under the smallest order, would leave less than the smallest
+        position, or is everything; the answer then suggests closing all. The request is an
+        audit event; the next ladder step sends ONE reduce-only market order, resizes the
+        take-profits to what is left and rests them again. A repeat of the same message
+        records nothing twice, and a second request waits for the first."""
+
+        from app.services.demo_close_requests import demo_close_state
+        from app.services.demo_owner_requests import (
+            ladder_partial_terms,
+            open_partial_closes,
+            partial_close_replayed,
+            request_partial_close,
+        )
+
+        coin = args.coin or "the trade"
+        if len(positions) > 1:
+            return _ambiguous(coin, positions)
+        ((position, command),) = positions
+        label = _name(position)
+        closing_state = demo_close_state(
+            session, organization_id=command.organization_id, command_id=command.id
+        )
+        if closing_state.open:
+            return ControlReply(
+                f"{label} is already being closed; part of it can't be closed as well.",
+                "close_part_closing",
+            )
+        if partial_close_replayed(session, command=command, source_key=source_key):
+            return ControlReply(
+                f"Already closing part of {label}; I'll message you when it's done.",
+                "close_part_replayed",
+            )
+        if open_partial_closes(
+            session, organization_id=command.organization_id, command_id=command.id
+        ):
+            return ControlReply(
+                f"I'm already closing part of {label}; I'll message you when it's done. "
+                "Ask again after that.",
+                "close_part_pending",
+            )
+        terms = ladder_partial_terms(session, command=command)
+        if terms is None:
+            return ControlReply(
+                f"I can't read the bot's exit plan for {label}, so nothing was changed. "
+                "Use the Bot page for this one.",
+                "ladder_terms_unreadable",
+            )
+        sized = terms.size(args.fraction)
+        per = terms.coins_per_contract
+        have = terms.remaining * per
+        if sized.quantity is None:
+            reason = sized.refusal or "no_size"
+            step = terms.limits.lot_size * per
+            least = terms.limits.minimum_quantity * per
+            wanted = _p((have * args.fraction).quantize(Decimal("0.00000001")).normalize())
+            why = {
+                "no_size": f"{_share(args.fraction)} of {_p(have)} is {wanted}, which is less "
+                f"than BloFin's smallest step of {_p(step)}",
+                "below_minimum": f"{_share(args.fraction)} of {_p(have)} is under BloFin's "
+                f"smallest order of {_p(least)}",
+                "leaves_dust": f"that would leave less than BloFin's smallest position "
+                f"({_p(least)}) open",
+                "is_all": "that is all of it",
+            }.get(reason, "that share can't be closed")
+            return ControlReply(
+                f"I can't close {_share(args.fraction)} of {label}: {why}. Nothing was "
+                f"changed. Say 'close {_coin(position)} now' to close all of it.",
+                "close_part_refused",
+            )
+        closing = sized.quantity * per
+        left = have - closing
+        _sequence, new = request_partial_close(
+            session,
+            command=command,
+            user_id=self._recipient.user_id,
+            fraction=args.fraction,
+            symbol=position.symbol,
+            source_key=source_key,
+        )
+        session.commit()
+        if not new:
+            return ControlReply(
+                f"Already closing part of {label}; I'll message you when it's done.",
+                "close_part_replayed",
+            )
+        exact = "" if closing == have * args.fraction else ", rounded down to BloFin's step"
+        return ControlReply(
+            f"OK: closing {_p(closing)} {_coin(position)} ({_share(args.fraction)} of your "
+            f"{label}{exact}) at market, leaving {_p(left)}.\n"
+            f"The bot sends it {_CYCLE_WORDS}, then resizes your take-profits to what's left. "
+            "Your stop stays where it is and covers all of it. You'll get a message when "
+            "it's done.",
+            "close_part_requested",
+        )
 
     def open_coins(self) -> list[str] | None:
         """The coins with an open bot ladder trade (sorted), empty when there is none, or None
@@ -479,7 +596,13 @@ def _p(value: Decimal) -> str:
 
 
 def _share(fraction: Decimal) -> str:
-    return "half" if fraction == Decimal("0.5") else f"{format((fraction * 100).normalize(), 'f')}%"
+    if fraction == Decimal("0.5"):
+        return "half"
+    if fraction == Decimal("0.25"):
+        return "a quarter"
+    if abs(fraction * 3 - 1) < Decimal("0.000001"):
+        return "a third"
+    return f"{format((fraction * 100).quantize(Decimal('0.1')).normalize(), 'f')}%"
 
 
 def _money(value: Decimal) -> str:

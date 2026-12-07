@@ -191,7 +191,7 @@ def _remaining_line(state: PositionExitState, *, contract_multiplier: Decimal) -
                 direction=state.direction,
                 entry_price=state.entry_price,
                 price=leg.price,
-                coins=(leg.quantity - state.leg_filled(pending[0])) * contract_multiplier,
+                coins=state.leg_open(pending[0]) * contract_multiplier,
                 position_coins=state.ladder.position_quantity * contract_multiplier,
             )
             target += f" {_price(leg.price)} ({reward})"
@@ -241,7 +241,7 @@ def format_demo_ladder_update_text(
                 heads.append("Runner closed at the trailing stop")
                 continue
             leg = state.ladder.leg(leg_order)
-            complete = leg is not None and state.leg_filled(leg_order) >= leg.quantity
+            complete = leg is not None and state.leg_open(leg_order) <= 0
             heads.append(f"TP{leg_order} {'hit' if complete else 'partly filled'}")
         icon = "🏁" if list(by_leg) == [None] else "🎯"
         lines.append(f"{icon} {' · '.join(heads)}: {trade}")
@@ -351,6 +351,109 @@ def queue_owner_stop_skipped_telegram(
             message=f"Stop move not applied: {_coin(symbol)}: {_text(detail, 160)}. "
             "The stop stays where it was.",
             fields={"dedup_key": f"{DEMO_TRADE_UPDATE}:{trade_key}:stop_skipped:{sequence}"},
+            telegram_verbatim=True,
+            background=True,
+        ),
+    )
+    return True
+
+
+PARTIAL_REFUSAL_WORDS = {
+    "no_size": "that share rounds down to nothing at BloFin's smallest step",
+    "below_minimum": "that share is under BloFin's smallest order size",
+    "is_all": "that share is all of it",
+    "leaves_dust": "it would leave less than BloFin's smallest position open",
+    "expired": "I couldn't send it in time (what BloFin holds didn't match my record)",
+    "send_failed": "BloFin didn't accept the order",
+    "attached_stop": "this trade's stop on BloFin is tied to the whole position",
+    "limits_unknown": "I can't read the trade's size limits",
+}
+
+
+def partial_close_text(
+    *,
+    state: PositionExitState,
+    symbol: str,
+    contract_multiplier: Decimal,
+    done: bool,
+    reason: str,
+    quantity: Decimal,
+    price: Decimal | None,
+) -> str:
+    """ "Closed half of ETH as you asked ..." or why it could not be done (plain words)."""
+
+    side = "long" if state.direction is TradeDirection.LONG else "short"
+    name = f"{_coin(symbol)} {side}"
+    if not done:
+        why = PARTIAL_REFUSAL_WORDS.get(reason, "it could not be done")
+        advice = (
+            " Say 'close all' to close all of it."
+            if reason in ("no_size", "below_minimum", "is_all", "leaves_dust", "attached_stop")
+            else ""
+        )
+        return f"Didn't close part of {name}: {why}. Nothing changed.{advice}"
+    before = state.remaining_quantity + quantity
+    coins = quantity * contract_multiplier
+    line = f"Closed {share_text(quantity, before)} of {name} as you asked"
+    if price is not None:
+        net = target_net_dollars(
+            direction=state.direction, entry_price=state.entry_price, price=price, coins=coins
+        )
+        line += f": {_price(coins.normalize())} {_coin(symbol)} at {_price(price.normalize())}"
+        line += f" ({_money(net)} on this part, after est. fees)"
+    left = state.remaining_quantity * contract_multiplier
+    line += f".\nStill open: {_price(left.normalize())} {_coin(symbol)}"
+    if state.pending_target_legs():
+        line += ". Take-profits resized to what's left"
+    line += f"; the stop at {_price(state.current_stop.normalize())} covers all of it."
+    return line
+
+
+def queue_owner_partial_close_telegram(
+    session: Session,
+    settings: Settings,
+    *,
+    organization_id: UUID,
+    trade_key: UUID,
+    sequence: int,
+    symbol: str,
+    state: PositionExitState,
+    contract_multiplier: Decimal,
+    done: bool,
+    reason: str,
+    quantity: Decimal,
+    price: Decimal | None,
+) -> bool:
+    """Queue the owner's answer to a partial close (sent after commit, once per request).
+    False when off, switched off or a guest sandbox."""
+
+    from app.core.guest_sandbox import organization_is_guest
+    from app.services.notifications.message_switches import telegram_message_switched_on
+    from app.services.paper_exit_monitor import ExitMonitorAlert
+    from app.services.safety_alerts import queue_safety_alert
+
+    if not demo_ladder_pages_enabled(settings):
+        return False
+    if organization_is_guest(session, organization_id):
+        return False
+    if not telegram_message_switched_on(session, organization_id, DEMO_TRADE_UPDATE):
+        return False
+    queue_safety_alert(
+        session,
+        settings,
+        ExitMonitorAlert(
+            code=DEMO_TRADE_UPDATE,
+            severity="info",
+            message=partial_close_text(
+                state=state,
+                symbol=symbol,
+                contract_multiplier=contract_multiplier,
+                done=done,
+                reason=reason,
+                quantity=quantity,
+                price=price,
+            ),
+            fields={"dedup_key": f"{DEMO_TRADE_UPDATE}:{trade_key}:partial:{sequence}"},
             telegram_verbatim=True,
             background=True,
         ),
