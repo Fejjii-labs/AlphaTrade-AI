@@ -364,7 +364,12 @@ def test_instruction_feed_runs_only_on_the_lease_holder_without_kill_switch(
     runtime.run_cycle()
     killed["value"] = False
     runtime.run_cycle()
-    runtime.stop()
+    runtime.stop()  # signal-safe: only sets the event, takes no lock
+    assert fake.active == [True, False, False, True]
+    # run_forever stops the feed and watches when its loop ends.
+    runtime._stop.clear()
+    monkeypatch.setattr(runtime, "run_cycle", lambda: runtime._stop.set())
+    runtime.run_forever()
     assert fake.active == [True, False, False, True, False]
     # The lane's per-batch gate stops it too when the lease is lost mid-cycle.
     fake.active.clear()
@@ -398,3 +403,34 @@ def test_a_watcher_session_projection_never_starts_the_feed() -> None:
         assert stopped == ["feed"] and not executor.active
     finally:
         BloFinCandleFeed.start, BloFinCandleFeed.stop = original_start, original_stop  # type: ignore[method-assign]
+
+
+def test_activate_and_deactivate_are_serialized_across_threads() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.telegram_trade_instructions import composition
+    from app.telegram_trade_instructions.feed import BloFinCandleFeed
+
+    events: list[str] = []
+    original_start, original_stop = BloFinCandleFeed.start, BloFinCandleFeed.stop
+    BloFinCandleFeed.start = lambda self: events.append("start")  # type: ignore[method-assign]
+    BloFinCandleFeed.stop = lambda self: events.append("stop")  # type: ignore[method-assign]
+    try:
+        settings = Settings(  # type: ignore[call-arg]
+            _env_file=None, environment="local", telegram_trade_instructions_enabled=True
+        )
+        executor: Any = composition.build_governed_executor(settings, cast(Any, None))
+
+        def churn(index: int) -> None:
+            for _ in range(200):
+                (executor.activate if index % 2 else executor.deactivate)()
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(churn, range(4)))
+    finally:
+        BloFinCandleFeed.start, BloFinCandleFeed.stop = original_start, original_stop  # type: ignore[method-assign]
+    # Strictly alternating: never two starts (or two stops) in a row.
+    from itertools import pairwise
+
+    assert all(a != b for a, b in pairwise(events))
+    assert events[0] == "start"
