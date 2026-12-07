@@ -56,6 +56,10 @@ from app.telegram_trade_instructions.warm_state import BookRows, WarmDemoState, 
 logger = structlog.get_logger(__name__)
 
 _EQUITY_TTL_SECONDS = 30.0
+# A triggered level must reach its claim, and its send, within this many seconds of
+# the trigger; later it aborts and fences its command. Well under the inbound
+# recovery timeout (TRIGGER_RECOVERY_SECONDS), so recovery never races an entry.
+ENTRY_DEADLINE_SECONDS = 60
 # Plain words for the claim and planner refusal codes the owner is most likely to see.
 _REFUSAL_WORDS = {
     "safety_epoch_blocking": "the kill switch or a safety hold is on",
@@ -70,6 +74,7 @@ _REFUSAL_WORDS = {
     "demo_margin_exceeds_available": "not enough demo margin",
     "demo_size_below_minimum": "the size is below BloFin's minimum",
     "planned_reward_risk_below_minimum": "the targets give less than 1:1 reward to risk",
+    "entry_deadline": "the entry took too long after the trigger, so it was stopped",
     "demo_price_invalidates_setup": "the price is already beyond the stop",
     "demo_quote_stale": "the demo price is stale",
     "demo_quote_depth_insufficient": "not enough demo order book depth",
@@ -121,6 +126,9 @@ class GovernedDemoInstructionExecutor:
         # Started/stopped by the Telegram runtime only while it holds the lease
         # (attach_lifecycle). Without a lifecycle (tests) it is always active.
         self._active = True
+        # Serializes activate/deactivate with their start/stop calls (main cycle and
+        # the inbound lane thread can both change it).
+        self._lifecycle = threading.Lock()
         self._starts: list[Callable[[], None]] = []
         self._stops: list[Callable[[], None]] = []
 
@@ -166,12 +174,13 @@ class GovernedDemoInstructionExecutor:
     def activate(self) -> None:
         """Start the feed (Telegram runtime, lease held, kill switch off, flag on)."""
 
-        with self._lock:
-            if self._active:
-                return
-            self._active = True
-        for start in self._starts:
-            start()
+        with self._lifecycle:
+            with self._lock:
+                if self._active:
+                    return
+                self._active = True
+            for start in self._starts:
+                start()
         logger.info("telegram_instruction_executor_active")
 
     def deactivate(self) -> None:
@@ -180,19 +189,20 @@ class GovernedDemoInstructionExecutor:
         lease holder resumes them; a watch left here could not win the trigger CAS
         legitimately, so none is kept."""
 
-        with self._lock:
-            if not self._active:
-                return
-            self._active = False
-            self._pending.clear()
-        forget_all = getattr(self._monitor, "forget_all", None)
-        if callable(forget_all):
-            forget_all()
-        for stop in self._stops:
-            try:
-                stop()
-            except Exception:
-                logger.warning("telegram_instruction_stop_failed", exc_info=True)
+        with self._lifecycle:
+            with self._lock:
+                if not self._active:
+                    return
+                self._active = False
+                self._pending.clear()
+            forget_all = getattr(self._monitor, "forget_all", None)
+            if callable(forget_all):
+                forget_all()
+            for stop in self._stops:
+                try:
+                    stop()
+                except Exception:
+                    logger.warning("telegram_instruction_stop_failed", exc_info=True)
         logger.info("telegram_instruction_executor_inactive")
 
     def attach_trigger(self, try_trigger: TryTrigger) -> None:
@@ -371,17 +381,100 @@ class GovernedDemoInstructionExecutor:
             effect = session.scalar(
                 select(VenueSubmitEffect).where(VenueSubmitEffect.command_id == command_id)
             )
-        if effect is None or effect.state in {
-            VenueSubmitEffectState.CREATED,
-            VenueSubmitEffectState.LEASED,
-            VenueSubmitEffectState.PROVEN_UNSENT,
-        }:
-            return "unsent", None  # no POST was allowed to start
+        if effect is None or effect.state is VenueSubmitEffectState.PROVEN_UNSENT:
+            return "unsent", None
+        if effect.state in {VenueSubmitEffectState.CREATED, VenueSubmitEffectState.LEASED}:
+            # Not dispatched yet: fence it so a slow entry can no longer lease,
+            # authorize or POST it, then (only then) it is unsent.
+            return ("unsent", None) if self._fence_unsent(command_id) else ("pending", command_id)
         if effect.state is VenueSubmitEffectState.SEND_ATTEMPTED:
             if effect.reconciliation_disposition == "REJECTED":
                 return "unsent", None
             return "entered", command_id
-        return "pending", command_id
+        # Authorized or ambiguous: resolved by client id once the venue-absence
+        # window after the plan's expiry has passed (no endless pending).
+        return self._resolve_by_client_id(command_id)
+
+    def _dispatcher(self, session: Session) -> object:
+        from app.services.audit_service import AuditService
+        from app.services.risk.settings_service import RiskSettingsService
+        from app.services.safety_epoch import SafetyEpochService
+        from app.services.venue_submit_dispatcher import VenueSubmitDispatcher
+
+        audit = AuditService(session)
+        epochs = SafetyEpochService(session, self._settings, RiskSettingsService(session, audit))
+        return VenueSubmitDispatcher(session, epochs, clock=self._clock)
+
+    def _fence_unsent(self, command_id: UUID) -> bool:
+        """The existing fence for a never-dispatched effect (no provider request)."""
+
+        with self._factory() as session:
+            try:
+                self._dispatcher(session).fence_proven_unsent(  # type: ignore[attr-defined]
+                    command_id=command_id, release_reservation=True
+                )
+                session.commit()
+            except Exception:
+                session.rollback()
+                logger.info("telegram_instruction_fence_refused", exc_info=True)
+                return False
+        return True
+
+    def _resolve_by_client_id(self, command_id: UUID) -> tuple[str, UUID | None]:
+        """After plan expiry plus the venue-absence margin: an order with this client id
+        on BloFin is adopted; none (all three venue reads complete) releases the send as
+        venue-absent through the dispatcher's own recovery. Unreadable stays pending."""
+
+        from sqlalchemy import select
+
+        from app.db.models import ExecutionCommand, VenueSubmitEffect
+        from app.db.models import TradePlanRevision as PlanRow
+        from app.providers.exchange.demo_reconciliation import venue_order_trace
+        from app.schemas.execution_protocol import VenueSubmitEffectState
+        from app.services.venue_submit_dispatcher import VENUE_ABSENCE_MARGIN
+
+        with self._factory() as session:
+            command = session.get(ExecutionCommand, command_id)
+            plan = None if command is None else session.get(PlanRow, command.revision_id)
+            effect = session.scalar(
+                select(VenueSubmitEffect).where(VenueSubmitEffect.command_id == command_id)
+            )
+            if command is None or plan is None or effect is None:
+                return "pending", command_id
+            if self._clock() <= plan.valid_until + VENUE_ABSENCE_MARGIN:
+                return "pending", command_id
+            try:
+                if effect.state is VenueSubmitEffectState.DISPATCH_AUTHORIZED:
+                    self._dispatcher(session).recover_after_crash(  # type: ignore[attr-defined]
+                        command_id=command_id, owner="telegram-recovery"
+                    )
+                session.commit()
+            except Exception:
+                session.rollback()
+                logger.info("telegram_instruction_recover_ambiguous_failed", exc_info=True)
+                return "pending", command_id
+            client_order_id, instrument = effect.client_order_id, plan.execution_instrument
+        checked_at = self._clock()
+        try:
+            trace = venue_order_trace(
+                self._client(), inst_id=instrument, client_order_id=client_order_id
+            )
+        except Exception:
+            logger.info("telegram_instruction_trace_unreadable", exc_info=True)
+            return "pending", command_id
+        if trace is not None:
+            return "entered", command_id
+        with self._factory() as session:
+            try:
+                self._dispatcher(session).release_venue_absent_send(  # type: ignore[attr-defined]
+                    command_id=command_id, venue_checked_at=checked_at
+                )
+                session.commit()
+            except Exception:
+                session.rollback()
+                logger.info("telegram_instruction_release_absent_refused", exc_info=True)
+                return "pending", command_id
+        return "unsent", None
 
     def on_condition_met(self, instruction_id: UUID, decision: Decision) -> None:
         with self._lock:
@@ -401,8 +494,13 @@ class GovernedDemoInstructionExecutor:
             with self._lock:
                 self._firing.discard(instruction_id)
         stages = StageClock()
+        deadline = self._clock() + timedelta(seconds=ENTRY_DEADLINE_SECONDS)
         result = self.enter_now(
-            pending.plan, instruction_id=instruction_id, risk_usd=pending.risk_usd, stages=stages
+            pending.plan,
+            instruction_id=instruction_id,
+            risk_usd=pending.risk_usd,
+            stages=stages,
+            deadline=deadline,
         )
         if self._on_event is not None:
             self._on_event(instruction_id, result, decision.reason)
@@ -420,14 +518,26 @@ class GovernedDemoInstructionExecutor:
     # ------------------------------------------------------------ now
 
     def enter_now(
-        self, plan: ArmedPlan, *, instruction_id: UUID, risk_usd: Decimal, stages: StageClock
+        self,
+        plan: ArmedPlan,
+        *,
+        instruction_id: UUID,
+        risk_usd: Decimal,
+        stages: StageClock,
+        deadline: datetime | None = None,
     ) -> ArmResult:
+        """``deadline`` (triggered levels): no claim and no send after it."""
+
         refusal = _execution_refusal(self._settings)
         if refusal is not None:
             return ArmResult(state="refused", reason=refusal, message="Telegram trading is off.")
         try:
             return self._enter(
-                plan, instruction_id=instruction_id, risk_usd=risk_usd, stages=stages
+                plan,
+                instruction_id=instruction_id,
+                risk_usd=risk_usd,
+                stages=stages,
+                deadline=deadline,
             )
         except Exception as exc:
             logger.error(
@@ -438,7 +548,13 @@ class GovernedDemoInstructionExecutor:
             return ArmResult(state="failed", reason="entry_error", message="The entry failed.")
 
     def _enter(
-        self, plan: ArmedPlan, *, instruction_id: UUID, risk_usd: Decimal, stages: StageClock
+        self,
+        plan: ArmedPlan,
+        *,
+        instruction_id: UUID,
+        risk_usd: Decimal,
+        stages: StageClock,
+        deadline: datetime | None = None,
     ) -> ArmResult:
         from app.db.models import BotRiskSettings
         from app.schemas.trade_plan import EntrySide
@@ -517,10 +633,16 @@ class GovernedDemoInstructionExecutor:
             break
         if isinstance(semantic, str):
             return _refused(semantic)
+        if self._past(deadline):
+            return _refused("entry_deadline")
         command_id, blocked = self._claim(semantic, instruction_id, snapshot.venue_equity)
         stages.mark("claimed")
         if blocked is not None or command_id is None:
             return _refused(blocked or "execution_blocked")
+        if self._past(deadline):
+            # The claim itself was slow: fence it (never dispatched) and stop here.
+            self._fence_unsent(command_id)
+            return _refused("entry_deadline")
         # The snapshot just read is reused by the send (under 3 s, same checks):
         # one POST instead of a second full set of reads (latency route R5).
         sent = self._dispatch(command_id, semantic.revision_id, provider, snapshot)
@@ -731,6 +853,9 @@ class GovernedDemoInstructionExecutor:
             )
 
     # ------------------------------------------------------------ helpers
+
+    def _past(self, deadline: datetime | None) -> bool:
+        return deadline is not None and self._clock() > deadline
 
     def _get_provider(self) -> GovernedBloFinDemoProvider:
         if self._provider is None:

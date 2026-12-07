@@ -106,12 +106,17 @@ The demo feed and the watches run only in the Telegram runtime, only while it
 holds the Telegram lease with the kill switch off; they stop on lease loss, kill
 switch and shutdown (a replica without the lease watches nothing, so only the
 lease holder can win the trigger CAS). The executor is also built inside the
-Watcher session's projection, where it is never started. A row still
-`triggered` 120 s after its trigger had its entry interrupted: the claim made
-under `telegram-instruction:<id>` and its venue send decide it. An order that
-went out is adopted (`entered`; the governed loop owns it), one still being
-reconciled by client id is asked about again next cycle, and otherwise the row
-becomes `failed` and the owner is told nothing was sent.
+Watcher session's projection, where it is never started. A triggered
+entry must reach its claim and its send within 60 s of the trigger; later it
+aborts and fences its command. A row still `triggered` 120 s after its trigger
+had its entry interrupted: the claim made under `telegram-instruction:<id>` and
+its venue send decide it. An order that went out is adopted (`entered`; the
+governed loop owns it). A command never dispatched is fenced with the existing
+`fence_proven_unsent` before the owner is told nothing was sent. An authorized
+or ambiguous send is resolved by client id once the venue-absence window after
+the plan's expiry has passed (adopted if BloFin shows it, else released as
+venue-absent and the owner is told); an unreadable venue is asked again next
+cycle. Stuck rows are read oldest first, page by page.
 
 ## 3. Latency routes
 

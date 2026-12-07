@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -199,23 +199,32 @@ class InstructionStore:
             ]
 
     def stale_triggered(
-        self, organization_id: UUID, *, before: datetime, limit: int = 20
-    ) -> list[UUID]:
-        """Rows left ``triggered`` since before ``before`` (entry interrupted)."""
+        self,
+        organization_id: UUID,
+        *,
+        before: datetime,
+        after: tuple[datetime, UUID] | None = None,
+        limit: int = 20,
+    ) -> list[tuple[UUID, datetime]]:
+        """Rows left ``triggered`` since before ``before``, oldest first, one page after
+        ``after`` (updated_at, id), so rows still pending cannot starve newer ones."""
 
-        with self._factory() as session:
-            return list(
-                session.scalars(
-                    select(TelegramTradeInstructionRow.id)
-                    .where(
-                        TelegramTradeInstructionRow.organization_id == organization_id,
-                        TelegramTradeInstructionRow.state == STATE_TRIGGERED,
-                        TelegramTradeInstructionRow.updated_at <= before,
-                    )
-                    .order_by(TelegramTradeInstructionRow.updated_at)
-                    .limit(limit)
+        row = TelegramTradeInstructionRow
+        query = select(row.id, row.updated_at).where(
+            row.organization_id == organization_id,
+            row.state == STATE_TRIGGERED,
+            row.updated_at <= before,
+        )
+        if after is not None:
+            query = query.where(
+                or_(
+                    row.updated_at > after[0],
+                    and_(row.updated_at == after[0], row.id > after[1]),
                 )
             )
+        query = query.order_by(row.updated_at, row.id).limit(limit)
+        with self._factory() as session:
+            return [(identity, updated) for identity, updated in session.execute(query)]
 
     def due_expired(self, *, now: datetime, limit: int = 50) -> list[tuple[UUID, UUID]]:
         """(instruction id, organization id) of open rows whose expiry has passed."""

@@ -523,3 +523,49 @@ def test_a_stop_traded_later_in_the_arming_minute_is_seen() -> None:
     # Later in that same minute price spikes through the stop (high 112.5).
     feed.handle_message(_push(25, "111.5"))
     assert skipped == ["stop_traded"]
+
+
+def test_restart_churn_never_leaves_two_live_feed_threads() -> None:
+    """Final re-review M2: a new generation never reuses or clears the old stop event,
+    start() does not block, and an old session cannot adopt or close the new socket."""
+
+    import threading
+    import time as _time
+
+    release = threading.Event()
+
+    class Blocking(FakeConnection):
+        def recv(self, timeout: float | None = None) -> str:
+            release.wait(5)
+            raise TimeoutError
+
+    sockets: list[Blocking] = []
+
+    def connect(url: str) -> Blocking:
+        sockets.append(Blocking([]))
+        return sockets[-1]
+
+    feed = BloFinCandleFeed(connect=connect, backfill=lambda i, t: [], sleeper=lambda _: None)
+    feed.start()
+    deadline = _time.monotonic() + 3
+    while not sockets and _time.monotonic() < deadline:
+        _time.sleep(0.01)
+    first = feed._thread
+    feed.stop()
+    began = _time.monotonic()
+    feed.start()  # the old session is still blocked in recv
+    assert _time.monotonic() - began < 0.5
+    second = feed._thread
+    assert first is not second and first is not None and second is not None
+    release.set()
+    first.join(timeout=5)
+    assert not first.is_alive()  # it exited on its own (set) event
+    assert second.is_alive()
+    deadline = _time.monotonic() + 3
+    while len(sockets) < 2 and _time.monotonic() < deadline:
+        _time.sleep(0.01)
+    assert feed.connected and not sockets[-1].closed  # the old thread closed only its own
+    feed.stop()
+    second.join(timeout=5)
+    assert not second.is_alive()
+    assert all(socket.closed for socket in sockets)

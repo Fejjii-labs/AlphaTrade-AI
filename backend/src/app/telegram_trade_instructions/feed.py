@@ -190,8 +190,10 @@ class BloFinCandleFeed:
         self._stale_after = stale_after_seconds
         self._dead_after = dead_after_seconds
         self._grace = close_grace_seconds
+        # The current generation's stop event. Each start() makes a new one; an old
+        # thread keeps (and exits on) its own, already set, event.
         self._stop = threading.Event()
-        self._sleep = sleeper or self._stop.wait
+        self._sleeper = sleeper
         self._backfill = backfill if backfill is not None else _rest_backfill
         self._lock = threading.Lock()
         self._subscriptions: set[tuple[str, str]] = set()
@@ -200,6 +202,7 @@ class BloFinCandleFeed:
         self._book = CandleBook()
         self._last_seen: dict[tuple[str, str], datetime] = {}
         self._connection: FeedConnection | None = None
+        self._connection_owner: threading.Event | None = None
         self._connected = False
         self.reconnects = 0
         self._thread: threading.Thread | None = None
@@ -325,18 +328,24 @@ class BloFinCandleFeed:
             return self._connected
 
     def start(self) -> None:
-        if self._thread is not None and self._thread.is_alive():
-            if not self._stop.is_set():
+        """Start a new generation (non-blocking). A previous thread still finishing
+        exits on its own stop event and cannot adopt or close this one's socket."""
+
+        with self._lock:
+            alive = self._thread is not None and self._thread.is_alive()
+            if alive and not self._stop.is_set():
                 return
-            # Restarted right after stop(): let the old session finish first.
-            self._thread.join(timeout=5.0)
-        self._stop.clear()
-        self._thread = threading.Thread(target=self.run, name="blofin-candle-feed", daemon=True)
-        self._thread.start()
+            stop = threading.Event()
+            self._stop = stop
+            thread = threading.Thread(
+                target=self.run, args=(stop,), name="blofin-candle-feed", daemon=True
+            )
+            self._thread = thread
+        thread.start()
 
     def stop(self) -> None:
-        self._stop.set()
         with self._lock:
+            self._stop.set()
             connection = self._connection
         if connection is not None:
             with contextlib.suppress(Exception):
@@ -344,28 +353,34 @@ class BloFinCandleFeed:
 
     # ------------------------------------------------------------ loop
 
-    def run(self) -> None:
+    def run(self, stop: threading.Event | None = None) -> None:
+        stop = self._stop if stop is None else stop
+        sleep = self._sleeper if self._sleeper is not None else stop.wait
         attempt = 0
-        while not self._stop.is_set():
+        while not stop.is_set():
             started = time.monotonic()
             try:
-                self.run_session()
+                self.run_session(stop)
             except Exception as exc:
                 logger.warning("blofin_feed_disconnected", error_class=type(exc).__name__)
-            self._close_connection()
-            if self._stop.is_set():
+            self._close_connection(stop)
+            if stop.is_set():
                 break
             self.reconnects += 1
             if time.monotonic() - started > 60:
                 attempt = 0  # a long healthy session resets the backoff
-            self._sleep(_BACKOFF_SECONDS[min(attempt, len(_BACKOFF_SECONDS) - 1)])
+            sleep(_BACKOFF_SECONDS[min(attempt, len(_BACKOFF_SECONDS) - 1)])
             attempt += 1
 
-    def run_session(self) -> None:
+    def run_session(self, stop: threading.Event | None = None) -> None:
         """One connection: subscribe, read until it dies or the feed stops."""
 
+        stop = self._stop if stop is None else stop
         connection = self._connect(self._url)
-        self._set_connection(connection)
+        if not self._adopt(connection, stop):
+            with contextlib.suppress(Exception):
+                connection.close()  # this generation was stopped or replaced meanwhile
+            return
         with self._lock:
             self._book.drop_forming()
             self._order_books.clear()  # a book from the dropped socket is not current
@@ -379,7 +394,7 @@ class BloFinCandleFeed:
             self._send(connection, _subscribe_message(pairs))
         last_ping = time.monotonic()
         last_message = time.monotonic()
-        while not self._stop.is_set():
+        while not stop.is_set():
             try:
                 raw = connection.recv(timeout=1.0)
             except TimeoutError:
@@ -464,12 +479,28 @@ class BloFinCandleFeed:
         with self._lock:
             self._order_books[instrument] = (book, self._clock())
 
-    def _close_connection(self) -> None:
-        """Close the dead socket before reconnecting, so no socket or thread leaks."""
+    def _adopt(self, connection: FeedConnection, stop: threading.Event) -> bool:
+        """Make this generation's socket the feed's, unless it was stopped or replaced."""
 
         with self._lock:
+            if stop is not self._stop or stop.is_set():
+                return False
+            self._connection = connection
+            self._connection_owner = stop
+            self._connected = True
+            return True
+
+    def _close_connection(self, stop: threading.Event | None = None) -> None:
+        """Close the dead socket before reconnecting, so no socket or thread leaks.
+        With ``stop``, only that generation's own socket."""
+
+        with self._lock:
+            if stop is not None and self._connection_owner is not stop:
+                return
             connection = self._connection
-        self._set_connection(None)
+            self._connection = None
+            self._connection_owner = None
+            self._connected = False
         if connection is not None:
             with contextlib.suppress(Exception):
                 connection.close()
@@ -477,6 +508,7 @@ class BloFinCandleFeed:
     def _set_connection(self, connection: FeedConnection | None) -> None:
         with self._lock:
             self._connection = connection
+            self._connection_owner = None if connection is None else self._stop
             self._connected = connection is not None
 
     def _send(self, connection: FeedConnection, message: str) -> None:
