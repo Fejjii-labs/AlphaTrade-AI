@@ -28,7 +28,7 @@ negative one with its minus sign), windows must be written in the message.
 
 | Kind | Meaning | Comparators | Phrasings the grammar reads |
 |---|---|---|---|
-| `funding` | The current funding rate of the USDT perpetual, in percent per settlement (Binance `lastFundingRate`, Bybit `fundingRate`: the rate the exchange shows for the next settlement, not annualized). | `below` / `above` a percent (-1% to 1%); "negative" = below 0, "positive" = above 0 | `if funding is negative`, `negative funding`, `funding above 0.01%`, `funding below -0.01%` |
+| `funding` | The current funding rate of the USDT perpetual, in percent per settlement (Binance `lastFundingRate`, Bybit `fundingRate`: the rate the exchange shows for the next settlement, not annualized). Binance `premiumIndex.lastFundingRate` is the current period's funding rate estimate (what will be charged at the next settlement), not the last settled one. | `below` / `above` a percent (-1% to 1%); "negative" = below 0, "positive" = above 0 | `if funding is negative`, `negative funding`, `funding above 0.01%`, `funding below -0.01%` |
 | `open_interest_change` | Percent change of open interest (contracts, base coin) from the point `window` ago to the latest point, on the venue's 5-minute history. Without a threshold, any change in that direction counts. | `rising` / `falling`, optional minimum percent; window 5m to 12h in 5-minute steps (default 1h) | `open interest is rising`, `OI rising 2% over 4h`, `oi falling in the last 30 minutes`, `OI up 1% in 1h` |
 | `long_short_ratio` | Accounts long divided by accounts short, all accounts on the venue (Binance global long/short account ratio; Bybit buy ratio / sell ratio), latest 5-minute point. | `below` / `above` a ratio (0 to 20) | `long/short ratio above 1.8`, `L/S ratio below 0.9`, `ls ratio above 1.2` |
 | `cvd` | Buy/sell pressure: taker buy volume minus taker sell volume (base coin) summed over the last N **closed** candles (sum of `2 x taker buy - volume` per candle). Rising = net buying, falling = net selling. | `rising` / `falling`; 1 to 50 candles of 1m, 5m, 15m or 1h (default 3 x 5m) | `CVD rising`, `cvd falling over the last 4 15m candles`, `buy pressure`, `sell pressure building over 6 1h candles`, `buying pressure fading` |
@@ -83,7 +83,8 @@ out of scope.
 
 The background thread reads only coins with an armed instruction that has a data
 condition, every `TELEGRAM_MARKET_CONDITIONS_REFRESH_SECONDS` (60 s), and wakes
-when a new one is armed. Reads are deduplicated per coin (50 instructions on ETH
+when a new one is armed (that coin alone is read at once; the other coins keep the
+cadence). Reads are deduplicated per coin (50 instructions on ETH
 cost the same as one) and spaced at least 0.5 s apart across all coins, so there
 is no burst at a bar close or on many instructions.
 

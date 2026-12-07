@@ -297,6 +297,61 @@ def test_untracked_coins_are_not_read() -> None:
     assert feed.refresh_once() == 0 and binance.calls == []
 
 
+def test_a_new_instruction_reads_only_its_own_coin_ahead_of_the_cadence() -> None:
+    feed, binance, _, _, _ = _world()
+    feed.track(uuid4(), "ETH", (FUNDING,))
+    assert feed.refresh_once() == 1
+    binance.calls.clear()
+    feed.track(uuid4(), "BTC", (FUNDING,))
+    assert feed.refresh_pending() == 1
+    assert len(binance.calls) == 1  # BTC only; ETH keeps its 60 s cadence
+    assert feed.refresh_pending() == 0
+
+
+def test_the_cached_flow_never_holds_the_candle_forming_at_fetch() -> None:
+    feed, _, _, _, _ = _world()
+    feed.track(uuid4(), "ETH", (CVD,))
+    feed.refresh_once()
+    snap = feed.snapshot("ETH")
+    assert snap is not None
+    assert all(k.close_time <= snap.fetched_at for k in snap.flows["5m"])
+
+
+def test_a_settled_watch_is_untracked_and_its_coin_not_read_again() -> None:
+    from app.telegram_trade_instructions.feed import BloFinCandleFeed
+    from app.telegram_trade_instructions.monitor import ConditionMonitor
+    from tests.test_telegram_trade_instructions_conditions import (
+        T0,
+        FakeConnection,
+        _Clock,
+        _push,
+        _watched,
+    )
+
+    feed_world, binance, _, _, _ = _world()
+    clock = _Clock(T0 + timedelta(minutes=27, seconds=1))
+    candles = BloFinCandleFeed(
+        connect=lambda url: FakeConnection([]), clock=clock, backfill=lambda i, t: []
+    )
+    candles._set_connection(FakeConnection([]))
+    met: list[object] = []
+    monitor = ConditionMonitor(
+        candles,
+        on_met=lambda i, d: met.append(i),
+        market=feed_world,
+        clock=lambda: NOW,
+    )
+    candles._on_close = monitor.on_candle_close
+    identity = uuid4()
+    monitor.watch(identity, "ETH-USDT", _watched(data=(FUNDING,)))
+    assert feed_world.refresh_once() == 1
+    candles.handle_message(_push(26, "109", confirm="1"))  # level reached, funding -0.0042%
+    assert met == [identity]
+    binance.calls.clear()
+    assert feed_world.refresh_once() == 0 and binance.calls == []
+    assert monitor.data_check(identity) is None
+
+
 def test_build_feed_follows_the_perpetual_evidence_source() -> None:
     from app.core.config import Settings
     from app.telegram_trade_instructions.market_data import build_market_conditions_feed
@@ -383,7 +438,9 @@ def test_monitor_holds_a_reached_level_until_the_data_holds_and_tells_once() -> 
     holds = DataCheck(True, "data_met", (), "Binance USD-M, read 2 s ago")
     market.result = lambda: holds
     feed.handle_message(_push(30, "109", confirm="1"))
-    assert met == [identity] and monitor.data_check(identity) is holds
+    assert met == [identity]
+    # Settled: the coin is no longer refreshed and its data state is gone.
+    assert identity not in market.tracked and monitor.data_check(identity) is None
     monitor.forget(identity)
     assert identity not in market.tracked and monitor.data_check(identity) is None
 

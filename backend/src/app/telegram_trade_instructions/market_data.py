@@ -250,6 +250,7 @@ class MarketConditionsFeed:
         self._tracked: dict[UUID, tuple[str, tuple[MarketCondition, ...]]] = {}
         self._cache: dict[str, MarketSnapshot] = {}
         self._last_send: float | None = None
+        self._pending: set[str] = set()  # newly tracked coins to read ahead of the cadence
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -260,6 +261,7 @@ class MarketConditionsFeed:
     def track(self, key: UUID, coin: str, conditions: Sequence[MarketCondition]) -> None:
         with self._lock:
             self._tracked[key] = (coin.upper(), tuple(conditions))
+            self._pending.add(coin.upper())
         self._wake.set()
 
     def untrack(self, key: UUID) -> None:
@@ -306,11 +308,26 @@ class MarketConditionsFeed:
     def refresh_once(self) -> int:
         """One pass over every coin with a tracked condition. Returns coins refreshed."""
 
+        with self._lock:
+            self._pending.clear()  # this pass reads them all
         done = 0
         for coin, needs in self.tracked_needs().items():
             if self._stop.is_set():
                 break
             if not needs.empty and self.refresh_coin(coin, needs) is not None:
+                done += 1
+        return done
+
+    def refresh_pending(self) -> int:
+        """Read only the coins tracked since the last pass (a new instruction's own coin)."""
+
+        with self._lock:
+            pending, self._pending = self._pending, set()
+        done = 0
+        for coin, needs in self.tracked_needs().items():
+            if self._stop.is_set():
+                break
+            if coin in pending and not needs.empty and self.refresh_coin(coin, needs) is not None:
                 done += 1
         return done
 
@@ -380,10 +397,15 @@ class MarketConditionsFeed:
             )
             if f"flow:{timeframe}" in values:
                 flows[timeframe] = values[f"flow:{timeframe}"]
+        fetched_at = self._clock()
+        # The candle still forming at read time has partial volume: never cache it.
+        flows = {
+            tf: tuple(k for k in rows if k.close_time <= fetched_at) for tf, rows in flows.items()
+        }
         return MarketSnapshot(
             coin=coin,
             venue=reader.venue,
-            fetched_at=self._clock(),
+            fetched_at=fetched_at,
             funding=values.get("funding"),
             open_interest=values.get("oi", ()),
             long_short=values.get("ls"),
@@ -421,12 +443,17 @@ class MarketConditionsFeed:
         self._thread = None
 
     def _run(self) -> None:
+        full_at = self._monotonic()
         while not self._stop.is_set():
             try:
-                self.refresh_once()
+                if self._monotonic() >= full_at:
+                    self.refresh_once()
+                    full_at = self._monotonic() + self._refresh_seconds
+                else:  # woken by a new instruction: its coin only, cadence unchanged
+                    self.refresh_pending()
             except Exception:
                 logger.error("telegram_market_data_refresh_failed", exc_info=True)
-            self._wake.wait(self._refresh_seconds)
+            self._wake.wait(max(0.0, full_at - self._monotonic()))
             self._wake.clear()
 
 

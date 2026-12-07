@@ -177,6 +177,7 @@ class ConditionMonitor:
         for identity, watch in due:
             decision = self._decide(identity, watch, forming=forming)
             notice: DataCheck | None = None
+            settled = False
             with self._lock:
                 if identity not in self._watches:
                     continue  # cancelled or met on another close meanwhile
@@ -185,23 +186,44 @@ class ConditionMonitor:
                     notice = self._due_notice(identity)
                 else:
                     self._blocked_since.pop(identity, None)
-                if not decision.met and not decision.terminal:
-                    if notice is not None and self._on_note is not None:
-                        self._note(identity, notice)
-                    continue
-                del self._watches[identity]
+                if decision.met or decision.terminal:
+                    del self._watches[identity]
+                    settled = True
+            if not settled:
+                # Sent after the lock is released: a Telegram send must not block the feed.
+                if notice is not None and self._on_note is not None:
+                    self._note(identity, notice)
+                continue
             callback = self._on_met if decision.met else self._on_skip
             logger.info(
                 "telegram_instruction_condition_decided",
                 instrument=instrument,
                 reason=decision.reason,
             )
-            if callback is None:
-                continue
             try:
-                callback(identity, decision)
-            except Exception:
-                logger.error("telegram_instruction_condition_callback_failed", exc_info=True)
+                if callback is not None:
+                    try:
+                        callback(identity, decision)
+                    except Exception:
+                        logger.error(
+                            "telegram_instruction_condition_callback_failed", exc_info=True
+                        )
+            finally:
+                self._release_data(identity)
+
+    def _release_data(self, identity: UUID) -> None:
+        """A settled watch is gone: stop refreshing its coin and drop its data state.
+
+        Runs after the callback, which reads ``data_check`` for the entry note.
+        """
+
+        with self._lock:
+            self._data.pop(identity, None)
+            self._blocked_since.pop(identity, None)
+            self._noticed.discard(identity)
+            self._arming.pop(identity, None)
+        if self._market is not None:
+            self._market.untrack(identity)
 
     def _due_notice(self, identity: UUID) -> DataCheck | None:
         """Caller holds the lock. The check to tell once data blocked for ``notice_after``."""

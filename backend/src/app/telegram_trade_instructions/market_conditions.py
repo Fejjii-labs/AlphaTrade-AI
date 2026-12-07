@@ -470,6 +470,8 @@ def condition_from_llm(
     for count in (item.candles, item.window_minutes):
         if count is not None and not _written(count, numbers):
             return "I couldn't match the numbers to your message."
+    if not _direction_matches(kind, item.comparator, message):
+        return "I couldn't match the direction (above/below, rising/falling) to your message."
     return build_condition(
         kind,
         item.comparator,
@@ -478,6 +480,39 @@ def condition_from_llm(
         candles=item.candles,
         timeframe=item.timeframe,
     )
+
+
+_CLAUSE_SPLIT = re.compile(r"[,;.&]|(?<!\w)(?:and|but|if|when|while|then|only|with)(?!\w)")
+_UP = (
+    r"above|over|higher|greater|more|positive|bullish|up|rising|rises?|increas\w*|grow\w*"
+    r"|buy|buying|buypressure"
+)
+_DOWN = (
+    r"below|under|lower|less|negative|bearish|down|falling|falls?|drop\w*|declin\w*|decreas\w*"
+    r"|shrink\w*|sell|selling|sellpressure"
+)
+_UP_RE = re.compile(rf"(?<!\w)(?:{_UP})(?!\w)|>")
+_DOWN_RE = re.compile(rf"(?<!\w)(?:{_DOWN})(?!\w)|<")
+# "over the last 1h" is a window, not a direction, for the change/flow metrics.
+_WINDOW_OVER = re.compile(r"(?<!\w)over\s+(?:the\s+)?(?:last|past|next)(?!\w)")
+
+
+def _direction_matches(kind: MarketConditionKind, comparator: str, message: str) -> bool:
+    """The owner's words about THIS metric must not say the opposite direction.
+
+    Looks only at the clause that names the metric (split at "and", "if", commas...),
+    so "buy ETH only if funding is negative" does not read "buy" as a direction.
+    A clause with no direction word at all (the number carries it) is not refused.
+    """
+
+    clauses = [c for c in _CLAUSE_SPLIT.split(message) if _NAMED[kind].search(c)]
+    text = " ".join(clauses) if clauses else message
+    if kind is not MarketConditionKind.FUNDING and kind is not MarketConditionKind.LONG_SHORT:
+        text = _WINDOW_OVER.sub(" ", text)
+    up = bool(_UP_RE.search(text))
+    down = bool(_DOWN_RE.search(text))
+    wants_up = comparator in {"above", "rising"}
+    return (up if wants_up else down) or not (up or down)
 
 
 def _written(count: int, numbers: set[Decimal]) -> bool:
@@ -601,7 +636,8 @@ def _check_one(c: MarketCondition, snap: MarketSnapshot, now: datetime) -> Condi
         return _oi(c, snap.open_interest, now)
     if c.kind is MarketConditionKind.LONG_SHORT:
         return _ls(c, snap.long_short, now)
-    return _flow(c, snap.flows.get(c.timeframe or DEFAULT_CVD_TIMEFRAME, ()), snap.coin, now)
+    flows = snap.flows.get(c.timeframe or DEFAULT_CVD_TIMEFRAME, ())
+    return _flow(c, flows, snap.coin, now, snap.fetched_at)
 
 
 def _stale(c: MarketCondition, what: str) -> ConditionResult:
@@ -683,11 +719,17 @@ def cvd_delta(candles: Sequence[FlowCandle]) -> Decimal:
 
 
 def _flow(
-    c: MarketCondition, candles: Sequence[FlowCandle], coin: str, now: datetime
+    c: MarketCondition,
+    candles: Sequence[FlowCandle],
+    coin: str,
+    now: datetime,
+    fetched_at: datetime,
 ) -> ConditionResult:
     timeframe = c.timeframe or DEFAULT_CVD_TIMEFRAME
     n = c.candles or DEFAULT_CVD_CANDLES
-    closed = [k for k in candles if k.close_time <= now]
+    # Closed AT FETCH TIME: a candle still forming when the rows were read holds a
+    # partial volume forever in the cache, even once its close time has passed.
+    closed = [k for k in candles if k.close_time <= fetched_at]
     step = timedelta(minutes=FLOW_TIMEFRAME_MINUTES[timeframe])
     if not closed or now - closed[-1].close_time > step + FLOW_GRACE:
         return _stale(c, "no fresh candles")

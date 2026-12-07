@@ -136,6 +136,26 @@ def test_cvd_is_the_sum_of_taker_buy_minus_taker_sell_on_closed_candles() -> Non
     assert short.reason == "data_unavailable" and "only 3 closed 5m candles" in short.text()
 
 
+def test_a_candle_forming_at_fetch_is_never_counted_once_its_time_has_passed() -> None:
+    fetched = NOW  # 12:00:30; the 12:00 candle closes at 12:05:00
+    closed = FlowCandle(
+        datetime(2026, 12, 7, 11, 55, tzinfo=UTC),
+        datetime(2026, 12, 7, 12, 0, tzinfo=UTC),
+        D("100"),
+        D("30"),
+    )
+    partial = FlowCandle(
+        closed.close_time, closed.close_time + timedelta(minutes=5), D("5"), D("5")
+    )
+    snap = _snap(fetched_at=fetched, flows={"5m": (closed, partial)})
+    checked = datetime(2026, 12, 7, 12, 5, 2, tzinfo=UTC)
+    one = _c(K.CVD, "falling", candles=1)
+    result = check([one], snap, now=checked)
+    # Counting the partial candle would flip the sign to rising (+5 vs -40).
+    assert result.results[0].passed is True
+    assert "CVD -40 ETH" in result.results[0].words
+
+
 def test_stale_or_missing_inputs_are_never_met() -> None:
     funding = _c(K.FUNDING, "below", threshold=D(0))
     old_rate = _snap(funding=Point(NOW - timedelta(minutes=6), D("-0.01")))
@@ -456,3 +476,69 @@ def test_model_answer_with_free_text_in_a_typed_field_is_rejected() -> None:
 
 def test_conditions_default_has_no_data() -> None:
     assert Conditions().data == () and not Conditions().any
+
+
+# ---------------------------------------------------------------- direction of model input
+
+
+def _llm(**fields: object):  # type: ignore[no-untyped-def]
+    from app.telegram_trade_instructions.market_conditions import LlmMarketCondition
+
+    base: dict[str, object] = {
+        "kind": "funding",
+        "comparator": "below",
+        "threshold": "0",
+        "window_minutes": None,
+        "candles": None,
+        "timeframe": None,
+    }
+    base.update(fields)
+    return LlmMarketCondition(**base)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("message", "fields", "ok"),
+    [
+        ("long eth only if funding is negative", {"comparator": "above"}, False),
+        ("long eth only if funding is negative", {"comparator": "below"}, True),
+        ("long eth only if funding is positive", {"comparator": "below"}, False),
+        ("long eth if funding stays under zero", {"comparator": "above"}, False),
+        ("long eth if funding is higher than zero", {"comparator": "below"}, False),
+        ("buy eth only if funding is negative", {"comparator": "below"}, True),
+        (
+            "long eth if oi rising 2% over the last 1h",
+            {"kind": "open_interest_change", "comparator": "falling", "threshold": "2"},
+            False,
+        ),
+        (
+            "long eth if oi rising 2% over the last 1h",
+            {"kind": "open_interest_change", "comparator": "rising", "threshold": "2"},
+            True,
+        ),
+        (
+            "long eth if oi dropping",
+            {"kind": "open_interest_change", "comparator": "rising", "threshold": None},
+            False,
+        ),
+        (
+            "long eth if net selling on 5m",
+            {"kind": "cvd", "comparator": "rising", "threshold": None},
+            False,
+        ),
+        (
+            "long eth if cvd rising and funding negative",
+            {"kind": "cvd", "comparator": "rising", "threshold": None},
+            True,
+        ),
+    ],
+)
+def test_model_direction_must_match_the_owners_words(
+    message: str, fields: dict[str, object], ok: bool
+) -> None:
+    from app.telegram_trade_instructions.market_conditions import condition_from_llm
+
+    numbers = {D(0), D(1), D(2), D(5)}
+    built = condition_from_llm(_llm(**fields), message=message, numbers=numbers)
+    assert isinstance(built, MarketCondition) is ok, built
+    if not ok:
+        assert isinstance(built, str) and "direction" in built
