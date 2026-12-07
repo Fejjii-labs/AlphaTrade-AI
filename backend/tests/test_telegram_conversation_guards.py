@@ -199,7 +199,6 @@ def test_a_later_ok_thanks_cannot_finish_an_old_question() -> None:
 def test_a_plain_yes_completes_the_offered_stop_even_when_the_model_echoes_private_keys() -> None:
     chat = make_chat()
     chat.say("long ETH now", trade())
-    _, payload, _ = chat.model.calls[0]
     pending = chat.pending
     assert pending is not None and "pct:1.5" in pending.offered  # stored by code
     done = chat.say("yes", trade(stop=price_stop("1477.5"), _offered=["1400"]))
@@ -326,7 +325,7 @@ def test_a_question_about_cancelling_does_not_cancel() -> None:
     assert reply.startswith("Nothing cancelled") and chat.executor.cancelled == []
 
 
-# ---------------------------------------------------------------- 6. replay window, replies, snapshot
+# ------------------------------------------------ 6. replay window, replies, snapshot
 
 
 def test_replay_check_keeps_a_window_of_recent_ids() -> None:

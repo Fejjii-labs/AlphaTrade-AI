@@ -41,33 +41,46 @@ exact commands keep working.
   the side (long/buy, short/sell) must be in the owner's text;
 - `now` needs a now-word ("now", "right away", "market"); a level needs a price the
   owner wrote; numbers like `1.5k` and `1,467` are read;
-- a stop is a price the owner wrote, a percent the owner wrote (resolved from the
-  current price and quoted: "Stop at 1,477.5 (1.5% below ETH now)."), or a described
-  stop ("under the last low"), resolved from the bot's chart code
-  (`StructureLevels.stop_level`, the last confirmed swing low or high) and quoted
-  before acting. No confirmation step, as the owner chose;
+- a stop is a price the owner wrote (a number not next to a percent sign), a percent
+  the owner wrote with "%" or "percent" next to it (resolved from the current price,
+  rounded to the coin's tick toward the entry, and quoted: "Stop at 1,477.5 (1.5% below
+  ETH now)."), or a described stop, only when the owner wrote swing, low, high,
+  structure, support or resistance: the bot's chart code (`StructureLevels.stop_level`,
+  the last confirmed swing low or high) gives the level and the stop sits one tick
+  beyond it, quoted before acting. The half-risk 0.5 is usable for the risk field only;
 - no stop at all is a question, never a default:
   "ETH long now, where should the stop go? E.g. 1,477.5 (1.5% below) or below the
-  last swing low at 1,452". The example numbers come from code, and the owner may
-  approve one ("yes, the swing low one").
+  last swing low at 1,452". The example numbers are written by code and kept apart from
+  the model's arguments (the model never sees or writes them); they count only when the
+  owner's very next message is a plain yes ("yes", "ok", "do it", "the first one",
+  "the swing one"), not negated ("no, not that" is not a yes);
+- a question ("should I...?", "what do you think"), a musing ("maybe", "thinking
+  about") or a negation ("not now", "don't") never places anything. If everything checks
+  out the bot asks "Do you want me to place it?"; a plain yes then places what code
+  stored, not what the model echoes;
+- cancel: coins are read from the current message only and the owner's coin beats the
+  model's; "all" only when not negated ("not all of them"); "that" resolves only to the
+  single open target, else the bot asks which; "forget it" / "never mind" drop the
+  pending question and cancel nothing (the `abandon` intent).
 
-A model reply that quotes a price-like number found neither in the snapshot nor in
-the conversation is replaced by the plain facts.
+A model reply that quotes a number (small ones too) found neither in the snapshot nor
+in the conversation is replaced by the plain facts.
 
 ## Conversation state
 
 `telegram_conversation_state` (one row per bot and chat, additive migration
 `c6tgconversation001`): the last 10 turns, one pending clarification (the intent, the
 arguments understood so far, the owner's words they came from, expiring after 15
-minutes) and the last update id handled, so a re-delivered update is a no-op. A
-pending question is dropped when the owner starts a new request (a different side or
-coin) or when it expires. "1467" as a reply completes the pending trade because the
+minutes) and a window of the last 200 update ids handled, so a re-delivered update is
+a no-op even when ids arrive out of order. A pending question is dropped when the owner
+starts a new request (a different side or coin), on any turn that is not an answer to
+it, or when it expires; it counts only while it is the bot's last message. "1467" as a reply completes the pending trade because the
 brain gets the pending question and the earlier words are still valid grounding.
 
 ## Snapshot
 
 Each brain call carries a compact, read-only snapshot: armed instructions, open demo
-trades, watched coins, current prices of mentioned and open coins, kill switch and
+(practice account) trades, watched coins, current prices of mentioned and open coins, kill switch and
 daily loss limit state. It lets the owner ask "how's my ETH trade?" or say "cancel
 that". Each source is best effort and left out when it fails.
 
