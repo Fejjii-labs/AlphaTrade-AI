@@ -134,6 +134,7 @@ import type {
   AutonomousStrategyStatsView,
   DemoCloseTrade,
   DemoCloseTradesView,
+  TelegramInstructionsView,
   DemoBotRiskSettings,
   RiskPolicyView,
   AutonomousTradingSettingsView,
@@ -1453,6 +1454,9 @@ export const api = {
       }),
     closeAllDemoTrades: () =>
       apiFetch<DemoCloseTrade[]>("/autonomous/demo-trades/close-all", { method: "POST", auth: true }),
+    /** Owner (or guest sandbox samples): Telegram trade instructions, read-only. */
+    telegramInstructions: () =>
+      apiFetch<TelegramInstructionsView>("/autonomous/telegram-instructions", { auth: true }),
   },
   riskPolicy: {
     demoBotSettings: () =>

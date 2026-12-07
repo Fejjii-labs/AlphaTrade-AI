@@ -1,0 +1,140 @@
+"""Sample Telegram trade instructions for the guest demo (``telegram_trade_instructions``).
+
+A clearly labelled simulation: no Telegram message is sent, no order exists, and the
+rows only feed the Bot page "Telegram instructions" card in this sandbox. The bot id
+is the sandbox's own, so the unique (bot, update) key never collides across sandboxes.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from decimal import Decimal
+
+from app.db.telegram_trade_instructions import TelegramTradeInstructionRow
+from app.services.guest_demo_seed_common import SeedContext
+
+# (message, coin, side, kind, level, stop, direction, targets, state, reason, minutes ago,
+#  conditions, latency to order acknowledged in ms)
+_SAMPLES: tuple[tuple[object, ...], ...] = (
+    (
+        "long ETH now sl 3120",
+        "ETH",
+        "long",
+        "now",
+        None,
+        "3120",
+        None,
+        ("3185", "3240", "3310"),
+        "entered",
+        None,
+        95,
+        {},
+        400,
+    ),
+    (
+        "when BTC reaches 98,500 short, only if volume slows down, stop 99,200",
+        "BTC",
+        "short",
+        "level",
+        "98500",
+        "99200",
+        "rises_to",
+        ("97800", "96900"),
+        "cancelled",
+        "sliced_through",
+        240,
+        {"volume_slows": True, "no_spike": True},
+        None,
+    ),
+    (
+        "long SOL @182 sl 176 exp 4h",
+        "SOL",
+        "long",
+        "level",
+        "182",
+        "176",
+        "falls_to",
+        ("188", "194"),
+        "armed",
+        None,
+        20,
+        {"volume_slows": True, "no_spike": True},
+        None,
+    ),
+    (
+        "short ETH @3260 sl 3300 instant",
+        "ETH",
+        "short",
+        "level",
+        "3260",
+        "3300",
+        "rises_to",
+        ("3210", "3160"),
+        "expired",
+        "expired",
+        1440,
+        {"raw": True},
+        None,
+    ),
+    (
+        "long BTC 97,400 sl 96,800 tp 98,600",
+        "BTC",
+        "long",
+        "level",
+        "97400",
+        "96800",
+        "falls_to",
+        ("98600",),
+        "cancelled",
+        "owner_cancelled",
+        2880,
+        {},
+        None,
+    ),
+)
+
+
+def seed_telegram_instructions(ctx: SeedContext) -> int:
+    rows: list[TelegramTradeInstructionRow] = []
+    bot_id = f"guest-{ctx.organization_id.hex[:24]}"
+    for index, sample in enumerate(_SAMPLES):
+        (message, coin, side, kind, level, stop, direction, targets, state, reason, ago,
+         conditions, latency) = sample  # fmt: skip
+        received = ctx.now - timedelta(minutes=int(str(ago)))
+        rows.append(
+            TelegramTradeInstructionRow(
+                id=ctx.uid("telegram-instruction", index),
+                organization_id=ctx.organization_id,
+                user_id=ctx.user_id,
+                bot_id=bot_id,
+                telegram_update_id=index + 1,
+                telegram_message_id=None,
+                received_at=received,
+                raw_text=str(message),
+                parser="grammar",
+                outcome="instruction",
+                parsed={"conditions": conditions},
+                state=str(state),
+                reason=None if reason is None else str(reason),
+                coin=str(coin),
+                side=str(side),
+                kind=str(kind),
+                level=None if level is None else Decimal(str(level)),
+                stop=Decimal(str(stop)),
+                trigger_direction=None if direction is None else str(direction),
+                plan={
+                    "targets": [{"price": price} for price in targets],  # type: ignore[union-attr]
+                    "conditions": conditions,
+                },
+                risk_usd=Decimal("50"),
+                expires_at=received + timedelta(hours=4),
+                armed_at=received,
+                finished_at=None if state == "armed" else received + timedelta(minutes=30),
+                latency_ms={}
+                if latency is None
+                else {"parsed": 1, "order_acknowledged": int(str(latency))},
+            )
+        )
+    ctx.session.add_all(rows)
+    ctx.session.flush()
+    return len(rows)

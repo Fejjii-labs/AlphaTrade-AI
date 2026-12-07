@@ -35,6 +35,9 @@ _ALLOWED_OUTBOUND_TELEGRAM_ROUTE_PATHS = {
     "/health/telegram-paper-activation",
     # Authenticated challenge start. Completion is the Telegram process poll.
     "/telegram-paper/enrollment/start",
+    # Bot page card: owner-only GET of stored instruction rows. No Telegram call,
+    # no inbound message path, no order (checked GET-only below).
+    "/autonomous/telegram-instructions",
 }
 
 _DEMO_HOST = next(iter(BLOFIN_DEMO_HOST_ALLOWLIST))
@@ -215,6 +218,12 @@ def test_blackbox_telegram_cannot_place_orders() -> None:
     paths = {getattr(route, "path", "") for route in app.routes}
     telegram_paths = {path for path in paths if "telegram" in path.lower()}
     assert telegram_paths <= _ALLOWED_OUTBOUND_TELEGRAM_ROUTE_PATHS
+    card = [
+        route
+        for route in app.routes
+        if getattr(route, "path", "") == "/autonomous/telegram-instructions"
+    ]
+    assert card and all(getattr(route, "methods", set()) == {"GET"} for route in card)
 
 
 def test_blackbox_ai_workspace_cannot_bypass_confirmation() -> None:

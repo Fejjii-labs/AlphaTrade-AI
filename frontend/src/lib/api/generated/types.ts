@@ -4707,7 +4707,7 @@ export interface components {
              * @default CanonicalTradePlanContentV1
              * @enum {string}
              */
-            schema_version?: "CanonicalTradePlanContentV1" | "ManualDemoTradePlanV1";
+            schema_version?: "CanonicalTradePlanContentV1" | "ManualDemoTradePlanV1" | "OwnerInstructionTradePlanV1";
             /** Setup Definition Id */
             setup_definition_id: string | null;
             side: components["schemas"]["EntrySide"];

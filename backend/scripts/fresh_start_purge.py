@@ -108,6 +108,7 @@ PURGE_TABLES: dict[str, str] = {
     "watcher_scheduled_scans": "watcher scheduled scans",
     "watcher_scan_attempts": "watcher scan attempts",
     "telegram_paper_messages": "messages in old Telegram trade threads",
+    "telegram_trade_instructions": "owner trade instructions from Telegram (demo)",
     "telegram_paper_confirmations": "confirmations of old trade actions",
     "strategy_signals": "old strategy signals",
     "strategy_performance_daily": "per-strategy daily P&L rollup",

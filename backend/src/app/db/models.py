@@ -149,6 +149,7 @@ from app.db.telegram_security import (  # noqa: F401
     TelegramOutboxRow,
     TelegramProtocolAuditEventRow,
 )
+from app.db.telegram_trade_instructions import TelegramTradeInstructionRow  # noqa: F401
 from app.db.trade_candidate_summaries import TradeCandidateSummaryRow  # noqa: F401
 from app.db.two_factor import (  # noqa: F401
     TwoFactorRecoveryCodeRow,
@@ -582,13 +583,15 @@ class TradeProposal(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="uq_trade_proposal_tenant_owner",
         ),
         CheckConstraint(
-            "plan_root_kind IN ('analysis_proposal', 'canonical_plan_root', 'manual_demo_test')",
+            "plan_root_kind IN ('analysis_proposal', 'canonical_plan_root', 'manual_demo_test', "
+            "'owner_instruction')",
             name="ck_trade_proposals_plan_root_kind",
         ),
         CheckConstraint(
-            "(plan_root_kind = 'manual_demo_test' AND strategy_id IS NULL "
+            "(plan_root_kind IN ('manual_demo_test', 'owner_instruction') AND strategy_id IS NULL "
             "AND signal_id IS NULL AND user_strategy_id IS NULL) OR "
-            "(plan_root_kind <> 'manual_demo_test' AND strategy_id IS NOT NULL)",
+            "(plan_root_kind NOT IN ('manual_demo_test', 'owner_instruction') "
+            "AND strategy_id IS NOT NULL)",
             name="ck_trade_proposals_manual_origin",
         ),
     )
@@ -1796,25 +1799,27 @@ class TradePlanRevision(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="uq_trade_plan_revision_binding",
         ),
         CheckConstraint(
-            "schema_version IN ('CanonicalTradePlanContentV1', 'ManualDemoTradePlanV1')",
+            "schema_version IN ('CanonicalTradePlanContentV1', 'ManualDemoTradePlanV1', "
+            "'OwnerInstructionTradePlanV1')",
             name="ck_plan_schema_v1",
         ),
         CheckConstraint("operation = 'SUBMIT_ENTRY'", name="ck_plan_submit_entry"),
         CheckConstraint("expected_account_mode = 'NET'", name="ck_plan_expected_net"),
         CheckConstraint("length(content_hash) = 64", name="ck_plan_content_hash_length"),
         CheckConstraint(
-            "plan_authority IN ('paper_validation', 'canonical', 'manual_demo_test')",
+            "plan_authority IN ('paper_validation', 'canonical', 'manual_demo_test', "
+            "'owner_instruction')",
             name="ck_tpr_plan_authority",
         ),
         CheckConstraint(
-            "(plan_authority IN ('paper_validation', 'manual_demo_test') AND "
+            "(plan_authority IN ('paper_validation', 'manual_demo_test', 'owner_instruction') AND "
             "canonical_candidate_id IS NULL) OR "
             "(plan_authority = 'canonical' AND canonical_candidate_id IS NOT NULL "
             "AND canonical_candidate_id = candidate_id)",
             name="ck_tpr_canonical_candidate_bind",
         ),
         CheckConstraint(
-            "(plan_authority IN ('paper_validation', 'manual_demo_test') AND "
+            "(plan_authority IN ('paper_validation', 'manual_demo_test', 'owner_instruction') AND "
             "compiled_setup_definition_id IS NULL) OR "
             "(plan_authority = 'canonical' AND compiled_setup_definition_id IS NOT NULL "
             "AND compiled_setup_definition_id = setup_definition_id)",
@@ -1826,7 +1831,11 @@ class TradePlanRevision(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "candidate_id IS NULL "
             "AND execution_venue = 'BLOFIN_DEMO' AND execution_policy_version = "
             "'manual-blofin-demo/v1') OR "
-            "(plan_authority <> 'manual_demo_test' AND schema_version = "
+            "(plan_authority = 'owner_instruction' AND schema_version = "
+            "'OwnerInstructionTradePlanV1' AND strategy_version_id IS NULL AND "
+            "setup_definition_id IS NULL AND candidate_id IS NULL AND execution_venue = "
+            "'BLOFIN_DEMO' AND execution_policy_version = 'governed-blofin-demo/v1') OR "
+            "(plan_authority NOT IN ('manual_demo_test', 'owner_instruction') AND schema_version = "
             "'CanonicalTradePlanContentV1' "
             "AND strategy_version_id IS NOT NULL AND setup_definition_id IS NOT NULL AND"
             " candidate_id IS NOT NULL)",

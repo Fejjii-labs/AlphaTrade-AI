@@ -1288,6 +1288,38 @@ export interface DemoCloseTradesView {
   items: DemoCloseTrade[];
 }
 
+/** One Telegram trade instruction on the Bot page card (GET /autonomous/telegram-instructions). */
+export interface TelegramInstructionItem {
+  id: string;
+  message: string;
+  coin: string;
+  side: "long" | "short";
+  entry: string;
+  stop: string;
+  targets: string[];
+  conditions: string[];
+  state: "watching" | "triggered" | "entered" | "skipped" | "refused" | "expired" | "cancelled" | "closed" | "failed";
+  reason?: string | null;
+  received_at: string;
+  expires_at?: string | null;
+  latency_ms?: number | null;
+}
+
+/** One line of the guest demo's sample Telegram exchange. */
+export interface TelegramExchangeLine {
+  speaker: "owner" | "bot";
+  text: string;
+  button?: string | null;
+}
+
+/** GET /autonomous/telegram-instructions: owner's instructions, or a guest sandbox's samples. */
+export interface TelegramInstructionsView {
+  enabled: boolean;
+  simulation: boolean;
+  items: TelegramInstructionItem[];
+  example: TelegramExchangeLine[];
+}
+
 /** Journal-trade totals for one strategy (GET /autonomous/strategy-stats). */
 export interface StrategyTradeStats {
   closed_trades: number;
