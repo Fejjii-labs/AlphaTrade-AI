@@ -274,10 +274,14 @@ class TelegramControlCommands:
         return None
 
     def _llm_candidate(self, text: str) -> bool:
+        # With the conversation brain on, a question this reader might not place ("what was my
+        # last trade?", "how does the kill switch work?") goes to the brain, which also has the
+        # status intent; only the exact grammar commands stay here.
         return (
             self._llm is not None
             and self.status_enabled
             and self._settings.telegram_status_llm_fallback_enabled
+            and not self._settings.telegram_conversation_enabled
             and status_shaped(text)
         )
 

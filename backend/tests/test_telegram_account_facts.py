@@ -166,3 +166,34 @@ def test_practice_account_equity_comes_from_the_last_reading(env: Any) -> None:
         facts = read_account_facts(session, env.settings, organization_id=SOFIEN_ORG, now=NOW)
     assert facts["practice_account_equity_usd"] == "125574.62"
     assert facts["equity_read_at_utc"] == "2026-12-07 17:58"
+
+
+def test_bot_trades_are_named_by_their_strategy_version_like_the_dashboard(env: Any) -> None:
+    from app.db.models import UserStrategy, UserStrategyVersion
+    from app.schemas.common import StrategyId
+
+    a = _seed_trade(env, symbol="SOL-USDT")
+    b = _seed_trade(env, symbol="ETH-USDT")
+    _close(env, a, label=None, pnl="20", risk="10", result=TradeResult.WIN, hours_ago=1)
+    _close(env, b, label=None, pnl="-10", risk="10", result=TradeResult.LOSS, hours_ago=2)
+    with env.factory() as session:
+        strategy = UserStrategy(
+            organization_id=SOFIEN_ORG,
+            user_id=SOFIEN_USER,
+            name="Nested ETHUSDT long 30m",
+            setup_type=StrategyId.NESTED_CONTINUATION,
+            current_version=1,
+        )
+        session.add(strategy)
+        session.flush()
+        version = UserStrategyVersion(strategy_id=strategy.id, version=1, card={})
+        session.add(version)
+        session.flush()
+        trade = session.scalar(select(JournalTrade).where(JournalTrade.execution_lifecycle_id == a))
+        assert trade is not None
+        trade.strategy_version_id = version.id
+        session.commit()
+        facts = read_account_facts(session, env.settings, organization_id=SOFIEN_ORG, now=NOW)
+    names = {t["coin"]: t["strategy"] for t in facts["recent_closed_trades"]}
+    assert names["SOL"] == "Nested"
+    assert names["ETH"] == "Telegram or other bot trade"

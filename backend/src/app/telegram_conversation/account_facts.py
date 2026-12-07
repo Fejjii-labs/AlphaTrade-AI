@@ -51,11 +51,65 @@ def _trade_r(trade: Any) -> Decimal | None:
     return Decimal(trade.net_pnl) / Decimal(risk)
 
 
-def _strategy(trade: Any) -> str:
-    label = (trade.strategy_label or "").strip()
-    if label:
-        return label
-    return "hand-placed" if trade.execution_lifecycle_id is None else "unlabelled"
+_FAMILIES = {"d-line": "D-line", "nested": "Nested", "sfp": "SFP"}
+
+
+def _families(session: Session, organization_id: UUID, trades: list[Any]) -> dict[UUID, str]:
+    """Journal trade id -> strategy family (Nested, D-line, SFP), the way the Dashboard's open
+    positions name it: the trade's strategy version, else its plan's."""
+
+    from app.db.models import (
+        ExecutionCommand,
+        TradePlanRevision,
+        UserStrategy,
+        UserStrategyVersion,
+    )
+    from app.services.display_names import family_label
+
+    version_of: dict[UUID, UUID] = {
+        t.id: t.strategy_version_id for t in trades if t.strategy_version_id is not None
+    }
+    missing = {
+        t.execution_lifecycle_id: t.id
+        for t in trades
+        if t.strategy_version_id is None and t.execution_lifecycle_id is not None
+    }
+    if missing:
+        for command_id, version in session.execute(
+            select(ExecutionCommand.id, TradePlanRevision.strategy_version_id)
+            .join(TradePlanRevision, TradePlanRevision.id == ExecutionCommand.revision_id)
+            .where(
+                ExecutionCommand.organization_id == organization_id,
+                ExecutionCommand.id.in_(list(missing)),
+            )
+        ):
+            if version is not None:
+                version_of[missing[command_id]] = version
+    if not version_of:
+        return {}
+    names = {
+        version: family_label(setup_type)
+        for version, setup_type in session.execute(
+            select(UserStrategyVersion.id, UserStrategy.setup_type)
+            .join(UserStrategy, UserStrategy.id == UserStrategyVersion.strategy_id)
+            .where(
+                UserStrategy.organization_id == organization_id,
+                UserStrategyVersion.id.in_(set(version_of.values())),
+            )
+        )
+    }
+    return {trade: names[v] for trade, v in version_of.items() if names.get(v)}
+
+
+def _strategy(trade: Any, families: dict[UUID, str]) -> str:
+    if trade.id in families:
+        return families[trade.id]
+    words = (trade.strategy_label or "").replace("·", " ").split()
+    if words and words[0].lower() in _FAMILIES:
+        return _FAMILIES[words[0].lower()]
+    if trade.execution_lifecycle_id is None:
+        return "Hand-placed"
+    return "Telegram or other bot trade"
 
 
 def read_account_facts(
@@ -119,6 +173,11 @@ def read_account_facts(
         )
     )
 
+    try:
+        families = _families(session, organization_id, closed)
+    except Exception:
+        logger.warning("telegram_conversation_account_families_failed", exc_info=True)
+        families = {}
     recent: list[dict[str, Any]] = []
     for trade in closed[:RECENT_LIMIT]:
         r = _trade_r(trade)
@@ -126,12 +185,14 @@ def read_account_facts(
             {
                 "coin": _coin(trade.symbol),
                 "side": getattr(trade.direction, "value", str(trade.direction)),
-                "strategy": _strategy(trade),
+                "strategy": _strategy(trade, families),
                 "timeframe": trade.timeframe,
                 "result": getattr(trade.result, "value", str(trade.result)),
                 "pnl_usd": None if trade.net_pnl is None else _money(Decimal(trade.net_pnl)),
                 "r": None if r is None else _r(r),
-                "closed_at_utc": trade.exit_time.astimezone(UTC).strftime("%Y-%m-%d %H:%M"),
+                "closed_at_utc": None
+                if trade.exit_time is None
+                else trade.exit_time.astimezone(UTC).strftime("%Y-%m-%d %H:%M"),
                 "exit_reason": trade.exit_reason,
             }
         )
@@ -139,7 +200,7 @@ def read_account_facts(
 
     groups: dict[str, list[Any]] = {}
     for trade in closed:
-        groups.setdefault(_strategy(trade), []).append(trade)
+        groups.setdefault(_strategy(trade, families), []).append(trade)
     stats: list[dict[str, Any]] = []
     for name, trades in sorted(groups.items()):
         wins = sum(1 for t in trades if getattr(t.result, "value", t.result) == "win")
