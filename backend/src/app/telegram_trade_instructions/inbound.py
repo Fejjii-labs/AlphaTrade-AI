@@ -130,6 +130,7 @@ class _Reply:
 
 # A row still ``triggered`` this long after its trigger had its entry interrupted.
 TRIGGER_RECOVERY_SECONDS = 120
+_RECOVERY_SCAN_LIMIT = 200
 
 _CANCELLED = "cancelled"
 _TOO_LATE = "too_late"
@@ -310,7 +311,7 @@ class TradeInstructionInbound:
         before = now - timedelta(seconds=TRIGGER_RECOVERY_SECONDS)
         organization_id = self._recipient.organization_id
         resolved = 0
-        for instruction_id in self._store.stale_triggered(organization_id, before=before):
+        for instruction_id in self._stale_triggered(before):
             try:
                 outcome, command_id = recover(instruction_id)
             except Exception:
@@ -348,6 +349,21 @@ class TradeInstructionInbound:
                     )
                 )
         return resolved
+
+    def _stale_triggered(self, before: datetime) -> list[UUID]:
+        """Every stale triggered row, oldest first, read page by page (bounded)."""
+
+        found: list[UUID] = []
+        after: tuple[datetime, UUID] | None = None
+        while len(found) < _RECOVERY_SCAN_LIMIT:
+            page = self._store.stale_triggered(
+                self._recipient.organization_id, before=before, after=after, limit=20
+            )
+            found.extend(identity for identity, _ in page)
+            if len(page) < 20:
+                break
+            after = (page[-1][1], page[-1][0])
+        return found
 
     def ensure_watching(self) -> int:
         """Resume watching armed, unexpired level instructions this process is not watching

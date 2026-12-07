@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from decimal import Decimal
+from typing import Any
 from uuid import uuid4
 
 import httpx
@@ -445,3 +446,99 @@ def test_recover_trigger_waits_while_an_ambiguous_send_is_reconciled() -> None:
     outcome, command = executor.recover_trigger(identity)
     assert outcome in {"pending", "entered"} and command is not None
     assert venue.post_count == 1
+
+
+def test_a_slow_entry_cannot_claim_or_send_after_its_deadline() -> None:
+    """Final re-review M1: entries abort well before the 120 s recovery."""
+
+    from app.db.models import VenueSubmitEffect
+    from app.schemas.execution_protocol import VenueSubmitEffectState
+    from app.telegram_trade_instructions.executor import ENTRY_DEADLINE_SECONDS
+
+    factory, _settings, venue, _provider, executor = _world()
+    late = EVALUATED_AT - timedelta(seconds=1)
+    before_claim = uuid4()
+    result = executor.enter_now(
+        _armed("long BTC now sl 59400"),
+        instruction_id=before_claim,
+        risk_usd=Decimal("100"),
+        stages=StageClock(),
+        deadline=late,
+    )
+    assert (result.state, result.reason) == ("refused", "entry_deadline")
+    assert executor.recover_trigger(before_claim) == ("unsent", None)
+    # The claim itself is slow (lock waits): it ends past the deadline, so the new
+    # command is fenced before any lease, authorization or POST.
+    original = executor._claim
+    times = {"now": EVALUATED_AT}
+    executor._clock = lambda: times["now"]
+
+    def slow_claim(*args: Any, **kwargs: Any) -> Any:
+        claimed = original(*args, **kwargs)
+        times["now"] = EVALUATED_AT + timedelta(seconds=ENTRY_DEADLINE_SECONDS + 5)
+        return claimed
+
+    executor._claim = slow_claim
+    slow = uuid4()
+    result = executor.enter_now(
+        _armed("long BTC now sl 59400"),
+        instruction_id=slow,
+        risk_usd=Decimal("100"),
+        stages=StageClock(),
+        deadline=EVALUATED_AT + timedelta(seconds=ENTRY_DEADLINE_SECONDS),
+    )
+    assert (result.state, result.reason) == ("refused", "entry_deadline")
+    with factory() as session:
+        effect = session.scalar(select(VenueSubmitEffect))
+        assert effect is not None and effect.state is VenueSubmitEffectState.PROVEN_UNSENT
+    assert executor.recover_trigger(slow) == ("unsent", None)
+    assert venue.post_count == 0
+
+
+def test_recovery_fences_before_saying_unsent_so_the_entry_cannot_post() -> None:
+    """The race: recovery runs while the entry sits between its claim and dispatch."""
+
+    _factory, _settings, venue, _provider, executor = _world()
+    identity = uuid4()
+    original = executor._dispatch
+    seen: list[tuple[str, object]] = []
+
+    def dispatch_after_recovery(*args: Any, **kwargs: Any) -> Any:
+        seen.append(executor.recover_trigger(identity))  # another replica's sweep
+        return original(*args, **kwargs)
+
+    executor._dispatch = dispatch_after_recovery
+    result = executor.enter_now(
+        _armed("long BTC now sl 59400"),
+        instruction_id=identity,
+        risk_usd=Decimal("100"),
+        stages=StageClock(),
+    )
+    assert seen == [("unsent", None)]  # fenced first, then reported
+    assert result.state != "entered"
+    assert venue.post_count == 0
+
+
+def test_an_ambiguous_send_is_resolved_by_client_id_after_the_absence_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.providers.exchange import demo_reconciliation
+
+    for trace, expected in ((None, "unsent"), ("order_detail", "entered")):
+        venue = Venue(PRICE, behavior="restart", leverage="10", margin_mode="isolated")
+        _factory, _settings, venue, _provider, executor = _world(venue=venue)
+        identity = uuid4()
+        executor.enter_now(
+            _armed("long BTC now sl 59400"),
+            instruction_id=identity,
+            risk_usd=Decimal("100"),
+            stages=StageClock(),
+        )
+        assert executor.recover_trigger(identity)[0] == "pending"  # inside the window
+        monkeypatch.setattr(
+            demo_reconciliation, "venue_order_trace", lambda client, _t=trace, **_: _t
+        )
+        executor._clock = lambda: EVALUATED_AT + timedelta(minutes=10)
+        outcome, _command = executor.recover_trigger(identity)
+        assert outcome == expected
+        assert venue.post_count == 1  # never re-sent
