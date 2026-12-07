@@ -99,10 +99,23 @@ args_model, handler, args_hint)`:
   validator/executor; never splice model text into a command.
 - `description` and `args_hint` are rendered into the prompt (`{{INTENTS}}`).
 
-Today: `trade`, `list`, `cancel` (`intents.default_registry`). Branches adding more
-(`claude/telegram-control-gate`: close/modify, `claude/tg-watchlist-status`,
-`claude/tg-alerts`, `claude/tg-strategy-control`, `claude/tg-market-conditions`)
-register their intent in `default_registry()` with its own args model and handler.
+Today: `trade` (with exchange-data `data_conditions`, checked by
+`market_conditions.condition_from_llm` against the owner's words), `list`, `cancel`,
+`abandon`, plus each sibling feature's intents, registered only when its flag is on
+(`ConversationFeatures.from_settings`, `intents._register_feature_intents`, handlers in
+`features.py`): `create_alert` (alerts), `watchlist_replace` / `watchlist_add` /
+`watchlist_remove` and `status` (watchlist/status commands), `strategy_control` /
+`strategy_status` (strategy control). Close/modify intents (`close_trade`,
+`close_trade_at_level`, `move_stop`, PR 669) register at the TODO in `default_registry`.
+
+**Routing.** Each feature's exact-command fast path runs before the brain, only when its
+flag is on: alert commands and `list` / `cancel [alerts|trades|<coin>]` / full orders in
+`ConversationRouter._fast_path`; watchlist/status commands (the controller offers them
+first) and strategy commands (the controller offers them before the conversation when it is
+attached) to their own hooks, with their own Undo. Free-form wording reaches the brain and
+the registered intent. Every one of those handlers checks its fields against the owner's
+words, drops or asks about anything unwritten, and turns a question or musing into "Do you
+want me to do it?" (only a plain yes to that question runs what code stored).
 
 **Prompt provenance.** The system prompt sent is the file body with the registered
 intents rendered in. `ModelRouter` records the SHA-256 of that exact text on

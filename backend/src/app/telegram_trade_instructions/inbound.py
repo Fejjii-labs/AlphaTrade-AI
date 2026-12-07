@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID
 
 import httpx
@@ -184,6 +184,32 @@ class TradeInstructionInbound:
         self._clock = clock
         self._llm = llm
         self._conversation: ConversationHandler | None = None
+        # Owner control and strategy handlers the conversation's intents call (the
+        # controller keeps its own exact-command routing to the same objects).
+        self._control: Any = None
+        self._strategy: Any = None
+
+    def attach_control(self, *, control: Any = None, strategy: Any = None) -> None:
+        """The watchlist/status handler and the strategy-control hook (for brain intents)."""
+
+        self._control = control
+        self._strategy = strategy
+
+    @property
+    def control(self) -> Any:
+        return self._control
+
+    @property
+    def strategy(self) -> Any:
+        return self._strategy
+
+    @property
+    def alerts(self) -> AlertHook | None:
+        return self._alerts
+
+    @property
+    def settings(self) -> Settings:
+        return self._settings
 
     def attach_conversation(self, conversation: ConversationHandler | None) -> None:
         """Route every owner message through the conversational brain (flag on)."""
@@ -206,10 +232,11 @@ class TradeInstructionInbound:
     def recipient(self) -> InstructionRecipient:
         return self._recipient
 
-    def send_text(self, text: str) -> None:
-        """A plain reply in the owner chat (the conversational router's answers)."""
+    def send_text(self, text: str, keyboard: dict[str, object] | None = None) -> None:
+        """A reply in the owner chat (the conversational router's answers), with an
+        optional inline keyboard (an Undo button)."""
 
-        self._replier.send(text=text)
+        self._replier.send(text=text, keyboard=keyboard)
 
     def price_hint(self, coin: str) -> Decimal | None:
         return self._price_hint(coin)

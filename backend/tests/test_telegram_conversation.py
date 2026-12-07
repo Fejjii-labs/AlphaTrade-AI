@@ -567,6 +567,7 @@ def test_prompt_provenance_is_recorded_on_the_row_and_matches_the_text_sent() ->
 PINNED_PROMPT_SHA = {
     1: "99d76140fecd7cc5cf62145f2f687ef624981661f7dbd9aaa183c8d8f76bddb2",
     2: "ed6e0840427280ab511215aff2a09ef0efd78933a5763c123488b036089da206",
+    3: "c50ea21371ed9e667af5833ce24f9964b4892ea2cbbc9d081d986d542fe97531",
 }
 
 

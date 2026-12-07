@@ -21,9 +21,37 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
+    from app.core.config import Settings
     from app.telegram_conversation.services import ConversationServices
     from app.telegram_conversation.state import Pending
     from app.telegram_trade_instructions.inbound import StageClock
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationFeatures:
+    """Which sibling features' intents the brain may call: one flag each, read from the
+    same settings the feature's own exact-command hook uses. An intent is registered only
+    when its flag is on (``intents.default_registry``)."""
+
+    alerts: bool = False  # TELEGRAM_MARKET_ALERTS_ENABLED: create_alert
+    watchlist: bool = False  # TELEGRAM_WATCHLIST_COMMANDS_ENABLED: watchlist_*
+    status: bool = False  # TELEGRAM_STATUS_COMMANDS_ENABLED: status
+    strategy: bool = False  # TELEGRAM_STRATEGY_CONTROL_ENABLED: strategy_control / _status
+    market_conditions: bool = False  # TELEGRAM_MARKET_CONDITIONS_ENABLED: data conditions
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> ConversationFeatures:
+        return cls(
+            alerts=settings.telegram_market_alerts_enabled,
+            watchlist=settings.telegram_watchlist_commands_enabled,
+            status=settings.telegram_status_commands_enabled,
+            strategy=settings.telegram_strategy_control_enabled,
+            market_conditions=settings.telegram_market_conditions_enabled,
+        )
+
+    @classmethod
+    def all_on(cls) -> ConversationFeatures:
+        return cls(True, True, True, True, True)
 
 
 @dataclass(slots=True)

@@ -8,15 +8,16 @@ turns into a question or a plain refusal, never a guess.
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
 from app.core.prompt_registry import PromptRecord
-from app.telegram_trade_instructions.contracts import ParseOutcome
 from app.telegram_trade_instructions.messages import InstructionView
 
 if TYPE_CHECKING:
+    from app.core.config import Settings
+    from app.telegram_trade_instructions.alert_hook import AlertHook
     from app.telegram_trade_instructions.inbound import StageClock, TradeInstructionInbound
 
 logger = structlog.get_logger(__name__)
@@ -29,6 +30,31 @@ class ConversationServices:
     @property
     def inbound(self) -> TradeInstructionInbound:
         return self._inbound
+
+    @property
+    def settings(self) -> Settings:
+        return self._inbound.settings
+
+    @property
+    def alerts(self) -> AlertHook | None:
+        return self._inbound.alerts
+
+    @property
+    def control(self) -> Any:
+        """The watchlist/status handler (``TelegramControlCommands``), or None."""
+
+        return self._inbound.control
+
+    @property
+    def strategy(self) -> Any:
+        """The strategy-control hook (``StrategyControlInbound``), or None."""
+
+        return self._inbound.strategy
+
+    def send(self, text: str, keyboard: dict[str, object] | None = None) -> None:
+        """A reply with an optional inline keyboard (an Undo or Cancel button)."""
+
+        self._inbound.send_text(text, keyboard)
 
     @property
     def coins(self) -> frozenset[str]:
@@ -76,7 +102,7 @@ class ConversationServices:
 
     def run(
         self,
-        outcome: ParseOutcome,
+        outcome: Any,  # a ParseOutcome, or an alert's AlertArgs / AlertNeedsInput
         *,
         update_id: int,
         message_id: str | None,

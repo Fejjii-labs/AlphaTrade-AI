@@ -1,8 +1,10 @@
 """Every owner message: exact fast path first, then the brain.
 
-1. ``parse`` (no model call) claims only unambiguous exact commands: ``list``,
-   ``cancel all``, ``cancel <coin>`` and a fully specified order such as
-   ``long ETH now sl 1467``. Those run at once through the instruction pipeline.
+1. The exact-command fast path (no model call) claims only unambiguous exact commands:
+   an alert command, ``list``, ``cancel all`` / ``cancel alerts`` / ``cancel <coin>`` and a
+   fully specified order such as ``long ETH now sl 1467``. Those run at once through the
+   instruction pipeline. (Watchlist/status and strategy commands are routed by the
+   controller to their own hooks before a message reaches this router.)
 2. Anything else, and any fast-path parse error, goes to the brain with a compact
    snapshot, the last turns and the pending clarification. The brain's decision
    is a proposal: ``intents`` validates it against the owner's words and builds
@@ -31,7 +33,6 @@ from app.telegram_conversation.wording import ABANDON, is_affirmative, order_ref
 from app.telegram_trade_instructions.contracts import (
     CancelCommand,
     ListCommand,
-    NotAnInstruction,
     TradeInstruction,
 )
 from app.telegram_trade_instructions.inbound import StageClock, TradeInstructionInbound
@@ -133,15 +134,26 @@ class ConversationRouter:
 
     # ------------------------------------------------------------ fast path
 
-    def _fast_path(self, text: str) -> ListCommand | CancelCommand | TradeInstruction | None:
-        """Only unambiguous exact commands. A parse error is not an answer: the brain
-        reads the message instead (it may be natural wording the grammar misread)."""
+    def _fast_path(self, text: str) -> Any:
+        """Only unambiguous exact commands, each feature's own grammar and only when that
+        feature is on: an alert command (the alert hook's own reader, flag-gated by its
+        presence), then ``list``, ``cancel`` (incl. ``cancel alerts`` / ``cancel trades``)
+        and a fully specified order. Watchlist/status and strategy commands never get here:
+        the controller routes them to their own hooks first. A parse error is not an answer:
+        the brain reads the message instead (it may be natural wording the grammar misread)."""
 
+        alerts = self._inbound.alerts
+        if alerts is not None:
+            alert = alerts.read(text)
+            if alert is not None:
+                return alert
         outcome = parse(text, self._inbound.coins, price_of=self._inbound.price_hint)
-        if isinstance(outcome, NotAnInstruction):
-            return None
-        if isinstance(outcome, ListCommand | CancelCommand | TradeInstruction):
+        if isinstance(outcome, ListCommand | CancelCommand):
             return outcome
+        if isinstance(outcome, TradeInstruction):
+            # Trade instructions off (alerts only): of the trade grammar, just list / cancel.
+            trades_on = self._inbound.settings.telegram_trade_instructions_enabled
+            return outcome if trades_on else None
         return None
 
     # ------------------------------------------------------------ brain

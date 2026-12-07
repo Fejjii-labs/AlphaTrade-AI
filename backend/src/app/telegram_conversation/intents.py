@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.telegram_conversation.aliases import ALL_WORDS, NOW_WORDS
 from app.telegram_conversation.registry import (
+    ConversationFeatures,
     IntentContext,
     IntentOutcome,
     IntentRegistry,
@@ -55,8 +56,14 @@ from app.telegram_trade_instructions.contracts import (
     TradeInstruction,
 )
 from app.telegram_trade_instructions.llm_fallback import _decimal, _risk, message_numbers
+from app.telegram_trade_instructions.market_conditions import (
+    MAX_CONDITIONS,
+    LlmMarketCondition,
+    MarketCondition,
+    condition_from_llm,
+)
 from app.telegram_trade_instructions.messages import format_price
-from app.telegram_trade_instructions.parser import message_coins, message_sides
+from app.telegram_trade_instructions.parser import message_coins, message_sides, normalized
 
 _DEFAULT_PERCENT = Decimal("1.5")
 _MAX_PERCENT = Decimal("50")
@@ -74,6 +81,19 @@ class StopSpec(_Strict):
     value: str | None = Field(default=None, max_length=24)
 
 
+class DataConditionArgs(_Strict):
+    """One exchange-data condition (funding, open interest, long/short ratio, CVD) on a
+    trade. Checked field by field against the owner's words by the conditions module's own
+    validator (``market_conditions.condition_from_llm``), never taken as written."""
+
+    kind: Literal["funding", "open_interest_change", "long_short_ratio", "cvd", "liquidations"]
+    comparator: Literal["below", "above", "rising", "falling"]
+    threshold: str | None = Field(default=None, max_length=12)
+    window_minutes: int | None = Field(default=None, ge=5, le=720)
+    candles: int | None = Field(default=None, ge=1, le=50)
+    timeframe: Literal["1m", "5m", "15m", "1h"] | None = None
+
+
 class TradeArgs(_Strict):
     side: Literal["long", "short"] | None = None
     coin: str | None = Field(default=None, max_length=12)
@@ -89,6 +109,7 @@ class TradeArgs(_Strict):
     close_timeframe: Literal["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h"] | None = None
     close_direction: Literal["above", "below"] | None = None
     instant: bool = False
+    data_conditions: list[DataConditionArgs] = Field(default_factory=list, max_length=4)
 
 
 class CancelArgs(_Strict):
@@ -262,14 +283,51 @@ def handle_trade(ctx: IntentContext, args: TradeArgs) -> IntentOutcome:
         )
     if (args.close_timeframe is None) != (args.close_direction is None):
         return ask("Which candle close should I wait for, and above or below?", partial)
+    data: list[MarketCondition] = []
+    if args.data_conditions:
+        if not svc.settings.telegram_market_conditions_enabled:
+            return IntentOutcome(
+                kind="done",
+                reply="Exchange-data conditions (funding, open interest, long/short ratio, "
+                "CVD) aren't switched on. Nothing placed.",
+            )
+        words, written = normalized(text), message_numbers(text)
+        for item in args.data_conditions:
+            built = condition_from_llm(
+                LlmMarketCondition.model_validate(
+                    {
+                        "kind": item.kind,
+                        "comparator": item.comparator,
+                        "threshold": item.threshold,
+                        "window_minutes": item.window_minutes,
+                        "candles": item.candles,
+                        "timeframe": item.timeframe,
+                    }
+                ),
+                message=words,
+                numbers=written,
+            )
+            if isinstance(built, str):
+                return ask(built, {k: v for k, v in partial.items() if k != "data_conditions"})
+            data.append(built)
+        if len({c.kind for c in data}) != len(data):
+            return ask(
+                "Give each exchange-data condition once.",
+                {k: v for k, v in partial.items() if k != "data_conditions"},
+            )
+        if len(data) > MAX_CONDITIONS:
+            return ask(f"At most {MAX_CONDITIONS} exchange-data conditions.", partial)
     conditions = Conditions(
         volume_slows=args.volume_slows,
         no_spike=args.no_spike,
         close_timeframe=args.close_timeframe,
         close_direction=args.close_direction,
         raw=args.instant,
+        data=tuple(data),
     )
-    if kind is EntryKind.NOW and (conditions.any or conditions.raw):
+    if conditions.raw and conditions.any:
+        return ask("'Instant' means no conditions. Drop one of them.", partial)
+    if kind is EntryKind.NOW and (conditions.candle_any or conditions.raw):
         return ask(
             f"Conditions need a price level. At what price should I enter {coin} {side.value}?",
             {k: v for k, v in partial.items() if k != "entry"},
@@ -489,7 +547,27 @@ def handle_list(ctx: IntentContext, args: ListArgs) -> IntentOutcome:
     return IntentOutcome(kind="done", sent=True, reply=reply)
 
 
-def default_registry() -> IntentRegistry:
+_TRADE_HINT = (
+    '{"side":"long|short","coin":"ETH","entry":"now|level","level":"price if level",'
+    '"stop":{"kind":"price|percent|structure","value":"number the owner wrote; '
+    'null for structure"} or null if the owner gave none,"targets":["prices"],'
+    '"risk_r":"0.5"|null,"risk_usd":"50"|null,"expiry_minutes":int|null,'
+    '"volume_slows":bool,"no_spike":bool,"close_timeframe":"5m"|null,'
+    '"close_direction":"above|below"|null,"instant":bool%s}. Omit fields you do not know.'
+)
+_DATA_HINT = (
+    ',"data_conditions":[{"kind":"funding|open_interest_change|long_short_ratio|cvd",'
+    '"comparator":"below|above|rising|falling","threshold":"number the owner wrote, with its '
+    'minus sign"|null,"window_minutes":int|null,"candles":int|null,'
+    '"timeframe":"1m|5m|15m|1h"|null}] (only when the owner asked for an exchange-data '
+    "condition; never for liquidations)"
+)
+
+
+def default_registry(features: ConversationFeatures | None = None) -> IntentRegistry:
+    """The trade intents, plus each sibling feature's intents whose flag is on."""
+
+    features = features or ConversationFeatures()
     registry = IntentRegistry()
     registry.register(
         IntentSpec(
@@ -500,15 +578,7 @@ def default_registry() -> IntentRegistry:
             ),
             args_model=TradeArgs,
             handler=handle_trade,
-            args_hint=(
-                '{"side":"long|short","coin":"ETH","entry":"now|level","level":"price if level",'
-                '"stop":{"kind":"price|percent|structure","value":"number the owner wrote; '
-                'null for structure"} or null if the owner gave none,"targets":["prices"],'
-                '"risk_r":"0.5"|null,"risk_usd":"50"|null,"expiry_minutes":int|null,'
-                '"volume_slows":bool,"no_spike":bool,"close_timeframe":"5m"|null,'
-                '"close_direction":"above|below"|null,"instant":bool}. Omit fields you do '
-                "not know."
-            ),
+            args_hint=_TRADE_HINT % (_DATA_HINT if features.market_conditions else ""),
         )
     )
     registry.register(
@@ -545,4 +615,108 @@ def default_registry() -> IntentRegistry:
             "for all, and only if the owner said all)",
         )
     )
+    _register_feature_intents(registry, features)
+    # TODO(PR 669): close_trade, close_trade_at_level and move_stop register here, in
+    # ``_register_position_intents``, once that PR is merged (same pattern as the feature
+    # intents: one IntentSpec each, a strict args model, a handler that checks every field
+    # against ``ctx.grounding`` and holds questions/musings back). Not imported yet.
     return registry
+
+
+def _register_feature_intents(registry: IntentRegistry, features: ConversationFeatures) -> None:
+    """Sibling features' intents, each only when its own flag is on (``features``)."""
+
+    from app.telegram_conversation import features as f
+    from app.telegram_trade_instructions import control
+
+    if features.alerts:
+        registry.register(
+            IntentSpec(
+                name="create_alert",
+                description=(
+                    "Tell the owner once on Telegram when a coin's price reaches a level, "
+                    "its volume spikes or dries up, or it reaches support or resistance. "
+                    "Never trades. Not for 'buy/sell when' (that is trade) and not for "
+                    "questions."
+                ),
+                args_model=f.AlertToolArgs,
+                handler=f.handle_create_alert,
+                args_hint=(
+                    '{"coin":"SOL","kind":"price_cross|volume_spike|volume_dry|level_touch",'
+                    '"price":"number the owner wrote (price_cross only)"|null,'
+                    '"direction":"above|below (price_cross) or support|resistance|either '
+                    '(level_touch)"|null,"timeframe":"1m|5m|1h|2h|4h"|null,'
+                    '"proximity_percent":"within N%"|null,"volume_condition":"slows|spikes"|null,'
+                    '"repeat":bool,"cooldown_minutes":int|null,"expiry_hours":"6"|null}. '
+                    "Only what the owner wrote; leave the rest null."
+                ),
+            )
+        )
+    if features.watchlist:
+        coins = '"coins":["SOL","LINK"]'
+        registry.register(
+            IntentSpec(
+                name="watchlist_replace",
+                description="Watch other coins instead of some watched ones, at once (Undo).",
+                args_model=control.WatchlistReplaceArgs,
+                handler=f.handle_watchlist_replace,
+                args_hint='{"coins_out":["TAO"],"coins_in":["SOL"]}  (coins the owner named)',
+            )
+        )
+        registry.register(
+            IntentSpec(
+                name="watchlist_add",
+                description="Start watching coins, when a watchlist slot is free (Undo).",
+                args_model=control.WatchlistAddArgs,
+                handler=f.handle_watchlist_add,
+                args_hint="{" + coins + "}  (coins the owner named)",
+            )
+        )
+        registry.register(
+            IntentSpec(
+                name="watchlist_remove",
+                description=("Stop watching coins; open trades on them keep being managed (Undo)."),
+                args_model=control.WatchlistRemoveArgs,
+                handler=f.handle_watchlist_remove,
+                args_hint="{" + coins + "}  (coins the owner named)",
+            )
+        )
+    if features.status or features.watchlist:
+        registry.register(
+            IntentSpec(
+                name="status",
+                description=(
+                    "Read-only report: open positions, today's P&L and budget, everything, "
+                    "or the watched coins."
+                ),
+                args_model=control.StatusArgs,
+                handler=f.handle_status,
+                args_hint='{"kind":"open|pnl|status|watching"}',
+            )
+        )
+    if features.strategy:
+        registry.register(
+            IntentSpec(
+                name="strategy_control",
+                description=(
+                    "Switch the bot's strategies on or off for one coin, at once (Undo). "
+                    "Not for risk numbers, timeframes or long/short."
+                ),
+                args_model=f.StrategyControlArgs,
+                handler=f.handle_strategy_control,
+                args_hint=(
+                    '{"coin":"HYPE","strategy":"d_line|nested|sfp"|null,'
+                    '"action":"on|off|only|pause|resume"}  (pause or resume with no strategy '
+                    "means the whole bot on that coin)"
+                ),
+            )
+        )
+        registry.register(
+            IntentSpec(
+                name="strategy_status",
+                description="Which strategies run per coin (one coin, or every watched coin).",
+                args_model=f.StrategyStatusArgs,
+                handler=f.handle_strategy_status,
+                args_hint='{"coin":"ETH"|null}',
+            )
+        )

@@ -73,6 +73,8 @@ def build_trade_instruction_inbound(
     chat_id: str,
     executor: InstructionExecutor | None = None,
     build_executor: bool = False,
+    control_commands: object | None = None,
+    strategy_control: object | None = None,
 ) -> TradeInstructionInbound | None:
     if not (
         settings.telegram_trade_instructions_enabled or settings.telegram_market_alerts_enabled
@@ -122,6 +124,7 @@ def build_trade_instruction_inbound(
         ),
         executor=executor,
     )
+    inbound.attach_control(control=control_commands, strategy=strategy_control)
     if settings.telegram_conversation_enabled:
         _attach_conversation(
             inbound,
@@ -158,12 +161,13 @@ def _attach_conversation(
 
     from app.telegram_conversation.brain import ConversationBrain, router_completer
     from app.telegram_conversation.intents import default_registry
+    from app.telegram_conversation.registry import ConversationFeatures
     from app.telegram_conversation.router import ConversationRouter
     from app.telegram_conversation.services import ConversationServices
     from app.telegram_conversation.snapshot import SnapshotBuilder
     from app.telegram_conversation.state import DbConversationStore
 
-    registry = default_registry()
+    registry = default_registry(ConversationFeatures.from_settings(settings))
     brain = ConversationBrain(
         registry,
         complete=router_completer(
