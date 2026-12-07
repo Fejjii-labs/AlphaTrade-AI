@@ -21,6 +21,7 @@ from app.db.telegram_trade_instructions import (
     OPEN_STATES,
     STATE_ARMED,
     STATE_RECEIVED,
+    STATE_TRIGGERED,
     TelegramTradeInstructionRow,
 )
 from app.telegram_trade_instructions.messages import InstructionView
@@ -196,6 +197,25 @@ class InstructionStore:
                 for row in session.scalars(query)
                 if row.expires_at is not None
             ]
+
+    def stale_triggered(
+        self, organization_id: UUID, *, before: datetime, limit: int = 20
+    ) -> list[UUID]:
+        """Rows left ``triggered`` since before ``before`` (entry interrupted)."""
+
+        with self._factory() as session:
+            return list(
+                session.scalars(
+                    select(TelegramTradeInstructionRow.id)
+                    .where(
+                        TelegramTradeInstructionRow.organization_id == organization_id,
+                        TelegramTradeInstructionRow.state == STATE_TRIGGERED,
+                        TelegramTradeInstructionRow.updated_at <= before,
+                    )
+                    .order_by(TelegramTradeInstructionRow.updated_at)
+                    .limit(limit)
+                )
+            )
 
     def due_expired(self, *, now: datetime, limit: int = 50) -> list[tuple[UUID, UUID]]:
         """(instruction id, organization id) of open rows whose expiry has passed."""

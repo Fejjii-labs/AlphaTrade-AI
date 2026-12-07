@@ -148,6 +148,18 @@ class TelegramPaperRuntime:
 
     def stop(self) -> None:
         self._stop.set()
+        self._set_trade_instructions_active(False)
+
+    def _set_trade_instructions_active(self, active: bool) -> None:
+        """Instruction feed and watches only on the lease holder (kill switch off)."""
+
+        controller = self._controller
+        if controller is None or self._posture != "projection":
+            return
+        try:
+            controller.set_trade_instructions_active(active)
+        except Exception:
+            logger.warning("telegram_instruction_lifecycle_failed", worker_id=self._worker_id)
 
     @property
     def inbound_lane_enabled(self) -> bool:
@@ -204,6 +216,7 @@ class TelegramPaperRuntime:
             held = False
         if not held or self._kill_switch_active():
             self._lane_ok.clear()
+            self._set_trade_instructions_active(False)
             return False
         return True
 
@@ -234,6 +247,7 @@ class TelegramPaperRuntime:
                 logger.error("telegram_paper_cycle_error", worker_id=self._worker_id)
             cycles += 1
             self._stop.wait(self._poll_seconds)
+        self._set_trade_instructions_active(False)
         return cycles
 
     def run_cycle(self) -> TelegramRuntimeCycle:
@@ -251,6 +265,7 @@ class TelegramPaperRuntime:
         except Exception:
             held = False
         killed = self._kill_switch_active()
+        self._set_trade_instructions_active(held and not killed and not self._stop.is_set())
         delivered = 0
         applied = 0
         rejected = 0

@@ -150,5 +150,8 @@ def build_governed_executor(
     )
     monitors.append(monitor)
     executor.attach_monitor(monitor)
-    feed.start()
+    # Not started here: this is built wherever a projection is (the Telegram
+    # runtime and the Watcher session). Only the Telegram runtime activates it,
+    # while it holds the Telegram lease with the kill switch off.
+    executor.attach_lifecycle(start=feed.start, stop=feed.stop)
     return executor

@@ -122,8 +122,16 @@ class TelegramPaperActivation:
         if self._trade_instructions is None or not self._armed:
             return 0
         expired = self._trade_instructions.sweep_expired()
+        self._trade_instructions.recover_triggered()
         self._trade_instructions.ensure_watching()
         return expired
+
+    def set_trade_instructions_active(self, active: bool) -> None:
+        """Telegram runtime only: feed and watches run while it holds the lease with the
+        kill switch off; stopped otherwise (and on shutdown)."""
+        if self._trade_instructions is None:
+            return
+        self._trade_instructions.set_active(active and self._armed)
 
     def mark_webhook_mounted(self) -> None:
         self._webhook_mounted = True
