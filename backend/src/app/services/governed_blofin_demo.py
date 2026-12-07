@@ -159,6 +159,7 @@ from app.services.partial_exits.demo import (
     DemoLadderPosition,
     DemoStepReport,
     GovernedDemoPartialExitManager,
+    OwnerPartialTarget,
     OwnerStopTarget,
     protect_unsplittable_position,
 )
@@ -3137,6 +3138,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                     )
                 except Exception:
                     logger.warning("demo_ladder_bars_unavailable command_id=%s", command.id)
+            partials = self._owner_partials(session, command)
             manager = GovernedDemoPartialExitManager(
                 settings=self._settings,
                 venue=venue,
@@ -3157,6 +3159,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 owner_attempts=close.attempts,
                 owner_cancelled_resting=close.cancelled_resting,
                 owner_stops=self._owner_stops(session, command),
+                owner_partials=partials,
+                partial_blocked=self._partial_blocked(plan, venue, partials, backup_stop),
             )
         except Exception:
             logger.warning("demo_ladder_step_failed command_id=%s", command.id, exc_info=True)
@@ -3166,6 +3170,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         for problem in report.alerts:
             _alert_ladder_problem(self._settings, session, command, plan, problem)
         self._tell_owner_stop_skips(session, command, plan, manager.owner_skips)
+        self._follow_owner_partial(session, command, plan, terms, report, store, now)
         if report.status == "held" and report.reason == "venue_position_mismatch":
             since = _MISMATCH_SINCE.setdefault(command.id, now)
             if now - since >= MISMATCH_ALERT_AFTER:
@@ -3284,6 +3289,123 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         return tuple(
             OwnerStopTarget(r.sequence, r.stop, r.breakeven, r.requested_at) for r in requests
         )
+
+    def _owner_partials(
+        self, session: Session, command: ExecutionCommand
+    ) -> tuple[OwnerPartialTarget, ...]:
+        """The owner's open partial close requests (Telegram). Unreadable reads as none."""
+
+        from app.services.demo_owner_requests import open_partial_closes
+
+        try:
+            return open_partial_closes(
+                session, organization_id=command.organization_id, command_id=command.id
+            )
+        except SQLAlchemyError:
+            raise
+        except Exception:
+            logger.warning("demo_partial_close_request_unreadable command_id=%s", command.id)
+            return ()
+
+    @staticmethod
+    def _partial_blocked(
+        plan: PlanRevision,
+        venue: object,
+        partials: Sequence[OwnerPartialTarget],
+        backup_stop: bool,
+    ) -> str | None:
+        """Why an owner partial close must not run, or None.
+
+        A ladder entry carries no TP/SL, and the bot's backup stop is "the whole position"
+        (size -1), which BloFin shrinks with the position (measured on the demo, 26 Nov).
+        A fired trigger entry also carries BloFin's own attached stop until the backup stop
+        rests and replaces it; how that one is sized after a part is closed was never
+        measured, so a partial close waits for the backup stop (and is refused if it is
+        not on)."""
+
+        if not partials or venue_trigger(plan) is None:
+            return None
+        if not backup_stop:
+            return "attached_stop"
+        try:
+            return None if venue.backup_stop() is not None else "attached_stop"  # type: ignore[attr-defined]
+        except Exception:
+            return "attached_stop"
+
+    def _follow_owner_partial(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        terms: PartialExitTerms,
+        report: DemoStepReport,
+        store: DemoExitStore,
+        now: datetime,
+    ) -> None:
+        """Record what the step did for the owner's partial close and tell the owner once.
+
+        Cancelled resting targets (for the close, or because they were larger than their
+        leg) are recorded so they never count as failed resting attempts. ``done`` and
+        ``refused`` are answered once per request (an audit event; the message follows only
+        the first time), a send that raised is counted toward the retry cap."""
+
+        from app.services.demo_ladder_telegram import queue_owner_partial_close_telegram
+        from app.services.demo_owner_requests import (
+            record_partial_answer,
+            record_partial_cancelled,
+        )
+
+        partial = report.partial
+        if partial is None and not report.resized_cancelled:
+            return
+        try:
+            sequence = partial.sequence if partial is not None else 0
+            record_partial_cancelled(
+                session,
+                command=command,
+                sequence=sequence,
+                order_ids=tuple(
+                    sorted({*(partial.cancelled if partial else ()), *report.resized_cancelled})
+                ),
+                at=now,
+            )
+            if partial is not None and partial.status in ("done", "refused", "failed"):
+                recorded = record_partial_answer(
+                    session,
+                    command=command,
+                    sequence=partial.sequence,
+                    kind=partial.status,
+                    reason=partial.reason,
+                    quantity=partial.quantity if partial.status == "done" else None,
+                    price=partial.price,
+                    at=now,
+                )
+                if recorded and partial.status != "failed":
+                    after = store.load(command.id)
+                    state = rebuild_position_state(
+                        terms.open_state(), fills=after.fills, stop_moves=after.stop_moves
+                    )
+                    queue_owner_partial_close_telegram(
+                        session,
+                        self._settings,
+                        organization_id=command.organization_id,
+                        trade_key=command.id,
+                        sequence=partial.sequence,
+                        symbol=plan.execution_instrument,
+                        state=state,
+                        contract_multiplier=plan.instrument_rules.contract_multiplier,
+                        done=partial.status == "done",
+                        reason=partial.reason,
+                        quantity=partial.quantity,
+                        price=partial.price,
+                    )
+            session.commit()
+        except SQLAlchemyError:
+            raise
+        except Exception:
+            logger.warning(
+                "demo_partial_close_follow_failed command_id=%s", command.id, exc_info=True
+            )
 
     def _demo_close_at(
         self,

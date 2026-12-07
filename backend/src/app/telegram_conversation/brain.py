@@ -35,6 +35,18 @@ _MAX_REPLY = 700
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
+MAX_STEPS = 4
+
+
+class BrainStep(BaseModel):
+    """One intent of a multi-step message: the same two fields as a single decision."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    intent: str = Field(max_length=40)
+    args_json: str | None = Field(max_length=1500)
+
+
 class BrainDecision(BaseModel):
     """What the model must return (strict JSON schema)."""
 
@@ -44,6 +56,9 @@ class BrainDecision(BaseModel):
     intent: str | None = Field(max_length=40)
     args_json: str | None = Field(max_length=1500)
     reply: str | None = Field(max_length=_MAX_REPLY)
+    # Two or more intents from one message, in the order the owner said them (action
+    # "execute", intent and args_json null). Null for a single intent.
+    steps: list[BrainStep] | None = Field(default=None, max_length=MAX_STEPS)
 
 
 @dataclass(frozen=True, slots=True)

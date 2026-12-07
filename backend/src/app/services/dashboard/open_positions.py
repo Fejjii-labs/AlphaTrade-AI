@@ -18,7 +18,7 @@ Dollar figures are price move times coins, before fees and funding.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from uuid import UUID
@@ -447,6 +447,20 @@ def _sample_price(
     return entry if ahead is None else entry + (ahead - entry) * _SAMPLE_DRAWDOWN
 
 
+def _owner_resizes(events: list[PositionExitEventRow], per_contract: Decimal) -> dict[int, Decimal]:
+    """Take-profit legs an owner partial close resized (stored with its fill), in coins."""
+
+    changed: dict[int, Decimal] = defaultdict(Decimal)
+    for event in events:
+        evidence = event.evidence if isinstance(event.evidence, dict) else {}
+        for key, value in evidence.items():
+            if event.event_kind == "fill" and str(key).startswith("leg_delta_"):
+                delta = _decimal(value)
+                if delta is not None:
+                    changed[int(str(key).removeprefix("leg_delta_"))] += delta * per_contract
+    return dict(changed)
+
+
 def _position(
     row: _Row,
     events: list[PositionExitEventRow],
@@ -487,6 +501,13 @@ def _position(
     realized = sum(((price - entry) * sign * quantity for _, quantity, price in fills), Decimal(0))
 
     first_stop, legs = _plan_levels(row, size)
+    resized = _owner_resizes(events, per_contract)
+    legs = [
+        replace(leg, quantity=leg.quantity + resized[leg.order])
+        if leg.quantity is not None and leg.order in resized
+        else leg
+        for leg in legs
+    ]
     stop = moves[-1] if moves else first_stop
     if prices is None:
         price_now = OpenPositionPrice(

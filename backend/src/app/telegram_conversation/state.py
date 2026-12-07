@@ -53,6 +53,9 @@ class Pending:
     offered: tuple[str, ...] = ()
     # ``question`` is "Do you want me to place it?" and ``args`` was built by code.
     confirm: bool = False
+    # The question stopped a multi-step message: the owner's words for ALL its steps stay in
+    # play (``source_text``), whichever step the model finishes next.
+    multi: bool = False
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -62,6 +65,7 @@ class Pending:
             "question": self.question[:_MAX_TURN_CHARS],
             "offered": list(self.offered),
             "confirm": self.confirm,
+            "multi": self.multi,
         }
 
 
@@ -223,6 +227,7 @@ class DbConversationStore:
                         expires_at=expires,
                         offered=tuple(str(v) for v in (data.get("offered") or [])),
                         confirm=bool(data.get("confirm", False)),
+                        multi=bool(data.get("multi", False)),
                     )
             return ConversationState(
                 turns=turns[-MAX_TURNS:],

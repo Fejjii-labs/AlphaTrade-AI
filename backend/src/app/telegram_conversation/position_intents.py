@@ -16,8 +16,10 @@ Verification against the owner's own words (the model only proposes):
   it ("not all"); the model's ``all_trades`` alone is never enough.
 - a price (a level to close at, a new stop) is a number the owner wrote, not next to a
   percent sign; break-even only when the owner wrote break-even / b/e / BE / "to entry".
-- a share ("half", "50%") is read from the owner's words; the service says plainly that a
-  partial close is not possible yet.
+- a share ("half", "a third", "30%") is read from the owner's words, never from the model; the
+  service sizes it (rounded down to the lot) and refuses plainly when it is too small.
+- several of these in one message ("close half and move the stop to break-even") run in order
+  as separate steps, each checked here first (``IntentContext.plan_only``); see the router.
 - a question ("should I close ETH?"), a musing or a negation never acts: the bot asks "Do
   you want me to do it?" (a plain yes then runs what code stored) or says nothing changed.
 """
@@ -43,6 +45,7 @@ _I = re.IGNORECASE
 _UNAVAILABLE = "Trade control isn't available from Telegram right now. Nothing changed."
 _NO_READ = "I can't read your open trades right now. Nothing changed."
 _NO_TRADE = "You have no open bot trade."
+_SHARE_HELP = "say half, a quarter, a third or a percent like 30%"
 
 _PARTIAL = re.compile(
     r"(?<!\w)(?:(?P<half>half)|(?P<quarter>a?\s*quarter)|(?P<third>a?\s*third)|"
@@ -84,7 +87,8 @@ class MoveStopToolArgs(_Strict):
 CLOSE_HINT = (
     '{"coin":"ETH"|null,"all_trades":bool,"fraction":"0.5"|null}  (coin: the one the owner '
     "named in THIS message, null if none; all_trades true only if the owner said all or "
-    "everything; fraction only if the owner named a share)"
+    "everything; fraction only if the owner named a share: half 0.5, a quarter 0.25, "
+    "30% 0.3)"
 )
 CLOSE_AT_HINT = (
     '{"coin":"ETH"|null,"level":"price the owner wrote"|null,"cancel":bool}  (cancel true '
@@ -111,7 +115,7 @@ def _scope(ctx: IntentContext, name: str) -> str:
     question it answers when it continues one of this very intent."""
 
     pending = ctx.pending
-    if pending is not None and pending.intent == name:
+    if pending is not None and (pending.intent == name or pending.multi):
         return ctx.grounding
     return ctx.current or ctx.text
 
@@ -134,10 +138,10 @@ def _resolve_coin(
 
     service = ctx.services.trade_control
     if service is None:
-        return IntentOutcome(kind="done", reply=_UNAVAILABLE)
+        return IntentOutcome(kind="done", reply=_UNAVAILABLE, failed=True)
     open_coins = service.open_coins()
     if open_coins is None:
-        return IntentOutcome(kind="done", reply=_NO_READ)
+        return IntentOutcome(kind="done", reply=_NO_READ, failed=True)
     text = _scope(ctx, name)
     coins = frozenset(ctx.services.coins) | frozenset(open_coins)
     wants_all = ALL_WORDS.search(text) is not None and not negates_all(text)
@@ -158,13 +162,13 @@ def _resolve_coin(
     if allow_all and wants_all:
         return _ALL
     if not open_coins:
-        return IntentOutcome(kind="done", reply=_NO_TRADE)
+        return IntentOutcome(kind="done", reply=_NO_TRADE, failed=True)
     if len(open_coins) == 1 and (model is None or model == open_coins[0]):
         return open_coins[0]  # "close that": the only open trade
     return Missing(f"Which coin? You have {', '.join(open_coins)} open.", {})
 
 
-def _share(text: str) -> Decimal | None | str:
+def _share(text: str) -> Decimal | str | None:
     """The share of the position the owner wrote: a Decimal below 1, ``"part"`` for "some of
     it" with no size, or None when they wrote none."""
 
@@ -194,9 +198,11 @@ def _run(ctx: IntentContext, name: str, args: BaseModel) -> IntentOutcome:
 
     service = ctx.services.trade_control
     if service is None:
-        return IntentOutcome(kind="done", reply=_UNAVAILABLE)
+        return IntentOutcome(kind="done", reply=_UNAVAILABLE, failed=True)
+    # The update id is the request's source key: a replayed update records each step once
+    # (the steps of one message are different audit event types).
     reply = run_intent(service, name, args, source_key=f"telegram:{_bot_id(ctx)}:{ctx.update_id}")
-    return IntentOutcome(kind="done", reply=reply.text)
+    return IntentOutcome(kind="done", reply=reply.text, failed=not reply.ok)
 
 
 def _gate(ctx: IntentContext, name: str, model: type[BaseModel], args: Any, verify: Any) -> Any:
@@ -239,12 +245,9 @@ def _verify_close(ctx: IntentContext, args: CloseTradeToolArgs) -> Plan | Missin
     text = _scope(ctx, "close_trade")
     share = _share(text)
     label = "every open trade" if isinstance(coin, _All) else coin
+    kept_coin: dict[str, Any] = {} if isinstance(coin, _All) else {"coin": coin}
     if share == "part":
-        return Missing(
-            f"How much of {label}? The bot can only close the whole trade for now: say "
-            f"'close {label} now'.",
-            {} if isinstance(coin, _All) else {"coin": coin},
-        )
+        return Missing(f"How much of {label}? Close all of it, or {_SHARE_HELP}.", kept_coin)
     fraction = Decimal(1)
     if isinstance(share, Decimal):
         fraction = share
@@ -253,13 +256,13 @@ def _verify_close(ctx: IntentContext, args: CloseTradeToolArgs) -> Plan | Missin
         wrote = _decimal(args.fraction, {Decimal(1)})
         if wrote is None:
             return Missing(
-                f"Close all of {label}, or part of it? The bot can only close the whole "
-                f"trade for now.",
-                {} if isinstance(coin, _All) else {"coin": coin},
+                f"Close all of {label}, or part of it? If part, {_SHARE_HELP}.", kept_coin
             )
     if isinstance(coin, _All):
         if fraction != 1:
-            return Missing("The bot can only close whole trades for now: close all of them?", {})
+            return Missing(
+                "A share applies to one trade at a time. Which coin do you want part of?", {}
+            )
         kept: dict[str, Any] = {"all_trades": True}
         built = CloseTradeArgs(all_trades=True, fraction=Decimal(1))
         summary = "Close every open bot trade now"
@@ -268,8 +271,20 @@ def _verify_close(ctx: IntentContext, args: CloseTradeToolArgs) -> Plan | Missin
         if fraction != 1:
             kept["fraction"] = format(fraction, "f")
         built = CloseTradeArgs(coin=coin, fraction=fraction)
-        summary = f"Close {coin} now" if fraction == 1 else f"Close part of {coin}"
+        summary = (
+            f"Close {coin} now" if fraction == 1 else f"Close {_share_words(fraction)} of {coin}"
+        )
     return Plan(kept, summary, lambda: _run(ctx, "close_trade", built))
+
+
+def _share_words(fraction: Decimal) -> str:
+    if fraction == Decimal("0.5"):
+        return "half"
+    if fraction == Decimal("0.25"):
+        return "a quarter"
+    if abs(fraction * 3 - 1) < Decimal("0.000001"):
+        return "a third"
+    return f"{format((fraction * 100).quantize(Decimal('0.1')).normalize(), 'f')}%"
 
 
 def handle_close_trade_at_level(ctx: IntentContext, args: CloseAtLevelToolArgs) -> IntentOutcome:

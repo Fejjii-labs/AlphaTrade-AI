@@ -34,6 +34,9 @@ class PartialExitTerms:
     funding: Decimal
     slippage: Decimal
     runner_rule: RunnerRule | None
+    # The instrument's lot and minimums the ladder was sized with (an owner partial close
+    # sizes and resizes with them). None only where terms are built by hand.
+    limits: InstrumentLimits | None = None
 
     @property
     def cost_per_unit(self) -> Decimal:
@@ -147,6 +150,7 @@ def parse_partial_exit_terms(
         funding=funding,
         slippage=slippage,
         runner_rule=rule if ladder.runner_leg is not None else None,
+        limits=limits,
     )
 
 

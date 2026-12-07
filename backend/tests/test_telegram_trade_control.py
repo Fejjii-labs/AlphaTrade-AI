@@ -153,11 +153,14 @@ def test_close_all_closes_every_open_bot_ladder_trade(env: Env) -> None:
 
 
 @pytest.mark.parametrize("text", ["close half ETH", "close 50% of ETH", "close 25% eth"])
-def test_closing_part_of_a_trade_is_refused_with_the_reason(env: Env, text: str) -> None:
+def test_closing_part_of_a_trade_records_a_partial_request_not_a_full_close(
+    env: Env, text: str
+) -> None:
     command = _seed(env)
     reply = World(env).say(text)
-    assert "can't close part of ETH yet" in reply and "close ETH now" in reply
-    assert _actions(env, command) == []
+    assert reply.startswith("OK: closing ") and "ETH long" in reply
+    # Only the partial request; the whole-trade close path is not opened.
+    assert _actions(env, command) == [str(AuditEventType.DEMO_PARTIAL_CLOSE_REQUESTED)]
 
 
 def test_a_manual_trade_is_read_only(env: Env) -> None:
@@ -383,13 +386,6 @@ def test_which_coin_lists_several_and_says_when_nothing_is_open(env: Env) -> Non
     _seed(env)
     _seed(env, symbol="SOL-USDT")
     assert world.say("close it") == "Which coin? (you have ETH, SOL open)"
-
-
-def test_close_half_of_a_coin_hits_the_half_close_refusal_with_its_reason(env: Env) -> None:
-    command = _seed(env)
-    reply = World(env).say("close half ETH")
-    assert "can't close part of ETH yet" in reply and "take-profit ladder is sized" in reply
-    assert _actions(env, command) == []
 
 
 def test_a_missing_coin_never_closes_everything(env: Env) -> None:

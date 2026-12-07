@@ -106,12 +106,12 @@ def gate(
         except ValidationError:
             return _done(_NOT_DONE)
     elif ctx.refusal == "negated":
-        return _done(_NOT_DONE_NEGATED)
+        return IntentOutcome(kind="done", reply=_NOT_DONE_NEGATED, failed=True)
     held = ctx.refusal is not None and not approved
     result = verify(args)
     if isinstance(result, Missing):
         if held:
-            return _done(_NOT_DONE)
+            return IntentOutcome(kind="done", reply=_NOT_DONE, failed=True)
         return IntentOutcome(
             kind="ask", reply=result.question, pending_args=result.kept, source_text=ctx.grounding
         )
@@ -123,6 +123,8 @@ def gate(
             source_text=ctx.grounding,
             confirm=True,
         )
+    if ctx.plan_only:
+        return IntentOutcome(kind="plan", run=result.run, summary=result.summary)
     return result.run()
 
 

@@ -76,6 +76,10 @@ class IntentContext:
     # ("question", "musing", "negated") and whether it is a plain yes to the pending question.
     refusal: str | None = None
     approved: bool = False
+    # Several intents came from one message: a plannable handler only checks the owner's
+    # words and returns ``kind="plan"`` with ``run`` (nothing executes until every step has
+    # been checked), see ``features.gate``.
+    plan_only: bool = False
 
 
 @dataclass(slots=True)
@@ -90,6 +94,14 @@ class IntentOutcome:
     source_text: str | None = None
     offered: tuple[str, ...] = ()  # numbers the bot put in its question (code-written)
     confirm: bool = False  # the question is "Do you want me to place it?"
+    multi: bool = False  # the question stopped a multi-step message
+    # ``done`` that did not do what was asked (refused, failed, not understood): a multi-step
+    # message stops at the first one.
+    failed: bool = False
+    # ``plan``: checked against the owner's words, not run yet. ``run`` runs it; ``summary``
+    # says what it does in plain words.
+    run: Callable[[], IntentOutcome] | None = None
+    summary: str = ""
 
 
 Handler = Callable[[IntentContext, Any], IntentOutcome]
@@ -103,6 +115,8 @@ class IntentSpec:
     handler: Handler
 
     args_hint: str = "{}"  # the args_json shape in words, fed to the prompt
+    # May be one step of a multi-step message (the handler supports ``IntentContext.plan_only``).
+    plannable: bool = False
 
     def prompt_line(self) -> str:
         return f"- {self.name}: {self.description} args_json = {self.args_hint}"
