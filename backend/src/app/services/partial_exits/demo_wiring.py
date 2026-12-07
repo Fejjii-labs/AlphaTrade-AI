@@ -23,7 +23,11 @@ from sqlalchemy.orm import Session
 from app.repositories.position_exit_events import PositionExitEventRepository
 from app.schemas.common import TradeDirection
 from app.schemas.trade_plan import EntrySide
-from app.services.partial_exits.demo import OWNER_CLOSE_REASON, DemoExitRecord
+from app.services.partial_exits.demo import (
+    OWNER_CLOSE_REASON,
+    OWNER_PARTIAL_REASON,
+    DemoExitRecord,
+)
 from app.services.partial_exits.flags import BLOFIN_DEMO_VENUE
 from app.services.partial_exits.ladder import LadderRefusal
 from app.services.partial_exits.paper_terms import (
@@ -105,8 +109,27 @@ class PositionExitDemoStore:
             base=self._base,
             fills=record.fills,
             stop_moves=record.stop_moves,
-            # Only new rows take evidence: an owner close fill keeps its reason.
+            # Only new rows take evidence: an owner close fill keeps its reason, an owner
+            # partial close its reason, request and the take-profit legs it resized.
             evidence={
-                fill_id: {"reason": OWNER_CLOSE_REASON} for fill_id in record.owner_close_fill_ids
+                **{
+                    fill_id: {"reason": OWNER_CLOSE_REASON}
+                    for fill_id in record.owner_close_fill_ids
+                },
+                **_partial_evidence(record),
             },
         )
+
+
+def _partial_evidence(record: DemoExitRecord) -> dict[str, dict[str, str]]:
+    fills = {fill.fill_id: fill for fill in record.fills}
+    found: dict[str, dict[str, str]] = {}
+    for fill_id, sequence in record.partial_fills:
+        fill = fills.get(fill_id)
+        deltas = {} if fill is None else {f"{o}": str(d) for o, d in fill.leg_deltas}
+        found[fill_id] = {
+            "reason": OWNER_PARTIAL_REASON,
+            "sequence": str(sequence),
+            **{f"leg_delta_{order}": delta for order, delta in deltas.items()},
+        }
+    return found

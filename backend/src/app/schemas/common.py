@@ -329,6 +329,7 @@ class AuditEventType(StrEnum):
     # Owner stop moves and close-at-level requests (services/demo_owner_requests.py).
     DEMO_STOP_MOVE_REQUESTED = "demo_stop_move_requested"
     DEMO_CLOSE_AT_REQUESTED = "demo_close_at_requested"
+    DEMO_PARTIAL_CLOSE_REQUESTED = "demo_partial_close_requested"
     PAPER_ORDER_REJECTED = "paper_order_rejected"
     EXCHANGE_DEMO_ORDER_CREATED = "exchange_demo_order_created"
     EXCHANGE_DEMO_ORDER_FAILED = "exchange_demo_order_failed"

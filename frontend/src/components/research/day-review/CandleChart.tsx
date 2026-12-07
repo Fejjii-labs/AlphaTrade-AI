@@ -82,6 +82,17 @@ function seriesColors() {
  * container. Markers and labelled price lines are redrawn when props change; a theme switch
  * recolours the chart. The library loads in the browser only.
  */
+/**
+ * Decimals for the price scale, crosshair and price-line labels: 2 for coins priced at $10 or
+ * more, six significant figures for cheaper ones (the default of 2 shows XRP 1.69587 as 1.70).
+ */
+export function pricePrecision(candles: readonly Pick<DayReviewCandle, "low">[]): number {
+  const low = Math.min(...candles.map((c) => c.low).filter((v) => v > 0));
+  if (!Number.isFinite(low) || low >= 10) return 2;
+  // Six significant figures, as the lab and the sample data round prices: 1.69587, 0.523411.
+  return Math.min(8, 5 - Math.floor(Math.log10(low)));
+}
+
 export function CandleChart({
   candles,
   markers = NO_MARKERS,
@@ -189,6 +200,8 @@ export function CandleChart({
   useEffect(() => {
     const h = handles.current;
     if (!ready || !h) return;
+    const precision = pricePrecision(candles);
+    h.series.applyOptions({ priceFormat: { type: "price", precision, minMove: 10 ** -precision } });
     h.series.setData(
       candles.map((c) => ({ time: c.time as UTCTimestamp, open: c.open, high: c.high, low: c.low, close: c.close })),
     );

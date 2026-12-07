@@ -63,6 +63,16 @@ DEMO_SAFETY_PATHS = (
     "backend/src/app/services/safety_alerts.py",
     "backend/src/app/workers/db_storage_check.py",
 )
+# The guest demo's sample Telegram messages are written by the live formatters and the
+# partial-exit state code; a change there must re-check the committed sample.
+GUEST_TELEGRAM_SAMPLE_PATHS = (
+    "backend/src/app/services/demo_trade_telegram.py",
+    "backend/src/app/services/demo_ladder_telegram.py",
+    "backend/src/app/candidate_alerts/content.py",
+    "backend/src/app/services/partial_exits/",
+    "backend/src/app/services/guest_demo_telegram_sample.py",
+)
+GUEST_TELEGRAM_SAMPLE_TESTS = ("tests/test_guest_demo_telegram_sample.py",)
 # The agent, the model router, retrieval, guardrails and prompts (audit H-3). Their
 # tests are named after features, not files, so a changed source file selects every
 # test that imports it, found by reading the tests' imports. Nothing here is a
@@ -209,6 +219,8 @@ def select_tests(
             selected.update(SFP_TESTS)
         if path.startswith(DEMO_SAFETY_PATHS):
             selected.update(DEMO_SAFETY_TESTS)
+        if path.startswith(GUEST_TELEGRAM_SAMPLE_PATHS):
+            selected.update(GUEST_TELEGRAM_SAMPLE_TESTS)
         if path.startswith(PROMPT_PATHS):
             selected.update(PROMPT_TESTS)
         if path.startswith(AGENT_SOURCE_PATHS):

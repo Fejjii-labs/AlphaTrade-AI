@@ -25,6 +25,8 @@ from app.services.partial_exits.position import (
     rebuild_position_state,
 )
 
+_DELTA_PREFIX = "leg_delta_"
+
 
 class PositionExitEventRepository:
     def __init__(self, session: Session) -> None:
@@ -165,7 +167,20 @@ def _fill(row: PositionExitEventRow) -> ExitFill:
         quantity=_decimal(row.quantity),
         price=_decimal(row.price),
         occurred_at=_aware(row),
+        leg_deltas=_leg_deltas(row.evidence),
     )
+
+
+def _leg_deltas(evidence: object) -> tuple[tuple[int, Decimal], ...]:
+    """The take-profit leg resize an owner partial close stored with its fill, else none."""
+
+    if not isinstance(evidence, dict):
+        return ()
+    found: list[tuple[int, Decimal]] = []
+    for key, value in evidence.items():
+        if isinstance(key, str) and key.startswith(_DELTA_PREFIX):
+            found.append((int(key.removeprefix(_DELTA_PREFIX)), Decimal(str(value))))
+    return tuple(sorted(found))
 
 
 def _move(row: PositionExitEventRow) -> StopMove:

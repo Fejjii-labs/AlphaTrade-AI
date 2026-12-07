@@ -48,8 +48,7 @@ _COINS = {
     "ETHUSDT": Decimal("3050"),
     "SOLUSDT": Decimal("142"),
     "ZECUSDT": Decimal("385"),
-    "TAOUSDT": Decimal("412"),
-    "HYPEUSDT": Decimal("31.5"),
+    "XRPUSDT": Decimal("2.24"),
 }
 _SEED = 20261130
 _RANGE_START = datetime(2026, 11, 10, tzinfo=UTC)

@@ -232,6 +232,10 @@ export function exitEventText(event: JournalTradeExitEvent): string {
       : event.stop_reason === "trail" ? "Trailing stop moved" : "Stop moved";
     return `${label}: ${formatPrice(event.previous_stop)} → ${formatPrice(event.new_stop)}`;
   }
+  if (event.reason === "owner_partial" || event.reason === "owner_close") {
+    const label = event.reason === "owner_partial" ? "Part closed as you asked" : "Closed as you asked";
+    return `${label}: ${formatQuantity(event.quantity, { maximumFractionDigits: 8 })} at ${formatPrice(event.price)}`;
+  }
   const what = event.fill_kind === "target"
     ? (event.leg ? `TP${event.leg}` : "Take-profit")
     : event.fill_kind === "runner_stop" ? "Runner stop" : "Stop";

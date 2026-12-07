@@ -732,12 +732,14 @@ def _register_position_intents(registry: IntentRegistry, features: ConversationF
         IntentSpec(
             name="close_trade",
             description=(
-                "Close an open bot trade at market now, one coin or all of them. Only for an "
-                "order ('close ETH', 'get me out of SOL'), never for a question or a thought. "
+                "Close an open bot trade at market now, one coin or all of them, or a share of "
+                "one coin ('close half of ETH', 'take 30% off SOL'). Only for an order "
+                "('close ETH', 'get me out of SOL'), never for a question or a thought. "
                 "Not for a trade that is only armed (that is cancel)."
             ),
             args_model=p.CloseTradeToolArgs,
             handler=p.handle_close_trade,
+            plannable=True,
             args_hint=p.CLOSE_HINT,
         )
     )
@@ -750,6 +752,7 @@ def _register_position_intents(registry: IntentRegistry, features: ConversationF
             ),
             args_model=p.CloseAtLevelToolArgs,
             handler=p.handle_close_trade_at_level,
+            plannable=True,
             args_hint=p.CLOSE_AT_HINT,
         )
     )
@@ -762,6 +765,7 @@ def _register_position_intents(registry: IntentRegistry, features: ConversationF
             ),
             args_model=p.MoveStopToolArgs,
             handler=p.handle_move_stop,
+            plannable=True,
             args_hint=p.MOVE_STOP_HINT,
         )
     )

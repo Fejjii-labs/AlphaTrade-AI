@@ -60,14 +60,14 @@ _SAMPLES: tuple[tuple[object, ...], ...] = (
         "watch",
     ),
     (
-        "long SOL @182 sl 176 exp 4h",
+        "long SOL @144 sl 141 exp 4h",
         "SOL",
         "long",
         "level",
-        "182",
-        "176",
+        "144",
+        "141",
         "falls_to",
-        ("188", "194"),
+        ("147", "150"),
         "armed",
         None,
         20,
@@ -212,7 +212,7 @@ def _sample_alert(ctx: SeedContext, bot_id: str, *, index: int) -> TelegramTrade
     sent_at = received + timedelta(minutes=22)
     clock = sent_at.astimezone(ALERT_TIMEZONE).strftime("%a %H:%M %Z")
     args = AlertArgs(
-        coin="SOL", kind=AlertKind.PRICE_CROSS, price=Decimal("185"), direction="above"
+        coin="SOL", kind=AlertKind.PRICE_CROSS, price=Decimal("148"), direction="above"
     )
     return TelegramTradeInstructionRow(
         id=ctx.uid("telegram-instruction", index),
@@ -222,7 +222,7 @@ def _sample_alert(ctx: SeedContext, bot_id: str, *, index: int) -> TelegramTrade
         telegram_update_id=index + 1,
         telegram_message_id=None,
         received_at=received,
-        raw_text="tell me when SOL hits 185",
+        raw_text="tell me when SOL hits 148",
         parser="grammar",
         outcome="instruction",
         parsed=args.to_payload(),
@@ -230,14 +230,14 @@ def _sample_alert(ctx: SeedContext, bot_id: str, *, index: int) -> TelegramTrade
         reason="alert_sent",
         coin="SOL",
         kind=KIND_ALERT,
-        level=Decimal("185"),
+        level=Decimal("148"),
         trigger_direction="rises_to",
         plan={
             "alert": {
                 "phase": "rearm",
                 "last_sent_at": sent_at.isoformat(),
                 "sent": 1,
-                "last_message": f"🔔 SOL rose to $185\nPrice $185.06 at {clock}\nAlert done.",
+                "last_message": f"🔔 SOL rose to $148\nPrice $148.06 at {clock}\nAlert done.",
             }
         },
         expires_at=received + timedelta(hours=8),

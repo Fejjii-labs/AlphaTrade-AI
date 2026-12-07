@@ -4239,6 +4239,7 @@
           "demo_close_stuck",
           "demo_stop_move_requested",
           "demo_close_at_requested",
+          "demo_partial_close_requested",
           "paper_order_rejected",
           "exchange_demo_order_created",
           "exchange_demo_order_failed",
@@ -25862,6 +25863,18 @@
               }
             ],
             "title": "Quantity"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "'owner_close' or 'owner_partial' for a fill the owner asked for.",
+            "title": "Reason"
           },
           "stop_reason": {
             "anyOf": [

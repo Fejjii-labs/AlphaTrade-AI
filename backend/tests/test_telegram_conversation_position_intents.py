@@ -8,6 +8,7 @@ and a question or a musing only asks "Do you want me to do it?".
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -28,20 +29,27 @@ D = Decimal
 class FakeTradeControl:
     open: list[str] | None = field(default_factory=lambda: ["ETH"])
     calls: list[tuple[str, Any, str | None]] = field(default_factory=list)
+    refuse: dict[str, str] = field(default_factory=dict)  # intent name -> refusal reply
 
     def open_coins(self) -> list[str] | None:
         return self.open
 
     def close_trade(self, args: Any, *, source_key: str | None) -> ControlReply:
         self.calls.append(("close_trade", args, source_key))
+        if "close_trade" in self.refuse:
+            return ControlReply(self.refuse["close_trade"], "refused")
         return ControlReply("Closing now: ok", "close_requested")
 
     def close_at_level(self, args: Any, *, source_key: str | None) -> ControlReply:
         self.calls.append(("close_trade_at_level", args, source_key))
+        if "close_trade_at_level" in self.refuse:
+            return ControlReply(self.refuse["close_trade_at_level"], "refused")
         return ControlReply("Close at level set", "close_at_requested")
 
     def move_stop(self, args: Any, *, source_key: str | None) -> ControlReply:
         self.calls.append(("move_stop", args, source_key))
+        if "move_stop" in self.refuse:
+            return ControlReply(self.refuse["move_stop"], "refused")
         return ControlReply("Stop moved", "stop_move_requested")
 
 
@@ -242,3 +250,169 @@ def test_the_flag_off_leaves_the_intent_unknown_to_the_brain() -> None:
     chat, control = chat_with(enabled=False)
     reply = chat.say("close ETH", close(coin="ETH"))
     assert control.calls == [] and reply  # an unknown intent is answered, never run
+
+
+# --------------------------------------------------------------------------- several steps
+
+
+def steps(*pairs: tuple[str, dict[str, Any]]) -> str:
+    """A brain answer with an ordered list of intents from one message."""
+
+    return json.dumps(
+        {
+            "action": "execute",
+            "intent": None,
+            "args_json": None,
+            "reply": None,
+            "steps": [{"intent": name, "args_json": json.dumps(args)} for name, args in pairs],
+        }
+    )
+
+
+HALF_THEN_BE = steps(
+    ("close_trade", {"coin": "ETH", "all_trades": False, "fraction": "0.5"}),
+    ("move_stop", {"coin": "ETH", "breakeven": True}),
+)
+
+
+def test_two_steps_run_in_order_and_the_owner_gets_one_reply() -> None:
+    chat, control = chat_with()
+    reply = chat.say("close half of ETH and move the stop to break-even", HALF_THEN_BE)
+    assert [name for name, _, _ in control.calls] == ["close_trade", "move_stop"]
+    assert control.calls[0][1].fraction == D("0.5") and control.calls[1][1].breakeven is True
+    assert reply == "Closing now: ok\n\nStop moved"
+    assert len(chat.replier.sent) == 1  # exactly one message for the whole request
+
+
+def test_the_steps_are_run_without_a_confirmation_step() -> None:
+    chat, control = chat_with()
+    chat.say("take a third off ETH and put the stop at 3150", steps(
+        ("close_trade", {"coin": "ETH", "all_trades": False, "fraction": "0.3333"}),
+        ("move_stop", {"coin": "ETH", "stop": "3150"}),
+    ))  # fmt: skip
+    assert chat.pending is None and len(control.calls) == 2
+    third = control.calls[0][1].fraction
+    assert abs(third - D(1) / D(3)) < D("0.000001")  # a third is read from "a third", not the model
+    assert control.calls[1][1].stop == D("3150")
+
+
+def test_the_run_stops_at_the_first_step_that_is_refused() -> None:
+    control = FakeTradeControl(refuse={"close_trade": "I can't close half of ETH: too small."})
+    chat, _ = chat_with(control)
+    reply = chat.say("close half of ETH and move the stop to break-even", HALF_THEN_BE)
+    assert [name for name, _, _ in control.calls] == ["close_trade"]  # the stop was not touched
+    assert reply == (
+        "I can't close half of ETH: too small.\n\n"
+        "I stopped there, so I haven't done: move the ETH stop to break-even."
+    )
+
+
+def test_a_refused_second_step_keeps_what_the_first_did() -> None:
+    control = FakeTradeControl(refuse={"move_stop": "Not moved: not tighter than the stop."})
+    chat, _ = chat_with(control)
+    reply = chat.say("close half of ETH and move the stop to break-even", HALF_THEN_BE)
+    assert [name for name, _, _ in control.calls] == ["close_trade", "move_stop"]
+    assert reply == "Closing now: ok\n\nNot moved: not tighter than the stop."
+
+
+def test_every_step_is_checked_before_the_first_one_runs() -> None:
+    chat, control = chat_with()
+    # The model invents a stop price the owner never wrote: the second step asks, and the
+    # first (which is fine) has NOT run yet, so nothing is half done.
+    reply = chat.say("close half of ETH and tighten the stop", steps(
+        ("close_trade", {"coin": "ETH", "all_trades": False, "fraction": "0.5"}),
+        ("move_stop", {"coin": "ETH", "stop": "3160"}),
+    ))  # fmt: skip
+    assert reply.startswith("Where should the ETH stop go?") and control.calls == []
+    pending = chat.pending
+    assert pending is not None and pending.intent == "move_stop" and pending.multi
+    # The answer finishes both steps: the share is still read from the first message.
+    chat.say("3150", steps(
+        ("close_trade", {"coin": "ETH", "all_trades": False, "fraction": "0.5"}),
+        ("move_stop", {"coin": "ETH", "stop": "3150"}),
+    ))  # fmt: skip
+    assert [name for name, _, _ in control.calls] == ["close_trade", "move_stop"]
+    assert control.calls[0][1].fraction == D("0.5") and control.calls[1][1].stop == D("3150")
+    assert chat.pending is None
+
+
+def test_two_open_coins_and_none_named_asks_which_before_anything_runs() -> None:
+    chat, control = chat_with(FakeTradeControl(open=["ETH", "SOL"]))
+    reply = chat.say("close half and move the stop to break-even", steps(
+        ("close_trade", {"all_trades": False, "fraction": "0.5"}),
+        ("move_stop", {"breakeven": True}),
+    ))  # fmt: skip
+    assert reply == "Which coin? You have ETH, SOL open." and control.calls == []
+
+
+def test_the_share_is_the_owners_even_inside_a_chain() -> None:
+    chat, control = chat_with()
+    reply = chat.say("close ETH and move the stop to break-even", steps(
+        ("close_trade", {"coin": "ETH", "all_trades": False, "fraction": "0.5"}),
+        ("move_stop", {"coin": "ETH", "breakeven": True}),
+    ))  # fmt: skip
+    assert reply.startswith("Close all of ETH, or part of it?") and control.calls == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "should I close half of ETH and move the stop to break-even?",
+        "thinking about closing half of ETH and moving the stop to break-even",
+    ],
+)
+def test_a_question_or_a_thought_about_a_chain_runs_nothing(text: str) -> None:
+    chat, control = chat_with()
+    reply = chat.say(text, HALF_THEN_BE)
+    assert reply == "I haven't changed anything. If you want those, tell me as a request."
+    assert control.calls == [] and chat.pending is None
+
+
+def test_a_negated_chain_runs_nothing() -> None:
+    chat, control = chat_with()
+    reply = chat.say("don't close half of ETH and move the stop to break-even", HALF_THEN_BE)
+    assert reply == "Understood, nothing changed." and control.calls == []
+
+
+def test_only_closing_and_stop_steps_can_be_chained() -> None:
+    chat, control = chat_with()
+    reply = chat.say("close half of ETH and long SOL now", steps(
+        ("close_trade", {"coin": "ETH", "all_trades": False, "fraction": "0.5"}),
+        ("trade", {"side": "long", "coin": "SOL", "entry": "now"}),
+    ))  # fmt: skip
+    assert reply.startswith("I can chain closing, closing at a price and moving a stop")
+    assert control.calls == []
+
+
+def test_an_unknown_step_does_nothing_at_all() -> None:
+    chat, control = chat_with()
+    reply = chat.say("close half of ETH and do magic", steps(
+        ("close_trade", {"coin": "ETH", "all_trades": False, "fraction": "0.5"}),
+        ("teleport", {}),
+    ))  # fmt: skip
+    assert reply.startswith("I couldn't work that out") and control.calls == []
+
+
+def test_a_list_of_one_step_is_just_that_intent() -> None:
+    chat, control = chat_with()
+    chat.say("close half of ETH", steps(
+        ("close_trade", {"coin": "ETH", "all_trades": False, "fraction": "0.5"}),
+    ))  # fmt: skip
+    assert [name for name, _, _ in control.calls] == ["close_trade"]
+
+
+def test_at_most_four_steps_are_accepted() -> None:
+    from app.telegram_conversation.brain import BrainDecision
+
+    one = {"intent": "move_stop", "args_json": "{}"}
+    ok = {"action": "execute", "intent": None, "args_json": None, "reply": None, "steps": [one] * 4}
+    BrainDecision.model_validate(ok)
+    with pytest.raises(ValueError):
+        BrainDecision.model_validate({**ok, "steps": [one] * 5})
+
+
+def test_a_replayed_message_records_each_step_once() -> None:
+    chat, control = chat_with()
+    chat.say("close half of ETH and move the stop to break-even", HALF_THEN_BE)
+    keys = [key for _, _, key in control.calls]
+    assert keys[0] == keys[1] and keys[0] is not None  # one update id; the audit types differ

@@ -91,6 +91,7 @@ from uuid import UUID
 from app.core.config import Settings
 from app.schemas.common import TradeDirection
 from app.services.partial_exits.flags import BLOFIN_DEMO_VENUE, partial_exits_enabled
+from app.services.partial_exits.owner_partial import plan_leg_resize, size_partial_close
 from app.services.partial_exits.paper_terms import PartialExitTerms
 from app.services.partial_exits.position import (
     ExitFill,
@@ -113,7 +114,8 @@ STOP_ONLY_HOLD_REASONS: frozenset[str] = frozenset(
     {"kill_switch_active", "worker_paused", "daily_loss_lock"}
 )
 _SUFFIX = re.compile(
-    r"(?:t(?P<leg>[1-9][0-9]?)|r(?P<rleg>[1-9][0-9]?)|(?P<owner>c)|x)n(?P<attempt>[0-9]{1,3})"
+    r"(?:t(?P<leg>[1-9][0-9]?)|r(?P<rleg>[1-9][0-9]?)|(?P<owner>c)|p(?P<pseq>[1-9][0-9]{0,2})|x)"
+    r"n(?P<attempt>[0-9]{1,3})"
 )
 # A resting limit that is cancelled or refilled by anything but us is replaced at most
 # this many times per leg; after that the leg falls back to the cycle check.
@@ -123,6 +125,14 @@ MAX_RESTING_ATTEMPTS = 3
 # management goes on throughout.
 MAX_OWNER_CLOSE_ATTEMPTS = 5
 OWNER_CLOSE_REASON = "owner_close"
+# Owner partial close (Telegram "close half of ETH"): one reduce-only market order per
+# request, client id ``...p<request sequence>n<attempt>``. Its fills are recorded as ``stop``
+# fills with this reason (and the leg resize) in their evidence.
+OWNER_PARTIAL_REASON = "owner_partial"
+# An unsent partial close expires (the owner meant "now"; it must not fire an hour later),
+# a send that raised is tried this many times, a sent order never expires.
+PARTIAL_CLOSE_EXPIRES = timedelta(minutes=5)
+MAX_PARTIAL_CLOSE_FAILURES = 3
 # Owner stop moves (Telegram, docs/plans/2026-12-07-telegram-control-gate.md A3) are
 # keyed ``owner:<request sequence>``. They are stored with the existing ``breakeven`` /
 # ``trail`` reasons (the table's CHECK lists only those; widening it is a migration).
@@ -138,6 +148,37 @@ class OwnerStopTarget:
     stop: Decimal | None
     breakeven: bool
     requested_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerPartialTarget:
+    """One owner partial close request not yet answered: a share (0 < f < 1) of what is open."""
+
+    sequence: int
+    fraction: Decimal
+    requested_at: datetime
+    failures: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class PartialReport:
+    """What the step did about the oldest open partial close request.
+
+    done      - BloFin filled our order (``quantity`` contracts at ``price``), recorded;
+    sent      - our order was accepted this step (its fill is read next step);
+    failed    - the send raised (it may still have landed: read back next step);
+    waiting   - a resting target would not cancel / the position could not be re-read;
+    mismatch  - the venue position differs from the record: nothing sent;
+    refused   - will not be done (``reason``): too small, would leave dust, expired, ...
+    """
+
+    sequence: int
+    status: Literal["done", "sent", "failed", "waiting", "mismatch", "refused"]
+    reason: str = ""
+    quantity: Decimal = Decimal("0")
+    price: Decimal | None = None
+    cancelled: tuple[str, ...] = ()
+    alerts: tuple[str, ...] = ()
 
 
 def _after_moves(state: PositionExitState, at: datetime) -> datetime:
@@ -295,6 +336,8 @@ class DemoExitRecord:
     stop_moves: tuple[StopMove, ...] = ()
     # Fills of the owner's close (recorded as ``stop`` fills with this reason).
     owner_close_fill_ids: frozenset[str] = frozenset()
+    # Fills of an owner partial close: (fill id, request sequence).
+    partial_fills: tuple[tuple[str, int], ...] = ()
 
 
 class DemoExitStore(Protocol):
@@ -334,6 +377,11 @@ class DemoStepReport:
     # Resting target orders the owner close cancelled this step (they never count
     # toward MAX_RESTING_ATTEMPTS: the caller passes them back as excluded).
     owner_cancelled: tuple[str, ...] = ()
+    # The owner partial close this step worked on (None when none is open).
+    partial: PartialReport | None = None
+    # Resting targets cancelled because they were larger than their leg (never counted as
+    # failed resting attempts; the caller records and passes them back like ``owner_cancelled``).
+    resized_cancelled: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -388,11 +436,16 @@ class GovernedDemoPartialExitManager:
         owner_attempts: int = 0,
         owner_cancelled_resting: frozenset[str] = frozenset(),
         owner_stops: Sequence[OwnerStopTarget] = (),
+        owner_partials: Sequence[OwnerPartialTarget] = (),
+        partial_blocked: str | None = None,
     ) -> DemoStepReport:
         """One step. ``owner_attempts``: sends of the open close request so far (accepted
         or raised). ``owner_cancelled_resting``: resting orders earlier owner closes
         cancelled, which never count as failed resting attempts. ``owner_stops``: the
-        owner's stop move requests (applied only where they tighten)."""
+        owner's stop move requests (applied only where they tighten). ``owner_partials``:
+        the owner's open partial close requests, oldest first; the oldest is worked on
+        (never while a full close is requested). ``partial_blocked``: a reason the caller
+        knows the partial close must not run (it is then refused with that reason)."""
         self.owner_skips = ()
         if not partial_exits_enabled(self._settings, BLOFIN_DEMO_VENUE):
             return DemoStepReport("disabled")
@@ -415,6 +468,7 @@ class GovernedDemoPartialExitManager:
         leg_of: dict[str, int | None] = {}
         resting_ids: set[str] = set()
         owner_ids: set[str] = set()
+        partial_of: dict[str, int] = {}
         for order in orders:
             if not order.client_order_id.startswith(prefix):
                 return self._hold_with_stop(command_id, long, recorded, orders, "unexplained_order")
@@ -434,11 +488,19 @@ class GovernedDemoPartialExitManager:
                 resting_ids.add(order.order_id)
             if match["owner"]:
                 owner_ids.add(order.order_id)
+            if match["pseq"]:
+                partial_of[order.order_id] = int(match["pseq"])
 
         owner_fills: set[str] = set(record.owner_close_fill_ids)
+        partial_fills: dict[str, int] = dict(record.partial_fills)
 
         def recorded_with(fills: tuple[ExitFill, ...]) -> DemoExitRecord:
-            return replace(record, fills=fills, owner_close_fill_ids=frozenset(owner_fills))
+            return replace(
+                record,
+                fills=fills,
+                owner_close_fill_ids=frozenset(owner_fills),
+                partial_fills=tuple(sorted(partial_fills.items())),
+            )
 
         filled_ids = tuple(order.order_id for order in orders if order.filled > 0)
         venue_fills = self._venue.exit_fills(filled_ids) if filled_ids else ()
@@ -448,18 +510,26 @@ class GovernedDemoPartialExitManager:
                 return self._hold_with_stop(command_id, long, recorded, orders, "unexplained_fill")
             leg = leg_of[venue_fill.order_id]
             is_owner_fill = venue_fill.order_id in owner_ids
+            fill_id = f"demo:{venue_fill.order_id}:{venue_fill.trade_id}"
+            deltas: tuple[tuple[int, Decimal], ...] = ()
+            if venue_fill.order_id in partial_of:
+                if any(item.fill_id == fill_id for item in state.fills):
+                    continue  # recorded already; its resize is stored with it
+                if terms.limits is not None:
+                    deltas = plan_leg_resize(state, venue_fill.quantity, terms.limits)
             fill = ExitFill(
-                fill_id=f"demo:{venue_fill.order_id}:{venue_fill.trade_id}",
+                fill_id=fill_id,
                 # The owner's close is recorded as a stop fill; its reason is in evidence.
                 kind="target"
                 if leg is not None
                 else "stop"
-                if is_owner_fill or state.pending_target_legs()
+                if is_owner_fill or venue_fill.order_id in partial_of or state.pending_target_legs()
                 else "runner_stop",
                 leg_order=leg,
                 quantity=venue_fill.quantity,
                 price=venue_fill.price,
                 occurred_at=venue_fill.occurred_at,
+                leg_deltas=deltas,
             )
             outcome = apply_fill(state, fill)
             if outcome.status == "refused":
@@ -469,6 +539,8 @@ class GovernedDemoPartialExitManager:
                 )
             if is_owner_fill and outcome.status == "applied":
                 owner_fills.add(fill.fill_id)
+            if venue_fill.order_id in partial_of and outcome.status == "applied":
+                partial_fills[fill.fill_id] = partial_of[venue_fill.order_id]
             state = outcome.state
         record = recorded_with(state.fills)
         # A resting target is meant to be live; only a market close in flight holds.
@@ -518,6 +590,31 @@ class GovernedDemoPartialExitManager:
             held_quantity = attempt_owner.held
             if attempt_owner.kind in ("sent", "failed"):
                 return self._after_owner_send(attempt_owner, state, long=long)
+        mark = self._venue.mark_price()
+        stop = state.current_stop
+        attempt_partial: PartialReport | None = None
+        partial_cancelled: frozenset[str] = frozenset()
+        if owner_partials and not close_requested:
+            attempt_partial, partial_cancelled, held_quantity = self._owner_partial(
+                state,
+                owner_partials[0],
+                orders,
+                live_resting,
+                terms=terms,
+                held_quantity=held_quantity,
+                prefix=prefix,
+                long=long,
+                crossed=_crossed(mark, stop, long=long),
+                evaluated_at=evaluated_at,
+                blocked=partial_blocked,
+                command_id=command_id,
+                recorded_fill_ids=frozenset(
+                    fid for fid, seq in partial_fills.items() if seq == owner_partials[0].sequence
+                ),
+            )
+            live_resting = [o for o in live_resting if o.order_id not in partial_cancelled]
+            if attempt_partial.status in ("sent", "failed"):
+                return self._after_partial_send(attempt_partial, state, long=long)
         reason = hold
         stop_size = state.remaining_quantity
         if held_quantity != state.remaining_quantity:
@@ -525,16 +622,16 @@ class GovernedDemoPartialExitManager:
             # Never more than the venue holds on our side; flat or flipped
             # leaves nothing of ours to reduce.
             stop_size = min(held_quantity, state.remaining_quantity)
-        mark = self._venue.mark_price()
-        stop = state.current_stop
         attempts: dict[int | None, int] = {}
         for order_id, leg in leg_of.items():
-            if order_id not in owner_ids:  # owner closes count their own attempts
-                attempts[leg] = attempts.get(leg, 0) + 1
+            if order_id not in owner_ids and order_id not in partial_of:
+                attempts[leg] = attempts.get(leg, 0) + 1  # owner orders count their own
 
         # A close request that sent nothing this step falls through to the normal step:
         # the crossed stop, the targets and the backup stop keep protecting the position.
         pre_alerts: tuple[str, ...] = attempt_owner.alerts if attempt_owner else ()
+        if attempt_partial is not None:
+            pre_alerts += attempt_partial.alerts
         pre_placed: tuple[str, ...] = ()
         resting_legs: set[int] = set()
         if live_resting and (held_quantity <= 0 or _crossed(mark, stop, long=long)):
@@ -545,6 +642,22 @@ class GovernedDemoPartialExitManager:
                 live_resting = [o for o in live_resting if o.order_id not in cancelled]
                 held_quantity = self._reread_held(long, held_quantity)
                 stop_size = min(stop_size, held_quantity)
+        # A resting target larger than its leg now (an owner partial close shrank the leg, and
+        # the cancel before it did not land or the worker stopped between the two) must never
+        # stand: it is cancelled here and rested again at the right size below.
+        resized_cancelled: frozenset[str] = frozenset()
+        oversized = [
+            order
+            for order in live_resting
+            if (leg := leg_of[order.order_id]) is not None
+            and order.size - order.filled > state.leg_open(leg)
+        ]
+        if oversized:
+            resized_cancelled, resize_alerts = self._cancel_resting(oversized)
+            pre_alerts += resize_alerts
+            live_resting = [o for o in live_resting if o.order_id not in resized_cancelled]
+            if resized_cancelled:
+                held_quantity = self._reread_held(long, held_quantity)
         resting_legs.update(
             leg for order in live_resting if (leg := leg_of[order.order_id]) is not None
         )
@@ -566,6 +679,9 @@ class GovernedDemoPartialExitManager:
             if (
                 self._resting_targets
                 and attempt_owner is None  # the owner close cancels them; never re-rest them
+                # A partial close that has not been sent (or not read back) cancelled them
+                # for the old size: they come back once it is done or refused.
+                and (attempt_partial is None or attempt_partial.status in ("done", "refused"))
                 and reason in (None, *STOP_ONLY_HOLD_REASONS)
             ):
                 # Placing a resting target only reduces the position, so the kill switch,
@@ -579,7 +695,7 @@ class GovernedDemoPartialExitManager:
                     command_id=command_id,
                     prefix=prefix,
                     live_resting=live_resting,
-                    excluded=owner_cancelled_resting,
+                    excluded=owner_cancelled_resting | resized_cancelled | partial_cancelled,
                 )
                 pre_alerts += resting_alerts
                 pre_placed += resting_placed
@@ -598,7 +714,7 @@ class GovernedDemoPartialExitManager:
                             self.close_client_id(
                                 command_id, f"t{leg_order}", attempts.get(leg_order, 0)
                             ),
-                            ladder_leg.quantity - state.leg_filled(leg_order),
+                            state.leg_open(leg_order),
                         )
                     )
         placed, alerts = self._place(closes, close_side)
@@ -623,6 +739,8 @@ class GovernedDemoPartialExitManager:
             placed,
             owner_kind,
             owner_cancelled=owner_cancelled,
+            partial=attempt_partial,
+            resized_cancelled=tuple(sorted(resized_cancelled)),
         )
 
     def _after_owner_send(
@@ -654,6 +772,170 @@ class GovernedDemoPartialExitManager:
             owner_sent=owner.placed,
             owner_cancelled=tuple(sorted(owner.cancelled)),
         )
+
+    def _after_partial_send(
+        self, partial: PartialReport, state: PositionExitState, *, long: bool
+    ) -> DemoStepReport:
+        """Our partial close order was sent (or may have been): no other close this step.
+
+        The backup stop is still placed if missing and only tightened, as after an owner
+        close. Its size is -1 (the whole position), which BloFin shrinks with the position,
+        so it covers what is left without being amended."""
+
+        placed: tuple[str, ...] = ()
+        alerts = partial.alerts
+        if self._backup_stop:
+            try:
+                crossed = _crossed(self._venue.mark_price(), state.current_stop, long=long)
+            except Exception:
+                crossed = False
+            if not crossed:
+                synced, failed = self._sync_backup_stop(state.current_stop, long=long)
+                placed, alerts = placed + synced, alerts + failed
+        reason = "owner_partial_sent" if partial.status == "sent" else "owner_partial_send_failed"
+        return DemoStepReport("managed", reason, alerts, placed, partial=partial)
+
+    def _owner_partial(
+        self,
+        state: PositionExitState,
+        request: OwnerPartialTarget,
+        orders: Sequence[VenueCloseOrder],
+        live_resting: Sequence[VenueCloseOrder],
+        *,
+        terms: PartialExitTerms,
+        held_quantity: Decimal,
+        prefix: str,
+        long: bool,
+        crossed: bool,
+        evaluated_at: datetime | None,
+        blocked: str | None,
+        command_id: UUID,
+        recorded_fill_ids: frozenset[str] = frozenset(),
+    ) -> tuple[PartialReport, frozenset[str], Decimal]:
+        """Work on the oldest open partial close request. Returns (what happened, resting
+        targets cancelled for it, the venue position on our side now).
+
+        Called only with no close of ours in flight and no full close requested. The order of
+        events is chosen so the targets never stand larger than the position:
+
+        1. Read back: an order of ours for this request that filled is the answer (its fills
+           are already folded, with the legs resized); one that filled nothing counts as a
+           failed try. Nothing is ever sent for a request that has an order that filled.
+        2. Not sent yet: refuse when told to (``blocked``), when it has expired, when the stop
+           is crossed (the stop closes everything), or when the share cannot be sized (zero,
+           under the minimum, leaves dust, is all of it). Wait when the venue position is not
+           the recorded remainder.
+        3. Cancel our resting targets, read the position again (a target may have filled
+           meanwhile: then nothing is sent), and send ONE reduce-only market order for the
+           rounded-down size. The next step reads its fill, resizes the legs and rests the
+           targets again at their new size.
+        """
+
+        sequence = request.sequence
+        mine = [
+            o
+            for o in orders
+            if (m := _SUFFIX.fullmatch(o.client_order_id.removeprefix(prefix))) is not None
+            and m["pseq"] == str(sequence)
+        ]
+        filled = [o for o in mine if o.filled > 0]
+        if not filled and recorded_fill_ids:
+            # Our order for this request filled and was recorded, but the venue no longer
+            # lists it (read window): the stored fills are the answer; never send again.
+            fills = [f for f in state.fills if f.fill_id in recorded_fill_ids]
+            got = sum((f.quantity for f in fills), Decimal("0"))
+            weighted = sum((f.quantity * f.price for f in fills), Decimal("0"))
+            return (
+                PartialReport(
+                    sequence, "done", quantity=got, price=weighted / got if got > 0 else None
+                ),
+                frozenset(),
+                held_quantity,
+            )
+        if filled:
+            total = sum((o.filled for o in filled), Decimal("0"))
+            ids = {o.order_id for o in filled}
+            fills = [
+                f
+                for f in state.fills
+                if f.fill_id.split(":")[1:2] and f.fill_id.split(":")[1] in ids
+            ]
+            weighted = sum((f.quantity * f.price for f in fills), Decimal("0"))
+            got = sum((f.quantity for f in fills), Decimal("0"))
+            price = weighted / got if got > 0 else None
+            return (
+                PartialReport(sequence, "done", quantity=total, price=price),
+                frozenset(),
+                held_quantity,
+            )
+
+        def refused(why: str) -> tuple[PartialReport, frozenset[str], Decimal]:
+            return PartialReport(sequence, "refused", why), frozenset(), held_quantity
+
+        if blocked is not None:
+            return refused(blocked)
+        if (
+            request.failures >= MAX_PARTIAL_CLOSE_FAILURES
+            or len(mine) >= MAX_PARTIAL_CLOSE_FAILURES
+        ):
+            return refused("send_failed")
+        if evaluated_at is not None and evaluated_at - request.requested_at > PARTIAL_CLOSE_EXPIRES:
+            return refused("expired")
+        if crossed:
+            return PartialReport(sequence, "waiting", "stop_crossed"), frozenset(), held_quantity
+        if terms.limits is None:
+            return refused("limits_unknown")
+        remaining = state.remaining_quantity
+        if held_quantity != remaining:
+            return PartialReport(sequence, "mismatch"), frozenset(), held_quantity
+        sized = size_partial_close(
+            remaining=remaining, fraction=request.fraction, limits=terms.limits
+        )
+        if sized.quantity is None:
+            return refused(sized.refusal or "no_size")
+        attempt = max((_attempt_number(prefix, o.client_order_id) for o in mine), default=-1) + 1
+        if attempt > MAX_ATTEMPT_NUMBER:
+            return refused("send_failed")
+        alerts: tuple[str, ...] = ()
+        cancelled: frozenset[str] = frozenset()
+        if live_resting:
+            cancelled, alerts = self._cancel_resting(live_resting)
+            if len(cancelled) != len(live_resting):
+                waiting = PartialReport(
+                    sequence,
+                    "waiting",
+                    "targets_not_cancelled",
+                    cancelled=tuple(sorted(cancelled)),
+                    alerts=alerts,
+                )
+                return waiting, cancelled, held_quantity
+            try:
+                quantity = self._venue.position_quantity()
+            except Exception:
+                waiting = PartialReport(
+                    sequence,
+                    "waiting",
+                    "position_unreadable",
+                    cancelled=tuple(sorted(cancelled)),
+                    alerts=alerts,
+                )
+                return waiting, cancelled, held_quantity
+            held_quantity = quantity if long else -quantity
+            if held_quantity != remaining:
+                mismatch = PartialReport(
+                    sequence, "mismatch", cancelled=tuple(sorted(cancelled)), alerts=alerts
+                )
+                return mismatch, cancelled, held_quantity
+        client_id = self.close_client_id(command_id, f"p{sequence}", attempt)
+        _placed, failed = self._place([(client_id, sized.quantity)], "sell" if long else "buy")
+        report = PartialReport(
+            sequence,
+            "failed" if failed else "sent",
+            quantity=sized.quantity,
+            cancelled=tuple(sorted(cancelled)),
+            alerts=(*alerts, *failed),
+        )
+        return report, cancelled, held_quantity
 
     def _sync_backup_stop(
         self, stop: Decimal, *, long: bool
@@ -699,6 +981,7 @@ class GovernedDemoPartialExitManager:
                 and match["leg"] is None
                 and match["rleg"] is None
                 and match["owner"] is None
+                and match["pseq"] is None
             ):
                 attempt += 1
         client_id = self.close_client_id(command_id, "x", attempt)
@@ -847,7 +1130,7 @@ class GovernedDemoPartialExitManager:
                 continue
             ours = [o for o in orders if self._resting_leg(prefix, o) == leg_order]
             tries = sum(1 for o in ours if o.order_id not in excluded)
-            size = ladder_leg.quantity - state.leg_filled(leg_order)
+            size = state.leg_open(leg_order)
             if size <= 0 or committed + size > held_quantity:
                 continue
             attempt = max((_attempt_number(prefix, o.client_order_id) for o in ours), default=-1)
