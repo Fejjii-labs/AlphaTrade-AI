@@ -77,6 +77,10 @@ test("guest demo: login, populated dashboard, main pages", async ({ page }) => {
 
   await page.goto("/autonomous");
   await expect(page.getByTestId("bot-readonly-note")).toBeVisible();
+  // Price source: a labelled sample, on Binance after a sample switch to Bybit and back.
+  await expect(page.getByTestId("price-source-simulation")).toBeVisible();
+  await expect(page.getByTestId("price-source-now")).toHaveText("Binance");
+  await expect(page.getByTestId("price-source-switches").locator("li")).toHaveCount(2);
   await expectCalmPage(page, blocked);
 
   await page.goto("/settings");

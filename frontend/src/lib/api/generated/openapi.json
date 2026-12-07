@@ -45642,6 +45642,164 @@
         "title": "PreflightReport",
         "type": "object"
       },
+      "PriceSourceSwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "coins": {
+            "description": "Coins that moved when only some did (to 'mixed'); empty means all coins.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Coins",
+            "type": "array"
+          },
+          "from_source": {
+            "enum": [
+              "binance",
+              "bybit",
+              "mixed",
+              "paused"
+            ],
+            "title": "From Source",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "banned",
+                  "rate_limited",
+                  "unreachable",
+                  "recovered",
+                  "restart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "to_source": {
+            "enum": [
+              "binance",
+              "bybit",
+              "mixed",
+              "paused"
+            ],
+            "title": "To Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "from_source",
+          "to_source"
+        ],
+        "title": "PriceSourceSwitch",
+        "type": "object"
+      },
+      "PriceSourceView": {
+        "additionalProperties": false,
+        "properties": {
+          "backup_coins": {
+            "description": "Coins read from Bybit while the state is 'mixed'.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Backup Coins",
+            "type": "array"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The worker's last report, also when it is too old to trust.",
+            "title": "Checked At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "banned",
+                  "rate_limited",
+                  "unreachable",
+                  "recovered",
+                  "restart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the bot is on the backup (or paused); null on Binance.",
+            "title": "Reason"
+          },
+          "simulation": {
+            "default": false,
+            "description": "Guest demo: sample data, not real.",
+            "title": "Simulation",
+            "type": "boolean"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "binance",
+                  "bybit",
+                  "mixed",
+                  "paused"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "unknown",
+                "type": "string"
+              }
+            ],
+            "description": "'unknown' when the worker has not reported recently: never a guess.",
+            "title": "State"
+          },
+          "switches": {
+            "description": "The last few switches, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/PriceSourceSwitch"
+            },
+            "title": "Switches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "PriceSourceView",
+        "type": "object"
+      },
       "PriorityFactor": {
         "additionalProperties": false,
         "description": "A single explainable contributor to an item's priority score.",
@@ -68669,6 +68827,32 @@
           }
         ],
         "summary": "Ask the bot to close one open demo ladder trade now",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
+    "/autonomous/price-source": {
+      "get": {
+        "operationId": "get_price_source_autonomous_price_source_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceSourceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Which price source the bot reads (read-only)",
         "tags": [
           "autonomous-trading"
         ]

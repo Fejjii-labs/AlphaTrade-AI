@@ -1320,6 +1320,32 @@ export interface TelegramInstructionsView {
   example: TelegramExchangeLine[];
 }
 
+/** Which venue the bot reads prices from ("mixed": some coins on the Bybit backup). */
+export type PriceSourceState = "binance" | "bybit" | "mixed" | "paused";
+export type PriceSourceReason = "banned" | "rate_limited" | "unreachable" | "recovered" | "restart";
+
+/** One switch between price sources (newest first in `PriceSourceView.switches`). */
+export interface PriceSourceSwitch {
+  at: string;
+  from_source: PriceSourceState;
+  to_source: PriceSourceState;
+  reason?: PriceSourceReason | null;
+  /** Coins that moved when only some did; empty means all coins. */
+  coins?: string[];
+}
+
+/** GET /autonomous/price-source: the worker's report, or a guest sandbox's sample. */
+export interface PriceSourceView {
+  /** "unknown" when the worker has not reported recently (never a guess). */
+  state: PriceSourceState | "unknown";
+  since?: string | null;
+  reason?: PriceSourceReason | null;
+  backup_coins?: string[];
+  checked_at?: string | null;
+  simulation?: boolean;
+  switches?: PriceSourceSwitch[];
+}
+
 /** Journal-trade totals for one strategy (GET /autonomous/strategy-stats). */
 export interface StrategyTradeStats {
   closed_trades: number;
