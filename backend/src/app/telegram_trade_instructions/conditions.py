@@ -131,6 +131,7 @@ def watch_conditions(
             no_spike=True,
             close_timeframe=conditions.close_timeframe,
             close_direction=conditions.close_direction,
+            data=conditions.data,
         )
     return conditions if conditions.any else None
 

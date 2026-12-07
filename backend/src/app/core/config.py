@@ -284,6 +284,28 @@ class Settings(BaseSettings):
     # attached, claimed at arming; BloFin fills it when touched. Off by default:
     # every level is then watched by the bot (Option 1). docs/blofin_trigger_orders.md.
     telegram_trade_venue_triggers_enabled: bool = False
+    # Exchange-data conditions in Telegram instructions (funding, open interest change,
+    # long/short ratio, CVD; owner request 7 Dec 2026). Off by default. Read from the
+    # perpetual evidence venues (Binance USD-M, Bybit failover) through the shared
+    # Binance budget and REST gate, only for coins with a tracked condition, every
+    # telegram_market_conditions_refresh_seconds. docs/telegram_market_conditions.md.
+    telegram_market_conditions_enabled: bool = False
+    telegram_market_conditions_refresh_seconds: int = Field(default=60, ge=30, le=300)
+    # Telegram market alerts (owner request, 7 Dec 2026): "tell me when SOL hits 145",
+    # "notify me when volume spikes on HYPE", "alert me when BTC reaches support".
+    # Notify only, never trades. Off by default. Separate from TELEGRAM_ALERTS_ENABLED,
+    # which gates outbound alert delivery and is already on where delivery runs.
+    telegram_market_alerts_enabled: bool = False
+    # Repeating ("every time") alerts send at most one message per cooldown.
+    telegram_alert_cooldown_minutes: int = Field(default=30, ge=1, le=1440)
+    # Volume spike / dry-up: a closed candle's volume against its prior N-candle mean.
+    telegram_alert_volume_timeframe: Literal["1m", "5m"] = "5m"
+    telegram_alert_volume_lookback: int = Field(default=20, ge=5, le=25)
+    telegram_alert_volume_spike_ratio: Decimal = Field(default=Decimal("3"), gt=1, le=20)
+    telegram_alert_volume_dry_ratio: Decimal = Field(default=Decimal("0.5"), gt=0, lt=1)
+    # Support/resistance: price within this percent of the nearest structure level.
+    telegram_alert_level_timeframe: Literal["1h", "2h", "4h"] = "1h"
+    telegram_alert_level_proximity_percent: Decimal = Field(default=Decimal("0.3"), gt=0, le=2)
     email_alerts_enabled: bool = False
 
     # Interactive provider voice stays unavailable without a verified finite

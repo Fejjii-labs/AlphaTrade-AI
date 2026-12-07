@@ -7,11 +7,13 @@ Telegram exchange built from those rows. List and cancel commands are not shown.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal, cast
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -19,10 +21,15 @@ from app.core.guest_sandbox import organization_is_guest
 from app.db.telegram_trade_instructions import TelegramTradeInstructionRow
 from app.schemas.telegram_instructions import (
     InstructionCardState,
+    TelegramAlertItem,
     TelegramExchangeLine,
     TelegramInstructionItem,
     TelegramInstructionsView,
 )
+from app.services.guest_demo_seed_telegram import DATA_SAMPLE_MESSAGE
+from app.telegram_trade_instructions.alert_store import alert_card_items
+from app.telegram_trade_instructions.alerts import KIND_ALERT
+from app.telegram_trade_instructions.market_conditions import describe_payload
 
 CARD_LIMIT = 20
 _SKIP_REASONS = {
@@ -42,7 +49,7 @@ _REFUSAL_WORDS = {
 
 
 def telegram_instructions_view(
-    session: Session, settings: Settings, *, organization_id: UUID
+    session: Session, settings: Settings, *, organization_id: UUID, now: datetime | None = None
 ) -> TelegramInstructionsView:
     rows = list(
         session.scalars(
@@ -50,6 +57,11 @@ def telegram_instructions_view(
             .where(
                 TelegramTradeInstructionRow.organization_id == organization_id,
                 TelegramTradeInstructionRow.outcome == "instruction",
+                # Alerts have their own section and limit; they never crowd the trades.
+                or_(
+                    TelegramTradeInstructionRow.kind.is_(None),
+                    TelegramTradeInstructionRow.kind != KIND_ALERT,
+                ),
             )
             .order_by(TelegramTradeInstructionRow.received_at.desc())
             .limit(CARD_LIMIT)
@@ -58,12 +70,21 @@ def telegram_instructions_view(
     items = [item for item in (_item(row) for row in rows) if item is not None]
     items.sort(key=lambda item: (item.state not in {"watching", "triggered"}, -_ts(item)))
     guest = organization_is_guest(session, organization_id)
+    alerts = alert_card_items(
+        session,
+        organization_id,
+        volume_timeframe=settings.telegram_alert_volume_timeframe,
+        level_timeframe=settings.telegram_alert_level_timeframe,
+        now=now,
+    )
     return TelegramInstructionsView(
         enabled=settings.telegram_trade_instructions_enabled or guest,
         simulation=guest,
         items=items,
         # The sample exchange is the guest sandbox's simulation only.
-        example=[*_example(items), *_strategy_example()] if guest else [],
+        example=[*_example(items, alerts), *_strategy_example()] if guest else [],
+        alerts_enabled=settings.telegram_market_alerts_enabled or guest,
+        alerts=alerts,
     )
 
 
@@ -144,6 +165,7 @@ def _conditions(row: TelegramTradeInstructionRow) -> list[str]:
         words.append("volume slows")
     if conditions.get("no_spike"):
         words.append("no big pump/dump")
+    words.extend(describe_payload(conditions.get("data")))
     return words
 
 
@@ -175,7 +197,35 @@ def _grouped(value: str) -> str:
         return value
 
 
-def _example(items: list[TelegramInstructionItem]) -> list[TelegramExchangeLine]:
+def _data_example(items: list[TelegramInstructionItem]) -> list[TelegramExchangeLine]:
+    """Exchange-data conditions in the sandbox: the reply and a waiting note, with
+    clearly labelled sample values (no exchange is read in the demo)."""
+
+    sample = next((i for i in items if i.message == DATA_SAMPLE_MESSAGE), None)
+    if sample is None:
+        return []
+    only_if = ", ".join(sample.conditions)
+    return [
+        TelegramExchangeLine(speaker="owner", text=sample.message),
+        TelegramExchangeLine(
+            speaker="bot",
+            text=f"✅ Armed: {sample.coin} {sample.side}\nEntry: {sample.entry}\n"
+            f"Stop: {sample.stop}\nOnly if: {only_if}",
+            button="Cancel",
+        ),
+        TelegramExchangeLine(
+            speaker="bot",
+            text="Waiting: your level is reached but the exchange data does not allow the "
+            "entry yet.\n✓ funding -0.0041% (needed below 0%)\n"
+            "✗ open interest +0.42% over 1h (needed +1% or more)\n"
+            "Data: sample values (simulation; the live bot reads Binance USD-M)",
+        ),
+    ]
+
+
+def _example(
+    items: list[TelegramInstructionItem], alerts: Sequence[TelegramAlertItem] = ()
+) -> list[TelegramExchangeLine]:
     """A sample Telegram exchange from the sandbox's own sample instructions."""
 
     lines: list[TelegramExchangeLine] = []
@@ -214,6 +264,18 @@ def _example(items: list[TelegramInstructionItem]) -> list[TelegramExchangeLine]
                 text=f"✅ Entered at {_grouped(level)} (BloFin trigger{filled})",
             )
         )
+    lines.extend(_data_example(items))
+    alert = next((a for a in alerts if a.last_message), None)
+    if alert is not None:
+        lines.append(TelegramExchangeLine(speaker="owner", text=alert.message))
+        lines.append(
+            TelegramExchangeLine(
+                speaker="bot",
+                text=f"🔔 Alert set: {alert.watch}\nOnce, then it stops. Alerts never trade.",
+                button="Cancel",
+            )
+        )
+        lines.append(TelegramExchangeLine(speaker="bot", text=str(alert.last_message)))
     # Watchlist and status commands, sample data (telegram_trade_instructions.control).
     from app.telegram_trade_instructions.control import sample_exchange
 
