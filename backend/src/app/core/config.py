@@ -264,6 +264,10 @@ class Settings(BaseSettings):
     telegram_trade_coins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["BTC", "ETH", "SOL", "ZEC", "TAO", "HYPE"]
     )
+    # A3: close, close at a level and move the stop of open bot demo ladder trades from
+    # the bound owner chat (owner close request, close-at-level, owner stop move; tighten
+    # only). Off by default. BloFin DEMO ladder trades only; manual trades stay read-only.
+    telegram_trade_control_enabled: bool = False
     # Entry or trigger must sit within this percent of the current price.
     telegram_trade_max_distance_percent: Decimal = Field(default=Decimal("8"), gt=0, le=25)
     # Stop distance from the entry, at most this percent.

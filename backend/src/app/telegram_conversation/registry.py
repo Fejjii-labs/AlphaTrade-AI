@@ -38,6 +38,7 @@ class ConversationFeatures:
     status: bool = False  # TELEGRAM_STATUS_COMMANDS_ENABLED: status
     strategy: bool = False  # TELEGRAM_STRATEGY_CONTROL_ENABLED: strategy_control / _status
     market_conditions: bool = False  # TELEGRAM_MARKET_CONDITIONS_ENABLED: data conditions
+    trade_control: bool = False  # TELEGRAM_TRADE_CONTROL_ENABLED: close_trade / move_stop
 
     @classmethod
     def from_settings(cls, settings: Settings) -> ConversationFeatures:
@@ -47,11 +48,12 @@ class ConversationFeatures:
             status=settings.telegram_status_commands_enabled,
             strategy=settings.telegram_strategy_control_enabled,
             market_conditions=settings.telegram_market_conditions_enabled,
+            trade_control=settings.telegram_trade_control_enabled,
         )
 
     @classmethod
     def all_on(cls) -> ConversationFeatures:
-        return cls(True, True, True, True, True)
+        return cls(True, True, True, True, True, True)
 
 
 @dataclass(slots=True)

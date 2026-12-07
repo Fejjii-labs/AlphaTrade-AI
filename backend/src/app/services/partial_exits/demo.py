@@ -83,8 +83,8 @@ import hashlib
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
-from decimal import Decimal
+from datetime import datetime, timedelta
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Any, Literal, Protocol, cast
 from uuid import UUID
 
@@ -98,8 +98,10 @@ from app.services.partial_exits.position import (
     StopMove,
     apply_fill,
     apply_stop_move,
+    breakeven_stop,
     plan_breakeven_move,
     rebuild_position_state,
+    tighter_stop,
 )
 from app.services.partial_exits.runner import ClosedBar, trail_runner_stop
 
@@ -121,6 +123,114 @@ MAX_RESTING_ATTEMPTS = 3
 # management goes on throughout.
 MAX_OWNER_CLOSE_ATTEMPTS = 5
 OWNER_CLOSE_REASON = "owner_close"
+# Owner stop moves (Telegram, docs/plans/2026-12-07-telegram-control-gate.md A3) are
+# keyed ``owner:<request sequence>``. They are stored with the existing ``breakeven`` /
+# ``trail`` reasons (the table's CHECK lists only those; widening it is a migration).
+OWNER_MOVE_PREFIX = "owner:"
+_AFTER = timedelta(microseconds=1)
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerStopTarget:
+    """One owner stop move request: a price, or the bot's own break-even level."""
+
+    sequence: int
+    stop: Decimal | None
+    breakeven: bool
+    requested_at: datetime
+
+
+def _after_moves(state: PositionExitState, at: datetime) -> datetime:
+    """``at``, or just after the latest recorded move: a new move must never sort before
+    a move it was computed after, or the durable rebuild would see it widen."""
+
+    latest = max((move.effective_at for move in state.stop_moves), default=None)
+    return at if latest is None or at > latest else latest + _AFTER
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerStopSkip:
+    """An owner stop move the ladder will not apply, and why (told to the owner once)."""
+
+    sequence: int
+    reason: str
+    detail: str
+
+
+def _plain(value: Decimal) -> str:
+    return format(value.normalize(), "f")
+
+
+def plan_owner_moves(
+    state: PositionExitState, requests: Sequence[OwnerStopTarget]
+) -> tuple[StopMove, ...]:
+    """Owner stop moves not yet recorded that **tighten** the stop, in request order.
+
+    A price is rounded to the tick away from the market (a long's stop down, a short's
+    up), so it never sits closer to the price than asked. Break-even is the bot's own
+    level (entry plus costs, ``breakeven_stop``). A level that is not tighter than the
+    current stop is skipped: Telegram never loosens a stop."""
+
+    return plan_owner_moves_detailed(state, requests)[0]
+
+
+def plan_owner_moves_detailed(
+    state: PositionExitState, requests: Sequence[OwnerStopTarget]
+) -> tuple[tuple[StopMove, ...], tuple[OwnerStopSkip, ...]]:
+    """``plan_owner_moves`` plus the requests it did not apply, each with its reason."""
+
+    long = state.direction is TradeDirection.LONG
+    moves: list[StopMove] = []
+    skips: list[OwnerStopSkip] = []
+    working = state
+    for request in sorted(requests, key=lambda item: item.sequence):
+        key = f"{OWNER_MOVE_PREFIX}{request.sequence}"
+        if working.is_closed or working.has_move(key):
+            continue
+        if request.breakeven:
+            level: Decimal | None = breakeven_stop(
+                direction=working.direction,
+                entry_price=working.entry_price,
+                cost_per_unit=working.cost_per_unit,
+                tick_size=working.tick_size,
+            )
+        elif request.stop is not None and working.tick_size > 0:
+            ticks = request.stop / working.tick_size
+            rounding = ROUND_FLOOR if long else ROUND_CEILING
+            level = ticks.to_integral_value(rounding=rounding) * working.tick_size
+        else:
+            level = None
+        current = working.current_stop
+        if level is None or level <= 0:
+            skips.append(OwnerStopSkip(request.sequence, "unreadable", "the level was unreadable"))
+            continue
+        what = "break-even" if request.breakeven else _plain(level)
+        if level == current or tighter_stop(working.direction, current, level) != level:
+            skips.append(
+                OwnerStopSkip(
+                    request.sequence,
+                    "not_tighter",
+                    f"{what} is not tighter than the stop now at {_plain(current)}",
+                )
+            )
+            continue  # looser: never applied
+        move = StopMove(
+            key=key,
+            reason="breakeven" if request.breakeven else "trail",
+            previous_stop=current,
+            new_stop=level,
+            effective_at=_after_moves(working, request.requested_at),
+            tightened=True,
+        )
+        outcome = apply_stop_move(working, move)
+        if outcome.status == "applied":
+            working = outcome.state
+            moves.append(move)
+        else:
+            skips.append(
+                OwnerStopSkip(request.sequence, "refused", f"{what} was refused by the ladder")
+            )
+    return tuple(moves), tuple(skips)
 
 
 def _crossed(mark: Decimal, stop: Decimal, *, long: bool) -> bool:
@@ -254,6 +364,8 @@ class GovernedDemoPartialExitManager:
         self._backup_stop = backup_stop
         self._breakeven = breakeven
         self._resting_targets = resting_targets
+        # Owner stop moves the latest step did not apply (the caller tells the owner once).
+        self.owner_skips: tuple[OwnerStopSkip, ...] = ()
 
     @staticmethod
     def client_prefix(command_id: UUID) -> str:
@@ -275,10 +387,13 @@ class GovernedDemoPartialExitManager:
         close_requested: bool = False,
         owner_attempts: int = 0,
         owner_cancelled_resting: frozenset[str] = frozenset(),
+        owner_stops: Sequence[OwnerStopTarget] = (),
     ) -> DemoStepReport:
         """One step. ``owner_attempts``: sends of the open close request so far (accepted
         or raised). ``owner_cancelled_resting``: resting orders earlier owner closes
-        cancelled, which never count as failed resting attempts."""
+        cancelled, which never count as failed resting attempts. ``owner_stops``: the
+        owner's stop move requests (applied only where they tighten)."""
+        self.owner_skips = ()
         if not partial_exits_enabled(self._settings, BLOFIN_DEMO_VENUE):
             return DemoStepReport("disabled")
         hold = self._hold(position.organization_id)
@@ -374,6 +489,9 @@ class GovernedDemoPartialExitManager:
         for move in self._planned_moves(
             state, terms, bars, evaluated_at, breakeven=self._breakeven
         ):
+            state = apply_stop_move(state, move).state
+        owner_moves, self.owner_skips = plan_owner_moves_detailed(state, owner_stops)
+        for move in owner_moves:
             state = apply_stop_move(state, move).state
         record = replace(record, stop_moves=state.stop_moves)
         self._store.save(command_id, record)
@@ -791,6 +909,11 @@ class GovernedDemoPartialExitManager:
         working = state
         breakeven_move = plan_breakeven_move(working) if breakeven else None
         if breakeven_move is not None:
+            # After any owner move already recorded (TP1's fill may be read late).
+            breakeven_move = replace(
+                breakeven_move,
+                effective_at=_after_moves(working, breakeven_move.effective_at),
+            )
             working = apply_stop_move(working, breakeven_move).state
             moves.append(breakeven_move)
         if (

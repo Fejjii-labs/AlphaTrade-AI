@@ -57,6 +57,7 @@ ALL_FLAGS: dict[str, object] = {
     "telegram_status_commands_enabled": True,
     "telegram_strategy_control_enabled": True,
     "telegram_market_conditions_enabled": True,
+    "telegram_trade_control_enabled": True,
 }
 UNDO = {"inline_keyboard": [[{"text": "Undo", "callback_data": "x1:u"}]]}
 CANCEL = {"inline_keyboard": [[{"text": "Cancel", "callback_data": "ta1:c"}]]}
@@ -200,6 +201,7 @@ def test_each_intent_is_registered_only_when_its_flag_is_on() -> None:
         "status": ("status",),
         "strategy": ("strategy_control", "strategy_status"),
         "market_conditions": (),
+        "trade_control": ("close_trade", "close_trade_at_level", "move_stop"),
     }
     for flag, names in expected.items():
         assert default_registry(ConversationFeatures(**{flag: True})).names() == base + names
@@ -221,7 +223,8 @@ def test_the_prompt_lists_only_the_registered_intents() -> None:
         assert f"- {name}:" not in off
         assert f"- {name}:" in on
     assert 'data_conditions":[' not in off and 'data_conditions":[' in on
-    assert "- close_trade:" not in on  # PR 669's intents are not registered here
+    assert "- close_trade:" not in off and "- close_trade:" in on
+    assert "- move_stop:" not in off and "- move_stop:" in on
 
 
 def test_the_market_condition_hint_needs_its_own_flag() -> None:

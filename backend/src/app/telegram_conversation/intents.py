@@ -616,10 +616,7 @@ def default_registry(features: ConversationFeatures | None = None) -> IntentRegi
         )
     )
     _register_feature_intents(registry, features)
-    # TODO(PR 669): close_trade, close_trade_at_level and move_stop register here, in
-    # ``_register_position_intents``, once that PR is merged (same pattern as the feature
-    # intents: one IntentSpec each, a strict args model, a handler that checks every field
-    # against ``ctx.grounding`` and holds questions/musings back). Not imported yet.
+    _register_position_intents(registry, features)
     return registry
 
 
@@ -720,3 +717,51 @@ def _register_feature_intents(registry: IntentRegistry, features: ConversationFe
                 args_hint='{"coin":"ETH"|null}',
             )
         )
+
+
+def _register_position_intents(registry: IntentRegistry, features: ConversationFeatures) -> None:
+    """Close and move-stop on an open bot trade, only when ``TELEGRAM_TRADE_CONTROL_ENABLED``
+    is on. Each handler checks every field against the owner's words (``position_intents``)
+    and runs the trade-control service's own typed intent."""
+
+    if not features.trade_control:
+        return
+    from app.telegram_conversation import position_intents as p
+
+    registry.register(
+        IntentSpec(
+            name="close_trade",
+            description=(
+                "Close an open bot trade at market now, one coin or all of them. Only for an "
+                "order ('close ETH', 'get me out of SOL'), never for a question or a thought. "
+                "Not for a trade that is only armed (that is cancel)."
+            ),
+            args_model=p.CloseTradeToolArgs,
+            handler=p.handle_close_trade,
+            args_hint=p.CLOSE_HINT,
+        )
+    )
+    registry.register(
+        IntentSpec(
+            name="close_trade_at_level",
+            description=(
+                "Close an open bot trade when its price reaches a level the owner named, or "
+                "cancel that pending close."
+            ),
+            args_model=p.CloseAtLevelToolArgs,
+            handler=p.handle_close_trade_at_level,
+            args_hint=p.CLOSE_AT_HINT,
+        )
+    )
+    registry.register(
+        IntentSpec(
+            name="move_stop",
+            description=(
+                "Move an open bot trade's stop to a price the owner wrote or to break-even; "
+                "the bot only ever tightens a stop."
+            ),
+            args_model=p.MoveStopToolArgs,
+            handler=p.handle_move_stop,
+            args_hint=p.MOVE_STOP_HINT,
+        )
+    )
