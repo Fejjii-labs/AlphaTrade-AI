@@ -16,6 +16,14 @@ from app.services.guest_demo_seed_common import SeedContext
 # (message, coin, side, kind, level, stop, direction, targets, state, reason, minutes ago,
 #  conditions, latency to order acknowledged in ms, route: "venue" = resting on BloFin as
 #  a trigger order, "watch" = watched by the bot, None for "now")
+# Exchange-data conditions (docs/telegram_market_conditions.md), stored as on a real row.
+DATA_SAMPLE_CONDITIONS: list[dict[str, object]] = [
+    {"kind": "funding", "comparator": "below", "threshold": "0", "window_minutes": None,
+     "candles": None, "timeframe": None, "coin": None},
+    {"kind": "open_interest_change", "comparator": "rising", "threshold": "1",
+     "window_minutes": 60, "candles": None, "timeframe": None, "coin": None},
+]  # fmt: skip
+DATA_SAMPLE_MESSAGE = "long ETH @3150 sl 3090 only if funding is negative and OI rising 1% over 1h"
 _SAMPLES: tuple[tuple[object, ...], ...] = (
     (
         "long ETH now sl 3120",
@@ -112,6 +120,22 @@ _SAMPLES: tuple[tuple[object, ...], ...] = (
         {"raw": True},
         37,
         "venue",
+    ),
+    (
+        DATA_SAMPLE_MESSAGE,
+        "ETH",
+        "long",
+        "level",
+        "3150",
+        "3090",
+        "falls_to",
+        ("3210", "3270"),
+        "armed",
+        None,
+        35,
+        {"volume_slows": True, "no_spike": True, "data": DATA_SAMPLE_CONDITIONS},
+        None,
+        "watch",
     ),
 )
 

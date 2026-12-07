@@ -6,6 +6,12 @@ thread, within a second or two of the close. ``on_met`` is called once per
 instruction, after it is removed from the watch list, so a met condition can
 never fire twice. Entering the trade is the executor's job (phase 1b); this
 module never places an order.
+
+Exchange-data conditions (``Conditions.data``) are checked at the same closes,
+once the candle conditions are met, from the ``MarketConditionsFeed`` cache only
+(never a network wait on the feed thread). Missing or stale data is not met. If
+data alone holds back an entry for ``notice_after``, ``on_note`` tells the owner
+once, with the values.
 """
 
 from __future__ import annotations
@@ -13,6 +19,8 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import structlog
@@ -26,11 +34,19 @@ from app.telegram_trade_instructions.conditions import (
     evaluate,
 )
 from app.telegram_trade_instructions.feed import BloFinCandleFeed
+from app.telegram_trade_instructions.market_conditions import DataCheck
+from app.telegram_trade_instructions.market_conditions import check as check_data
+
+if TYPE_CHECKING:
+    from app.telegram_trade_instructions.market_data import MarketConditionsFeed
 
 logger = structlog.get_logger(__name__)
 
 OnMet = Callable[[UUID, Decision], None]
 OnSkip = Callable[[UUID, Decision], None]
+OnNote = Callable[[UUID, DataCheck], None]
+DATA_REASONS = frozenset({"data_not_met", "data_unavailable"})
+NOTICE_AFTER = timedelta(minutes=15)
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,8 +63,19 @@ class ConditionMonitor:
         on_met: OnMet,
         on_skip: OnSkip | None = None,
         params: ConditionParameters | None = None,
+        market: MarketConditionsFeed | None = None,
+        on_note: OnNote | None = None,
+        notice_after: timedelta = NOTICE_AFTER,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._feed = feed
+        self._market = market
+        self._on_note = on_note
+        self._notice_after = notice_after
+        self._clock = clock
+        self._data: dict[UUID, DataCheck] = {}
+        self._blocked_since: dict[UUID, datetime] = {}
+        self._noticed: set[UUID] = set()
         self._on_met = on_met
         self._on_skip = on_skip
         self._params = params or ConditionParameters()
@@ -69,6 +96,8 @@ class ConditionMonitor:
             self._watches[instruction_id] = _Watch(instrument, watched)
             if forming is not None and forming.open_time < watched.armed_at:
                 self._arming[instruction_id] = (forming, ArmingExtremes())
+        if watched.conditions.data and self._market is not None:
+            self._market.track(instruction_id, _coin(instrument), watched.conditions.data)
         self._feed.subscribe(instrument, "1m")
         close_tf = watched.conditions.close_timeframe
         if close_tf is not None and close_tf != "1m":
@@ -79,6 +108,11 @@ class ConditionMonitor:
             self._watches.pop(instruction_id, None)
             self._last.pop(instruction_id, None)
             self._arming.pop(instruction_id, None)
+            self._data.pop(instruction_id, None)
+            self._blocked_since.pop(instruction_id, None)
+            self._noticed.discard(instruction_id)
+        if self._market is not None:
+            self._market.untrack(instruction_id)
 
     def forget_all(self) -> None:
         """Stop watching everything (lease lost, kill switch, shutdown)."""
@@ -87,10 +121,21 @@ class ConditionMonitor:
             self._watches.clear()
             self._last.clear()
             self._arming.clear()
+            self._data.clear()
+            self._blocked_since.clear()
+            self._noticed.clear()
+        if self._market is not None:
+            self._market.untrack_all()
 
     def last_reason(self, instruction_id: UUID) -> str | None:
         with self._lock:
             return self._last.get(instruction_id)
+
+    def data_check(self, instruction_id: UUID) -> DataCheck | None:
+        """The last exchange-data check of this instruction (for entered/skipped texts)."""
+
+        with self._lock:
+            return self._data.get(instruction_id)
 
     def on_candle_close(self, instrument: str, timeframe: str, candle: Candle) -> None:
         """Feed callback (``BloFinCandleFeed(on_close=...)``)."""
@@ -131,11 +176,18 @@ class ConditionMonitor:
     ) -> None:
         for identity, watch in due:
             decision = self._decide(identity, watch, forming=forming)
+            notice: DataCheck | None = None
             with self._lock:
                 if identity not in self._watches:
                     continue  # cancelled or met on another close meanwhile
                 self._last[identity] = decision.reason
+                if decision.reason in DATA_REASONS:
+                    notice = self._due_notice(identity)
+                else:
+                    self._blocked_since.pop(identity, None)
                 if not decision.met and not decision.terminal:
+                    if notice is not None and self._on_note is not None:
+                        self._note(identity, notice)
                     continue
                 del self._watches[identity]
             callback = self._on_met if decision.met else self._on_skip
@@ -150,6 +202,23 @@ class ConditionMonitor:
                 callback(identity, decision)
             except Exception:
                 logger.error("telegram_instruction_condition_callback_failed", exc_info=True)
+
+    def _due_notice(self, identity: UUID) -> DataCheck | None:
+        """Caller holds the lock. The check to tell once data blocked for ``notice_after``."""
+
+        now = self._clock()
+        since = self._blocked_since.setdefault(identity, now)
+        if identity in self._noticed or now - since < self._notice_after:
+            return None
+        self._noticed.add(identity)
+        return self._data.get(identity)
+
+    def _note(self, identity: UUID, data: DataCheck) -> None:
+        assert self._on_note is not None
+        try:
+            self._on_note(identity, data)
+        except Exception:
+            logger.error("telegram_instruction_condition_note_failed", exc_info=True)
 
     def note_arming_minute(self, instrument: str, candle: Candle) -> None:
         """Record highs/lows beyond what the arming-minute candle had when armed."""
@@ -184,7 +253,7 @@ class ConditionMonitor:
             candles = closed
         with self._lock:
             arming = self._arming.get(identity)
-        return evaluate(
+        decision = evaluate(
             watch.watched,
             arming=None if arming is None else arming[1],
             candles=candles,
@@ -194,3 +263,19 @@ class ConditionMonitor:
             feed_fresh=fresh,
             params=self._params,
         )
+        data = watch.watched.conditions.data
+        if not decision.met or not data:
+            return decision
+        if self._market is None:
+            result = check_data(
+                data, None, now=self._clock(), unavailable_reason="exchange data is switched off"
+            )
+        else:
+            result = self._market.check(_coin(watch.instrument), data)
+        with self._lock:
+            self._data[identity] = result
+        return decision if result.met else Decision(False, result.reason)
+
+
+def _coin(instrument: str) -> str:
+    return instrument.split("-", 1)[0].upper()

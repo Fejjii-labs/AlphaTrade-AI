@@ -141,15 +141,28 @@ def build_governed_executor(
         provider_factory=governed_demo_provider_factory(settings),
     )
     monitors: list[ConditionMonitor] = []
+    market = None
+    if settings.telegram_market_conditions_enabled:
+        from app.telegram_trade_instructions.market_data import build_market_conditions_feed
+
+        market = build_market_conditions_feed(settings)
     feed = BloFinCandleFeed(
         on_close=lambda *closed: monitors[0].on_candle_close(*closed),
         on_update=lambda *pushed: monitors[0].on_candle_update(*pushed),
     )
     monitor = ConditionMonitor(
-        feed, on_met=executor.on_condition_met, on_skip=executor.on_condition_skipped
+        feed,
+        on_met=executor.on_condition_met,
+        on_skip=executor.on_condition_skipped,
+        market=market,
+        on_note=executor.on_condition_note,
     )
     monitors.append(monitor)
     executor.attach_monitor(monitor)
+    if market is not None:
+        # Exchange data for watched coins only; started and stopped with the feed.
+        executor.attach_market(market)
+        executor.attach_lifecycle(start=market.start, stop=market.stop)
     if settings.telegram_trade_fast_path_enabled:
         from app.services.demo_data_mode import demo_data_mode_enabled
         from app.telegram_trade_instructions.warm_state import WarmDemoState

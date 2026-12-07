@@ -115,7 +115,7 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
         ctx = SeedContext(
             session, _settings(False), organization_id=guest, user_id=world.user, now=NOW
         )
-        assert seed_telegram_instructions(ctx) == 6
+        assert seed_telegram_instructions(ctx) == 7
         session.commit()
         view = telegram_instructions_view(session, _settings(False), organization_id=guest)
         owner = telegram_instructions_view(session, _settings(False), organization_id=world.org)
@@ -137,5 +137,16 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
     assert "Resting on BloFin at 3,300 (fills instantly when touched)" in texts[4]
     assert texts[5] == "✅ Entered at 3,300 (BloFin trigger, filled in 37 ms)"
     assert texts[-1].startswith("Skipped: price sliced through the level")
+    # Exchange-data conditions (demo parity): one sample with labelled sample values.
+    data = next(item for item in view.items if item.message.endswith("over 1h"))
+    assert data.state == "watching" and data.conditions == [
+        "volume slows",
+        "no big pump/dump",
+        "funding is negative",
+        "open interest up at least 1% over the last 1h",
+    ]
+    assert texts[6] == data.message
+    assert "Only if: volume slows, no big pump/dump, funding is negative" in texts[7]
+    assert "✗ open interest +0.42% over 1h" in texts[8] and "simulation" in texts[8]
     # The guest's samples never leak into another organization.
     assert owner.items == []

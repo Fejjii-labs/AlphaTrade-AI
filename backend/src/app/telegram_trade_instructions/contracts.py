@@ -11,6 +11,8 @@ from datetime import timedelta
 from decimal import Decimal
 from enum import StrEnum
 
+from app.telegram_trade_instructions.market_conditions import MarketCondition
+
 
 class Side(StrEnum):
     LONG = "long"
@@ -58,6 +60,8 @@ class Conditions:
     timeframe beyond the level.
     ``raw`` (``instant`` / ``limit`` in the message): rest the plain trigger order
     on BloFin with no guards, for the fastest fill.
+    ``data``: exchange-data conditions (funding, open interest, long/short ratio,
+    CVD; ``market_conditions``), checked at the same candle closes.
     """
 
     volume_slows: bool = False
@@ -65,10 +69,15 @@ class Conditions:
     close_timeframe: str | None = None
     close_direction: str | None = None  # "above" | "below"
     raw: bool = False
+    data: tuple[MarketCondition, ...] = ()
+
+    @property
+    def candle_any(self) -> bool:
+        return self.volume_slows or self.no_spike or self.close_timeframe is not None
 
     @property
     def any(self) -> bool:
-        return self.volume_slows or self.no_spike or self.close_timeframe is not None
+        return self.candle_any or bool(self.data)
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +121,7 @@ class TradeInstruction:
                 "close_timeframe": self.conditions.close_timeframe,
                 "close_direction": self.conditions.close_direction,
                 "raw": self.conditions.raw,
+                "data": [c.to_payload() for c in self.conditions.data],
             },
         }
 

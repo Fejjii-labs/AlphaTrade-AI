@@ -271,6 +271,13 @@ class Settings(BaseSettings):
     # attached, claimed at arming; BloFin fills it when touched. Off by default:
     # every level is then watched by the bot (Option 1). docs/blofin_trigger_orders.md.
     telegram_trade_venue_triggers_enabled: bool = False
+    # Exchange-data conditions in Telegram instructions (funding, open interest change,
+    # long/short ratio, CVD; owner request 7 Dec 2026). Off by default. Read from the
+    # perpetual evidence venues (Binance USD-M, Bybit failover) through the shared
+    # Binance budget and REST gate, only for coins with a tracked condition, every
+    # telegram_market_conditions_refresh_seconds. docs/telegram_market_conditions.md.
+    telegram_market_conditions_enabled: bool = False
+    telegram_market_conditions_refresh_seconds: int = Field(default=60, ge=30, le=300)
     email_alerts_enabled: bool = False
 
     # Interactive provider voice stays unavailable without a verified finite
