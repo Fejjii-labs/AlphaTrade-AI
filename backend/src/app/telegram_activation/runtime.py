@@ -162,6 +162,17 @@ class TelegramPaperRuntime:
         except Exception:
             logger.warning("telegram_instruction_lifecycle_failed", worker_id=self._worker_id)
 
+    def _cancel_instruction_triggers(self) -> None:
+        """Kill switch: level orders resting on BloFin are cancelled (lease holder only)."""
+
+        method = getattr(self._controller, "cancel_trade_instruction_triggers", None)
+        if not callable(method) or self._posture != "projection":
+            return
+        try:
+            method("kill_switch")
+        except Exception:
+            logger.warning("telegram_instruction_trigger_cancel_failed", worker_id=self._worker_id)
+
     @property
     def inbound_lane_enabled(self) -> bool:
         return (
@@ -281,6 +292,7 @@ class TelegramPaperRuntime:
             last_error = last_error or "lease_held_elsewhere"
         elif killed:
             last_error = "kill_switch_active"
+            self._cancel_instruction_triggers()
         elif self._posture == "projection" and self._controller is not None:
             delivered, applied, rejected, last_error = self._projection_pass()
         elif self._posture == "enrollment":

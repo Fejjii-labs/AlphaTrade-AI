@@ -85,6 +85,8 @@ class ArmResult:
     message: str | None = None
     venue_algo_id: str | None = None
     execution_command_id: UUID | None = None
+    # ``venue`` (rests on BloFin as a trigger) or ``watch`` (the bot's feed); levels only.
+    route: str | None = None
     # The plan as finally sent or watched (structure take-profits, guards), when it
     # differs from the validated one; the reply shows this one.
     plan: ArmedPlan | None = None
@@ -408,8 +410,8 @@ class TradeInstructionInbound:
         now = self._clock()
         resumed = 0
         for row in self._store.armed_rows(self._recipient.organization_id, now=now):
-            if row.venue_algo_id:
-                continue  # rests on BloFin; nothing to watch here
+            if row.on_venue:
+                continue  # rests on BloFin (reconcile_venue_triggers); never watched
             if callable(watching) and watching(row.instruction_id):
                 continue
             if self._resume(row, resume, now=now):
@@ -468,7 +470,14 @@ class TradeInstructionInbound:
             if organization_id != self._recipient.organization_id:
                 continue
             view = self._store.view(instruction_id, organization_id=organization_id)
-            if view is None or not self._venue_clear(view):
+            if view is None:
+                continue
+            if view.route == "venue":
+                if self._venue_cancel(view, reason="expired") != _CANCELLED:
+                    continue  # filled first (adopted) or not proven yet (next cycle)
+                expired += 1
+                continue
+            if not self._venue_clear(view):
                 continue
             # Armed only: a trigger that won the race keeps its entry.
             if self._store.transition(
@@ -505,6 +514,8 @@ class TradeInstructionInbound:
 
         if view.state != STATE_ARMED:
             return _TOO_LATE
+        if view.route == "venue":
+            return self._venue_cancel(view, reason="owner_cancelled", tell=False)
         if not self._venue_clear(view):
             return _VENUE_FAILED
         moved = self._store.transition(
@@ -588,17 +599,26 @@ class TradeInstructionInbound:
         if result.plan is not None:
             plan = result.plan
         if result.state in {STATE_ARMED, STATE_ENTERED}:
+            route = result.route
+            if route is None and plan.instruction.level is not None:
+                route = "watch"
             self._store.record(
                 instruction_id,
                 state=result.state,
                 armed_at=now,
-                plan=_plan_payload(plan),
+                plan=_plan_payload(plan, route=route),
                 venue_algo_id=result.venue_algo_id,
                 execution_command_id=result.execution_command_id,
             )
             entered = result.state == STATE_ENTERED
             return _Reply(
-                messages.format_armed(plan, risk_usd=risk_usd, entered=entered),
+                messages.format_armed(
+                    plan,
+                    risk_usd=risk_usd,
+                    entered=entered,
+                    on_venue=route == "venue",
+                    note=result.message if route == "venue" else None,
+                ),
                 keyboard=None if entered else messages.cancel_keyboard(instruction_id),
             )
         state = STATE_FAILED if result.state == STATE_FAILED else STATE_REFUSED
@@ -643,6 +663,162 @@ class TradeInstructionInbound:
             why = result.message or f"Skipped: {_words(result.reason or reason)}."
             self._replier.send(text=f"{why}\n{summary}")
 
+    # ------------------------------------------------------------ BloFin triggers
+
+    def reconcile_venue_triggers(self) -> int:
+        """Each cycle (and at startup): read every armed instruction that rests on
+        BloFin. Fired -> adopted (``entered``, one Telegram message); cancelled or
+        failed on BloFin -> closed with the reason; still resting -> cancelled when the
+        kill switch, the daily loss lock or the flag says it may no longer rest.
+        Unreadable reads change nothing. Returns how many rows changed."""
+
+        executor = self._executor
+        state_of = getattr(executor, "venue_state", None)
+        if not callable(state_of):
+            return 0
+        hold = self._venue_hold()
+        changed = 0
+        organization_id = self._recipient.organization_id
+        for row in self._store.armed_rows(organization_id, now=self._clock()):
+            if not row.on_venue or row.execution_command_id is None:
+                continue
+            view = self._store.view(row.instruction_id, organization_id=organization_id)
+            if view is None:
+                continue
+            if hold is not None:
+                changed += self._venue_cancel(view, reason=hold) == _CANCELLED
+                continue
+            state = state_of(row.execution_command_id)
+            if state.state == "live":
+                if state.algo_id and row.venue_algo_id != state.algo_id:
+                    self._store.record(row.instruction_id, venue_algo_id=state.algo_id)
+            elif state.state == "effective":
+                changed += self._adopt(view, state)
+            elif state.state in {"canceled", "failed"}:
+                # Not by us (ours move the row first): BloFin ended it.
+                release = getattr(executor, "release_venue", None)
+                if callable(release):
+                    release(row.execution_command_id)
+                reason = "venue_cancelled" if state.state == "canceled" else "venue_failed"
+                changed += self._venue_closed(view, reason=reason)
+            elif state.state == "absent" and state.send_settled:
+                # The governed loop proved the order never reached BloFin (lost
+                # response past its send window): nothing rests, the claim is released.
+                changed += self._venue_closed(view, reason="venue_absent")
+        return changed
+
+    def cancel_venue_triggers(self, reason: str) -> int:
+        """Kill switch (Telegram runtime, lease held): cancel everything resting on
+        BloFin now, whatever else is paused. Returns how many were cancelled."""
+
+        if not callable(getattr(self._executor, "cancel_venue", None)):
+            return 0
+        cancelled = 0
+        for view in self._store.open_views(self._recipient.organization_id):
+            if view.route == "venue" and view.state == STATE_ARMED:
+                cancelled += self._venue_cancel(view, reason=reason) == _CANCELLED
+        return cancelled
+
+    def _venue_hold(self) -> str | None:
+        hold = getattr(self._executor, "venue_hold_reason", None)
+        if not callable(hold):
+            return None
+        try:
+            reason = hold()
+        except Exception:
+            logger.warning("telegram_instruction_venue_hold_unreadable", exc_info=True)
+            return None
+        return reason if isinstance(reason, str) else None
+
+    def _venue_cancel(
+        self, view: messages.InstructionView, *, reason: str, tell: bool = True
+    ) -> str:
+        """Cancel on BloFin, read back, then move the row. A trigger that fired first is
+        adopted (``_TOO_LATE``); an unproven cancel changes nothing (``_VENUE_FAILED``)."""
+
+        cancel = getattr(self._executor, "cancel_venue", None)
+        if view.execution_command_id is None or not callable(cancel):
+            return _VENUE_FAILED
+        try:
+            state = cancel(view.execution_command_id)
+        except Exception:
+            logger.warning("telegram_instruction_venue_cancel_failed", exc_info=True)
+            return _VENUE_FAILED
+        if state.state == "effective":
+            self._adopt(view, state)
+            return _TOO_LATE
+        # ``absent`` is final only once the send is proven unsent or rejected: a lost
+        # response may still be landing, so until then the row is kept and retried.
+        settled = state.state == "absent" and state.send_settled
+        if state.state not in {"canceled", "failed"} and not settled:
+            return _VENUE_FAILED
+        to_state = STATE_EXPIRED if reason == "expired" else STATE_CANCELLED
+        moved = self._store.transition(
+            view.instruction_id,
+            organization_id=self._recipient.organization_id,
+            from_states=(STATE_ARMED,),
+            to_state=to_state,
+            at=self._clock(),
+            reason=reason,
+            finished=True,
+        )
+        if not moved:
+            return _TOO_LATE
+        if tell:
+            text = (
+                messages.format_expired(view)
+                if reason == "expired"
+                else messages.format_venue_cancelled(view, reason)
+            )
+            self._replier.send(text=text)
+        return _CANCELLED
+
+    def _adopt(self, view: messages.InstructionView, state: object) -> int:
+        """The trigger fired on BloFin: the row becomes ``entered`` once (CAS from
+        armed) and the owner is told. The governed loop already owns the trade (the
+        claim made at arming), reconciling the market order by its algo link."""
+
+        fill = getattr(state, "fill", None)
+        moved = self._store.transition(
+            view.instruction_id,
+            organization_id=self._recipient.organization_id,
+            from_states=(STATE_ARMED,),
+            to_state=STATE_ENTERED,
+            at=self._clock(),
+            reason="venue_trigger_filled",
+        )
+        if not moved:
+            return 0
+        if fill is not None and fill.fill_ms is not None:
+            self._store.add_latency(view.instruction_id, {"venue_fill_ms": fill.fill_ms})
+        self._replier.send(
+            text=messages.format_venue_entered(
+                view,
+                price=None if fill is None else fill.price,
+                fill_ms=None if fill is None else fill.fill_ms,
+                check=None if fill is None else fill.check,
+            )
+        )
+        logger.info(
+            "telegram_instruction_venue_filled",
+            fill_ms=None if fill is None else fill.fill_ms,
+        )
+        return 1
+
+    def _venue_closed(self, view: messages.InstructionView, *, reason: str) -> int:
+        moved = self._store.transition(
+            view.instruction_id,
+            organization_id=self._recipient.organization_id,
+            from_states=(STATE_ARMED,),
+            to_state=STATE_FAILED if reason == "venue_failed" else STATE_CANCELLED,
+            at=self._clock(),
+            reason=reason,
+            finished=True,
+        )
+        if moved:
+            self._replier.send(text=messages.format_venue_cancelled(view, reason))
+        return int(moved)
+
     def _refuse(self, instruction_id: UUID, base: dict[str, object], refusal: Refusal) -> _Reply:
         self._store.record(
             instruction_id,
@@ -665,8 +841,9 @@ def _words(reason: str) -> str:
     return _REASON_WORDS.get(reason, reason.replace("_", " "))
 
 
-def _plan_payload(plan: ArmedPlan) -> dict[str, object]:
+def _plan_payload(plan: ArmedPlan, *, route: str | None = None) -> dict[str, object]:
     return {
+        "route": route,
         "entry_reference": str(plan.entry_reference),
         "reference_price": str(plan.reference.price),
         "reference_source": plan.reference.source,

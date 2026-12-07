@@ -10,6 +10,7 @@ margin mode, on the allowlisted demo host, on a flat account, read back exactly.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -31,6 +32,7 @@ from app.schemas.trade_plan import EntrySide, TradePlanRevision
 if TYPE_CHECKING:
     from app.providers.exchange.governed_blofin_exit import VerifiedDemoExit
     from app.providers.exchange.governed_blofin_partial_exits import BloFinDemoReduceOnlyVenue
+    from app.providers.exchange.governed_blofin_trigger import TriggerStatus, VenueTrigger
 
 
 # Autonomous demo plans sized without a risk profile, at the owner-configured
@@ -145,6 +147,9 @@ class DemoOrderEvidence:
     native_tpsl_id: str | None = None
     protection_configured: bool = False
     native_account_uid: str | None = None
+    # A fired BloFin trigger only: when BloFin created the market order (the trade's
+    # start; the plan itself started when the trigger was armed, maybe hours earlier).
+    created_at: datetime | None = None
 
 
 REUSED_SNAPSHOT_MAX_AGE_SECONDS = 3
@@ -360,6 +365,10 @@ class GovernedBloFinDemoProvider:
         self._account = BloFinAccountProvider(client)
         self._clock = clock
         self._expected_native_uid: str | None = None
+        # Venue triggers (Telegram level instructions): the algoId BloFin returned, or
+        # the code it refused with, per client order id. The dispatcher keeps neither.
+        self.trigger_acks: dict[str, str] = {}
+        self.trigger_refusals: dict[str, str] = {}
 
     def require_account_identity(self, native_uid: str) -> None:
         """Pin explicit server experiment ownership before any execution IO."""
@@ -705,8 +714,12 @@ class GovernedBloFinDemoProvider:
         client_order_id: str,
         before_post: Callable[[], None],
         snapshot: DemoVenueSnapshot | None = None,
+        send_deadline: datetime | None = None,
     ) -> str:
         """One POST, with stop and target attached to the entry order.
+
+        ``send_deadline`` (BloFin trigger plans): the POST must start before it
+        (dispatch authorization + 10 s, ``trigger_send_deadline``).
 
         ``snapshot``: a governed snapshot the caller read for this plan at most
         ``REUSED_SNAPSHOT_MAX_AGE_SECONDS`` ago (Telegram "now" trades, latency
@@ -760,6 +773,19 @@ class GovernedBloFinDemoProvider:
             rules.contract_multiplier,
         ) or plan.quantity.value > snapshot.maximum:
             raise ValueError("Demo instrument constraints changed before dispatch.")
+        from app.providers.exchange.governed_blofin_trigger import venue_trigger
+
+        trigger = venue_trigger(plan)
+        if trigger is not None:
+            return self._submit_trigger(
+                plan,
+                trigger,
+                snapshot=snapshot,
+                client_order_id=client_order_id,
+                before_post=before_post,
+                ladder=ladder,
+                send_deadline=send_deadline,
+            )
         worst_price = snapshot.book.worst_price(
             plan.quantity.value,
             lot=snapshot.lot,
@@ -849,6 +875,207 @@ class GovernedBloFinDemoProvider:
             raise ValueError("Ambiguous demo submit identity.")
         return order_id
 
+    def _submit_trigger(
+        self,
+        plan: TradePlanRevision,
+        trigger: VenueTrigger,
+        *,
+        snapshot: DemoVenueSnapshot,
+        client_order_id: str,
+        before_post: Callable[[], None],
+        ladder: bool,
+        send_deadline: datetime | None = None,
+    ) -> str:
+        """One ``order-algo`` POST: a market order BloFin sends when the last price
+        touches the level, with the plan's stop attached (and its single target when
+        the bot runs no ladder). A ladder's targets stay bot-managed, as for a bot
+        entry; the attached stop protects the fill until the bot's backup stop rests.
+        """
+        from app.providers.exchange.errors import ExchangeOrderRefusedError
+        from app.providers.exchange.governed_blofin_trigger import (
+            TRIGGER_SEND_SECONDS,
+            TriggerRefusedError,
+            place_trigger,
+            trigger_client_order_id,
+        )
+
+        is_long = plan.side is EntrySide.BUY
+        price = snapshot.price
+        if (trigger.direction == "rises_to" and not price < trigger.price) or (
+            trigger.direction == "falls_to" and not price > trigger.price
+        ):
+            # BloFin would fire it at once (or on the way back): never what was armed.
+            raise ValueError("Demo price already reached the trigger level.")
+        exits = plan.risk_and_exits
+        if exits.margin_assumption_version == "2":
+            from app.services.demo_risk_v2 import demo_v2_venue_refusal
+
+            adverse = plan.entry_zone.upper if is_long else plan.entry_zone.lower
+            refusal = demo_v2_venue_refusal(plan, replace(snapshot, price=trigger.price), adverse)
+            if refusal is not None:
+                raise ValueError(refusal)
+        attached: dict[str, str] = {
+            "slTriggerPrice": str(exits.stop.value),
+            "slOrderPrice": "-1",
+        }
+        if not ladder:
+            attached.update(
+                {"tpTriggerPrice": str(exits.targets[0].price.value), "tpOrderPrice": "-1"}
+            )
+        body: dict[str, object] = {
+            "instId": plan.execution_instrument,
+            "marginMode": demo_order_margin_mode(
+                exits.margin_assumption_id, str(plan.margin_mode.value)
+            ),
+            "positionSide": "net",
+            "side": "buy" if is_long else "sell",
+            "size": str(plan.quantity.value),
+            "orderType": "trigger",
+            "triggerPrice": str(trigger.price),
+            "triggerPriceType": "last",
+            "orderPrice": "-1",
+            # One venue id per plan, whichever command sends or adopts it.
+            "clientOrderId": trigger_client_order_id(plan),
+            "attachAlgoOrders": [attached],
+        }
+
+        def verify_deadline() -> None:
+            now = self._clock()
+            if now >= plan.valid_until:
+                raise ValueError("Demo plan expired during dispatch preflight.")
+            if not 0 <= (now - snapshot.observed_at).total_seconds() < TRIGGER_SEND_SECONDS:
+                raise ValueError("Demo quote stale or future dated.")
+            if send_deadline is not None and now >= send_deadline:
+                # Slow reads after dispatch was authorized: the send window is over.
+                raise ValueError("Demo trigger send window passed.")
+
+        verify_deadline()
+        before_post()
+        try:
+            algo_id = place_trigger(self._client, body, before_send=verify_deadline)
+        except TriggerRefusedError as exc:
+            self.trigger_refusals[client_order_id] = exc.code
+            raise ExchangeOrderRefusedError(str(exc)) from exc
+        except ExchangeRequestError as exc:
+            code = None if exc.details is None else exc.details.venue_error_code
+            status = None if exc.details is None else exc.details.http_status
+            if code and status is not None and status < 500:
+                # BloFin's envelope refused the one algo order: nothing rests.
+                self.trigger_refusals[client_order_id] = code
+                raise ExchangeOrderRefusedError(str(exc), details=exc.details) from exc
+            raise
+        self.trigger_acks[client_order_id] = algo_id
+        return algo_id
+
+    def trigger_status(self, *, plan: TradePlanRevision) -> TriggerStatus:
+        """Where the plan's resting trigger is (read only, every page since arming)."""
+        from app.providers.exchange.governed_blofin_trigger import (
+            read_trigger,
+            trigger_client_order_id,
+        )
+
+        self.verify_permissions()
+        return read_trigger(
+            self._client,
+            inst_id=plan.execution_instrument,
+            client_order_id=trigger_client_order_id(plan),
+            since=plan.valid_from,
+        )
+
+    def trigger_position(self, *, plan: TradePlanRevision) -> Decimal:
+        """The open net position on the plan's coin (0 when flat), read fresh."""
+
+        self.verify_permissions()
+        rows = _account_rows(self._client.request("GET", "/api/v1/account/positions", signed=True))
+        total = Decimal("0")
+        for row in rows:
+            if row.get("instId") != plan.execution_instrument:
+                continue
+            quantity = Decimal(str(row.get("positions")))
+            if not quantity.is_finite():
+                raise ValueError("Unreadable demo position.")
+            total += abs(quantity)
+        return total
+
+    def cancel_trigger(self, *, plan: TradePlanRevision) -> TriggerStatus:
+        """Cancel our resting trigger (if it still rests) and read it back once.
+
+        Returns the status read after the request: ``canceled`` (done), ``effective``
+        (it fired first: adopt the fill), ``live`` (not yet; ask again) or ``absent``.
+        """
+        from app.providers.exchange.governed_blofin_trigger import (
+            cancel_trigger,
+            read_trigger,
+            trigger_client_order_id,
+            venue_trigger,
+        )
+
+        if venue_trigger(plan) is None or not is_allowlisted_demo_host(self._client.base_url):
+            raise ValueError("Only a BloFin demo trigger plan can be cancelled here.")
+        self.verify_permissions()
+        inst_id = plan.execution_instrument
+
+        def read() -> TriggerStatus:
+            return read_trigger(
+                self._client,
+                inst_id=inst_id,
+                client_order_id=trigger_client_order_id(plan),
+                since=plan.valid_from,
+            )
+
+        status = read()
+        if status.state != "live" or status.algo_id is None:
+            return status
+        # Already fired or cancelled between the read and the cancel: the read decides.
+        with suppress(ExchangeRequestError):
+            cancel_trigger(self._client, inst_id=inst_id, algo_id=status.algo_id)
+        return read()
+
+    def cancel_trigger_attached_stop(self, *, plan: TradePlanRevision, entry_order_id: str) -> bool:
+        """Remove the trigger's attached stop once the bot's backup stop rests."""
+        from app.providers.exchange.governed_blofin_trigger import cancel_attached_stop
+
+        if not is_allowlisted_demo_host(self._client.base_url):
+            raise ValueError("Attached stops are cancelled on the BloFin demo host only.")
+        self.verify_permissions()
+        return cancel_attached_stop(
+            self._client,
+            inst_id=plan.execution_instrument,
+            entry_order_id=entry_order_id,
+            close_side="sell" if plan.side is EntrySide.BUY else "buy",
+        )
+
+    def close_trigger_fill(self, *, plan: TradePlanRevision, entry: DemoOrderEvidence) -> None:
+        """A fired trigger filled beyond its stop (fast market): close it now with one
+        reduce-only market order for the filled size (it can only reduce the position).
+        Client id ``sx`` + 24 hex of the entry's, so a repeat is refused by BloFin and the
+        exit proof reads it as an ordinary reduce-only close."""
+        import hashlib
+
+        from app.providers.exchange.governed_blofin_trigger import venue_trigger
+
+        if venue_trigger(plan) is None or not is_allowlisted_demo_host(self._client.base_url):
+            raise ValueError("Only a fired BloFin demo trigger can be closed here.")
+        size = sum((fill.quantity for fill in entry.fills), Decimal("0"))
+        if size <= 0:
+            raise ValueError("Nothing filled to close.")
+        self._require_close_identity()
+        body = {
+            "instId": plan.execution_instrument,
+            "marginMode": demo_order_margin_mode(
+                plan.risk_and_exits.margin_assumption_id, str(plan.margin_mode.value)
+            ),
+            "positionSide": "net",
+            "side": "sell" if plan.side is EntrySide.BUY else "buy",
+            "orderType": "market",
+            "size": str(size),
+            "reduceOnly": "true",
+            "clientOrderId": "sx" + hashlib.sha256(entry.client_order_id.encode()).hexdigest()[:24],
+        }
+        rows = _rows(self._client.request("POST", "/api/v1/trade/order", body=body, signed=True))
+        if len(rows) != 1 or str(rows[0].get("code", "0")) != "0":
+            raise ExchangeRequestError("Demo slippage close refused.")
+
     def partial_exit_venue(
         self, plan: TradePlanRevision, *, entry_client_order_id: str | None = None
     ) -> BloFinDemoReduceOnlyVenue:
@@ -894,13 +1121,34 @@ class GovernedBloFinDemoProvider:
         self, *, plan: TradePlanRevision, client_order_id: str
     ) -> DemoOrderEvidence | None:
         """Read by durable client id. Absence never authorizes another POST."""
-        from app.providers.exchange.demo_reconciliation import reconcile_native
+        from app.providers.exchange.demo_reconciliation import (
+            reconcile_native,
+            reconcile_trigger_native,
+        )
+        from app.providers.exchange.governed_blofin_trigger import (
+            trigger_client_order_id,
+            venue_trigger,
+        )
 
         # Read UID using this execution connection, never the activity key or an owner pin.
         self.verify_permissions()
-        evidence = reconcile_native(
-            self._client, plan=plan, client_order_id=client_order_id, clock=self._clock
-        )
+        if venue_trigger(plan) is not None:
+            # A resting BloFin trigger has no order by client id until it fires, and its
+            # venue id belongs to the plan (a late fill can be adopted by a new command).
+            evidence = reconcile_trigger_native(
+                self._client,
+                plan=plan,
+                client_order_id=trigger_client_order_id(plan),
+                clock=self._clock,
+            )
+            if evidence is not None:
+                # The record keeps the command's own client id (backup stop id, exit
+                # resolution); the venue id is the plan's (``trigger_client_order_id``).
+                evidence = replace(evidence, client_order_id=client_order_id)
+        else:
+            evidence = reconcile_native(
+                self._client, plan=plan, client_order_id=client_order_id, clock=self._clock
+            )
         return (
             replace(evidence, native_account_uid=self._account.native_account_uid)
             if evidence is not None

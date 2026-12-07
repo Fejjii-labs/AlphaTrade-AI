@@ -39,6 +39,10 @@ class InstructionView:
     trigger_direction: str | None
     expires_at: datetime
     state: str
+    # ``venue``: resting on BloFin as a trigger order (Option 2); ``watch``: the bot's
+    # feed watches it (Option 1); None for "now" trades and older rows.
+    route: str | None = None
+    execution_command_id: UUID | None = None
 
 
 def cancel_callback_data(instruction_id: UUID) -> str:
@@ -62,11 +66,24 @@ def cancel_keyboard(instruction_id: UUID) -> dict[str, object]:
     return {"inline_keyboard": [[button]]}
 
 
-def format_armed(plan: ArmedPlan, *, risk_usd: Decimal | None, entered: bool = False) -> str:
+def format_armed(
+    plan: ArmedPlan,
+    *,
+    risk_usd: Decimal | None,
+    entered: bool = False,
+    on_venue: bool = False,
+    note: str | None = None,
+) -> str:
     instruction = plan.instruction
     head = "✅ Entered" if entered else "✅ Armed"
     lines = [f"{head}: {instruction.coin} {instruction.side.value}"]
     lines.append(f"Entry: {_entry_words(plan)}")
+    if on_venue:
+        lines.append(
+            f"Resting on BloFin at {_grouped(plan.entry_reference)} (fills instantly when touched)"
+        )
+        if note:
+            lines.append(note)
     stop = f"Stop: {_price(plan.stop)}"
     if risk_usd is not None:
         stop += f" (risk {_money(risk_usd)})"
@@ -131,7 +148,52 @@ def format_watch_lost(view: InstructionView) -> str:
 
 
 def format_expired(view: InstructionView) -> str:
-    return f"Expired, nothing entered: {_summary(view)}"
+    text = f"Expired, nothing entered: {_summary(view)}"
+    return text + "\nRemoved from BloFin." if view.route == "venue" else text
+
+
+_VENUE_CANCEL_WORDS = {
+    "kill_switch": "the kill switch is on",
+    "daily_loss_lock": "the daily loss limit is reached",
+    "venue_triggers_disabled": "BloFin-held level orders were switched off",
+    "venue_cancelled": "BloFin cancelled the resting order",
+    "venue_failed": "BloFin could not place the order when the price touched it",
+    "venue_absent": "BloFin never received the order (no answer, and none rests there)",
+}
+
+
+def format_venue_entered(
+    view: InstructionView,
+    *,
+    price: Decimal | None,
+    fill_ms: int | None,
+    check: object = None,
+) -> str:
+    """The trigger fired on BloFin and the bot took the trade over. ``check`` (a
+    ``venue.FillCheck``) says when the fill slipped past the planned entry or stop."""
+
+    at = f" at {_grouped(price)}" if price is not None else ""
+    timing = f", filled in {fill_ms} ms" if fill_ms is not None else ""
+    head = f"✅ Entered{at} (BloFin trigger{timing})\n{_summary(view)}\n"
+    outcome = getattr(check, "outcome", None)
+    if outcome == "beyond_stop":
+        return (
+            f"⚠️ Filled{at} (BloFin trigger{timing}), beyond your stop {_price(view.stop)} "
+            f"in a fast market. The bot is closing it now.\n{_summary(view)}"
+        )
+    if outcome == "outside_zone":
+        risk_r = getattr(check, "risk_r", None)
+        actual = f" Your stop is now {risk_r}R away (planned 1R)." if risk_r is not None else ""
+        return (
+            head + f"The fill slipped past your planned entry.{actual}\n"
+            "Managed like any bot trade from here (Bot page, Journal)."
+        )
+    return head + "Managed like any bot trade from here (Bot page, Journal)."
+
+
+def format_venue_cancelled(view: InstructionView, reason: str) -> str:
+    why = _VENUE_CANCEL_WORDS.get(reason, reason.replace("_", " "))
+    return f"Cancelled on BloFin: {why}. Nothing entered.\n{_summary(view)}"
 
 
 def summary(view: InstructionView) -> str:
@@ -147,8 +209,9 @@ def _summary(view: InstructionView) -> str:
         entry = f"falls to {_price(view.level)}"
     else:
         entry = f"at {_price(view.level)}"
+    where = " (on BloFin)" if view.route == "venue" else ""
     return (
-        f"{view.coin} {view.side}, {entry}, stop {_price(view.stop)}, "
+        f"{view.coin} {view.side}, {entry}{where}, stop {_price(view.stop)}, "
         f"until {_clock(view.expires_at)}"
     )
 
@@ -198,6 +261,12 @@ def _price(value: Decimal | None) -> str:
         return "?"
     text = format(value.normalize(), "f")
     return text
+
+
+def _grouped(value: Decimal) -> str:
+    """3180 -> 3,180; 3180.40 -> 3,180.4."""
+
+    return format(value.normalize(), ",f")
 
 
 def _money(value: Decimal, *, sign: bool = False) -> str:

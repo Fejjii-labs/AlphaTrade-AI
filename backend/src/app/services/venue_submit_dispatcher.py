@@ -36,7 +36,7 @@ from app.db.models import (
 )
 from app.db.models import TradePlanRevision as PlanRow
 from app.guardrails.redaction import redact_text
-from app.providers.exchange.errors import ExchangeRequestError
+from app.providers.exchange.errors import ExchangeOrderRefusedError, ExchangeRequestError
 from app.providers.exchange.governed_blofin import (
     DemoVenueSnapshot,
     GovernedBloFinDemoProvider,
@@ -322,6 +322,7 @@ class VenueSubmitDispatcher:
         )
         effect = self._require_effect_locked(command_id)
         ensure_not_guest_organization(self._session, command.organization_id, what="venue_dispatch")
+        authorized_at = effect.dispatch_authorized_at
         if effect.state is not VenueSubmitEffectState.DISPATCH_AUTHORIZED:
             raise ConflictError("Demo send already consumed; reconciliation required.")
         if (
@@ -364,7 +365,17 @@ class VenueSubmitDispatcher:
         try:
             # The reused snapshot is passed only when given, so every existing
             # caller (and provider) sees exactly the call it saw before.
-            reuse = {} if venue_snapshot is None else {"snapshot": venue_snapshot}
+            reuse: dict[str, object] = (
+                {} if venue_snapshot is None else {"snapshot": venue_snapshot}
+            )
+            from app.providers.exchange.governed_blofin_trigger import (
+                trigger_send_deadline,
+                venue_trigger,
+            )
+
+            if venue_trigger(plan) is not None and authorized_at is not None:
+                # A trigger's POST must start within seconds of this authorization.
+                reuse["send_deadline"] = trigger_send_deadline(plan, anchor=_aware(authorized_at))
             provider.submit(
                 plan=plan,
                 client_order_id=snapshot.client_order_id,
@@ -385,7 +396,10 @@ class VenueSubmitDispatcher:
     def _after_incomplete_send(self, *, command_id: uuid.UUID, exc: Exception) -> VenueSubmitEffect:
         """The POST may have started: only a venue rejection or client-id lookup decides."""
         if isinstance(exc, ExchangeRequestError):
-            if exc.details is not None and exc.details.http_status in {400, 401, 403, 422}:
+            # A refusal that names no order (trigger answered with algoId null) is final.
+            if isinstance(exc, ExchangeOrderRefusedError) or (
+                exc.details is not None and exc.details.http_status in {400, 401, 403, 422}
+            ):
                 ensure_db_transaction(self._session)
                 return self._mark_rejected(
                     command_id=command_id, now=_aware(self._clock()), source="blofin_demo"
@@ -779,6 +793,26 @@ class VenueSubmitDispatcher:
             weighted_price=weighted,
         )
 
+    def adopt_late_venue_order(self, *, command_id: uuid.UUID) -> VenueSubmitEffect:
+        """Record a freshly claimed command as sent because its venue order already
+        exists (a BloFin trigger that landed after its first claim was released as
+        venue-absent). Never POSTs: the same states as a real send (dispatch, then the
+        ambiguous marker, then acknowledged), so reconciliation reads it by its plan."""
+        now = _aware(self._clock())
+        ensure_db_transaction(self._session)
+        command = self._require_command(command_id)
+        self._epochs.lock_epoch(
+            organization_id=command.organization_id, account_id=command.account_id
+        )
+        effect = self._require_effect_locked(command_id)
+        if effect.state is not VenueSubmitEffectState.CREATED:
+            raise ConflictError("Only a fresh claim can adopt a late venue order.")
+        effect.dispatch_authorized_at = now
+        effect.attempt = int(effect.attempt) + 1
+        effect.dispatch_attempt = effect.attempt
+        self._mark_ambiguous(command_id=command_id, now=now)
+        return self._mark_acknowledged(command_id=command_id, now=now, source="blofin_demo")
+
     def release_venue_absent_send(
         self, *, command_id: uuid.UUID, venue_checked_at: datetime
     ) -> VenueSubmitEffect:
@@ -796,7 +830,24 @@ class VenueSubmitDispatcher:
         plan = self._session.get(PlanRow, command.revision_id)
         if plan is None or plan.execution_policy_version != "governed-blofin-demo/v1":
             raise TradingPolicyError("Only a governed demo plan can be released as venue-absent.")
-        if _aware(venue_checked_at) <= _aware(plan.valid_until) + VENUE_ABSENCE_MARGIN:
+        send_deadline = _aware(plan.valid_until)
+        from app.providers.exchange.governed_blofin_trigger import (
+            trigger_send_deadline,
+            venue_trigger,
+        )
+        from app.services.mappers.trade_plan_mapper import trade_plan_revision_to_schema
+
+        semantic = trade_plan_revision_to_schema(plan)
+        if venue_trigger(semantic) is not None:
+            # A BloFin trigger plan lives until the instruction expires, but its one POST
+            # had to start within seconds of the dispatch authorization.
+            authorized = self._require_effect(command_id).dispatch_authorized_at
+            send_deadline = _aware(
+                trigger_send_deadline(
+                    semantic, anchor=None if authorized is None else _aware(authorized)
+                )
+            )
+        if _aware(venue_checked_at) <= send_deadline + VENUE_ABSENCE_MARGIN:
             raise TradingPolicyError("Venue absence read too close to plan expiry.")
         if _aware(venue_checked_at) > _aware(self._clock()):
             raise TradingPolicyError("Venue absence read time is in the future.")

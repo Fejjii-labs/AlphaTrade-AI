@@ -41,6 +41,13 @@ class ArmedRow:
     armed_at: datetime | None
     risk_usd: Decimal | None
     venue_algo_id: str | None
+    execution_command_id: UUID | None = None
+
+    @property
+    def on_venue(self) -> bool:
+        """Rests on BloFin as a trigger order (Option 2): never watched by the bot."""
+
+        return bool(self.venue_algo_id) or (self.plan or {}).get("route") == "venue"
 
 
 class InstructionStore:
@@ -193,6 +200,7 @@ class InstructionStore:
                     armed_at=row.armed_at,
                     risk_usd=row.risk_usd,
                     venue_algo_id=row.venue_algo_id,
+                    execution_command_id=row.execution_command_id,
                 )
                 for row in session.scalars(query)
                 if row.expires_at is not None
@@ -254,4 +262,6 @@ def _view(row: TelegramTradeInstructionRow) -> InstructionView:
         trigger_direction=row.trigger_direction,
         expires_at=row.expires_at,
         state=row.state,
+        route=(row.plan or {}).get("route") or ("venue" if row.venue_algo_id else None),
+        execution_command_id=row.execution_command_id,
     )

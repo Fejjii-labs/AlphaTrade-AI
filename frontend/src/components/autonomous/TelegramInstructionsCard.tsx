@@ -25,9 +25,17 @@ const STATE_WORDS: Record<TelegramInstructionItem["state"], string> = {
 export function instructionStateText(item: TelegramInstructionItem): string {
   const base = STATE_WORDS[item.state];
   if (item.state === "entered" && typeof item.latency_ms === "number") {
+    if (item.route === "venue") return `Filled on BloFin in ${item.latency_ms} ms`;
     return `${base} in ${(item.latency_ms / 1000).toFixed(1)} s`;
   }
   return item.reason ? `${base}: ${item.reason}` : base;
+}
+
+/** Where a level waits: resting on BloFin as a trigger order, or watched by the bot. */
+export function instructionRouteText(item: TelegramInstructionItem): string | null {
+  if (item.route === "venue") return "on BloFin";
+  if (item.route === "bot") return "watched by bot";
+  return null;
 }
 
 /**
@@ -76,6 +84,11 @@ function TelegramInstructionsBody() {
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <span className="font-medium">
                   {item.coin} {item.side === "short" ? "short" : "long"} · {item.entry}
+                  {instructionRouteText(item) ? (
+                    <span className="ml-2 text-xs font-normal text-text-muted" data-testid="telegram-instruction-route">
+                      {instructionRouteText(item)}
+                    </span>
+                  ) : null}
                 </span>
                 <span className={item.state === "skipped" || item.state === "refused" ? "text-xs text-danger" : "text-xs text-text-muted"}>
                   {instructionStateText(item)}

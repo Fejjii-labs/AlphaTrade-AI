@@ -61,6 +61,7 @@ from app.providers.exchange.governed_blofin import (
     demo_plan_leverage,
 )
 from app.providers.exchange.governed_blofin_exit import DemoPositionLineageError
+from app.providers.exchange.governed_blofin_trigger import trigger_client_order_id, venue_trigger
 from app.providers.exchange.mapping import to_blofin_inst_id
 from app.repositories.journal_trades import JournalTradeRepository
 from app.runtime.canonical import ProductionCanonicalRuntime
@@ -597,14 +598,16 @@ def _demo_calculation_inputs(
     return inputs
 
 
-def _widened_zone(low: Decimal, high: Decimal, tick: Decimal) -> tuple[Decimal, Decimal]:
+def _widened_zone(
+    low: Decimal, high: Decimal, tick: Decimal, *, rate_bps: Decimal = DEMO_ENTRY_ZONE_ALLOWANCE_BPS
+) -> tuple[Decimal, Decimal]:
     """The entry zone plus the slippage allowance, rounded inward to the venue tick.
 
     Fills land on ticks, so rounding inward drops no fill within the allowance; the
     stored prices, and the amounts derived from them, keep the venue's precision.
     A tick wider than the allowance leaves the zone at [low, high].
     """
-    rate = DEMO_ENTRY_ZONE_ALLOWANCE_BPS / Decimal("10000")
+    rate = rate_bps / Decimal("10000")
     lower = (low * (1 - rate) / tick).to_integral_value(rounding=ROUND_CEILING) * tick
     upper = (high * (1 + rate) / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
     # Book levels are on the tick, so this never binds today; an off-tick input
@@ -2336,6 +2339,12 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 session.commit()
                 return "demo_rejected"
             self._dispatcher(session).record_demo_order(command_id=command_id)
+            if (
+                evidence.status == "live"
+                and not evidence.fills
+                and venue_trigger(envelope.plan) is not None
+            ):
+                return self._resting_trigger(session, command, envelope.plan)
             projector = CanonicalPaperExecutionService(
                 session,
                 self._settings,
@@ -2519,8 +2528,17 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                         )
                         session.commit()  # Preserve previously committed entry facts.
                         return "demo_exit_projection_operator_hold"
+                if not exit_unavailable and venue_trigger(envelope.plan) is not None:
+                    # Only here: the exit proof found the trade still open.
+                    slipped = self._trigger_fill_beyond_stop(
+                        session, command, envelope.plan, evidence
+                    )
+                    if slipped is not None:
+                        return slipped
                 # A ladder entry has no attached TP/SL; the bot manages its exits.
                 ladder_reason = self._manage_demo_ladder(session, command, envelope.plan, evidence)
+                if ladder_reason is not None:
+                    self._retire_trigger_stop(envelope.plan, evidence)
                 if liquidation_hold is not None:
                     session.commit()  # The liquidation disposition stays the record.
                     return liquidation_hold
@@ -2566,6 +2584,411 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 )
             session.commit()
             return reason
+
+    def _resting_trigger(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+    ) -> str:
+        """A Telegram level instruction resting on BloFin as a trigger order.
+
+        It stays claimed (its risk is reserved and the coin is taken) while it rests.
+        Read-only recovery runs despite the kill switch; this one cancel does too,
+        because a resting trigger would otherwise open a position later: the kill
+        switch, the daily loss lock, the venue-trigger flag off and the plan's expiry
+        each cancel it. The next reconcile reads it back as ``canceled`` (releasing
+        the reservation) or ``effective`` (adopted like any bot entry).
+        """
+
+        from app.db.telegram_trade_instructions import (
+            STATE_ARMED,
+            STATE_ENTERED,
+            STATE_RECEIVED,
+            STATE_TRIGGERED,
+            TelegramTradeInstructionRow,
+        )
+        from app.telegram_trade_instructions.composition import execution_refusal
+        from app.telegram_trade_instructions.inbound import TRIGGER_RECOVERY_SECONDS
+
+        hold = self._demo_ladder_hold(session, command)
+        # The owner's instruction row (linked right after the claim): a cancelled,
+        # expired or failed one may not fill, nor one whose arming never finished
+        # (still ``received`` well after the message: the process died mid-arming).
+        instruction = session.execute(
+            select(
+                TelegramTradeInstructionRow.state, TelegramTradeInstructionRow.received_at
+            ).where(
+                TelegramTradeInstructionRow.execution_command_id == command.id,
+                TelegramTradeInstructionRow.organization_id == command.organization_id,
+            )
+        ).first()
+        state = None if instruction is None else instruction[0]
+        arming_lost = state == STATE_RECEIVED and (
+            self._clock.now() - instruction[1] > timedelta(seconds=TRIGGER_RECOVERY_SECONDS)
+        )
+        reason: str | None = None
+        if hold in {"kill_switch_active", "daily_loss_lock"}:
+            reason = hold
+        elif (
+            not self._settings.telegram_trade_venue_triggers_enabled
+            or not demo_data_mode_enabled(self._settings)
+            or execution_refusal(self._settings) is not None
+        ):
+            reason = "venue_triggers_disabled"
+        elif arming_lost or state not in {
+            None,
+            STATE_RECEIVED,
+            STATE_ARMED,
+            STATE_TRIGGERED,
+            STATE_ENTERED,
+        }:
+            reason = "instruction_closed"
+        elif self._clock.now() >= plan.valid_until:
+            reason = "expired"
+        session.commit()
+        if reason is None:
+            return "demo_trigger_resting"
+        try:
+            status = self._get_provider().cancel_trigger(plan=plan)
+        except Exception:
+            logger.warning("demo_trigger_cancel_failed command_id=%s", command.id, exc_info=True)
+            return "demo_trigger_cancel_unconfirmed"
+        logger.info(
+            "demo_trigger_cancel command_id=%s reason=%s state=%s",
+            command.id,
+            reason,
+            status.state,
+        )
+        return f"demo_trigger_cancel_{status.state}"
+
+    def _trigger_fill_beyond_stop(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        evidence: DemoOrderEvidence,
+    ) -> str | None:
+        """A trigger's market order can slip in a fast market. Filled beyond the stop
+        (the trade is already lost): close it at once with one reduce-only market order;
+        the exit proof then closes the record. Outside the zone but before the stop: kept
+        (the owner is told the actual R). None when there is nothing to do.
+
+        Called only after the exit proof found the trade open. The position is read
+        fresh (a stop that fired meanwhile leaves it flat: nothing is sent), and the one
+        attempt is a stored audit event, so a restart never sends it again."""
+
+        filled = sum((fill.quantity for fill in evidence.fills), Decimal("0"))
+        if filled <= 0 or evidence.status not in {"filled", "canceled", "cancelled"}:
+            return None
+        average = sum((f.quantity * f.price for f in evidence.fills), Decimal("0")) / filled
+        stop = plan.risk_and_exits.stop.value
+        is_long = plan.side.value == "BUY"
+        if (is_long and average > stop) or (not is_long and average < stop):
+            return None
+        action = "trigger_fill_beyond_stop_close"
+        if self._audited(session, command, action):
+            return None  # tried once already: the stops and the exit proof take it on
+        session.commit()  # no transaction across the venue IO
+        provider = self._get_provider()
+        try:
+            if provider.trigger_position(plan=plan) == 0:
+                return None  # a stop closed it first; the exit proof records that
+        except Exception:
+            logger.warning("demo_trigger_position_unreadable command_id=%s", command.id)
+            return "demo_trigger_fill_beyond_stop_position_unreadable"
+        self._audit_trigger(session, command, plan, action)
+        session.commit()  # the attempt is stored before the order goes out
+        if not self._audited(session, command, action):
+            # Unrecorded, a restart could send it twice: the stops close it instead.
+            logger.warning("demo_trigger_slippage_unrecorded command_id=%s", command.id)
+            return "demo_trigger_fill_beyond_stop_unrecorded"
+        try:
+            provider.close_trigger_fill(plan=plan, entry=evidence)
+        except Exception:
+            logger.warning(
+                "demo_trigger_slippage_close_failed command_id=%s", command.id, exc_info=True
+            )
+            _alert_ladder_problem(self._settings, session, command, plan, "close_place_failed")
+            session.commit()
+            return "demo_trigger_fill_beyond_stop_close_failed"
+        logger.warning(
+            "demo_trigger_fill_beyond_stop command_id=%s average=%s stop=%s",
+            command.id,
+            average,
+            stop,
+        )
+        return "demo_trigger_fill_beyond_stop_closing"
+
+    def _audited(self, session: Session, command: ExecutionCommand, action: str) -> bool:
+        return (
+            session.scalar(
+                select(AuditLog.id)
+                .where(
+                    AuditLog.organization_id == command.organization_id,
+                    AuditLog.resource_type == "venue_trigger",
+                    AuditLog.resource_id == str(command.id),
+                    AuditLog.redacted_metadata["operation"].as_string() == action,
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
+    def _audit_trigger(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        action: str,
+        **metadata: str,
+    ) -> None:
+        from app.schemas.audit import AuditRecordCreate
+        from app.schemas.common import AuditEventType
+
+        AuditService(session).record(
+            AuditRecordCreate(
+                request_id=f"vt:{action[:20]}:{command.id}",
+                trace_id=f"vt:{action[:20]}:{command.id}",
+                event_type=AuditEventType.DEMO_LIFECYCLE_RECONCILED,
+                resource_type="venue_trigger",
+                action=action,
+                user_id=command.user_id,
+                organization_id=command.organization_id,
+                resource_id=str(command.id),
+                metadata={
+                    "operator_job": "governed_demo_reconcile_pending",
+                    "operation": action,
+                    "instrument": plan.execution_instrument,
+                    **metadata,
+                },
+            )
+        )
+
+    def sweep_released_triggers(self, session: Session, *, force: bool = False) -> tuple[str, ...]:
+        """Low-frequency sweep (every ``LATE_TRIGGER_SWEEP``) of BloFin triggers whose
+        claim was released as venue-absent, until their instruction expires.
+
+        A response lost for longer than the send window is released; if the order still
+        lands later it would rest (or fill) with no claim. Found resting: cancelled (and
+        read back), the owner told. Found filled: adopted with a fresh claim on the same
+        plan terms, so the governed loop manages it like any bot entry; a claim BLOCK
+        closes it at once with one reduce-only order. The outcome is a stored audit
+        event, so each one is handled once.
+        """
+
+        now = self._clock.now()
+        if not force and _LATE_SWEEP_AT and now - _LATE_SWEEP_AT[0] < LATE_TRIGGER_SWEEP:
+            return ()
+        _LATE_SWEEP_AT[:] = [now]
+        from app.services.mappers.trade_plan_mapper import trade_plan_revision_to_schema
+        from app.services.owner_instruction_plans import OWNER_INSTRUCTION_AUTHORITY
+
+        rows = session.execute(
+            select(ExecutionCommand, TradePlanRevision)
+            .join(TradePlanRevision, TradePlanRevision.id == ExecutionCommand.revision_id)
+            .join(VenueSubmitEffect, VenueSubmitEffect.command_id == ExecutionCommand.id)
+            .where(
+                ExecutionCommand.organization_id
+                == UUID(self._settings.governed_blofin_demo_organization_id),
+                ExecutionCommand.account_id == UUID(self._settings.governed_blofin_demo_account_id),
+                ExecutionCommand.outcome == ExecutionCommandOutcome.ALLOW,
+                TradePlanRevision.plan_authority == OWNER_INSTRUCTION_AUTHORITY,
+                # Past the expiry too: a POST that left before it can land within the
+                # venue margin, and the last sweep must still see it.
+                TradePlanRevision.valid_until > now - VENUE_ABSENCE_MARGIN - LATE_TRIGGER_SWEEP,
+                VenueSubmitEffect.state == VenueSubmitEffectState.PROVEN_UNSENT,
+                VenueSubmitEffect.dispatch_authorized_at.is_not(None),
+            )
+            .order_by(ExecutionCommand.created_at)
+            .limit(20)
+        ).all()
+        found = [(command, trade_plan_revision_to_schema(row)) for command, row in rows]
+        session.commit()
+        outcomes: list[str] = []
+        for command, plan in found:
+            if venue_trigger(plan) is None or self._audited(
+                session, command, "late_trigger_resolved"
+            ):
+                continue
+            try:
+                outcome = self._resolve_late_trigger(session, command, plan)
+            except Exception:
+                session.rollback()
+                logger.warning("demo_late_trigger_failed command_id=%s", command.id, exc_info=True)
+                continue
+            if outcome is not None:
+                outcomes.append(outcome)
+        return tuple(outcomes)
+
+    def _resolve_late_trigger(
+        self, session: Session, command: ExecutionCommand, plan: PlanRevision
+    ) -> str | None:
+        provider = self._get_provider()
+        status = provider.trigger_status(plan=plan)
+        if status.state == "live":
+            status = provider.cancel_trigger(plan=plan)
+            if status.state == "canceled":
+                return self._late_resolved(
+                    session, command, plan, "cancelled", "BloFin showed it late; it was cancelled"
+                )
+        if status.state != "effective":
+            return None  # absent, cancelled or unproven: asked again next sweep
+        new_command = self._claim_late_fill(session, command, plan)
+        if new_command is not None:
+            return self._late_resolved(
+                session,
+                command,
+                plan,
+                "adopted",
+                "BloFin filled it late; the bot took the trade over",
+                adopted_by=str(new_command),
+            )
+        evidence = provider.reconcile(plan=plan, client_order_id=trigger_client_order_id(plan))
+        if evidence is None or not evidence.fills:
+            return None
+        # The coin may also hold another trade (that is usually why the claim blocked):
+        # only the late fill's own quantity is closed, reduce-only, never the net
+        # position. The attempt is stored first, so a crash never sends it twice.
+        if not self._audited(session, command, "late_trigger_close"):
+            self._audit_trigger(session, command, plan, "late_trigger_close")
+            session.commit()
+            if not self._audited(session, command, "late_trigger_close"):
+                return None  # unrecorded: asked again next sweep
+            if provider.trigger_position(plan=plan) > 0:
+                provider.close_trigger_fill(plan=plan, entry=evidence)
+        return self._late_resolved(
+            session,
+            command,
+            plan,
+            "closed",
+            "BloFin filled it late and the risk check refused it now; it was closed at market",
+        )
+
+    def _claim_late_fill(
+        self, session: Session, command: ExecutionCommand, plan: PlanRevision
+    ) -> UUID | None:
+        """A fresh claim on the same plan terms (same trigger, so the same BloFin id),
+        recorded as sent without any POST. None when the claim blocks."""
+
+        from app.db.models import TradePlanRevision as PlanRow
+        from app.schemas.execution_protocol import ExecutePaperPlanRequest
+        from app.schemas.trade_plan import (
+            AuthorizationChannel,
+            AuthorizationDecision,
+            TradePlanRevisionSemantic,
+        )
+        from app.services.approval_service import ApprovalService, assert_human_may_execute
+        from app.services.execution_claim import ExecutionClaimHooks, PaperPlanClaimService
+        from app.telegram_trade_instructions.owner_plan import insert_owner_plan
+
+        # The same terms and validity (it starts before the fill, so the fill is read
+        # as this plan's), under new plan ids derived from the released command: a
+        # sweep that crashed half-way resumes the same plan, approval, authorization
+        # and claim (each step reuses what exists) instead of starting another.
+        payload = plan.model_dump(
+            mode="python",
+            include=set(TradePlanRevisionSemantic.model_fields),
+        )
+        payload.update(
+            plan_id=uuid5(_LATE_NAMESPACE, f"late-plan:{command.id}"),
+            revision_id=uuid5(_LATE_NAMESPACE, f"late-revision:{command.id}"),
+        )
+        semantic = TradePlanRevisionSemantic.model_validate(payload)
+        equity = self._get_provider().read_demo_equity()
+        row = session.get(PlanRow, semantic.revision_id) or insert_owner_plan(session, semantic)
+        audit = AuditService(session)
+        approval = ApprovalService(session, audit, clock=self._clock.now)
+        pending = approval.create_for_plan_revision(
+            revision_id=row.id,
+            organization_id=row.organization_id,
+            user_id=row.user_id,
+            approval_reason="Owner Telegram instruction filled late on BloFin",
+        )
+        authorization = approval.issue_authorization(
+            approval_id=pending.id,
+            decision=AuthorizationDecision.APPROVE,
+            organization_id=row.organization_id,
+            user_id=row.user_id,
+            channel=AuthorizationChannel.TELEGRAM,
+        )
+        assert_human_may_execute(authorization)
+        session.commit()
+        result = PaperPlanClaimService(
+            session,
+            self._settings,
+            self._safety(session),
+            clock=self._clock.now,
+            hooks=ExecutionClaimHooks(demo_v2_equity=equity),
+        ).claim(
+            ExecutePaperPlanRequest(
+                organization_id=row.organization_id,
+                user_id=row.user_id,
+                account_id=row.account_id,
+                revision_id=row.id,
+                authorization_id=authorization.authorization_id,
+                idempotency_key=f"telegram-instruction-late:{command.id}",
+            )
+        )
+        session.commit()
+        if result.outcome is not ExecutionCommandOutcome.ALLOW or result.command_id is None:
+            logger.warning(
+                "demo_late_trigger_claim_blocked command_id=%s reason=%s",
+                command.id,
+                result.blocked_reason_code,
+            )
+            return None
+        effect = session.scalar(
+            select(VenueSubmitEffect).where(VenueSubmitEffect.command_id == result.command_id)
+        )
+        if effect is not None and effect.state is VenueSubmitEffectState.CREATED:
+            self._dispatcher(session).adopt_late_venue_order(command_id=result.command_id)
+        session.commit()
+        return result.command_id
+
+    def _late_resolved(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        outcome: str,
+        words: str,
+        **metadata: str,
+    ) -> str:
+        self._audit_trigger(
+            session, command, plan, "late_trigger_resolved", outcome=outcome, **metadata
+        )
+        _tell_owner_late_trigger(self._settings, session, command, plan, words)
+        session.commit()
+        logger.warning("demo_late_trigger command_id=%s outcome=%s", command.id, outcome)
+        return f"demo_late_trigger_{outcome}"
+
+    def _retire_trigger_stop(self, plan: PlanRevision, evidence: DemoOrderEvidence) -> None:
+        """One stop per trade, as for a bot ladder: once the bot's backup stop rests,
+        the fired trigger's attached stop (BloFin's own TP/SL) is cancelled. Without a
+        backup stop it stays as the trade's exchange-side stop."""
+
+        if (
+            venue_trigger(plan) is None
+            or not evidence.fills
+            or not evidence.order_id
+            or evidence.order_id in _TRIGGER_STOPS_RETIRED
+            or not getattr(self._settings, "governed_demo_ladder_backup_stop", False)
+        ):
+            return
+        try:
+            provider = self._get_provider()
+            venue = provider.partial_exit_venue(
+                plan, entry_client_order_id=evidence.client_order_id
+            )
+            if venue.backup_stop() is None:
+                return  # keep the attached stop until the backup stop rests
+            if provider.cancel_trigger_attached_stop(plan=plan, entry_order_id=evidence.order_id):
+                _TRIGGER_STOPS_RETIRED.add(evidence.order_id)
+        except Exception:
+            logger.warning(
+                "demo_trigger_attached_stop_kept order_id=%s", evidence.order_id, exc_info=True
+            )
 
     def _ladder_managed(self, plan: PlanRevision) -> bool:
         """The bot, not an attached BloFin TP/SL, manages this plan's exits."""
@@ -3064,10 +3487,29 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             session.rollback()
             return "demo_reconcile_failed"
 
-    def _past_send_window(self, plan: PlanRevision) -> bool:
-        """True once no POST can still pass its final gate, plus the venue margin."""
+    def _past_send_window(
+        self,
+        plan: PlanRevision,
+        *,
+        command: ExecutionCommand | None = None,
+        effect: VenueSubmitEffect | None = None,
+    ) -> bool:
+        """True once no POST can still pass its final gate, plus the venue margin.
 
-        return self._clock.now() > plan.valid_until + VENUE_ABSENCE_MARGIN
+        A BloFin trigger plan is valid until the instruction expires (hours), but its
+        one POST must start within seconds of dispatch (or, never dispatched, of the
+        claim): that bound ends its window, so a lost response or a crash before the
+        POST does not hold the claim until the expiry."""
+
+        deadline = plan.valid_until
+        if venue_trigger(plan) is not None:
+            from app.providers.exchange.governed_blofin_trigger import trigger_send_deadline
+
+            anchor = effect.dispatch_authorized_at if effect is not None else None
+            if anchor is None and command is not None:
+                anchor = command.created_at
+            deadline = trigger_send_deadline(plan, anchor=anchor)
+        return self._clock.now() > deadline + VENUE_ABSENCE_MARGIN
 
     def _record_retirement(
         self, session: Session, command: ExecutionCommand, plan: PlanRevision, *, action: str
@@ -3112,7 +3554,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             VenueSubmitEffectState.LEASED,
         }:
             return False
-        if not self._past_send_window(plan):
+        if not self._past_send_window(plan, command=command, effect=effect):
             return False
         try:
             with session.begin_nested():
@@ -3143,19 +3585,27 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
 
         if effect.state is not VenueSubmitEffectState.SEND_AMBIGUOUS:
             return False
-        if not self._past_send_window(plan):
+        if not self._past_send_window(plan, command=command, effect=effect):
             return False
         client = getattr(self._get_provider(), "_client", None)
         if client is None:
             return False
         checked_at = self._clock.now()
+        client_order_id = effect.client_order_id
         try:
             session.rollback()  # no transaction open across the venue reads
-            if (
+            if venue_trigger(plan) is not None:
+                # An algo order is invisible to the order reads: complete paged reads of
+                # the algo orders and their history must show none (else it is adopted
+                # by the next reconcile).
+                status = self._get_provider().trigger_status(plan=plan)
+                if status.state != "absent":
+                    return False
+            elif (
                 venue_order_trace(
                     client,
                     inst_id=plan.execution_instrument,
-                    client_order_id=effect.client_order_id,
+                    client_order_id=client_order_id,
                 )
                 is not None
             ):
@@ -3305,6 +3755,11 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             _page_window_full(self._settings, session)
         self.sweep_demo_equity(session)
         governed = tuple(self._reconcile_isolated(session, identity) for identity in ids)
+        try:
+            governed += self.sweep_released_triggers(session)
+        except Exception:
+            session.rollback()
+            logger.warning("demo_late_trigger_sweep_failed", exc_info=True)
         # Aged manual demo entries are outside governed lineage but still gate
         # every governed entry via has_demo_entry_history; resolve proven-closed ones.
         from app.services.stale_demo_entry_reconciliation import (
@@ -3589,6 +4044,53 @@ def stop_loss_band(settings: Settings, equity: Decimal) -> tuple[Decimal | None,
 # flight, a BloFin stop that just fired); longer means the trade is stuck (audit H-6).
 MISMATCH_ALERT_AFTER = timedelta(minutes=5)
 _MISMATCH_SINCE: dict[UUID, datetime] = {}
+# Fired-trigger entries whose attached stop was cancelled for the backup stop.
+_TRIGGER_STOPS_RETIRED: set[str] = set()
+# The late-trigger sweep (claims released as venue-absent) runs at most this often.
+LATE_TRIGGER_SWEEP = timedelta(minutes=5)
+_LATE_NAMESPACE = UUID("8d0c2f4e-6a1b-4c3d-9e5f-7a8b9c0d1e2f")
+_LATE_SWEEP_AT: list[datetime] = []
+
+
+def _tell_owner_late_trigger(
+    settings: Settings,
+    session: Session,
+    command: ExecutionCommand,
+    plan: PlanRevision,
+    words: str,
+) -> None:
+    """One Telegram page about a Telegram level order BloFin had not confirmed."""
+
+    try:
+        from app.services.demo_trade_telegram import _coin
+        from app.services.paper_exit_monitor import ExitMonitorAlert
+        from app.services.safety_alerts import queue_safety_alert
+
+        side = "long" if plan.side is EntrySide.BUY else "short"
+        trigger = venue_trigger(plan)
+        level = "" if trigger is None else f" at {format(trigger.price.normalize(), ',f')}"
+        queue_safety_alert(
+            session,
+            settings,
+            ExitMonitorAlert(
+                code="demo_late_trigger",
+                severity="warning",
+                message=(
+                    f"\u26a0\ufe0f Telegram level order {_coin(plan.execution_instrument)} "
+                    f"{side}{level}: BloFin had not confirmed it in time. {words}."
+                ),
+                fields={
+                    "dedup_key": f"demo_late_trigger:{command.id}",
+                    "organization_id": str(command.organization_id),
+                },
+                telegram_verbatim=True,
+                background=True,
+            ),
+        )
+    except Exception:
+        logger.warning("demo_late_trigger_alert_failed command_id=%s", command.id, exc_info=True)
+
+
 # An owner close that cannot be sent (position mismatch, a target that will not cancel)
 # for this long is refused, so the request does not stay open (normal management runs).
 # The start is a stored audit event (demo_close_requests), not process memory.
