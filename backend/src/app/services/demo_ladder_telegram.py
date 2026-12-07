@@ -54,6 +54,7 @@ from app.services.demo_trade_telegram import (
     target_net_dollars,
     target_r_and_dollars,
 )
+from app.services.partial_exits.demo import OWNER_MOVE_PREFIX
 from app.services.partial_exits.position import (
     BREAKEVEN_MOVE_KEY,
     ExitFill,
@@ -107,7 +108,8 @@ def messaged_stop_move_keys(state: PositionExitState) -> tuple[str, ...]:
         if not move.tightened or move.new_stop == last:
             continue
         too_small = risk > 0 and abs(move.new_stop - last) < TRAIL_MESSAGE_MIN_R * risk
-        if move.reason == "trail" and too_small:
+        owner = move.key.startswith(OWNER_MOVE_PREFIX)
+        if move.reason == "trail" and too_small and not owner:
             continue
         keys.append(move.key)
         last = move.new_stop
@@ -201,6 +203,9 @@ def _remaining_line(state: PositionExitState, *, contract_multiplier: Decimal) -
 
 def _stop_line(state: PositionExitState, move: StopMove) -> str:
     level = _price(move.new_stop.normalize())
+    if move.key.startswith(OWNER_MOVE_PREFIX):
+        what = "break-even" if move.reason == "breakeven" else level
+        return f"🛡️ Stop moved to {what} as you asked: {level}"
     if move.key == BREAKEVEN_MOVE_KEY:
         return f"🛡️ Stop moved to break-even: {level}"
     locked = r_multiple(
@@ -251,7 +256,13 @@ def format_demo_ladder_update_text(
     else:
         assert update.stop_move is not None
         move = update.stop_move
-        what = "moved to break-even" if move.key == BREAKEVEN_MOVE_KEY else "trailed"
+        what = (
+            "moved as you asked"
+            if move.key.startswith(OWNER_MOVE_PREFIX)
+            else "moved to break-even"
+            if move.key == BREAKEVEN_MOVE_KEY
+            else "trailed"
+        )
         lines.append(f"🛡️ Stop {what}: {trade}")
         lines.append(_stop_line(state, move).removeprefix("🛡️ "))
     lines.append(_remaining_line(state, contract_multiplier=contract_multiplier))

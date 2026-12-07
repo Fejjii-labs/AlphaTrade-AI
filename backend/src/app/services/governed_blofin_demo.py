@@ -159,6 +159,7 @@ from app.services.partial_exits.demo import (
     DemoLadderPosition,
     DemoStepReport,
     GovernedDemoPartialExitManager,
+    OwnerStopTarget,
     protect_unsplittable_position,
 )
 from app.services.partial_exits.demo_wiring import (
@@ -3122,6 +3123,10 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             )
             bars: tuple[object, ...] = ()
             now = self._clock.now()
+            if not close_requested:
+                # The owner's close-at-level (Telegram): the mark reached it -> close now.
+                close = self._demo_close_at(session, command, plan, venue, close, now)
+                close_requested = close.open
             if terms.runner_rule is not None:
                 try:
                     bars = venue.closed_bars(
@@ -3148,6 +3153,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 close_requested=close_requested,
                 owner_attempts=close.attempts,
                 owner_cancelled_resting=close.cancelled_resting,
+                owner_stops=self._owner_stops(session, command),
             )
         except Exception:
             logger.warning("demo_ladder_step_failed command_id=%s", command.id, exc_info=True)
@@ -3200,6 +3206,67 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         except Exception:
             logger.warning("demo_close_request_unreadable command_id=%s", command.id)
             return DemoCloseState()
+
+    def _owner_stops(
+        self, session: Session, command: ExecutionCommand
+    ) -> tuple[OwnerStopTarget, ...]:
+        """The owner's stop move requests (Telegram). Unreadable reads as none."""
+
+        from app.services.demo_owner_requests import owner_stop_requests
+
+        try:
+            requests = owner_stop_requests(
+                session, organization_id=command.organization_id, command_id=command.id
+            )
+        except SQLAlchemyError:
+            raise
+        except Exception:
+            logger.warning("demo_stop_move_request_unreadable command_id=%s", command.id)
+            return ()
+        return tuple(
+            OwnerStopTarget(r.sequence, r.stop, r.breakeven, r.requested_at) for r in requests
+        )
+
+    def _demo_close_at(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        venue: object,
+        close: DemoCloseState,
+        now: datetime,
+    ) -> DemoCloseState:
+        """Open the owner close once the mark reached the owner's close-at level.
+
+        Returns the (possibly new) close state; any failure leaves it unchanged, so the
+        normal protective step runs."""
+
+        from app.services.demo_owner_requests import close_at_request, trigger_close_at
+
+        try:
+            request = close_at_request(
+                session, organization_id=command.organization_id, command_id=command.id
+            )
+            if request is None:
+                return close
+            mark = venue.mark_price()  # type: ignore[attr-defined]
+            if not isinstance(mark, Decimal) or not request.reached(mark):
+                return close
+            trigger_close_at(
+                session,
+                command=command,
+                request=request,
+                mark=mark,
+                at=now,
+                symbol=str(plan.execution_instrument),
+            )
+        except SQLAlchemyError:
+            raise
+        except Exception:
+            logger.warning("demo_close_at_unreadable command_id=%s", command.id)
+            return close
+        logger.info("demo_close_at_reached command_id=%s", command.id)
+        return self._demo_close(session, command)
 
     def _owner_close_recorded(
         self, session: Session, command: ExecutionCommand, exit_evidence: object

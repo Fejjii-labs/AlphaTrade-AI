@@ -326,6 +326,9 @@ class AuditEventType(StrEnum):
     DEMO_CLOSE_TARGETS_CANCELLED = "demo_close_targets_cancelled"
     DEMO_CLOSE_REFUSED = "demo_close_refused"
     DEMO_CLOSE_STUCK = "demo_close_stuck"
+    # Owner stop moves and close-at-level requests (services/demo_owner_requests.py).
+    DEMO_STOP_MOVE_REQUESTED = "demo_stop_move_requested"
+    DEMO_CLOSE_AT_REQUESTED = "demo_close_at_requested"
     PAPER_ORDER_REJECTED = "paper_order_rejected"
     EXCHANGE_DEMO_ORDER_CREATED = "exchange_demo_order_created"
     EXCHANGE_DEMO_ORDER_FAILED = "exchange_demo_order_failed"

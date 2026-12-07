@@ -4237,6 +4237,8 @@
           "demo_close_targets_cancelled",
           "demo_close_refused",
           "demo_close_stuck",
+          "demo_stop_move_requested",
+          "demo_close_at_requested",
           "paper_order_rejected",
           "exchange_demo_order_created",
           "exchange_demo_order_failed",

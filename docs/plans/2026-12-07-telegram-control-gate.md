@@ -210,4 +210,14 @@ only, rebuild consistency, break-even) and close-at-level. No real venue or Tele
 
 ## Deviations
 
-- (none yet)
+- A3 ladder side (`claude/telegram-control-gate-ladder`): owner stop moves are stored as
+  `position_exit_events` stop moves keyed `owner:<sequence>` with the existing
+  `breakeven` / `trail` reasons, because that table's CHECK lists only those two and
+  widening it is a migration (PR #601 holds the slot). The trade page says "Stop moved
+  ... as you asked" from the key. A move is applied only when it tightens; a new move
+  (owner or the bot's break-even) is always dated after the moves already recorded, so
+  the durable rebuild never sees a widening whatever order fills are read in.
+- Coordinator, 7 Dec: Telegram is going LLM-first (`claude/tg-conversation`, an intent
+  registry). A3's Telegram side is therefore built as typed intent functions (coin,
+  price, fraction; no free-text parsing inside), registered as tools, with only exact
+  commands parsed locally.
