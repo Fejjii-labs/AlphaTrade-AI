@@ -323,9 +323,10 @@ def test_feed_keeps_the_books5_top_of_book_in_the_rest_shape() -> None:
 
 
 @requires_postgres
-def test_an_out_of_band_leverage_change_is_refused_like_the_full_path() -> None:
+def test_an_out_of_band_leverage_change_is_set_back_on_the_full_path() -> None:
     """Final review D1 (reproduced 10x -> 25x): leverage is read with the account group,
-    so the fast path refuses what the full path refuses."""
+    so the fast path never sends on it; the full path sets the configured leverage back
+    on the flat instrument (the approved demo write) and then enters."""
 
     _factory, venue, executor, warm, _calls, _books, mono = _fast_world()
     venue.leverage = "25"  # changed on BloFin by hand; the bot is configured for 10x
@@ -333,9 +334,9 @@ def test_an_out_of_band_leverage_change_is_refused_like_the_full_path() -> None:
     warm.refresh()  # the next account pass (every 1.5 s) reads 25x
     venue.calls.clear()
     result, _ = _now_trade(executor)
-    assert (result.state, result.reason) == ("refused", "demo_preflight_refused")
-    assert venue.post_count == 0
-    assert venue.calls[-1] == "GET /api/v1/account/batch-leverage-info"  # the full path read it
+    assert result.state == "entered", result
+    assert venue.leverage == "10" and venue.post_count == 1
+    assert [path for path, _ in venue.account_writes] == ["/api/v1/account/set-leverage"]
 
 
 @requires_postgres

@@ -115,7 +115,7 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
         ctx = SeedContext(
             session, _settings(False), organization_id=guest, user_id=world.user, now=NOW
         )
-        assert seed_telegram_instructions(ctx) == 8  # seven trades, one alert
+        assert seed_telegram_instructions(ctx) == 9  # eight trades, one alert
         session.commit()
         view = telegram_instructions_view(session, _settings(False), organization_id=guest)
         owner = telegram_instructions_view(session, _settings(False), organization_id=world.org)
@@ -129,6 +129,8 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
     # Option 2 (demo parity): one sample rests on BloFin as a trigger order.
     resting = next(item for item in view.items if item.route == "venue" and item.state == "entered")
     assert resting.latency_ms == 37 and resting.entry == "rises to 3300"
+    # A1 (demo parity): a coin outside the bot's own list.
+    assert any(item.coin == "LINK" and item.state == "entered" for item in view.items)
     watched = next(item for item in view.items if item.state == "watching")
     assert watched.route == "bot"
     texts = [line.text for line in view.example]
@@ -157,6 +159,8 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
     # Per-coin strategy control, as a labelled sample exchange with its Undo button.
     strategy = texts.index("turn off Nested on HYPE")
     assert view.example[strategy + 1].button == "Undo"
+    # A1 (demo parity): a coin outside the bot's own list.
+    assert any(item.coin == "LINK" and item.state == "entered" for item in view.items)
     # The guest's samples never leak into another organization.
     assert owner.items == []
     # The sample exchange is for guests only, even with the strategy-control flag on.

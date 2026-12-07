@@ -49,6 +49,7 @@ from app.providers.exchange.governed_blofin import (
     DemoVenueSnapshot,
     GovernedBloFinDemoProvider,
 )
+from app.schemas.trade_plan import EntrySide
 from app.telegram_trade_instructions.conditions import (
     Decision,
     WatchedInstruction,
@@ -100,6 +101,12 @@ _REFUSAL_WORDS = {
     "trigger_refused": "BloFin refused the resting order",
     "trigger_not_sent": "a check right before sending it to BloFin refused it",
 }
+
+# Snapshot refusals the configured-leverage write answers (a coin BloFin still has on its
+# default leverage, or a margin mode that differs from the bot's setting).
+_LEVERAGE_FIXABLE = frozenset(
+    {"leverage_mismatch", "leverage_not_one", "margin_mode_not_isolated", "margin_mode_not_cross"}
+)
 
 OnEvent = Callable[[UUID, ArmResult, str], None]
 TryTrigger = Callable[[UUID], bool]
@@ -675,7 +682,6 @@ class GovernedDemoInstructionExecutor:
         self, plan: ArmedPlan, *, instruction_id: UUID, risk_usd: Decimal, stages: StageClock
     ) -> ArmResult:
         from app.db.models import BotRiskSettings
-        from app.schemas.trade_plan import EntrySide
         from app.telegram_trade_instructions.owner_plan import OwnerPlanRequest, build_owner_plan
 
         settings = self._settings
@@ -690,26 +696,10 @@ class GovernedDemoInstructionExecutor:
             leverage, margin_mode = Decimal(config.leverage), str(config.margin_mode)
         provider = self._get_provider()
         side = EntrySide.BUY if is_long else EntrySide.SELL
-        try:
-            snapshot = provider.snapshot(
-                symbol=f"{instruction.coin}USDT",
-                now=self._clock(),
-                side=side,
-                required_leverage=leverage,
-                margin_mode=margin_mode,
-            )
-        except Exception as exc:
-            from app.providers.exchange.demo_preflight import (
-                failure_diagnostics,
-                preflight_message,
-            )
-
-            diagnostics = failure_diagnostics(exc, stage="snapshot")
-            return ArmResult(
-                state="refused",
-                reason="demo_preflight_refused",
-                message=preflight_message(diagnostics),
-            )
+        got = self._full_snapshot(plan, side=side, leverage=leverage, margin_mode=margin_mode)
+        if isinstance(got, ArmResult):
+            return got
+        snapshot = got
         stages.mark("snapshot")
         price = snapshot.price
         if (direction == "rises_to" and price >= level) or (
@@ -992,7 +982,6 @@ class GovernedDemoInstructionExecutor:
         deadline: datetime | None = None,
     ) -> ArmResult:
         from app.db.models import BotRiskSettings
-        from app.schemas.trade_plan import EntrySide
         from app.telegram_trade_instructions.owner_plan import OwnerPlanRequest, build_owner_plan
 
         settings = self._settings
@@ -1009,30 +998,19 @@ class GovernedDemoInstructionExecutor:
             plan, side=side, leverage=leverage, margin_mode=margin_mode, risk_usd=risk_usd
         )
         while True:
-            try:
-                snapshot = (
-                    fast.snapshot
-                    if fast is not None
-                    else provider.snapshot(
-                        symbol=f"{instruction.coin}USDT",
-                        now=self._clock(),
-                        side=side,
-                        required_leverage=leverage,
-                        margin_mode=margin_mode,
-                    )
+            if fast is not None:
+                snapshot = fast.snapshot
+            else:
+                got = self._full_snapshot(
+                    plan,
+                    side=side,
+                    leverage=leverage,
+                    margin_mode=margin_mode,
+                    prefix="Not sent: ",
                 )
-            except Exception as exc:
-                from app.providers.exchange.demo_preflight import (
-                    failure_diagnostics,
-                    preflight_message,
-                )
-
-                diagnostics = failure_diagnostics(exc, stage="snapshot")
-                return ArmResult(
-                    state="refused",
-                    reason="demo_preflight_refused",
-                    message=f"Not sent: {preflight_message(diagnostics)}",
-                )
+                if isinstance(got, ArmResult):
+                    return got
+                snapshot = got
             stages.mark("snapshot")
             logger.info(
                 "telegram_instruction_snapshot",
@@ -1111,7 +1089,6 @@ class GovernedDemoInstructionExecutor:
         warm = self._warm
         if warm is None or not self._active:
             return None
-        from app.schemas.trade_plan import EntrySide
 
         assert isinstance(side, EntrySide)
         instrument = plan.instruction.instrument
@@ -1286,6 +1263,162 @@ class GovernedDemoInstructionExecutor:
                 effect.state is VenueSubmitEffectState.SEND_ATTEMPTED
                 and effect.reconciliation_disposition != "REJECTED"
             )
+
+    # ------------------------------------------------------------ leverage
+
+    def _full_snapshot(
+        self,
+        plan: ArmedPlan,
+        *,
+        side: object,
+        leverage: Decimal,
+        margin_mode: str,
+        prefix: str = "",
+    ) -> DemoVenueSnapshot | ArmResult:
+        """One full governed read set, or the owner-facing refusal.
+
+        A coin never traded keeps BloFin's default leverage, which the governed read
+        refuses (it requires the owner's configured leverage). On exactly that
+        refusal the configured leverage is written through the approved demo-only
+        path (``apply_configured_leverage``: flat instrument, exact read-back,
+        kill-switch re-check, audit) and the reads run once more. Nothing else is
+        ever written, and an open position is never touched.
+        """
+
+        from app.providers.exchange.demo_preflight import failure_diagnostics, preflight_message
+
+        coin = plan.instruction.coin
+        provider = self._get_provider()
+        assert isinstance(side, EntrySide)
+
+        def read() -> DemoVenueSnapshot:
+            return provider.snapshot(
+                symbol=f"{coin}USDT",
+                now=self._clock(),
+                side=side,
+                required_leverage=leverage,
+                margin_mode=margin_mode,
+            )
+
+        def refused(exc: Exception) -> ArmResult:
+            diagnostics = failure_diagnostics(exc, stage="snapshot")
+            return ArmResult(
+                state="refused",
+                reason="demo_preflight_refused",
+                message=f"{prefix}{preflight_message(diagnostics)}",
+            )
+
+        try:
+            return read()
+        except Exception as exc:
+            reason = failure_diagnostics(exc, stage="snapshot").get("reason_code")
+            if reason not in _LEVERAGE_FIXABLE:
+                return refused(exc)
+            blocked = self._apply_leverage(coin, leverage, margin_mode)
+            if blocked is not None:
+                return ArmResult(
+                    state="refused",
+                    reason="leverage_not_set",
+                    message=f"{prefix}{blocked}",
+                )
+        try:
+            return read()
+        except Exception as exc:
+            return refused(exc)
+
+    def _apply_leverage(self, coin: str, leverage: Decimal, margin_mode: str) -> str | None:
+        """Set the configured leverage on a flat instrument. ``None`` once it is set and read
+        back, else the owner message saying why it was not."""
+
+        from app.providers.exchange.demo_preflight import failure_diagnostics
+        from app.services.autonomous_trading import kill_switch_refusal
+        from app.services.governed_blofin_demo import (
+            _journal_leverage_write,
+            demo_leverage_write_allowed,
+        )
+
+        setting = f"{leverage.to_integral_value()}x {margin_mode}"
+        if not demo_leverage_write_allowed(self._settings):
+            return (
+                f"{coin} is on a different leverage on BloFin and the bot may not change it "
+                f"here. Set {coin} to {setting} on BloFin demo, or match the bot's leverage "
+                "setting, then send it again."
+            )
+        organization_id = UUID(self._settings.governed_blofin_demo_organization_id)
+        user_id = UUID(self._settings.governed_blofin_demo_user_id)
+        with self._factory() as session:
+            try:
+                killed = kill_switch_refusal(
+                    self._settings, session, organization_id, observed=False
+                )
+            except Exception:
+                killed = "kill_switch_unverified"
+            if killed is not None:
+                return f"{refusal_words('safety_epoch_blocking')}, so leverage was not changed."
+        try:
+            applied = self._get_provider().apply_configured_leverage(
+                symbol=f"{coin}USDT", leverage=leverage, margin_mode=margin_mode
+            )
+        except Exception as exc:
+            code = failure_diagnostics(exc, stage="leverage_write").get("reason_code")
+            logger.warning("telegram_instruction_leverage_not_set", reason=code)
+            if code in {"account_not_flat", "pending_orders_present"}:
+                # The flat check is account-wide: the open trade may be on another coin, so
+                # name the coin(s) that actually have one (never the coin being armed).
+                if code == "account_not_flat":
+                    held = self._open_trade_coins(organization_id)
+                    open_words = (
+                        f"an open {' and '.join(held)} position"
+                        if held
+                        else "an open position on another market"
+                    )
+                else:
+                    open_words = "an order pending"
+                return (
+                    f"you have {open_words} on BloFin, and I never change leverage under an "
+                    f"open trade. Close it first, or set {coin} to {setting} on BloFin "
+                    "yourself, then send it again."
+                )
+            return (
+                f"I could not set {coin} to {setting} on BloFin ({code or 'unknown'!s}). "
+                "Nothing was sent."
+            )
+        with self._factory() as session:
+            _journal_leverage_write(
+                session, organization_id=organization_id, user_id=user_id, applied=applied
+            )
+        logger.info("telegram_instruction_leverage_set", coin=coin, setting=setting)
+        return None
+
+    def _open_trade_coins(self, organization_id: UUID) -> list[str]:
+        """Coins with an open journal trade on the governed demo account (read-only; an
+        unreadable book gives none, and the caller then words it without a coin)."""
+
+        from sqlalchemy import select
+
+        from app.db.models import ExecutionCommand, JournalTrade
+        from app.schemas.common import JournalTradeStatus
+
+        try:
+            demo_account = UUID(self._settings.governed_blofin_demo_account_id)
+            with self._factory() as session:
+                symbols = session.scalars(
+                    select(JournalTrade.symbol)
+                    .join(
+                        ExecutionCommand, ExecutionCommand.id == JournalTrade.execution_lifecycle_id
+                    )
+                    .where(
+                        JournalTrade.organization_id == organization_id,
+                        JournalTrade.status == JournalTradeStatus.OPEN,
+                        ExecutionCommand.organization_id == organization_id,
+                        ExecutionCommand.account_id == demo_account,
+                    )
+                    .limit(12)
+                ).all()
+        except Exception:
+            return []
+        coins = {s.split("-")[0].split("/")[0].removesuffix("USDT") for s in symbols}
+        return sorted(coin for coin in coins if coin)
 
     # ------------------------------------------------------------ helpers
 

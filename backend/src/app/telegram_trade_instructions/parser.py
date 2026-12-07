@@ -102,7 +102,8 @@ _KEYWORDS = (
 )
 
 _NUMBER = re.compile(r"^\$?(\d+(?:\.\d+)?)(k)?\$?$")
-_COIN = re.compile(r"^[a-z][a-z0-9]{1,9}$")
+# A ticker: 2-12 letters/digits with at least one letter (``1000pepe`` too).
+_COIN = re.compile(r"^(?=[a-z0-9]*[a-z])[a-z0-9]{2,12}$")
 _DURATION = re.compile(r"^(\d{1,3})(m|min|mins|h|hr|hrs|d)$")
 
 # Clauses removed before the word walk. Order matters: longer phrases first.

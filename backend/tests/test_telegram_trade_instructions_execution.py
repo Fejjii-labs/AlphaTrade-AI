@@ -546,3 +546,123 @@ def test_an_ambiguous_send_is_resolved_by_client_id_after_the_absence_window(
         outcome, _command = executor.recover_trigger(identity)
         assert outcome == expected
         assert venue.post_count == 1  # never re-sent
+
+
+class _LinkVenue(Venue):
+    """The simulated venue, answering for LINK-USDT (a coin never traded: leverage 5)."""
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        response = super().handle(request)
+        text = (
+            response.text.replace("BTC-USDT", "LINK-USDT")
+            .replace('"baseCurrency":"BTC"', '"baseCurrency":"LINK"')
+            .replace('"baseCurrency": "BTC"', '"baseCurrency": "LINK"')
+        )
+        return httpx.Response(response.status_code, content=text.encode())
+
+
+def _link_plan(text: str) -> ArmedPlan:
+    instruction = parse(text, frozenset({"LINK"}))
+    assert isinstance(instruction, TradeInstruction), instruction
+    reference = MarketReference(price=PRICE, observed_at=EVALUATED_AT, source="test", is_live=True)
+    plan = validate(instruction, reference=reference, now=EVALUATED_AT, limits=LIMITS)
+    assert isinstance(plan, ArmedPlan), plan
+    return plan
+
+
+def test_never_traded_coin_gets_the_configured_leverage_then_enters() -> None:
+    venue = _LinkVenue(PRICE, leverage="5", margin_mode="isolated")
+    factory, _settings, venue, _provider, executor = _world(venue=venue)
+    result = executor.arm(
+        _link_plan("long LINK now sl 59400"),
+        instruction_id=uuid4(),
+        risk_usd=Decimal("100"),
+        stages=StageClock(),
+    )
+    assert result.state == "entered", (result, venue.account_writes)
+    writes = [(path, body) for path, body in venue.account_writes]
+    assert [p for p, _ in writes] == ["/api/v1/account/set-leverage"]
+    assert writes[0][1]["instId"] == "LINK-USDT" and writes[0][1]["leverage"] == "10"
+    assert venue.leverage == "10" and venue.post_count == 1
+    assert venue.order is not None and venue.order["instId"] == "LINK-USDT"
+    from app.db.models import AuditLog
+
+    with factory() as session:
+        audited = session.scalars(select(AuditLog)).all()
+        assert any(e.resource_type == "blofin_demo_leverage" for e in audited)
+
+
+def test_matching_leverage_is_never_rewritten() -> None:
+    _f, _s, venue, _p, executor = _world()
+    result = executor.arm(
+        _armed("long BTC now sl 59400"),
+        instruction_id=uuid4(),
+        risk_usd=Decimal("100"),
+        stages=StageClock(),
+    )
+    assert result.state == "entered" and venue.account_writes == []
+
+
+def test_leverage_write_off_refuses_with_a_clear_message_and_sends_nothing() -> None:
+    venue = _LinkVenue(PRICE, leverage="5", margin_mode="isolated")
+    _f, _s, venue, _p, executor = _world(
+        venue=venue, governed_demo_auto_leverage_write_enabled=False
+    )
+    result = executor.arm(
+        _link_plan("long LINK now sl 59400"),
+        instruction_id=uuid4(),
+        risk_usd=Decimal("100"),
+        stages=StageClock(),
+    )
+    assert result.state == "refused" and result.reason == "leverage_not_set"
+    assert "Set LINK to 10x isolated" in result.message
+    assert venue.account_writes == [] and venue.post_count == 0
+
+
+def test_kill_switch_stops_the_leverage_write() -> None:
+    venue = _LinkVenue(PRICE, leverage="5", margin_mode="isolated")
+    factory, settings, venue, _p, executor = _world(venue=venue)
+    with factory() as session:
+        KillSwitchService(session, AuditService(session), settings).activate(
+            organization_id=ORG,
+            actor_user_id=USER,
+            payload=KillSwitchMutationRequest(confirm=True, reason="Simulated operator stop"),
+        )
+        session.commit()
+    result = executor.arm(
+        _link_plan("long LINK now sl 59400"),
+        instruction_id=uuid4(),
+        risk_usd=Decimal("100"),
+        stages=StageClock(),
+    )
+    assert result.state == "refused"
+    assert venue.account_writes == [] and venue.post_count == 0
+
+
+class _NotFlatProvider:
+    """A provider whose leverage write is refused because the account is not flat."""
+
+    def apply_configured_leverage(self, **_kw: object) -> dict[str, str]:
+        raise ValueError("Demo position already open or unreadable; new entry refused.")
+
+
+@pytest.mark.parametrize(
+    ("open_coins", "expected"),
+    [
+        (["SOL"], "you have an open SOL position on BloFin"),
+        (["ETH", "SOL"], "you have an open ETH and SOL position on BloFin"),
+        ([], "you have an open position on another market on BloFin"),
+    ],
+)
+def test_not_flat_leverage_refusal_names_the_coin_that_has_the_position(
+    monkeypatch: pytest.MonkeyPatch, open_coins: list[str], expected: str
+) -> None:
+    _f, _s, _venue, _p, executor = _world(venue=_LinkVenue(PRICE, leverage="5"))
+    monkeypatch.setattr(executor, "_provider", _NotFlatProvider())
+    monkeypatch.setattr(executor, "_open_trade_coins", lambda _org: open_coins)
+    words = executor._apply_leverage("LINK", Decimal("10"), "isolated")
+    assert words is not None and expected in words
+    # The coin being armed is only named as the one to set, never as the open position.
+    assert "Set LINK" not in words and "set LINK to 10x isolated on BloFin yourself" in words
+    if "LINK" not in open_coins:
+        assert "open LINK" not in words

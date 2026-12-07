@@ -18,7 +18,7 @@ from sqlalchemy.orm import sessionmaker
 from app.db import models
 from app.db.telegram_trade_instructions import TelegramTradeInstructionRow
 from app.services.guest_demo_seed_common import SeedContext
-from app.services.guest_demo_seed_telegram import seed_telegram_instructions
+from app.services.guest_demo_seed_telegram import _SAMPLES, seed_telegram_instructions
 from app.telegram_trade_instructions.alert_eval import LevelSet
 from app.telegram_trade_instructions.alert_hook import AlertHook
 from app.telegram_trade_instructions.alert_watch import LevelBook
@@ -331,7 +331,8 @@ def test_card_shows_alerts_and_the_guest_demo_has_one(world: SimpleNamespace) ->
         session.add(models.Organization(id=guest, name="Guest", is_guest_sandbox=True))
         session.commit()
         ctx = SeedContext(session, _settings(), organization_id=guest, user_id=w.user, now=NOW)
-        assert seed_telegram_instructions(ctx) == 8
+        # Every sample instruction plus the one sample alert (not a hard-coded count).
+        assert seed_telegram_instructions(ctx) == len(_SAMPLES) + 1
         session.commit()
         demo = telegram_instructions_view(session, _settings(), organization_id=guest)
     assert demo.simulation and demo.alerts_enabled
