@@ -369,3 +369,12 @@ registered fingerprint. Owner ideas: none tonight (0 in the export), so N = 3; o
 used, `skip-coins-zec-hype` (skip ZECUSDT and HYPEUSDT), expected about +0.039R per trade,
 below the bar. Slots 2 and 3 left unused: no other group the harness can filter lost more than
 about 20R on dev v2, and a skip filter's result is that arithmetic (reasons in the doc).
+
+## 2026-12-07 skip-coins-zec-hype (7609d57d2ac9)
+Hypothesis: see candidates/skip-coins-zec-hype.json (skip every trade on ZECUSDT and HYPEUSDT)
+Dev: +0.039 R per trade [-0.018, +0.096], periods better 2/2, passed no; trades 791->517, losers skipped 185 (+187.7R), winners skipped 89 (-156.6R)
+Holdout: not run (did not pass dev)
+Note: Exactly the pre-registered arithmetic (+31.1R: HYPE +18.6, ZEC +12.5); better in both years (+15.8 / +15.2) and max drawdown 37.5R -> 24.3R, but it drops 35% of the trades and stays under the bar. The gain sits in Nested 30m (+30.7R). The strongest setup-selection result on v2 so far and still not a pass; with HYPE only in year 2 it is not a lead for a rule, at most an owner decision to watch on the demo.
+
+(Holdout trials so far: 0. Dev trials: 51 = 35 distinct candidates; 25 on dev v2.)
+Harness note (unchanged from 6 Dec, not fixed; agents do not edit tests): `test_entry_extension.py::test_the_planned_reward_check_is_the_live_one_at_the_lines_the_build_cites` still fails (201 passed, 1 skipped, 1 failed); the cited live line moved. Tonight's run uses no entry option.

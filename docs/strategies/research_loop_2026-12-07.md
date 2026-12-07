@@ -57,6 +57,41 @@ passes anyway, the holdout run tests ZEC only (the holdout holds no HYPE trades)
 - Stored Day review findings and the weekly loss review live in the app database; this loop does
   not read a database, so they were not used.
 
-## Results
+## Short answer
 
-(filled in after the run)
+**The one candidate failed dev, as expected. The holdout was not run; it stays locked and unread.**
+
+## Results (dev v2, 3 bps)
+
+Difference = candidate minus baseline, R per trade over all 791 trades, 95% interval.
+
+| Candidate | Difference | Year 1 / Year 2 (net R) | Trades | Losers skipped | Winners skipped | Max drawdown | Dev bar |
+|---|---|---|---|---|---|---|---|
+| `skip-coins-zec-hype` | +0.039 [-0.018, +0.096] | +15.8 / +15.2 | 791 -> 517 | 185 (+187.7R) | 89 (-156.6R) | 37.5R -> 24.3R | fail (too small) |
+
+By coin: HYPE +18.6R (56 trades), ZEC +12.5R (218 trades); BTC, ETH and TAO unchanged. By
+timeframe the whole gain is in 30m (+30.7R); 15m +0.4R, 1h 0.0R. Across slippage: +0.030 at
+0 bps, +0.045 at 5 bps.
+
+## What it tells us
+
+- **Skipping ZEC and HYPE is the best setup-selection result on dev v2 so far, and it still does
+  not reach the bar.** It is better in both years and cuts the worst drawdown by a third, but
+  it removes 35% of the trades for +31R, and every interval includes zero.
+- **The losing pocket is narrow: ZEC and HYPE on Nested 30m.** That matches the 6 Dec readings
+  (skip-30m and skip-N3+ also gained mostly on ZEC and HYPE). Narrowing the rule to that pocket
+  now would be choosing it from the dev numbers; it is not pre-registered and was not run.
+- **HYPE cannot be judged with this set:** it has no trades in the first dev year and none in
+  the holdout. A HYPE decision needs live demo data.
+- **The broader point stands:** with a near-zero baseline (+4.2R on 791 trades), no filter the
+  harness can express finds the ~40R of losers it needs. The next useful step is not another
+  filter on this set but more data (live demo trades, or a new set version), or an exit or entry
+  mechanism the harness cannot yet express.
+
+## Next
+
+- No rerun with other coin lists (that would be a sweep).
+- Owner decision, if any: whether to pause ZEC and HYPE on the demo. This result alone does
+  not support it as a rule.
+
+Trials: dev 51 (35 distinct candidates; 25 on dev v2), holdout 0.
