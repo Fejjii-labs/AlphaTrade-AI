@@ -146,8 +146,9 @@ def might_claim(text: str) -> bool:
 def parse(text: str, known_coins: Iterable[str] = ()) -> StrategyIntent | None:
     """The intent of an exact strategy-control command, or None (the chat answers it).
 
-    ``known_coins``: base coins the owner watches or has strategies on; a status
-    question may only name these. A change takes the coin after ``on``/``for``.
+    ``known_coins``: base coins the owner watches, has strategies on, or that BloFin
+    lists for the bot; a status question and an unknown-strategy refusal may only name
+    these. A change takes the coin after ``on``/``for``.
     """
 
     words = _words(text)
@@ -187,8 +188,12 @@ def parse(text: str, known_coins: Iterable[str] = ()) -> StrategyIntent | None:
     slot = [w for w in before if w not in _FILLER and w not in _FAMILY_WORDS]
     tail = [w for w in after if w not in _FILLER and w not in _FAMILY_WORDS]
     if slot and not families:
+        # Claim an unknown strategy name only next to a coin we know ("turn off Fibonacci
+        # on HYPE"); "turn on the light in the kitchen" is chat.
         if len(slot) == 1 and _coin(slot[0]) and slot[0] not in _NOT_STRATEGIES:
-            return StrategyRefusal("unknown_strategy", slot[0])
+            named = [_coin(w) for w in tail]
+            if named and all(coin in known for coin in named):
+                return StrategyRefusal("unknown_strategy", slot[0])
         return None
     if slot:
         return None  # a family plus words we do not read: leave it to the chat
@@ -196,7 +201,9 @@ def parse(text: str, known_coins: Iterable[str] = ()) -> StrategyIntent | None:
     if len(coins) != len(tail) or len(coins) > MAX_COINS:
         return None
     if not coins:
-        return StrategyRefusal("needs_coin")
+        # Only a named strategy makes this ours ("turn off nested"); "switch on the
+        # lights" names neither a strategy nor a coin and goes to the chat.
+        return StrategyRefusal("needs_coin") if families else None
     if cut < 0 and not families and not set(coins) <= known:
         return None  # "turn off the lights": no coin we know, no strategy named
     if action in {"pause", "resume"} and families:

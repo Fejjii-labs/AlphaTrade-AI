@@ -62,11 +62,8 @@ def telegram_instructions_view(
         enabled=settings.telegram_trade_instructions_enabled or guest,
         simulation=guest,
         items=items,
-        example=[*_example(items), *_strategy_example()]
-        if guest
-        else _strategy_example()
-        if settings.telegram_strategy_control_enabled
-        else [],
+        # The sample exchange is the guest sandbox's simulation only.
+        example=[*_example(items), *_strategy_example()] if guest else [],
     )
 
 

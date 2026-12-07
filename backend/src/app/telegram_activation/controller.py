@@ -419,7 +419,9 @@ class TelegramPaperActivation:
         if update.kind == "callback_query":
             if not handler.is_callback(update.callback_data):
                 return None
-        elif update.kind != "message" or not handler.claims_message(update.text):
+        elif update.kind != "message" or not handler.claims_message(
+            update.text, chat_id=update.chat_id, sender_id=update.telegram_user_id
+        ):
             return None
         if not self._agent.enabled:
             raise PaperTelegramDisabledError()

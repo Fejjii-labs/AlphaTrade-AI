@@ -108,6 +108,9 @@ def test_phrasings(text: str, expected: object) -> None:
         "cancel all",
         "list",
         "turn off the lights",
+        "turn on the light in the kitchen",  # no known strategy or coin
+        "switch on the lights",
+        "pause the bot",
         "use a limit order on SOL",
         "turn on notifications for BTC",
         "I think nested is weak on HYPE",
@@ -325,6 +328,32 @@ def test_pause_and_resume_restore_what_ran_before(world: SimpleNamespace) -> Non
     assert "ZEC: D-line off · Nested off → D-line on · Nested off" in reply.text
 
 
+def test_resume_restores_the_pause_even_after_a_later_apply(world: SimpleNamespace) -> None:
+    _run(world, "pause ZEC", update_id=1)
+    _run(world, "use D-line on ZEC", update_id=2)  # a later apply touches ZEC
+    _run(world, "turn off D-line on ZEC", update_id=3)
+    for n in range(4, 60):  # far more than any "last N rows" window of org audits
+        _run(world, "turn off Nested on HYPE" if n % 2 else "use Nested on HYPE", update_id=n)
+    reply = _run(world, "resume ZEC", update_id=100)
+    assert "→ D-line on · Nested on" in reply.text
+
+
+def test_undo_refuses_when_the_coin_is_no_longer_watched(world: SimpleNamespace) -> None:
+    reply = _run(world, "pause ZEC", update_id=1)
+    with world.factory() as session:
+        repo = WatcherWatchlistRepository(session)
+        current = repo.load(ORG)
+        repo.replace(
+            ORG,
+            [(f"{c}USDT", True) for c in ("BTC", "ETH", "SOL", "HYPE")],
+            expected_revision=current.revision,
+        )
+        session.commit()
+    text = world.control.undo(reply.audit_id)
+    assert text.startswith("Not undone: ZEC is no longer on your watchlist")
+    assert _line(world, "ZEC") == "D-line off · Nested off"
+
+
 def test_undo_refuses_after_a_later_change(world: SimpleNamespace) -> None:
     first = _run(world, "turn off Nested on HYPE", update_id=1)
     _run(world, "use Nested on HYPE", update_id=2)
@@ -397,6 +426,8 @@ def test_all_eligible_scope_switches_to_a_list(world: SimpleNamespace) -> None:
         session.commit()
     reply = _run(world, "turn off Nested on BTC")
     assert "BTC: D-line on · Nested on · SFP on → D-line on · Nested off · SFP on" in reply.text
+    assert "Switched from “every approved strategy” to a ticked list" in reply.text
+    assert "BTC Nested can be off; new strategies won't auto-run until you choose." in reply.text
     assert _line(world, "HYPE") == "D-line on · Nested on"
     world.control.undo(reply.audit_id)
     with world.factory() as session:
@@ -404,6 +435,30 @@ def test_all_eligible_scope_switches_to_a_list(world: SimpleNamespace) -> None:
     assert (
         snap.scope == "all_eligible" and snap.coin_line("BTC") == "D-line on · Nested on · SFP on"
     )
+
+
+def test_claims_message_checks_the_bound_sender_before_any_db_work(
+    world: SimpleNamespace,
+) -> None:
+    settings = Settings(_env_file=None, environment="local", telegram_bot_token="123:abc")  # type: ignore[call-arg]
+    calls: list[int] = []
+
+    class _Counting:
+        def known_coins(self) -> frozenset[str]:
+            calls.append(1)
+            return world.control.known_coins()
+
+    inbound = StrategyControlInbound(
+        settings,
+        _Counting(),
+        _Replier(),
+        organization_id=ORG,
+        chat_id="55",  # type: ignore[arg-type]
+    )
+    assert not inbound.claims_message("pause ZEC", chat_id="55", sender_id="66")
+    assert not inbound.claims_message("pause ZEC", chat_id="77", sender_id="55")
+    assert not calls
+    assert inbound.claims_message("pause ZEC", chat_id="55", sender_id="55") and calls
 
 
 def test_status(world: SimpleNamespace) -> None:
@@ -430,6 +485,8 @@ def test_inbound_hook_replies_with_a_signed_undo_button(world: SimpleNamespace) 
     replier = _Replier()
     inbound = StrategyControlInbound(settings, world.control, replier, organization_id=ORG)
     assert not inbound.claims_message("should I pause ZEC?")
+    assert not inbound.claims_message("turn on the light in the kitchen")
+    assert not inbound.claims_message("switch on the lights")
     assert inbound.claims_message("pause ZEC")
     inbound.handle_message(update_id=11, text="pause ZEC")
     text, keyboard = replier.sent[-1]
@@ -455,7 +512,7 @@ class _FakeControl:
     is_callback = staticmethod(StrategyControlInbound.is_callback)
 
     @staticmethod
-    def claims_message(text: str) -> bool:
+    def claims_message(text: str, **_sender: object) -> bool:
         return parse(text, KNOWN) is not None
 
     def handle_message(self, *, update_id: int, text: str) -> None:

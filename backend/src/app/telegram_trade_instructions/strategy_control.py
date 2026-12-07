@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
@@ -259,6 +259,8 @@ class StrategyControl:
             if not is_owner(session, organization_id=self._org, user_id=self._user):
                 return Reply("Only the organization owner can change strategies.")
             request_id = None if update_id is None else f"tgsc:{update_id}"
+            if request_id is not None:
+                self._lock_request(session, request_id)
             if request_id is not None and self._audit_by_request(session, request_id):
                 return None
             return self._apply(session, snap, intent, message=message, request_id=request_id)
@@ -336,6 +338,14 @@ class StrategyControl:
         lines = ["✅ Strategies changed"]
         lines += [f"{c}: {before_lines[c]} → {after_snap.coin_line(c)}" for c in coins]
         lines += notes
+        if snap.scope == "all_eligible" and turn_off:
+            names = ", ".join(
+                f"{row.coin} {FAMILY_LABEL[row.family]}" for row in turn_off if snap.runs(row)
+            )
+            lines.append(
+                "Switched from “every approved strategy” to a ticked list so "
+                f"{names} can be off; new strategies won't auto-run until you choose."
+            )
         lines.append(OPEN_TRADES_LINE)
         return Reply("\n".join(lines), audit_id=audit)
 
@@ -430,6 +440,7 @@ class StrategyControl:
             if not is_owner(session, organization_id=self._org, user_id=self._user):
                 return "Only the organization owner can change strategies."
             undo_request = f"tgsc-undo:{audit_id.hex}"
+            self._lock_request(session, undo_request)
             if self._audit_by_request(session, undo_request):
                 return "Already undone."
             meta: dict[str, Any] = dict(record.redacted_metadata)
@@ -439,6 +450,20 @@ class StrategyControl:
             if len(rows) != len(ids) or _selection_state(snap, rows) != meta["state_after"]:
                 return "Not undone: these strategies changed since. " + "; ".join(
                     f"{coin} now {snap.coin_line(coin)}" for coin in meta["coins"]
+                )
+            blocked = [
+                coin
+                for coin in meta["coins"]
+                if coin not in snap.watched
+                and set(meta.get("running_before", {}).get(coin, []))
+                - set(meta.get("running_after", {}).get(coin, []))
+            ]
+            if blocked:
+                return (
+                    "Not undone: "
+                    + ", ".join(blocked)
+                    + " is no longer on your watchlist, so the bot doesn't scan it. Add it "
+                    f"to the watchlist first ({WATCHLIST_PAGE}), then press Undo again."
                 )
             before = meta["state_before"]
             lines = {coin: snap.coin_line(coin) for coin in meta["coins"]}
@@ -500,6 +525,18 @@ class StrategyControl:
             )
         )
 
+    def _lock_request(self, session: Session, request_id: str) -> None:
+        """Serialize check-then-insert on one update identity (audit_logs.request_id has no
+        unique key): a transaction-scoped advisory lock, released at commit/rollback, so a
+        concurrent replay waits, then finds the committed audit row and replies nothing."""
+
+        bind = session.get_bind()
+        if bind.dialect.name == "postgresql":
+            key = f"{self._org}:{request_id}"
+            session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key}
+            )
+
     def _audit_by_request(self, session: Session, request_id: str) -> bool:
         return (
             session.scalar(
@@ -515,20 +552,32 @@ class StrategyControl:
         )
 
     def _paused_running(self, session: Session, coin: str) -> set[str] | None:
-        """What ran on the coin before its latest Telegram pause, if that pause stands."""
+        """What ran on the coin before its latest Telegram pause, if that pause stands.
+
+        Looks up the coin's most recent pause audit directly (not a window of recent org
+        rows). A later apply that touched the coin (say "turn off Nested") does not hide
+        the pause: resume still restores the pause's ``running_before`` for the coin. Only
+        an Undo of that pause (which already restored it) ends the memory.
+        """
 
         records = session.scalars(
             select(AuditLog)
-            .where(AuditLog.organization_id == self._org, AuditLog.resource_type == RESOURCE_TYPE)
+            .where(
+                AuditLog.organization_id == self._org,
+                AuditLog.resource_type == RESOURCE_TYPE,
+                AuditLog.resource_id.contains(coin),
+                AuditLog.request_id.is_not(None),
+            )
             .order_by(AuditLog.event_at.desc())
-            .limit(50)
         )
         for record in records:
             meta = record.redacted_metadata or {}
-            if meta.get("kind") == "apply" and coin in meta.get("coins", []):
-                if meta.get("action") != "pause" or self._audit_by_request(
-                    session, f"tgsc-undo:{record.id.hex}"
-                ):
+            if (
+                meta.get("kind") == "apply"
+                and meta.get("action") == "pause"
+                and coin in meta.get("coins", [])
+            ):
+                if self._audit_by_request(session, f"tgsc-undo:{record.id.hex}"):
                     return None
                 return set(meta.get("running_before", {}).get(coin, []))
         return None
@@ -639,17 +688,28 @@ class StrategyControlInbound:
         replier: Any,
         *,
         organization_id: uuid.UUID,
+        chat_id: str = "",
     ) -> None:
         self._token = settings.telegram_bot_token.strip()
         self._control = control
         self._replier = replier
         self._org = organization_id
         self._pending: dict[str, StrategyIntent] = {}
+        self._chat_id = chat_id
+        self._listed = frozenset(coin.upper() for coin in settings.telegram_trade_coins)
 
-    def claims_message(self, text: str) -> bool:
+    def claims_message(
+        self, text: str, *, chat_id: object = None, sender_id: object = None
+    ) -> bool:
+        """Claim an exact command. The bound sender is checked first, before any DB work:
+        the update must come from the bound private chat (its chat id is the owner's
+        Telegram user id) and from that user."""
+
+        if self._chat_id and (str(chat_id) != self._chat_id or str(sender_id) != self._chat_id):
+            return False
         if not might_claim(text):
             return False
-        intent = parse(text, self._control.known_coins())
+        intent = parse(text, self._control.known_coins() | self._listed)
         if intent is None:
             return False
         self._pending = {text: intent}
@@ -660,7 +720,9 @@ class StrategyControlInbound:
         return bool(data) and str(data).startswith(CALLBACK_PREFIX)
 
     def handle_message(self, *, update_id: int, text: str) -> None:
-        intent = self._pending.pop(text, None) or parse(text, self._control.known_coins())
+        intent = self._pending.pop(text, None) or parse(
+            text, self._control.known_coins() | self._listed
+        )
         if intent is None:
             return
         reply = self._control.run(intent, message=text, update_id=update_id)
@@ -710,6 +772,7 @@ def build_strategy_control_inbound(
         control,
         BotApiReplier(settings, chat_id=chat_id),
         organization_id=organization_id,
+        chat_id=chat_id,
     )
 
 
