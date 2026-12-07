@@ -462,6 +462,9 @@ class GovernedDemoInstructionExecutor:
         except Exception:
             logger.info("telegram_instruction_trace_unreadable", exc_info=True)
             return "pending", command_id
+        if trace is not None and trace.endswith("_unreadable"):
+            # A full or malformed pending page proves neither presence nor absence.
+            return "pending", command_id
         if trace is not None:
             return "entered", command_id
         with self._factory() as session:
