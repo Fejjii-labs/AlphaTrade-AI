@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import type { TelegramInstructionItem, TelegramInstructionsView } from "@/lib/api/types";
 
-import { TelegramInstructionsCard, instructionStateText } from "./TelegramInstructionsCard";
+import { TelegramInstructionsCard, instructionRouteText, instructionStateText } from "./TelegramInstructionsCard";
 
 const auth = { membershipRole: "owner" as string | null, organization: { id: "org" } as Record<string, unknown> };
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => auth }));
@@ -112,6 +112,29 @@ describe("TelegramInstructionsCard", () => {
     const spy = vi.spyOn(api.autonomous, "telegramInstructions").mockResolvedValue(view());
     expect(render(<TelegramInstructionsCard />).container).toBeEmptyDOMElement();
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("shows whether a level rests on BloFin or is watched by the bot", async () => {
+    vi.spyOn(api.autonomous, "telegramInstructions").mockResolvedValue(
+      view({
+        items: [
+          item("v", { entry: "rises to 3300", route: "venue", state: "watching", latency_ms: null }),
+          item("w", { entry: "falls to 3100", route: "bot", state: "watching", latency_ms: null }),
+          item("f", { entry: "rises to 3300", route: "venue", state: "entered", latency_ms: 37 }),
+        ],
+      }),
+    );
+    render(<TelegramInstructionsCard />);
+    const list = await screen.findByTestId("telegram-instructions");
+    const routes = screen.getAllByTestId("telegram-instruction-route").map((node) => node.textContent);
+    expect(routes).toEqual(["on BloFin", "watched by bot", "on BloFin"]);
+    expect(list).toHaveTextContent("Filled on BloFin in 37 ms");
+  });
+
+  it("route text", () => {
+    expect(instructionRouteText(item("x", { route: "venue" }))).toBe("on BloFin");
+    expect(instructionRouteText(item("x", { route: "bot" }))).toBe("watched by bot");
+    expect(instructionRouteText(item("x"))).toBeNull();
   });
 
   it("state text", () => {

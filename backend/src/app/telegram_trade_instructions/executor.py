@@ -7,10 +7,19 @@ loss, one entry per coin; its BLOCK is final), then the governed dispatcher's
 single POST. The governed loop then reconciles the fill, runs the ladder,
 backup stop and journal and pages TP/stop/close like any bot trade.
 
-Levels: watched on the demo WebSocket feed (``ConditionMonitor``) and entered
-the same way the moment the level and its conditions are met. A plain
-with-the-move level rests on BloFin as a trigger order once that route is wired
-(phase 1c); until then it is watched too.
+Levels (Option 1): watched on the demo WebSocket feed (``ConditionMonitor``) and
+entered the same way the moment the level and its conditions are met.
+
+Levels (Option 2, ``TELEGRAM_TRADE_VENUE_TRIGGERS_ENABLED``): a level with no
+conditions to watch (a with-the-move level, or one marked ``instant``) rests on
+BloFin as one trigger order with its stop attached, so BloFin fills it within
+milliseconds of the touch whatever our worker is doing. It is sized and claimed
+at ARMING through the same unchanged claim (its risk is reserved and the coin
+taken while it rests; a BLOCK refuses arming), because once it rests BloFin
+fills it with no further check of ours. The governed loop reconciles it like a
+bot entry once it fires (``providers/exchange/governed_blofin_trigger.py``). One
+instruction has exactly one route, chosen here and stored on the row: a venue
+trigger is never watched, a watched level never rests on BloFin.
 
 Every call re-checks ``execution_refusal`` (demo host only, paper mode, real
 trading off, pinned demo account). Nothing here can reach a live venue.
@@ -51,6 +60,7 @@ from app.telegram_trade_instructions.validation import (
     Refusal,
     risk_budget_usd,
 )
+from app.telegram_trade_instructions.venue import VenueTriggerState
 from app.telegram_trade_instructions.warm_state import BookRows, WarmDemoState, WarmSnapshot
 
 logger = structlog.get_logger(__name__)
@@ -78,6 +88,10 @@ _REFUSAL_WORDS = {
     "demo_price_invalidates_setup": "the price is already beyond the stop",
     "demo_quote_stale": "the demo price is stale",
     "demo_quote_depth_insufficient": "not enough demo order book depth",
+    "trigger_level_passed": "the price is already past your level; use 'now'",
+    "trigger_at_last_price": "the price is exactly at your level right now; use 'now'",
+    "trigger_refused": "BloFin refused the resting order",
+    "trigger_not_sent": "a check right before sending it to BloFin refused it",
 }
 
 OnEvent = Callable[[UUID, ArmResult, str], None]
@@ -276,7 +290,27 @@ class GovernedDemoInstructionExecutor:
             return self.enter_now(
                 plan, instruction_id=instruction_id, risk_usd=risk_usd, stages=stages
             )
+        if self.venue_route(plan):
+            return self._rest_on_venue(
+                plan, instruction_id=instruction_id, risk_usd=risk_usd, stages=stages
+            )
         return self._watch(plan, instruction_id=instruction_id, risk_usd=risk_usd)
+
+    def venue_route(self, plan: ArmedPlan) -> bool:
+        """Option 2 routing: a level with nothing to watch (no volume, candle or
+        slice-through guard; ``instant`` drops the default guards) rests on BloFin."""
+
+        instruction = plan.instruction
+        if (
+            not self._settings.telegram_trade_venue_triggers_enabled
+            or instruction.kind is not EntryKind.LEVEL
+            or plan.trigger_direction is None
+        ):
+            return False
+        guards = watch_conditions(
+            instruction.conditions, side=instruction.side, trigger_direction=plan.trigger_direction
+        )
+        return guards is None
 
     def cancel(self, view: InstructionView) -> bool:
         with self._lock:
@@ -517,6 +551,278 @@ class GovernedDemoInstructionExecutor:
                 ArmResult(state="skipped", reason=decision.reason),
                 decision.reason,
             )
+
+    # ------------------------------------------------------------ venue triggers
+
+    def _rest_on_venue(
+        self, plan: ArmedPlan, *, instruction_id: UUID, risk_usd: Decimal, stages: StageClock
+    ) -> ArmResult:
+        """Size, claim (reserve the risk now: BloFin fills it later with no check of
+        ours) and place one trigger order. Nothing is watched for it."""
+
+        try:
+            return self._place_trigger(
+                plan, instruction_id=instruction_id, risk_usd=risk_usd, stages=stages
+            )
+        except Exception as exc:
+            logger.error(
+                "telegram_instruction_trigger_failed",
+                error_class=type(exc).__name__,
+                exc_info=True,
+            )
+            return ArmResult(state="failed", reason="trigger_error", message="The arming failed.")
+
+    def _place_trigger(
+        self, plan: ArmedPlan, *, instruction_id: UUID, risk_usd: Decimal, stages: StageClock
+    ) -> ArmResult:
+        from app.db.models import BotRiskSettings
+        from app.schemas.trade_plan import EntrySide
+        from app.telegram_trade_instructions.owner_plan import OwnerPlanRequest, build_owner_plan
+
+        settings = self._settings
+        instruction = plan.instruction
+        level, direction = instruction.level, plan.trigger_direction
+        assert level is not None and direction is not None
+        is_long = instruction.side is Side.LONG
+        with self._factory() as session:
+            config = session.get(BotRiskSettings, 1)
+            if config is None:
+                return _not_armed("demo_risk_settings_missing")
+            leverage, margin_mode = Decimal(config.leverage), str(config.margin_mode)
+        provider = self._get_provider()
+        side = EntrySide.BUY if is_long else EntrySide.SELL
+        try:
+            snapshot = provider.snapshot(
+                symbol=f"{instruction.coin}USDT",
+                now=self._clock(),
+                side=side,
+                required_leverage=leverage,
+                margin_mode=margin_mode,
+            )
+        except Exception as exc:
+            from app.providers.exchange.demo_preflight import (
+                failure_diagnostics,
+                preflight_message,
+            )
+
+            diagnostics = failure_diagnostics(exc, stage="snapshot")
+            return ArmResult(
+                state="refused",
+                reason="demo_preflight_refused",
+                message=preflight_message(diagnostics),
+            )
+        stages.mark("snapshot")
+        price = snapshot.price
+        if (direction == "rises_to" and price >= level) or (
+            direction == "falls_to" and price <= level
+        ):
+            return _not_armed("trigger_level_passed")
+        final = self._final_targets(plan, entry=level)
+        now = self._clock()
+        request = OwnerPlanRequest(
+            instruction_id=instruction_id,
+            organization_id=UUID(settings.governed_blofin_demo_organization_id),
+            user_id=UUID(settings.governed_blofin_demo_user_id),
+            account_id=UUID(settings.governed_blofin_demo_account_id),
+            side=side,
+            stop=instruction.stop,
+            targets=tuple((t.price, t.fraction) for t in final.targets),
+            runner_fraction=final.runner_fraction,
+            runner_lookback_bars=5,
+            risk_usd=risk_usd,
+            leverage=leverage,
+            margin_mode=margin_mode,
+            now=now,
+            # The claim and the resting order live until the instruction expires.
+            valid_for=plan.expires_at - now,
+            trigger=(level, direction),
+        )
+        semantic = build_owner_plan(request, snapshot)
+        stages.mark("planned")
+        if isinstance(semantic, str):
+            return _not_armed(semantic)
+        command_id, blocked = self._claim(semantic, instruction_id, snapshot.venue_equity)
+        stages.mark("claimed")
+        if blocked is not None or command_id is None:
+            return _not_armed(blocked or "execution_blocked")
+        # Link the row before the POST: if this process dies before the reply, the
+        # governed loop still finds the instruction (stuck ``received``) and cancels.
+        self._link_command(instruction_id, command_id)
+        self._dispatch(command_id, semantic.revision_id, provider, snapshot)
+        stages.mark("order_acknowledged")
+        client_order_id, outcome = self._effect_outcome(command_id)
+        algo_id = provider.trigger_acks.pop(client_order_id, None)
+        refusal = provider.trigger_refusals.pop(client_order_id, None)
+        logger.info(
+            "telegram_instruction_trigger_placed",
+            outcome=outcome,
+            refusal=refusal,
+            **stages.stages,
+        )
+        if outcome == "acknowledged" and algo_id:
+            return ArmResult(
+                state="armed",
+                venue_algo_id=algo_id,
+                execution_command_id=command_id,
+                plan=final,
+                route="venue",
+            )
+        if outcome == "ambiguous":
+            # The POST may have landed: the row rests on the venue route and the next
+            # reconcile reads it back by client id (never a second POST).
+            return ArmResult(
+                state="armed",
+                execution_command_id=command_id,
+                plan=final,
+                route="venue",
+                message="BloFin has not confirmed it yet; the bot is checking.",
+            )
+        if refusal == "102071":
+            return _not_armed("trigger_at_last_price")
+        if outcome == "rejected":
+            return _not_armed("trigger_refused")
+        return _not_armed("trigger_not_sent" if outcome == "unsent" else "execution_blocked")
+
+    def _link_command(self, instruction_id: UUID, command_id: UUID) -> None:
+        from sqlalchemy import update
+
+        from app.db.telegram_trade_instructions import TelegramTradeInstructionRow as Row
+
+        with self._factory() as session:
+            session.execute(
+                update(Row).where(Row.id == instruction_id).values(execution_command_id=command_id)
+            )
+            session.commit()
+
+    def _effect_outcome(self, command_id: UUID) -> tuple[str, str]:
+        """(client order id, ``acknowledged`` | ``rejected`` | ``unsent`` | ``ambiguous``)."""
+
+        from sqlalchemy import select
+
+        from app.db.models import VenueSubmitEffect
+        from app.schemas.execution_protocol import VenueSubmitEffectState
+
+        with self._factory() as session:
+            effect = session.scalar(
+                select(VenueSubmitEffect).where(VenueSubmitEffect.command_id == command_id)
+            )
+            assert effect is not None
+            state, disposition = effect.state, effect.reconciliation_disposition
+            client_order_id = str(effect.client_order_id)
+        if state is VenueSubmitEffectState.SEND_ATTEMPTED:
+            return client_order_id, "rejected" if disposition == "REJECTED" else "acknowledged"
+        if state in {
+            VenueSubmitEffectState.PROVEN_UNSENT,
+            VenueSubmitEffectState.CREATED,
+            VenueSubmitEffectState.LEASED,
+        }:
+            return client_order_id, "unsent"
+        return client_order_id, "ambiguous"
+
+    def _trigger_plan(self, command_id: UUID) -> tuple[object, str] | None:
+        """(plan, client order id) of a venue-trigger command, or None."""
+
+        from sqlalchemy import select
+
+        from app.db.models import ExecutionCommand, VenueSubmitEffect
+        from app.db.models import TradePlanRevision as PlanRow
+        from app.providers.exchange.governed_blofin_trigger import venue_trigger
+        from app.services.mappers.trade_plan_mapper import trade_plan_revision_to_schema
+
+        with self._factory() as session:
+            command = session.get(ExecutionCommand, command_id)
+            row = None if command is None else session.get(PlanRow, command.revision_id)
+            effect = session.scalar(
+                select(VenueSubmitEffect).where(VenueSubmitEffect.command_id == command_id)
+            )
+            if row is None or effect is None:
+                return None
+            plan = trade_plan_revision_to_schema(row)
+            if venue_trigger(plan) is None:
+                return None
+            return plan, str(effect.client_order_id)
+
+    def venue_state(self, command_id: UUID) -> VenueTriggerState:
+        """Where an instruction's BloFin trigger is now (read only)."""
+
+        found = self._trigger_plan(command_id)
+        if found is None:
+            return VenueTriggerState("unreadable")
+        plan, client_order_id = found
+        try:
+            status = self._get_provider().trigger_status(
+                plan=plan,  # type: ignore[arg-type]
+                client_order_id=client_order_id,
+            )
+        except Exception:
+            logger.info("telegram_instruction_trigger_unreadable", exc_info=True)
+            return VenueTriggerState("unreadable")
+        return VenueTriggerState.from_status(status)
+
+    def cancel_venue(self, command_id: UUID) -> VenueTriggerState:
+        """Cancel the resting trigger and read it back. ``canceled``: nothing rests and
+        the reservation is released; ``effective``: it fired first (adopt the fill);
+        anything else: not proven yet (ask again)."""
+
+        found = self._trigger_plan(command_id)
+        if found is None:
+            return VenueTriggerState("unreadable")
+        plan, client_order_id = found
+        try:
+            status = self._get_provider().cancel_trigger(
+                plan=plan,  # type: ignore[arg-type]
+                client_order_id=client_order_id,
+            )
+        except Exception:
+            logger.warning("telegram_instruction_trigger_cancel_failed", exc_info=True)
+            return VenueTriggerState("unreadable")
+        state = VenueTriggerState.from_status(status)
+        if state.state in {"canceled", "failed"}:
+            self.release_venue(command_id)
+        return state
+
+    def release_venue(self, command_id: UUID) -> None:
+        """Release the claim of a trigger BloFin shows cancelled with nothing filled
+        (the same terminal step the governed reconcile takes; idempotent)."""
+
+        with self._factory() as session:
+            try:
+                dispatcher = self._dispatcher(session)
+                dispatcher.record_demo_order(command_id=command_id)  # type: ignore[attr-defined]
+                dispatcher.record_demo_terminal(command_id=command_id)  # type: ignore[attr-defined]
+                session.commit()
+            except Exception:
+                session.rollback()
+                logger.warning("telegram_instruction_trigger_release_failed", exc_info=True)
+
+    def venue_hold_reason(self) -> str | None:
+        """Why no trigger may keep resting: kill switch, daily loss lock or the feature
+        switched off. None while it may rest."""
+
+        from sqlalchemy import select
+
+        from app.db.models import AccountRiskAccountingState
+        from app.services.audit_service import AuditService
+        from app.services.risk.kill_switch import KillSwitchService
+
+        if (
+            _execution_refusal(self._settings) is not None
+            or not self._settings.telegram_trade_venue_triggers_enabled
+        ):
+            return "venue_triggers_disabled"
+        organization_id = UUID(self._settings.governed_blofin_demo_organization_id)
+        with self._factory() as session:
+            kill = KillSwitchService(session, AuditService(session), self._settings)
+            if kill.is_execution_blocked(organization_id=organization_id):
+                return "kill_switch"
+            locked = session.scalar(
+                select(AccountRiskAccountingState.daily_locked).where(
+                    AccountRiskAccountingState.organization_id == organization_id,
+                    AccountRiskAccountingState.account_id
+                    == UUID(self._settings.governed_blofin_demo_account_id),
+                )
+            )
+        return "daily_loss_lock" if locked else None
 
     # ------------------------------------------------------------ now
 
@@ -897,6 +1203,12 @@ def _execution_refusal(settings: Settings) -> str | None:
 
 def _refused(code: str) -> ArmResult:
     return ArmResult(state="refused", reason=code, message=f"Not sent: {refusal_words(code)}.")
+
+
+def _not_armed(code: str) -> ArmResult:
+    """A venue trigger refused at arming: nothing rests on BloFin and nothing is claimed."""
+
+    return ArmResult(state="refused", reason=code, message=f"{refusal_words(code)}.")
 
 
 def governed_demo_provider_factory(

@@ -14,7 +14,8 @@ from app.db.telegram_trade_instructions import TelegramTradeInstructionRow
 from app.services.guest_demo_seed_common import SeedContext
 
 # (message, coin, side, kind, level, stop, direction, targets, state, reason, minutes ago,
-#  conditions, latency to order acknowledged in ms)
+#  conditions, latency to order acknowledged in ms, route: "venue" = resting on BloFin as
+#  a trigger order, "watch" = watched by the bot, None for "now")
 _SAMPLES: tuple[tuple[object, ...], ...] = (
     (
         "long ETH now sl 3120",
@@ -30,6 +31,7 @@ _SAMPLES: tuple[tuple[object, ...], ...] = (
         95,
         {},
         400,
+        None,
     ),
     (
         "when BTC reaches 98,500 short, only if volume slows down, stop 99,200",
@@ -45,6 +47,7 @@ _SAMPLES: tuple[tuple[object, ...], ...] = (
         240,
         {"volume_slows": True, "no_spike": True},
         None,
+        "watch",
     ),
     (
         "long SOL @182 sl 176 exp 4h",
@@ -60,6 +63,7 @@ _SAMPLES: tuple[tuple[object, ...], ...] = (
         20,
         {"volume_slows": True, "no_spike": True},
         None,
+        "watch",
     ),
     (
         "short ETH @3260 sl 3300 instant",
@@ -75,6 +79,7 @@ _SAMPLES: tuple[tuple[object, ...], ...] = (
         1440,
         {"raw": True},
         None,
+        "venue",
     ),
     (
         "long BTC 97,400 sl 96,800 tp 98,600",
@@ -90,6 +95,23 @@ _SAMPLES: tuple[tuple[object, ...], ...] = (
         2880,
         {},
         None,
+        "watch",
+    ),
+    (
+        "long ETH @3300 sl 3240 instant",
+        "ETH",
+        "long",
+        "level",
+        "3300",
+        "3240",
+        "rises_to",
+        ("3360", "3420"),
+        "entered",
+        None,
+        60,
+        {"raw": True},
+        37,
+        "venue",
     ),
 )
 
@@ -99,7 +121,7 @@ def seed_telegram_instructions(ctx: SeedContext) -> int:
     bot_id = f"guest-{ctx.organization_id.hex[:24]}"
     for index, sample in enumerate(_SAMPLES):
         (message, coin, side, kind, level, stop, direction, targets, state, reason, ago,
-         conditions, latency) = sample  # fmt: skip
+         conditions, latency, route) = sample  # fmt: skip
         received = ctx.now - timedelta(minutes=int(str(ago)))
         rows.append(
             TelegramTradeInstructionRow(
@@ -125,16 +147,24 @@ def seed_telegram_instructions(ctx: SeedContext) -> int:
                 plan={
                     "targets": [{"price": price} for price in targets],  # type: ignore[union-attr]
                     "conditions": conditions,
+                    "route": route,
                 },
                 risk_usd=Decimal("50"),
                 expires_at=received + timedelta(hours=4),
                 armed_at=received,
                 finished_at=None if state == "armed" else received + timedelta(minutes=30),
-                latency_ms={}
-                if latency is None
-                else {"parsed": 1, "order_acknowledged": int(str(latency))},
+                latency_ms=_latency(latency, route),
             )
         )
     ctx.session.add_all(rows)
     ctx.session.flush()
     return len(rows)
+
+
+def _latency(latency: object, route: object) -> dict[str, int]:
+    if latency is None:
+        return {}
+    if route == "venue":
+        # A BloFin trigger: armed in ~0.4 s, filled on BloFin ``latency`` ms after the touch.
+        return {"parsed": 1, "order_acknowledged": 380, "venue_fill_ms": int(str(latency))}
+    return {"parsed": 1, "order_acknowledged": int(str(latency))}

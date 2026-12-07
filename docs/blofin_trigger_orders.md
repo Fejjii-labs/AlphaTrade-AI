@@ -1,0 +1,132 @@
+# BloFin trigger orders for Telegram level instructions (Option 2)
+
+Owner decision (Sofien, 7 Dec 2026): "We need to have them both". Option 1 (levels
+watched by the bot's demo price feed, entered through the governed path) stays as
+it is. Option 2 adds levels that **rest on BloFin as trigger (algo) orders**, so
+BloFin fills them within milliseconds of the touch even if our worker is slow,
+restarting or down. BloFin **DEMO (practice) account only**; the live read-only
+client never gains an order path. Flag: `TELEGRAM_TRADE_VENUE_TRIGGERS_ENABLED`
+(default `false`; with it off every level is bot-watched, as before).
+
+Plan context: `docs/plans/2026-12-06-telegram-trade-instructions.md` (route R3,
+decision D2).
+
+## 1. Venue facts (measured on the BloFin practice account, 7 Dec 2026)
+
+Measured by the coordinator with the owner's approval on SOL-USDT at minimum size.
+Every shape below is reproduced by the fake venue in
+`backend/tests/test_telegram_trade_venue_triggers.py`.
+
+| What | Request | Answer / behaviour |
+| --- | --- | --- |
+| Place | `POST /api/v1/trade/order-algo` `{instId, marginMode:"isolated", positionSide:"net", side, size, orderType:"trigger", triggerPrice, triggerPriceType:"last", orderPrice:"-1", clientOrderId, attachAlgoOrders:[{tpTriggerPrice, tpOrderPrice:"-1", slTriggerPrice, slOrderPrice:"-1"}]}` | `data {algoId, clientOrderId, code:"0"}`, about 350 ms |
+| Refusal | trigger price equal to the last price | `code 102071` "The trigger price cannot be equal to the latest transaction price.", returned **inside `data` with `algoId` null**: nothing rests |
+| Read resting | `GET /api/v1/trade/orders-algo-pending?orderType=trigger&instId=` | listed with our `clientOrderId`, `state "live"`, `attachAlgoOrders` echoed |
+| Read history | `GET /api/v1/trade/orders-algo-history?orderType=trigger` | `state "canceled"` or `"effective"` (with `actualSize`) |
+| Cancel | `POST /api/v1/trade/cancel-algo` `{instId, algoId, orderType:"trigger"}` | `{algoId, clientOrderId, code:"0"}`; pending then empty, history `canceled` |
+| Fire | last price touches the trigger | BloFin creates a **MARKET** order about **37 ms** later |
+| Fired order | `GET /api/v1/trade/orders-history` | `clientOrderId ""` (**empty**), `algoClientOrderId` = our clientOrderId, `algoId` = our algoId, `orderCategory "normal"`; its `attachAlgoOrders` carry a `tpslId` |
+| Fills | `GET /api/v1/trade/fills-history` | linked **only by `orderId`** |
+| Attached stop | `GET /api/v1/trade/orders-tpsl-pending` | a separate TP/SL with its own `tpslId`, `sourceOrderId` = the filled order id, `clientOrderId ""`, `size` = the full position, `reduceOnly true` |
+| Close | reduce-only market close of the position | BloFin removed that TP/SL automatically |
+| Auth | every account/trade read | signed; unsigned answers 401 |
+
+## 2. Routing
+
+At arming (`GovernedDemoInstructionExecutor.venue_route`), with the flag on:
+
+- a level with **no conditions to watch** rests on BloFin: no volume, candle-close
+  or slice-through guard. A level that trades *against* the move into it gets the
+  exhaustion guards by default (owner decision, 6 Dec), so it is bot-watched;
+- a level marked **`instant`** drops the guards and rests on BloFin;
+- anything with a condition stays **bot-watched** (Option 1).
+
+The route is stored on the row (`plan.route` = `venue` | `watch`) and never
+changes: a venue row is skipped by the watch resume (`ensure_watching`), and a
+watched row never places a trigger. One instruction cannot have both.
+
+## 3. Claim at arming
+
+The risk claim runs **at arming**, through the unchanged `PaperPlanClaimService`
+(kill switch, safety epoch, demo risk v2 caps, daily loss, one entry per coin).
+Claiming at the fill would not be safe: once the order rests, BloFin fills it
+with no further check of ours, so a BLOCK at fill time could not undo the
+position. So:
+
+- the owner plan is sized at the trigger level (today's book shape moved to the
+  level; equity, margin, leverage and contract terms from a fresh governed
+  snapshot) at the configured risk per trade and the stop; the plan carries the
+  trigger as a hash-bound calculation input (`venue_trigger_price`,
+  `blofin-trigger-last:<direction>`) and is valid until the instruction expires;
+- the claim reserves its daily-loss risk and takes the coin while it rests, so
+  the daily budget, one-position-per-coin and both trade caps count it. Outside
+  demo data mode the one-entry rule is account-wide: a resting trigger blocks
+  other demo entries exactly like an open position;
+- a BLOCK refuses arming; nothing is placed;
+- the governed dispatcher sends it (`GovernedBloFinDemoProvider.submit` places
+  the algo order for a trigger plan). A refusal with `algoId` null (102071) is
+  recorded as rejected and releases the claim at once; a lost response stays
+  ambiguous and is read back by client id, never re-sent.
+
+## 4. What rides on the trigger
+
+- **Bot ladder** (stepped exits on): only the stop (`slTriggerPrice`) is
+  attached; the targets are bot-managed, as for every bot ladder entry (which
+  enters with no attached TP/SL). When the backup stop is on
+  (`GOVERNED_DEMO_LADDER_BACKUP_STOP`), the bot places its own `bs…` backup stop
+  after the fill and, **once that backup stop rests**, cancels the trigger's
+  attached stop, so one stop manages the trade. Until then (and always when the
+  backup stop is off) the attached stop protects the fill. If it fires first the
+  exit proof accepts it (`tpslId` from the fired order, `sourceOrderId` = the
+  entry, no looser than the approved stop).
+- **Single target** (stepped exits off): stop and take-profit are attached, as
+  for a bot market entry with attached TP/SL; the exit proof links that TP/SL by
+  `sourceOrderId`.
+
+## 5. Adoption on fill
+
+- The governed loop reconciles the command like any bot entry:
+  `reconcile_trigger_native` reads algo pending/history by our client id;
+  `live` keeps it claimed (`demo_trigger_resting`); `effective` finds BloFin's
+  market order by `algoClientOrderId` (its own client id is empty), reads fills
+  by `orderId`, links the attached stop by `sourceOrderId`/`tpslId`, then the
+  journal ("Telegram instruction"), ladder, backup stop, exit tracking and trade
+  pages run unchanged. The exit proof accepts the entry row by
+  `algoClientOrderId`.
+- The Telegram side (`reconcile_venue_triggers`, each runtime cycle and at
+  startup) moves the row `armed` → `entered` once (compare-and-set) and tells the
+  owner: "✅ Entered at 61,000.5 (BloFin trigger, filled in 37 ms)". The time is
+  BloFin's own: the market order's `updateTime − createTime`.
+- Everything is read from the database and the venue (algoId, client id,
+  command id on the row): a restart, or a fill while the worker was down, is
+  adopted on the next cycle.
+
+## 6. Cancel, expiry, kill switch
+
+Cancel = `cancel-algo`, then read back until history shows `canceled` (the
+claim is then released) or `effective` (it fired first: adopted, and the owner is
+told it was too late). An unproven cancel changes nothing and is retried.
+
+- owner `cancel <coin>` / `cancel all` / Cancel button;
+- expiry (`sweep_expired`; the governed loop also cancels once the plan's
+  validity ends);
+- kill switch: the Telegram runtime cancels every resting trigger on each cycle
+  while it holds the lease with the kill switch on, and the governed loop (which
+  reconciles despite the kill switch) cancels it too;
+- daily loss lock, `TELEGRAM_TRADE_VENUE_TRIGGERS_ENABLED` off or Telegram
+  trading off (`execution_refusal`), or a cancelled/expired instruction row:
+  cancelled by whichever side sees it first.
+
+Only rows with our exact client id are read as ours. The owner's own algo orders
+(any other id, e.g. `attest…`) are ignored and never cancelled.
+
+## 7. Open points
+
+- A trigger resting for hours keeps the account's one-entry slot; outside demo
+  data mode no other demo entry can be claimed meanwhile.
+- The exit proof reads the account's order history from arming time, so other
+  activity on a non-data-mode account while a trigger rests (for example the
+  owner's own manual orders) holds the exit for review, as for any bot trade.
+- A market order at the trigger can slip past the planned entry zone in a fast
+  market; the plan's risk covers the zone allowance only. The claim's dollar
+  risk is the planned one.

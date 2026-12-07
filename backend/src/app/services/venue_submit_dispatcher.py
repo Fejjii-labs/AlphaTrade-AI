@@ -36,7 +36,7 @@ from app.db.models import (
 )
 from app.db.models import TradePlanRevision as PlanRow
 from app.guardrails.redaction import redact_text
-from app.providers.exchange.errors import ExchangeRequestError
+from app.providers.exchange.errors import ExchangeOrderRefusedError, ExchangeRequestError
 from app.providers.exchange.governed_blofin import (
     DemoVenueSnapshot,
     GovernedBloFinDemoProvider,
@@ -385,7 +385,10 @@ class VenueSubmitDispatcher:
     def _after_incomplete_send(self, *, command_id: uuid.UUID, exc: Exception) -> VenueSubmitEffect:
         """The POST may have started: only a venue rejection or client-id lookup decides."""
         if isinstance(exc, ExchangeRequestError):
-            if exc.details is not None and exc.details.http_status in {400, 401, 403, 422}:
+            # A refusal that names no order (trigger answered with algoId null) is final.
+            if isinstance(exc, ExchangeOrderRefusedError) or (
+                exc.details is not None and exc.details.http_status in {400, 401, 403, 422}
+            ):
                 ensure_db_transaction(self._session)
                 return self._mark_rejected(
                     command_id=command_id, now=_aware(self._clock()), source="blofin_demo"

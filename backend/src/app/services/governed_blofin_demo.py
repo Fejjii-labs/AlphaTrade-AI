@@ -61,6 +61,7 @@ from app.providers.exchange.governed_blofin import (
     demo_plan_leverage,
 )
 from app.providers.exchange.governed_blofin_exit import DemoPositionLineageError
+from app.providers.exchange.governed_blofin_trigger import venue_trigger
 from app.providers.exchange.mapping import to_blofin_inst_id
 from app.repositories.journal_trades import JournalTradeRepository
 from app.runtime.canonical import ProductionCanonicalRuntime
@@ -2336,6 +2337,12 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 session.commit()
                 return "demo_rejected"
             self._dispatcher(session).record_demo_order(command_id=command_id)
+            if (
+                evidence.status == "live"
+                and not evidence.fills
+                and venue_trigger(envelope.plan) is not None
+            ):
+                return self._resting_trigger(session, command, envelope.plan, client_order_id)
             projector = CanonicalPaperExecutionService(
                 session,
                 self._settings,
@@ -2521,6 +2528,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                         return "demo_exit_projection_operator_hold"
                 # A ladder entry has no attached TP/SL; the bot manages its exits.
                 ladder_reason = self._manage_demo_ladder(session, command, envelope.plan, evidence)
+                if ladder_reason is not None:
+                    self._retire_trigger_stop(envelope.plan, evidence)
                 if liquidation_hold is not None:
                     session.commit()  # The liquidation disposition stays the record.
                     return liquidation_hold
@@ -2566,6 +2575,109 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 )
             session.commit()
             return reason
+
+    def _resting_trigger(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        client_order_id: str,
+    ) -> str:
+        """A Telegram level instruction resting on BloFin as a trigger order.
+
+        It stays claimed (its risk is reserved and the coin is taken) while it rests.
+        Read-only recovery runs despite the kill switch; this one cancel does too,
+        because a resting trigger would otherwise open a position later: the kill
+        switch, the daily loss lock, the venue-trigger flag off and the plan's expiry
+        each cancel it. The next reconcile reads it back as ``canceled`` (releasing
+        the reservation) or ``effective`` (adopted like any bot entry).
+        """
+
+        from app.db.telegram_trade_instructions import (
+            STATE_ARMED,
+            STATE_ENTERED,
+            STATE_RECEIVED,
+            STATE_TRIGGERED,
+            TelegramTradeInstructionRow,
+        )
+        from app.telegram_trade_instructions.composition import execution_refusal
+        from app.telegram_trade_instructions.inbound import TRIGGER_RECOVERY_SECONDS
+
+        hold = self._demo_ladder_hold(session, command)
+        # The owner's instruction row (linked right after the claim): a cancelled,
+        # expired or failed one may not fill, nor one whose arming never finished
+        # (still ``received`` well after the message: the process died mid-arming).
+        instruction = session.execute(
+            select(
+                TelegramTradeInstructionRow.state, TelegramTradeInstructionRow.received_at
+            ).where(
+                TelegramTradeInstructionRow.execution_command_id == command.id,
+                TelegramTradeInstructionRow.organization_id == command.organization_id,
+            )
+        ).first()
+        state = None if instruction is None else instruction[0]
+        arming_lost = state == STATE_RECEIVED and (
+            self._clock.now() - instruction[1] > timedelta(seconds=TRIGGER_RECOVERY_SECONDS)
+        )
+        reason: str | None = None
+        if hold in {"kill_switch_active", "daily_loss_lock"}:
+            reason = hold
+        elif not self._settings.telegram_trade_venue_triggers_enabled or (
+            execution_refusal(self._settings) is not None
+        ):
+            reason = "venue_triggers_disabled"
+        elif arming_lost or state not in {
+            None,
+            STATE_RECEIVED,
+            STATE_ARMED,
+            STATE_TRIGGERED,
+            STATE_ENTERED,
+        }:
+            reason = "instruction_closed"
+        elif self._clock.now() >= plan.valid_until:
+            reason = "expired"
+        session.commit()
+        if reason is None:
+            return "demo_trigger_resting"
+        try:
+            status = self._get_provider().cancel_trigger(plan=plan, client_order_id=client_order_id)
+        except Exception:
+            logger.warning("demo_trigger_cancel_failed command_id=%s", command.id, exc_info=True)
+            return "demo_trigger_cancel_unconfirmed"
+        logger.info(
+            "demo_trigger_cancel command_id=%s reason=%s state=%s",
+            command.id,
+            reason,
+            status.state,
+        )
+        return f"demo_trigger_cancel_{status.state}"
+
+    def _retire_trigger_stop(self, plan: PlanRevision, evidence: DemoOrderEvidence) -> None:
+        """One stop per trade, as for a bot ladder: once the bot's backup stop rests,
+        the fired trigger's attached stop (BloFin's own TP/SL) is cancelled. Without a
+        backup stop it stays as the trade's exchange-side stop."""
+
+        if (
+            venue_trigger(plan) is None
+            or not evidence.fills
+            or not evidence.order_id
+            or evidence.order_id in _TRIGGER_STOPS_RETIRED
+            or not getattr(self._settings, "governed_demo_ladder_backup_stop", False)
+        ):
+            return
+        try:
+            provider = self._get_provider()
+            venue = provider.partial_exit_venue(
+                plan, entry_client_order_id=evidence.client_order_id
+            )
+            if venue.backup_stop() is None:
+                return  # keep the attached stop until the backup stop rests
+            if provider.cancel_trigger_attached_stop(plan=plan, entry_order_id=evidence.order_id):
+                _TRIGGER_STOPS_RETIRED.add(evidence.order_id)
+        except Exception:
+            logger.warning(
+                "demo_trigger_attached_stop_kept order_id=%s", evidence.order_id, exc_info=True
+            )
 
     def _ladder_managed(self, plan: PlanRevision) -> bool:
         """The bot, not an attached BloFin TP/SL, manages this plan's exits."""
@@ -3589,6 +3701,8 @@ def stop_loss_band(settings: Settings, equity: Decimal) -> tuple[Decimal | None,
 # flight, a BloFin stop that just fired); longer means the trade is stuck (audit H-6).
 MISMATCH_ALERT_AFTER = timedelta(minutes=5)
 _MISMATCH_SINCE: dict[UUID, datetime] = {}
+# Fired-trigger entries whose attached stop was cancelled for the backup stop.
+_TRIGGER_STOPS_RETIRED: set[str] = set()
 # An owner close that cannot be sent (position mismatch, a target that will not cancel)
 # for this long is refused, so the request does not stay open (normal management runs).
 # The start is a stored audit event (demo_close_requests), not process memory.

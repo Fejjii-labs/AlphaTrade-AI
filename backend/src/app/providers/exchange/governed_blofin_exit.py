@@ -190,7 +190,14 @@ def reconcile_demo_exit(
     if not entry.fills or entry.status not in {"filled", "canceled", "cancelled", "expired"}:
         return None  # A live entry remainder can still add exposure.
     from app.providers.exchange.governed_blofin_partial_exits import backup_stop_client_id
+    from app.providers.exchange.governed_blofin_trigger import venue_trigger
     from app.services.partial_exits.paper_terms import is_ladder_payload
+
+    # A fired BloFin trigger (Telegram level instruction): BloFin's market order has an
+    # empty clientOrderId and names ours in algoClientOrderId; its attached stop is the
+    # TP/SL ``entry.native_tpsl_id`` (sourceOrderId = that market order).
+    fired_trigger = venue_trigger(plan) is not None
+    attached_id = entry.native_tpsl_id if fired_trigger else None
 
     risk_payload = plan.model_dump(mode="json").get("risk_and_exits")
     ladder = isinstance(risk_payload, dict) and is_ladder_payload(risk_payload)
@@ -265,8 +272,14 @@ def reconcile_demo_exit(
             raise ValueError("Incomplete or duplicate demo order history.")
         order_ids.add(order_id)
         if order_id == entry.order_id:
+            entry_identity = (
+                row.get("clientOrderId") in (None, "")
+                and row.get("algoClientOrderId") == entry.client_order_id
+                if fired_trigger
+                else row.get("clientOrderId") == entry.client_order_id
+            )
             if (
-                row.get("clientOrderId") != entry.client_order_id
+                not entry_identity
                 or row.get("instId") != plan.execution_instrument
                 or row.get("side") != ("buy" if plan.side is EntrySide.BUY else "sell")
                 or row.get("positionSide") != "net"
@@ -396,7 +409,43 @@ def reconcile_demo_exit(
     if len({(f.order_id, f.trade_id) for f in fills}) != len(fills):
         raise ValueError("Duplicate demo exit fill identity.")
     protection_ids: list[str] = []
-    if trigger_categories and ladder:
+    # Closing orders fired by the trigger's own attached stop (a ladder keeps it only
+    # until the bot's backup stop rests, so either one may have closed the trade).
+    by_attached = {o for o, t in exit_order_protection_ids if attached_id and t == attached_id}
+    if trigger_categories and ladder and by_attached:
+        assert attached_id is not None
+        attached_rows = [
+            row
+            for row in _account_rows(
+                client.request(
+                    "GET",
+                    "/api/v1/trade/orders-tpsl-history",
+                    params={"tpslId": attached_id, "limit": "100"},
+                    signed=True,
+                )
+            )
+            if row.get("state") == "effective" and row.get("tpslId") == attached_id
+        ]
+        if len(attached_rows) != 1:
+            raise ValueError("Ambiguous effective attached stop history.")
+        row = attached_rows[0]
+        if (
+            row.get("clientOrderId") not in (None, "")
+            or row.get("sourceOrderId") not in (None, "", entry.order_id)
+            or row.get("instId") != plan.execution_instrument
+            or row.get("side") != opposite
+            or str(row.get("reduceOnly")).lower() != "true"
+            or row.get("slTriggerPrice") in (None, "")
+            or not no_looser(Decimal(str(row["slTriggerPrice"])))
+            or _time(row.get("createTime")) < plan.valid_from
+        ):
+            raise ValueError("Effective attached stop lineage mismatch.")
+        protection_ids.append(attached_id)
+    backup_named = [(o, t) for o, t in exit_order_protection_ids if o not in by_attached]
+    backup_closed = bool(backup_named) or any(
+        f.category == "sl" and f.order_id not in by_attached for f in fills
+    )
+    if trigger_categories and ladder and backup_closed:
         backup = [
             row
             for row in _account_rows(
@@ -412,7 +461,10 @@ def reconcile_demo_exit(
         if len(backup) != 1:
             raise ValueError("Ambiguous effective backup stop history.")
         row = backup[0]
-        stop_fills = sum((f.quantity for f in fills if f.category == "sl"), Decimal("0"))
+        stop_fills = sum(
+            (f.quantity for f in fills if f.category == "sl" and f.order_id not in by_attached),
+            Decimal("0"),
+        )
         trigger_type = row.get("triggerType")
         if (
             not row.get("tpslId")
@@ -431,11 +483,11 @@ def reconcile_demo_exit(
             )
             or _time(row.get("createTime")) < plan.valid_from
             # Every closing order that names a TPSL must name this backup stop.
-            or any(tpsl != row.get("tpslId") for _, tpsl in exit_order_protection_ids)
+            or any(tpsl != row.get("tpslId") for _, tpsl in backup_named)
         ):
             raise ValueError("Effective backup stop lineage mismatch.")
         protection_ids.append(str(row["tpslId"]))
-    elif trigger_categories:
+    elif trigger_categories and not ladder:
         named = {tpsl_id for _, tpsl_id in exit_order_protection_ids}
 
         def tpsl_history(params: dict[str, str]) -> list[dict[str, Any]]:
@@ -480,10 +532,18 @@ def reconcile_demo_exit(
             <= _time(row.get("createTime"))
             <= entry_created + ATTACHED_TPSL_WINDOW
         )
+        # A fired trigger's attached TP/SL names its market order as the source.
+        source_lineage = (
+            via_named
+            and fired_trigger
+            and row.get("clientOrderId") in (None, "")
+            and row.get("sourceOrderId") == entry.order_id
+            and str(row.get("reduceOnly")).lower() == "true"
+        )
         trigger_type = row.get("triggerType")
         if (
             not row.get("tpslId")
-            or not (client_lineage or attached_lineage)
+            or not (client_lineage or attached_lineage or source_lineage)
             or (trigger_type not in (None, "") and trigger_type not in trigger_categories)
             or row.get("instId") != plan.execution_instrument
             or row.get("side") != opposite

@@ -56088,6 +56088,22 @@
             "title": "Received At",
             "type": "string"
           },
+          "route": {
+            "anyOf": [
+              {
+                "enum": [
+                  "venue",
+                  "bot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Levels only: 'venue' rests on BloFin as a trigger order; 'bot' is watched by the bot's price feed.",
+            "title": "Route"
+          },
           "side": {
             "enum": [
               "long",

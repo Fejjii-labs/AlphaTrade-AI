@@ -124,7 +124,15 @@ class TelegramPaperActivation:
         expired = self._trade_instructions.sweep_expired()
         self._trade_instructions.recover_triggered()
         self._trade_instructions.ensure_watching()
+        self._trade_instructions.reconcile_venue_triggers()
         return expired
+
+    def cancel_trade_instruction_triggers(self, reason: str) -> int:
+        """Kill switch on (lease held): cancel the level orders resting on BloFin now.
+        Cancelling only reduces exposure, so it runs while everything else is paused."""
+        if self._trade_instructions is None or not self._armed:
+            return 0
+        return self._trade_instructions.cancel_venue_triggers(reason)
 
     def set_trade_instructions_active(self, active: bool) -> None:
         """Telegram runtime only: feed and watches run while it holds the lease with the

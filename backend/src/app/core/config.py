@@ -266,6 +266,11 @@ class Settings(BaseSettings):
     # terms every 120 s; stale reads fall back to the full read path.
     telegram_trade_fast_path_enabled: bool = False
     telegram_trade_warm_account_seconds: float = Field(default=1.5, ge=0.5, le=10)
+    # Option 2 (owner decision, 7 Dec 2026): a level instruction with no conditions
+    # (or marked instant) rests on BloFin DEMO as a trigger order with its stop
+    # attached, claimed at arming; BloFin fills it when touched. Off by default:
+    # every level is then watched by the bot (Option 1). docs/blofin_trigger_orders.md.
+    telegram_trade_venue_triggers_enabled: bool = False
     email_alerts_enabled: bool = False
 
     # Interactive provider voice stays unavailable without a verified finite

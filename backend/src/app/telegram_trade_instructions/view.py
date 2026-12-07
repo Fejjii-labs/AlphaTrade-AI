@@ -8,7 +8,7 @@ Telegram exchange built from those rows. List and cancel commands are not shown.
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from sqlalchemy import select
@@ -90,7 +90,18 @@ def _item(row: TelegramTradeInstructionRow) -> TelegramInstructionItem | None:
         received_at=row.received_at,
         expires_at=row.expires_at,
         latency_ms=_latency(row) if state in {"entered", "closed"} else None,
+        route=_route(row),
     )
+
+
+def _route(row: TelegramTradeInstructionRow) -> Literal["venue", "bot"] | None:
+    """Where a level instruction waits: on BloFin (trigger order) or watched by the bot."""
+
+    if row.kind != "level":
+        return None
+    if row.venue_algo_id or (row.plan or {}).get("route") == "venue":
+        return "venue"
+    return "bot"
 
 
 def _state(row: TelegramTradeInstructionRow) -> tuple[InstructionCardState, str | None]:
@@ -137,7 +148,11 @@ def _conditions(row: TelegramTradeInstructionRow) -> list[str]:
 
 def _latency(row: TelegramTradeInstructionRow) -> int | None:
     stages = row.latency_ms or {}
-    for key in ("order_acknowledged", "armed", "replied"):
+    # A BloFin trigger: touch to fill on BloFin (arming happened long before).
+    keys = (
+        ("venue_fill_ms",) if _route(row) == "venue" else ("order_acknowledged", "armed", "replied")
+    )
+    for key in keys:
         value = stages.get(key)
         if isinstance(value, int) and value >= 0:
             return value
@@ -152,11 +167,18 @@ def _price(value: object) -> str:
     return text
 
 
+def _grouped(value: str) -> str:
+    try:
+        return format(Decimal(value).normalize(), ",f")
+    except Exception:
+        return value
+
+
 def _example(items: list[TelegramInstructionItem]) -> list[TelegramExchangeLine]:
     """A sample Telegram exchange from the sandbox's own sample instructions."""
 
     lines: list[TelegramExchangeLine] = []
-    entered = next((i for i in items if i.state == "entered"), None)
+    entered = next((i for i in items if i.state == "entered" and i.route != "venue"), None)
     if entered is not None:
         lines.append(TelegramExchangeLine(speaker="owner", text=entered.message))
         plan = (
@@ -169,6 +191,26 @@ def _example(items: list[TelegramInstructionItem]) -> list[TelegramExchangeLine]
         lines.append(
             TelegramExchangeLine(
                 speaker="bot", text=f"✅ Entered: {entered.coin} {entered.side} in {seconds:.1f} s"
+            )
+        )
+    resting = next((i for i in items if i.state == "entered" and i.route == "venue"), None)
+    if resting is not None:
+        level = resting.entry.split()[-1]
+        lines.append(TelegramExchangeLine(speaker="owner", text=resting.message))
+        lines.append(
+            TelegramExchangeLine(
+                speaker="bot",
+                text=f"✅ Armed: {resting.coin} {resting.side}\nEntry: {resting.entry}\n"
+                f"Resting on BloFin at {_grouped(level)} (fills instantly when touched)\n"
+                f"Stop: {resting.stop}",
+                button="Cancel",
+            )
+        )
+        filled = f", filled in {resting.latency_ms} ms" if resting.latency_ms is not None else ""
+        lines.append(
+            TelegramExchangeLine(
+                speaker="bot",
+                text=f"✅ Entered at {_grouped(level)} (BloFin trigger{filled})",
             )
         )
     skipped = next((i for i in items if i.state == "skipped"), None)

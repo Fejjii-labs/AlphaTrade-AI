@@ -11,7 +11,7 @@ too. The claim re-checks the risk caps under lock and its BLOCK is final.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from uuid import UUID, uuid4, uuid5
@@ -61,6 +61,26 @@ class OwnerPlanRequest:
     margin_mode: str  # "isolated" | "cross"
     now: datetime
     valid_for: timedelta
+    # Option 2: (level, "rises_to" | "falls_to") when the plan rests on BloFin as a
+    # trigger order. Sized as a market entry at the level, valid until the expiry.
+    trigger: tuple[Decimal, str] | None = None
+
+
+def snapshot_at_level(snapshot: DemoVenueSnapshot, level: Decimal) -> DemoVenueSnapshot:
+    """The governed snapshot with its book moved to the trigger level.
+
+    The executable depth is today's book shape, shifted so its best price is the
+    level: the fill BloFin's market order would get if the book looks the same then.
+    Equity, margin, leverage and contract terms are the fresh reads, unchanged.
+    """
+
+    delta = level - snapshot.price
+    book = replace(
+        snapshot.book,
+        bids=tuple((price + delta, size) for price, size in snapshot.book.bids),
+        asks=tuple((price + delta, size) for price, size in snapshot.book.asks),
+    )
+    return replace(snapshot, price=level, book=book)
 
 
 def _tick(value: Decimal, tick: Decimal, *, toward_entry_long: bool) -> Decimal:
@@ -88,6 +108,11 @@ def build_owner_plan(
         return "demo_quote_stale"
     is_long = request.side is EntrySide.BUY
     tick = snapshot.tick
+    if request.trigger is not None:
+        level = (request.trigger[0] / tick).to_integral_value() * tick
+        if level <= 0:
+            return "demo_price_invalidates_setup"
+        snapshot = snapshot_at_level(snapshot, level)
     stop = _tick(request.stop, tick, toward_entry_long=is_long)
     entry = snapshot.price
     if (is_long and not stop < entry) or (not is_long and not stop > entry):
@@ -164,6 +189,7 @@ def _semantic(
     fee_allowance: Decimal,
     slippage_allowance: Decimal,
 ) -> TradePlanRevisionSemantic:
+    from app.providers.exchange.governed_blofin_trigger import trigger_input
     from app.services.partial_exits.runner import RUNNER_RULE_ID, RUNNER_RULE_VERSION
 
     def amount(value: Decimal | str) -> dict[str, Decimal | str]:
@@ -187,6 +213,12 @@ def _semantic(
             "expression": f"lookback_bars={request.runner_lookback_bars}",
         }
     base_currency = snapshot.instrument.split("-", 1)[0]
+    triggers = (
+        []
+        if request.trigger is None
+        # The level (tick-rounded): the plan rests on BloFin as a trigger order.
+        else [trigger_input(snapshot.price, request.trigger[1])]
+    )
     return TradePlanRevisionSemantic.model_validate(
         {
             "schema_version": OWNER_INSTRUCTION_SCHEMA,
@@ -291,7 +323,8 @@ def _semantic(
                     "precision": 12,
                     "rounding_mode": "ROUND_FLOOR",
                     "conservative_remainder": raw - quantity,
-                }
+                },
+                *triggers,
             ],
             "execution_policy_version": DEMO_POLICY,
         }

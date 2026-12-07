@@ -378,3 +378,10 @@ risk fraction is bounded in validation too.
 - Measured on the dev container (no network): parse 17–45 µs per message,
   validation ~8 µs. Venue and Telegram latencies are not measured: no demo
   credentials or Telegram calls are used by the agent.
+- Phase 1c / D2 (7 Dec 2026, owner: "We need to have them both"): plain and
+  `instant` levels rest on BloFin as trigger orders behind
+  `TELEGRAM_TRADE_VENUE_TRIGGERS_ENABLED` (default off); levels with conditions
+  stay bot-watched. Demo `order-algo` support, which section 1 finding 7 left
+  unknown, was confirmed on the practice account. The risk claim runs at arming,
+  not at the trigger, because BloFin fills a resting order with no further check
+  of ours. Facts and design: `docs/blofin_trigger_orders.md`.

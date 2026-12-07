@@ -38,6 +38,11 @@ class TelegramInstructionItem(BaseModel):
     latency_ms: int | None = Field(
         default=None, description="Message received to order acknowledged, when entered."
     )
+    route: Literal["venue", "bot"] | None = Field(
+        default=None,
+        description="Levels only: 'venue' rests on BloFin as a trigger order; 'bot' is "
+        "watched by the bot's price feed.",
+    )
 
 
 class TelegramExchangeLine(BaseModel):

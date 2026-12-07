@@ -20,6 +20,7 @@ from app.schemas.trade_plan import EntrySide, TradePlanRevision
 ORDER = "GET /api/v1/trade/order-detail"
 FILLS = "GET /api/v1/trade/fills-history"
 PROTECTION = "GET /api/v1/trade/orders-tpsl-pending"
+TRIGGER = "GET /api/v1/trade/orders-algo-history"
 
 
 class NativeEvidenceError(ValueError):
@@ -195,9 +196,6 @@ def reconcile_native(
     client_order_id: str,
     clock: Callable[[], datetime],
 ) -> DemoOrderEvidence | None:
-    expected_margin = demo_order_margin_mode(
-        plan.risk_and_exits.margin_assumption_id, str(plan.margin_mode.value)
-    )
     with stage("order_lookup", ORDER):
         order_rows = rows(
             client.request(
@@ -218,8 +216,80 @@ def reconcile_native(
             and order.get("instId") == plan.execution_instrument,
             "order_identity_mismatch",
         )
+    return _evidence_from_order(
+        client, plan=plan, client_order_id=client_order_id, order=order, clock=clock
+    )
+
+
+def reconcile_trigger_native(
+    client: BloFinClient,
+    *,
+    plan: TradePlanRevision,
+    client_order_id: str,
+    clock: Callable[[], datetime],
+) -> DemoOrderEvidence | None:
+    """A plan resting on BloFin as a trigger: its algo state, or once it fired, the
+    market order BloFin made (empty clientOrderId, ``algoClientOrderId`` = ours),
+    read exactly like a bot entry. ``None`` only when complete reads show no trace."""
+    from app.providers.exchange.governed_blofin_trigger import read_trigger
+
+    with stage("trigger_lookup", TRIGGER):
+        status = read_trigger(
+            client, inst_id=plan.execution_instrument, client_order_id=client_order_id
+        )
+    if status.state == "absent":
+        return None  # Never permission to submit again.
+    if status.state != "effective" or status.order is None:
+        # Resting (live), cancelled or failed: no order, no fill. The governed loop
+        # keeps a live one claimed and releases a cancelled or failed one.
+        state = {"live": "live", "canceled": "canceled", "failed": "rejected"}[status.state]
+        return DemoOrderEvidence(status.algo_id or "", client_order_id, state, (), False, "missing")
+    order = status.order
+    with stage("order_parse", TRIGGER):
+        require(
+            order.get("clientOrderId") in (None, "")
+            and order.get("algoClientOrderId") == client_order_id
+            and str(order.get("algoId")) == status.algo_id
+            and order.get("instId") == plan.execution_instrument,
+            "order_identity_mismatch",
+        )
+    return _evidence_from_order(
+        client, plan=plan, client_order_id=client_order_id, order=order, clock=clock, trigger=True
+    )
+
+
+def _sl_only(plan: TradePlanRevision) -> bool:
+    """A ladder trigger carries only its stop (targets are bot-managed)."""
+    exits = plan.risk_and_exits
+    return (
+        len(exits.targets) != 1
+        or exits.targets[0].quantity_fraction != 1
+        or bool(exits.runner.enabled)
+    )
+
+
+def _evidence_from_order(
+    client: BloFinClient,
+    *,
+    plan: TradePlanRevision,
+    client_order_id: str,
+    order: dict[str, Any],
+    clock: Callable[[], datetime],
+    trigger: bool = False,
+) -> DemoOrderEvidence:
+    expected_margin = demo_order_margin_mode(
+        plan.risk_and_exits.margin_assumption_id, str(plan.margin_mode.value)
+    )
+    sl_only = trigger and _sl_only(plan)
+    with stage("order_parse", ORDER):
         order_id = identity(order.get("orderId"))
-        native_tpsl_id = identity(order["tpslId"]) if order.get("tpslId") else None
+        if trigger:
+            from app.providers.exchange.governed_blofin_trigger import attached_tpsl_id
+
+            attached = attached_tpsl_id(order)
+            native_tpsl_id = identity(attached) if attached else None
+        else:
+            native_tpsl_id = identity(order["tpslId"]) if order.get("tpslId") else None
         require(
             order.get("side") == ("buy" if plan.side is EntrySide.BUY else "sell")
             and number(order.get("size"), field="size", positive=True) == plan.quantity.value
@@ -326,11 +396,14 @@ def reconcile_native(
             # protective client id is blank. Similar terms alone never establish it.
             client_link = p.get("clientOrderId") == client_order_id
             parent_link = p.get("orderId") == order_id
-            tpsl_link = bool(order.get("tpslId")) and p.get("tpslId") == order["tpslId"]
+            tpsl_link = bool(native_tpsl_id) and p.get("tpslId") == native_tpsl_id
+            # A fired trigger's attached stop names the market order as its source.
+            source_link = trigger and p.get("sourceOrderId") == order_id
             if not (
                 client_link
                 or parent_link
                 or tpsl_link
+                or source_link
                 or (attached_terms and _attached_link(p, plan, created))
             ):
                 continue
@@ -342,7 +415,7 @@ def reconcile_native(
                         p.get("orderId") in {None, "", order_id}, "protection_identity_conflict"
                     )
                     require(
-                        not order.get("tpslId") or pid == order["tpslId"],
+                        not native_tpsl_id or pid == native_tpsl_id,
                         "protection_identity_conflict",
                     )
                     require(
@@ -353,13 +426,18 @@ def reconcile_native(
                         and p.get("marginMode") == expected_margin,
                         "protection_terms_mismatch",
                     )
-                    require(
-                        number(p.get("slOrderPrice"), field="slOrderPrice") == -1
-                        and number(p.get("tpOrderPrice"), field="tpOrderPrice") == -1
-                        and number(p.get("slTriggerPrice"), field="slTriggerPrice")
-                        == plan.risk_and_exits.stop.value
+                    take_profit_ok = (
+                        p.get("tpTriggerPrice") in (None, "")
+                        if sl_only
+                        else number(p.get("tpOrderPrice"), field="tpOrderPrice") == -1
                         and number(p.get("tpTriggerPrice"), field="tpTriggerPrice")
                         == plan.risk_and_exits.targets[0].price.value
+                    )
+                    require(
+                        number(p.get("slOrderPrice"), field="slOrderPrice") == -1
+                        and take_profit_ok
+                        and number(p.get("slTriggerPrice"), field="slTriggerPrice")
+                        == plan.risk_and_exits.stop.value
                         and number(p.get("size"), field="size", positive=True) >= filled,
                         "protection_terms_mismatch",
                     )

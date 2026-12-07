@@ -1303,6 +1303,8 @@ export interface TelegramInstructionItem {
   received_at: string;
   expires_at?: string | null;
   latency_ms?: number | null;
+  /** Levels only: "venue" rests on BloFin as a trigger order; "bot" is watched by the bot. */
+  route?: "venue" | "bot" | null;
 }
 
 /** One line of the guest demo's sample Telegram exchange. */

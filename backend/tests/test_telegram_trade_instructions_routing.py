@@ -378,6 +378,42 @@ def test_instruction_feed_runs_only_on_the_lease_holder_without_kill_switch(
     assert fake.active == [False]
 
 
+class _TriggerController(_LifecycleController):
+    def __init__(self, runtime_stop: threading.Event) -> None:
+        super().__init__(runtime_stop)
+        self.cancelled: list[str] = []
+
+    def cancel_trade_instruction_triggers(self, reason: str) -> int:
+        self.cancelled.append(reason)
+        return 1
+
+
+def test_kill_switch_cancels_blofin_triggers_on_the_lease_holder_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Option 2: a level resting on BloFin would still fill under the kill switch."""
+
+    import app.telegram_activation.runtime as runtime_module
+
+    runtime = _runtime(0)
+    fake = _TriggerController(runtime._stop)
+    runtime._controller = cast(Any, fake)
+    monkeypatch.setattr(runtime, "_publish", lambda cycle: None)
+    monkeypatch.setattr(runtime, "_projection_pass", lambda: (0, 0, 0, ""))
+    held = {"value": True}
+    killed = {"value": False}
+    monkeypatch.setattr(runtime_module, "try_acquire_runtime_lease", lambda *a, **k: held["value"])
+    monkeypatch.setattr(runtime, "_kill_switch_active", lambda: killed["value"])
+    runtime.run_cycle()
+    assert fake.cancelled == []
+    killed["value"] = True
+    runtime.run_cycle()
+    assert fake.cancelled == ["kill_switch"]
+    held["value"] = False  # another replica holds the lease: it cancels, not this one
+    runtime.run_cycle()
+    assert fake.cancelled == ["kill_switch"]
+
+
 def test_a_watcher_session_projection_never_starts_the_feed() -> None:
     """The executor is built wherever a projection is; only activate() starts its feed."""
 

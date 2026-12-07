@@ -115,19 +115,27 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
         ctx = SeedContext(
             session, _settings(False), organization_id=guest, user_id=world.user, now=NOW
         )
-        assert seed_telegram_instructions(ctx) == 5
+        assert seed_telegram_instructions(ctx) == 6
         session.commit()
         view = telegram_instructions_view(session, _settings(False), organization_id=guest)
         owner = telegram_instructions_view(session, _settings(False), organization_id=world.org)
     assert view.simulation and view.enabled
     states = {item.state for item in view.items}
     assert {"entered", "skipped", "watching", "expired", "cancelled"} == states
-    entered = next(item for item in view.items if item.state == "entered")
+    entered = next(item for item in view.items if item.state == "entered" and item.route is None)
     assert entered.latency_ms == 400
+    # Option 2 (demo parity): one sample rests on BloFin as a trigger order.
+    resting = next(item for item in view.items if item.route == "venue" and item.state == "entered")
+    assert resting.latency_ms == 37 and resting.entry == "rises to 3300"
+    watched = next(item for item in view.items if item.state == "watching")
+    assert watched.route == "bot"
     texts = [line.text for line in view.example]
     assert texts[0] == "long ETH now sl 3120"
     assert view.example[1].button == "Cancel"
     assert "in 0.4 s" in texts[2]
+    assert texts[3] == "long ETH @3300 sl 3240 instant"
+    assert "Resting on BloFin at 3,300 (fills instantly when touched)" in texts[4]
+    assert texts[5] == "✅ Entered at 3,300 (BloFin trigger, filled in 37 ms)"
     assert texts[-1].startswith("Skipped: price sliced through the level")
     # The guest's samples never leak into another organization.
     assert owner.items == []
