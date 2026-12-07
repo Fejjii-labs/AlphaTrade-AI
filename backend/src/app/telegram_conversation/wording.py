@@ -34,18 +34,24 @@ _QUESTION = re.compile(
 )
 _MUSING = re.compile(
     r"(?<!\w)(?:thinking|considering|wondering|wonder|maybe|perhaps|might|tempted|"
-    r"hypothetically|planning\s+to|what\s+if)(?!\w)",
+    r"hypothetically|planning\s+to|what\s+if|wait|later|hold(?:\s+(?:off|on))?|hang\s+on|"
+    r"let\s+me|not\s+yet|your\s+call|up\s+to\s+you|but|if)(?!\w)",
     _I,
 )
 _NOT_ALL = re.compile(
     r"(?<!\w)not\s+(?:all|everything|every\s+one|them\s+all)(?:\s+of\s+(?:them|it))?(?!\w)", _I
 )
-_AFFIRM = re.compile(
-    r"^\W*(?:yes|yep|yeah|yup|ok|okay|sure|fine|go(?:\s+ahead)?|do\s+it|please|confirm(?:ed)?|"
-    r"place\s+it|send\s+it|use\s+(?:it|that|the\s+\w+)|(?:the\s+)?(?:first|second|third)"
-    r"(?:\s+one)?|(?:the\s+)?(?:swing|percent|percentage)(?:\s+\w+){0,2}|"
-    r"that(?:\s+one|\s+works)?)(?!\w)",
-    _I,
+_AFFIRM_PHRASE = (
+    r"(?:yes|yep|yeah|yup|ok|okay|sure|fine|go(?:\s+ahead)?|do\s+it|please|confirm(?:ed)?|"
+    r"place\s+it|send\s+it|use\s+(?:it|that)|that\s+one|that\s+works|(?:the\s+)?"
+    r"(?:first|second|third)(?:\s+one)?|(?:the\s+)?(?:swing|percent|percentage)(?:\s+(?:low|high|one))*|"
+    r"thanks|thank\s+you|now|\d[\d,]*(?:\.\d+)?)"
+)
+# The WHOLE message must be affirmative phrases (optionally the offered number).
+_AFFIRM = re.compile(rf"\W*{_AFFIRM_PHRASE}(?:[\s,.!]+{_AFFIRM_PHRASE})*\W*", re.IGNORECASE)
+_HOLD = re.compile(
+    r"(?<!\w)(?:wait|later|hold|hang|let\s+me|not\s+yet|think|maybe|if|but)(?!\w)",
+    re.IGNORECASE,
 )
 # "forget it", "never mind": drop the question in progress, nothing else.
 ABANDON = re.compile(
@@ -86,9 +92,9 @@ def is_affirmative(text: str) -> bool:
     text = _plain(text).strip()
     if not text or len(text.split()) > _MAX_APPROVAL_WORDS:
         return False
-    if _NEGATED.search(text) or _QUESTION.search(text):
+    if _NEGATED.search(text) or _QUESTION.search(text) or _HOLD.search(text):
         return False
-    return _AFFIRM.search(text) is not None
+    return _AFFIRM.fullmatch(text) is not None
 
 
 def negates_all(text: str) -> bool:

@@ -277,14 +277,26 @@ def handle_trade(ctx: IntentContext, args: TradeArgs) -> IntentOutcome:
     if hold_back:
         # Everything checks out against the owner's words, but the message was a question:
         # keep what code verified and ask; only a plain yes to THIS question places it.
+        # Store the RESOLVED stop shown in the question; "yes" places exactly that.
         summary = f"{coin} {side.value} {entry_words}, stop {format_price(stop)}"
         return IntentOutcome(
             kind="ask",
             reply=f"{summary}. Do you want me to place it?",
-            pending_args=partial,
+            pending_args={**partial, "stop": {"kind": "price", "value": str(stop)}},
             source_text=ctx.grounding,
+            offered=(f"price:{stop}",),
             confirm=True,
         )
+    if approved and pending is not None and pending.confirm and base is not None:
+        wrong_side = stop >= base if side is Side.LONG else stop <= base
+        if wrong_side:
+            question = _stop_question(ctx, coin=coin, side=side, base=base, entry_words=entry_words)
+            return ask(
+                f"The price moved: a stop at {format_price(stop)} no longer works for "
+                f"{coin} {side.value} {entry_words}. {question[0]}",
+                {k: v for k, v in partial.items() if k != "stop"},
+                question[1],
+            )
     minutes = args.expiry_minutes
     instruction = TradeInstruction(
         side=side,

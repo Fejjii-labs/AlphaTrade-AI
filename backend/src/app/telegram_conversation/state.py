@@ -91,11 +91,10 @@ class ConversationStore(Protocol):
 
 
 def _is_replay(recent: list[int], update_id: int) -> bool:
-    """Seen already, or older than the whole window (too old to tell: treat as a replay)."""
+    """Only an exact match in the window is a replay (Telegram may restart ids lower
+    after a long idle; a lower id must not silence every later message)."""
 
-    if update_id in recent:
-        return True
-    return len(recent) >= RECENT_UPDATE_IDS and update_id < min(recent)
+    return update_id in recent
 
 
 def _with_id(recent: list[int], update_id: int) -> list[int]:

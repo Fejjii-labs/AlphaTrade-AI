@@ -335,7 +335,8 @@ def test_replay_check_keeps_a_window_of_recent_ids() -> None:
     assert store.claim(11)
     for update_id in range(100, 100 + RECENT_UPDATE_IDS + 5):
         assert store.claim(update_id)
-    assert not store.claim(50)  # older than the whole window: treated as a replay
+    assert store.claim(50)  # ids may restart lower after a long idle: only exact matches repeat
+    assert not store.claim(100 + RECENT_UPDATE_IDS + 4)
 
 
 def test_a_pending_question_expires_with_time_too() -> None:
@@ -375,3 +376,66 @@ def test_snapshot_open_trades_are_demo_account_trades_only() -> None:
     assert [trade_["coin"] for trade_ in read()] == ["SOL"]
     wrong_org = _open_trades_source(env.factory, uuid.uuid4(), env.settings)
     assert wrong_org() == []
+
+
+# ---------------------------------------------------------------- re-review
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["ok wait, let me think", "sure, later", "please hold off", "yes but not yet", "ok if"],
+)
+def test_only_a_whole_message_yes_approves(answer: str) -> None:
+    assert not is_affirmative(answer)
+    chat = make_chat()
+    chat.say("should I long ETH now, sl 1467?", trade(stop=price_stop("1467")))
+    chat.say(answer, trade(stop=price_stop("1467")))
+    assert chat.executor.armed == []
+    stop_q = make_chat()
+    stop_q.say("long ETH now", trade())
+    stop_q.say(answer, trade(stop=price_stop("1477.5")))
+    assert stop_q.executor.armed == []
+
+
+def test_whole_message_yes_forms_still_approve() -> None:
+    for text in ("yes", "ok, do it", "sure", "the first one", "yes please", "1477.5", "ok thanks"):
+        assert is_affirmative(text), text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "hold off on the long ETH now sl 1467",
+        "long ETH now sl 1467 if it looks good to you",
+        "long ETH now sl 1467 if you agree",
+        "wait, long ETH now sl 1467",
+        "long ETH now sl 1467, your call",
+        "long ETH now sl 1467 later",
+    ],
+)
+def test_hold_and_conditional_wording_asks_instead_of_arming(text: str) -> None:
+    chat = make_chat()
+    reply = chat.say(text, trade(stop=price_stop("1467")))
+    assert reply == "ETH long now, stop 1,467. Do you want me to place it?"
+    assert chat.executor.armed == []
+
+
+def test_yes_places_exactly_the_stop_shown_even_after_the_price_moved() -> None:
+    chat = make_chat()
+    reply = chat.say(
+        "should I long ETH now, stop 1.5% below?",
+        trade(stop={"kind": "percent", "value": "1.5"}),
+    )
+    assert reply == "ETH long now, stop 1,477.5. Do you want me to place it?"
+    chat.executor.price = D("1400")  # re-resolving 1.5% would now give 1,379
+    again = chat.say("yes", trade(stop={"kind": "percent", "value": "1.5"}))
+    assert chat.executor.armed == []
+    assert again.startswith("The price moved") and "where should the stop go?" in again
+    # A smaller move that keeps the shown stop valid places exactly the shown stop.
+    ok = make_chat()
+    ok.say(
+        "should I long ETH now, stop 1.5% below?", trade(stop={"kind": "percent", "value": "1.5"})
+    )
+    ok.executor.price = D("1490")
+    ok.say("yes", trade(stop=price_stop("1")))
+    assert [p.instruction.stop for p in ok.executor.armed] == [D("1477.5")]
