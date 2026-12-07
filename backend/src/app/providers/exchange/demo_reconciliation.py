@@ -235,7 +235,10 @@ def reconcile_trigger_native(
 
     with stage("trigger_lookup", TRIGGER):
         status = read_trigger(
-            client, inst_id=plan.execution_instrument, client_order_id=client_order_id
+            client,
+            inst_id=plan.execution_instrument,
+            client_order_id=client_order_id,
+            since=plan.valid_from,
         )
     if status.state == "absent":
         return None  # Never permission to submit again.
@@ -283,13 +286,9 @@ def _evidence_from_order(
     sl_only = trigger and _sl_only(plan)
     with stage("order_parse", ORDER):
         order_id = identity(order.get("orderId"))
-        if trigger:
-            from app.providers.exchange.governed_blofin_trigger import attached_tpsl_id
-
-            attached = attached_tpsl_id(order)
-            native_tpsl_id = identity(attached) if attached else None
-        else:
-            native_tpsl_id = identity(order["tpslId"]) if order.get("tpslId") else None
+        # A fired trigger's attached TP/SL is found by its sourceOrderId only: the id in
+        # the order's attachAlgoOrders is NOT the resting TP/SL's tpslId (measured).
+        native_tpsl_id = identity(order["tpslId"]) if order.get("tpslId") and not trigger else None
         require(
             order.get("side") == ("buy" if plan.side is EntrySide.BUY else "sell")
             and number(order.get("size"), field="size", positive=True) == plan.quantity.value
@@ -481,6 +480,8 @@ def _evidence_from_order(
         )
     except NativeEvidenceError as exc:
         diagnostics.append(diagnostic_for(exc, stage="protection_parse", endpoint=ORDER))
+    if trigger and native_tpsl_id is None and len(verified) == 1:
+        native_tpsl_id = verified[0]  # the attached stop, linked by sourceOrderId
     return DemoOrderEvidence(
         order_id,
         client_order_id,
@@ -492,6 +493,7 @@ def _evidence_from_order(
         tuple(diagnostics[:4]),
         native_tpsl_id,
         configured,
+        created_at=created if trigger else None,
     )
 
 

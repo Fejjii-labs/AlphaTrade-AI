@@ -298,11 +298,18 @@ class GovernedDemoInstructionExecutor:
 
     def venue_route(self, plan: ArmedPlan) -> bool:
         """Option 2 routing: a level with nothing to watch (no volume, candle or
-        slice-through guard; ``instant`` drops the default guards) rests on BloFin."""
+        slice-through guard; ``instant`` drops the default guards) rests on BloFin.
+
+        Only in demo data mode (one entry per coin): outside it the one-entry gate is
+        account-wide, so a trigger resting for hours would block every bot entry. The
+        level is then watched by the bot (Option 1) instead."""
+
+        from app.services.demo_data_mode import demo_data_mode_enabled
 
         instruction = plan.instruction
         if (
             not self._settings.telegram_trade_venue_triggers_enabled
+            or not demo_data_mode_enabled(self._settings)
             or instruction.kind is not EntryKind.LEVEL
             or plan.trigger_direction is None
         ):
@@ -757,7 +764,7 @@ class GovernedDemoInstructionExecutor:
         except Exception:
             logger.info("telegram_instruction_trigger_unreadable", exc_info=True)
             return VenueTriggerState("unreadable")
-        return VenueTriggerState.from_status(status)
+        return self._with_settlement(command_id, VenueTriggerState.from_status(status, plan))
 
     def cancel_venue(self, command_id: UUID) -> VenueTriggerState:
         """Cancel the resting trigger and read it back. ``canceled``: nothing rests and
@@ -776,10 +783,34 @@ class GovernedDemoInstructionExecutor:
         except Exception:
             logger.warning("telegram_instruction_trigger_cancel_failed", exc_info=True)
             return VenueTriggerState("unreadable")
-        state = VenueTriggerState.from_status(status)
+        state = self._with_settlement(command_id, VenueTriggerState.from_status(status, plan))
         if state.state in {"canceled", "failed"}:
             self.release_venue(command_id)
         return state
+
+    def _with_settlement(self, command_id: UUID, state: VenueTriggerState) -> VenueTriggerState:
+        """``absent`` proves nothing by itself (a lost response may still be landing);
+        it is final only once the send is proven unsent or rejected (the governed loop
+        proves it after the send window)."""
+
+        if state.state != "absent":
+            return state
+        from dataclasses import replace as replace_state
+
+        from sqlalchemy import select
+
+        from app.db.models import VenueSubmitEffect
+        from app.schemas.execution_protocol import VenueSubmitEffectState
+
+        with self._factory() as session:
+            effect = session.scalar(
+                select(VenueSubmitEffect).where(VenueSubmitEffect.command_id == command_id)
+            )
+            settled = effect is not None and (
+                effect.state is VenueSubmitEffectState.PROVEN_UNSENT
+                or effect.reconciliation_disposition == "REJECTED"
+            )
+        return replace_state(state, send_settled=settled)
 
     def release_venue(self, command_id: UUID) -> None:
         """Release the claim of a trigger BloFin shows cancelled with nothing filled

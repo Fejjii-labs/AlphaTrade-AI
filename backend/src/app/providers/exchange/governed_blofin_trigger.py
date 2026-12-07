@@ -26,11 +26,14 @@ the governed demo ``BloFinClient``, which refuses any other host.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 from app.providers.exchange.blofin_client import BloFinClient
+from app.providers.exchange.errors import ExchangeError
 
 ORDER_ALGO = "/api/v1/trade/order-algo"
 CANCEL_ALGO = "/api/v1/trade/cancel-algo"
@@ -47,7 +50,8 @@ TRIGGER_FORMULA = "blofin-trigger-last"
 DIRECTIONS = ("rises_to", "falls_to")
 # BloFin: "The trigger price cannot be equal to the latest transaction price."
 TRIGGER_AT_LAST_PRICE = "102071"
-_PAGE = 100
+# The POST must start within this many seconds of its governed snapshot.
+TRIGGER_SEND_SECONDS = 10
 
 
 class TriggerReadError(ValueError):
@@ -118,14 +122,40 @@ def venue_trigger(plan: object) -> VenueTrigger | None:
     return VenueTrigger(price=price, direction=direction)
 
 
-def _rows(data: Any) -> list[dict[str, Any]]:
-    if isinstance(data, dict):
-        return [data]
-    if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
-        raise TriggerReadError("BloFin trigger read unreadable.")
-    if len(data) >= _PAGE:
-        raise TriggerReadError("BloFin trigger read page full.")  # never proves absence
-    return data
+def _paged(
+    client: BloFinClient, endpoint: str, *, cursor: str, params: dict[str, str]
+) -> list[dict[str, Any]]:
+    """Every row of a BloFin list read, page by page (``after`` = the last id).
+
+    A full last page asks for the next one; a malformed page, an overlapping cursor
+    or the page budget running out raises: none of them proves absence."""
+    from app.providers.exchange.demo_reconciliation import history_rows
+
+    try:
+        return history_rows(
+            client, endpoint=f"GET {endpoint}", cursor_field=cursor, params=params, max_pages=10
+        )
+    except ValueError as exc:
+        raise TriggerReadError("BloFin trigger read incomplete.") from exc
+
+
+def trigger_send_deadline(plan: object, *, anchor: datetime | None) -> datetime:
+    """The last moment a trigger plan's one POST could still start.
+
+    ``valid_until`` is the instruction's expiry (hours away), but the POST must start
+    within ``TRIGGER_SEND_SECONDS`` of the snapshot read just before dispatch was
+    authorized (``_submit_trigger``'s deadline check), so the dispatch authorization
+    (or, never authorized, the claim) plus that bound ends the window. Venue absence
+    read after this plus the absence margin is proof nothing was placed."""
+
+    valid_until: datetime = plan.valid_until  # type: ignore[attr-defined]
+    if anchor is None:
+        return valid_until
+    return min(valid_until, anchor + timedelta(seconds=TRIGGER_SEND_SECONDS))
+
+
+def _since(at: datetime) -> str:
+    return str(int(at.timestamp() * 1000))
 
 
 def place_trigger(
@@ -162,13 +192,17 @@ def cancel_trigger(client: BloFinClient, *, inst_id: str, algo_id: str) -> None:
     )
 
 
-def read_trigger(client: BloFinClient, *, inst_id: str, client_order_id: str) -> TriggerStatus:
-    """Where our trigger is now. Unreadable or not-yet-visible raises ``TriggerReadError``."""
+def read_trigger(
+    client: BloFinClient, *, inst_id: str, client_order_id: str, since: datetime
+) -> TriggerStatus:
+    """Where our trigger is now, from complete paged reads of the algo orders and
+    history created since ``since`` (the plan's start). ``absent`` needs every page;
+    anything unreadable or not yet visible raises ``TriggerReadError``."""
 
-    params = {"orderType": "trigger", "instId": inst_id, "limit": str(_PAGE)}
+    base = {"orderType": "trigger", "instId": inst_id}
     pending = [
         row
-        for row in _rows(client.request("GET", ALGO_PENDING, params=params, signed=True))
+        for row in _paged(client, ALGO_PENDING, cursor="algoId", params=base)
         if row.get("clientOrderId") == client_order_id
     ]
     if len(pending) > 1:
@@ -180,7 +214,9 @@ def read_trigger(client: BloFinClient, *, inst_id: str, client_order_id: str) ->
         return TriggerStatus("live", str(row["algoId"]))
     history = [
         row
-        for row in _rows(client.request("GET", ALGO_HISTORY, params=params, signed=True))
+        for row in _paged(
+            client, ALGO_HISTORY, cursor="algoId", params={**base, "begin": _since(since)}
+        )
         if row.get("clientOrderId") == client_order_id
     ]
     if not history:
@@ -196,27 +232,28 @@ def read_trigger(client: BloFinClient, *, inst_id: str, client_order_id: str) ->
         return TriggerStatus("failed", algo_id)
     if state != "effective" or algo_id is None:
         raise TriggerReadError("Trigger history in an unexpected state.")
-    return TriggerStatus("effective", algo_id, triggered_order(client, inst_id, client_order_id))
+    order = triggered_order(client, inst_id, client_order_id, since=since)
+    return TriggerStatus("effective", algo_id, order)
 
 
-def triggered_order(client: BloFinClient, inst_id: str, client_order_id: str) -> dict[str, Any]:
+def triggered_order(
+    client: BloFinClient, inst_id: str, client_order_id: str, *, since: datetime
+) -> dict[str, Any]:
     """The market order BloFin made when our trigger fired.
 
     Its own clientOrderId is empty; it names ours in ``algoClientOrderId``. Pending
-    first (a market order is normally filled within milliseconds), then history.
+    first (a market order is normally filled within milliseconds), then the order
+    history since the plan's start, every page (a busy coin has many orders).
     """
 
-    for endpoint in (ORDERS_PENDING, ORDERS_HISTORY):
+    reads = (
+        (ORDERS_PENDING, {"instId": inst_id}),
+        (ORDERS_HISTORY, {"instId": inst_id, "begin": _since(since)}),
+    )
+    for endpoint, params in reads:
         rows = [
             row
-            for row in _rows(
-                client.request(
-                    "GET",
-                    endpoint,
-                    params={"instId": inst_id, "limit": str(_PAGE)},
-                    signed=True,
-                )
-            )
+            for row in _paged(client, endpoint, cursor="orderId", params=params)
             if row.get("algoClientOrderId") == client_order_id
         ]
         if len(rows) > 1:
@@ -226,39 +263,27 @@ def triggered_order(client: BloFinClient, inst_id: str, client_order_id: str) ->
     raise TriggerReadError("The triggered order is not visible yet.")
 
 
-def attached_tpsl_id(order: dict[str, Any]) -> str | None:
-    """The tpslId BloFin put on the triggered order's attached stop, if it says."""
-
-    attached = order.get("attachAlgoOrders")
-    if isinstance(attached, list):
-        ids = {
-            str(item["tpslId"])
-            for item in attached
-            if isinstance(item, dict) and item.get("tpslId")
-        }
-        if len(ids) == 1:
-            return ids.pop()
-    tpsl_id = order.get("tpslId")
-    return str(tpsl_id) if tpsl_id else None
-
-
 def attached_stop(
-    client: BloFinClient, *, inst_id: str, entry_order_id: str
+    client: BloFinClient,
+    *,
+    inst_id: str,
+    entry_order_id: str,
+    close_side: str,
 ) -> dict[str, Any] | None:
     """The resting TP/SL BloFin made from our trigger's attached stop, or None.
 
-    Linked only by ``sourceOrderId`` = the triggered market order, blank client id
-    and reduce-only (measured shape); anything else is not ours.
+    Matched by ``sourceOrderId`` = the triggered market order, the coin, the closing
+    side, a blank client id and reduce-only. NOT by tpslId: measured on the practice
+    account (7 Dec 2026) the id in the fired order's ``attachAlgoOrders`` differs
+    from the tpslId of the TP/SL BloFin actually rests.
     """
 
     rows = [
         row
-        for row in _rows(
-            client.request(
-                "GET", TPSL_PENDING, params={"instId": inst_id, "limit": str(_PAGE)}, signed=True
-            )
-        )
+        for row in _paged(client, TPSL_PENDING, cursor="tpslId", params={"instId": inst_id})
         if row.get("sourceOrderId") == entry_order_id
+        and row.get("instId") == inst_id
+        and row.get("side") == close_side
         and row.get("clientOrderId") in (None, "")
         and str(row.get("reduceOnly")).lower() == "true"
         and row.get("tpslId")
@@ -268,13 +293,24 @@ def attached_stop(
     return rows[0] if rows else None
 
 
-def cancel_attached_stop(client: BloFinClient, *, inst_id: str, entry_order_id: str) -> bool:
+def cancel_attached_stop(
+    client: BloFinClient, *, inst_id: str, entry_order_id: str, close_side: str
+) -> bool:
     """Cancel the trigger's attached stop once the bot's backup stop rests. True when
-    none is left (cancelled now, or already gone)."""
+    none is left (cancelled now, or already gone).
 
-    row = attached_stop(client, inst_id=inst_id, entry_order_id=entry_order_id)
+    ``cancel-tpsl`` is not yet measured on the demo: its answer is not trusted either
+    way (an error is ignored too); only the read-back of the pending TP/SL decides."""
+
+    def find() -> dict[str, Any] | None:
+        return attached_stop(
+            client, inst_id=inst_id, entry_order_id=entry_order_id, close_side=close_side
+        )
+
+    row = find()
     if row is None:
         return True
     body: Any = [{"instId": inst_id, "tpslId": str(row["tpslId"])}]
-    client.request("POST", CANCEL_TPSL, body=body, signed=True)
-    return attached_stop(client, inst_id=inst_id, entry_order_id=entry_order_id) is None
+    with suppress(ExchangeError):
+        client.request("POST", CANCEL_TPSL, body=body, signed=True)
+    return find() is None

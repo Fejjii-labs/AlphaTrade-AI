@@ -194,10 +194,12 @@ def reconcile_demo_exit(
     from app.services.partial_exits.paper_terms import is_ladder_payload
 
     # A fired BloFin trigger (Telegram level instruction): BloFin's market order has an
-    # empty clientOrderId and names ours in algoClientOrderId; its attached stop is the
-    # TP/SL ``entry.native_tpsl_id`` (sourceOrderId = that market order).
+    # empty clientOrderId and names ours in algoClientOrderId; its attached stop is a
+    # TP/SL whose sourceOrderId is that market order (its tpslId is not the one in the
+    # order's attachAlgoOrders: measured). The trade starts when that order was
+    # created, not when the trigger was armed (maybe hours earlier).
     fired_trigger = venue_trigger(plan) is not None
-    attached_id = entry.native_tpsl_id if fired_trigger else None
+    since = entry.created_at if fired_trigger and entry.created_at is not None else plan.valid_from
 
     risk_payload = plan.model_dump(mode="json").get("risk_and_exits")
     ladder = isinstance(risk_payload, dict) and is_ladder_payload(risk_payload)
@@ -239,7 +241,7 @@ def reconcile_demo_exit(
         ):
             return None
     last_entry = max(fill.occurred_at for fill in entry.fills)
-    begin = str(int(plan.valid_from.timestamp() * 1000))
+    begin = str(int(since.timestamp() * 1000))
     # Audit M-3: page the history (a busy coin can pass 100 rows) and ignore every
     # order created after this trade was fully closed (a later trade or a hand-placed
     # order on the same coin), which made the proof refuse forever.
@@ -308,7 +310,7 @@ def reconcile_demo_exit(
             or not (row.get("reduceOnly") is True or row.get("reduceOnly") == "true")
             or row.get("state") not in {"filled", *_CANCELLED}
             or filled <= 0
-            or _time(row.get("createTime")) < plan.valid_from
+            or _time(row.get("createTime")) < since
         ):
             raise ValueError("Unexplained demo account activity; exit remains held.")
         category = str(row.get("orderCategory", ""))
@@ -411,36 +413,38 @@ def reconcile_demo_exit(
     protection_ids: list[str] = []
     # Closing orders fired by the trigger's own attached stop (a ladder keeps it only
     # until the bot's backup stop rests, so either one may have closed the trade).
-    by_attached = {o for o, t in exit_order_protection_ids if attached_id and t == attached_id}
-    if trigger_categories and ladder and by_attached:
-        assert attached_id is not None
-        attached_rows = [
-            row
-            for row in _account_rows(
-                client.request(
-                    "GET",
-                    "/api/v1/trade/orders-tpsl-history",
-                    params={"tpslId": attached_id, "limit": "100"},
-                    signed=True,
+    # Each named TP/SL is read by its id; it is the attached stop only when BloFin
+    # names our entry as its sourceOrderId. Any other id is left to the backup check.
+    by_attached: set[str] = set()
+    if fired_trigger and ladder and trigger_categories:
+        for tpsl_id in sorted({t for _, t in exit_order_protection_ids}):
+            effective = [
+                row
+                for row in _account_rows(
+                    client.request(
+                        "GET",
+                        "/api/v1/trade/orders-tpsl-history",
+                        params={"tpslId": tpsl_id, "limit": "100"},
+                        signed=True,
+                    )
                 )
-            )
-            if row.get("state") == "effective" and row.get("tpslId") == attached_id
-        ]
-        if len(attached_rows) != 1:
-            raise ValueError("Ambiguous effective attached stop history.")
-        row = attached_rows[0]
-        if (
-            row.get("clientOrderId") not in (None, "")
-            or row.get("sourceOrderId") not in (None, "", entry.order_id)
-            or row.get("instId") != plan.execution_instrument
-            or row.get("side") != opposite
-            or str(row.get("reduceOnly")).lower() != "true"
-            or row.get("slTriggerPrice") in (None, "")
-            or not no_looser(Decimal(str(row["slTriggerPrice"])))
-            or _time(row.get("createTime")) < plan.valid_from
-        ):
-            raise ValueError("Effective attached stop lineage mismatch.")
-        protection_ids.append(attached_id)
+                if row.get("state") == "effective" and row.get("tpslId") == tpsl_id
+            ]
+            if len(effective) != 1 or effective[0].get("sourceOrderId") != entry.order_id:
+                continue
+            row = effective[0]
+            if (
+                row.get("clientOrderId") not in (None, "")
+                or row.get("instId") != plan.execution_instrument
+                or row.get("side") != opposite
+                or str(row.get("reduceOnly")).lower() != "true"
+                or row.get("slTriggerPrice") in (None, "")
+                or not no_looser(Decimal(str(row["slTriggerPrice"])))
+                or _time(row.get("createTime")) < since
+            ):
+                raise ValueError("Effective attached stop lineage mismatch.")
+            by_attached |= {o for o, t in exit_order_protection_ids if t == tpsl_id}
+            protection_ids.append(tpsl_id)
     backup_named = [(o, t) for o, t in exit_order_protection_ids if o not in by_attached]
     backup_closed = bool(backup_named) or any(
         f.category == "sl" and f.order_id not in by_attached for f in fills
@@ -481,7 +485,7 @@ def reconcile_demo_exit(
                 row.get("actualSize") not in (None, "")
                 and _positive(row.get("actualSize")) != stop_fills
             )
-            or _time(row.get("createTime")) < plan.valid_from
+            or _time(row.get("createTime")) < since
             # Every closing order that names a TPSL must name this backup stop.
             or any(tpsl != row.get("tpslId") for _, tpsl in backup_named)
         ):
@@ -550,7 +554,7 @@ def reconcile_demo_exit(
             or row.get("positionSide") != "net"
             or row.get("marginMode") != expected_margin
             or _positive(row.get("actualSize")) != quantity
-            or _time(row.get("createTime")) < plan.valid_from
+            or _time(row.get("createTime")) < since
         ):
             raise ValueError("Effective protection lineage mismatch.")
         for category in trigger_categories:

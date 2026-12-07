@@ -701,6 +701,10 @@ class TradeInstructionInbound:
                     release(row.execution_command_id)
                 reason = "venue_cancelled" if state.state == "canceled" else "venue_failed"
                 changed += self._venue_closed(view, reason=reason)
+            elif state.state == "absent" and state.send_settled:
+                # The governed loop proved the order never reached BloFin (lost
+                # response past its send window): nothing rests, the claim is released.
+                changed += self._venue_closed(view, reason="venue_absent")
         return changed
 
     def cancel_venue_triggers(self, reason: str) -> int:
@@ -743,7 +747,10 @@ class TradeInstructionInbound:
         if state.state == "effective":
             self._adopt(view, state)
             return _TOO_LATE
-        if state.state not in {"canceled", "failed", "absent"}:
+        # ``absent`` is final only once the send is proven unsent or rejected: a lost
+        # response may still be landing, so until then the row is kept and retried.
+        settled = state.state == "absent" and state.send_settled
+        if state.state not in {"canceled", "failed"} and not settled:
             return _VENUE_FAILED
         to_state = STATE_EXPIRED if reason == "expired" else STATE_CANCELLED
         moved = self._store.transition(
@@ -789,6 +796,7 @@ class TradeInstructionInbound:
                 view,
                 price=None if fill is None else fill.price,
                 fill_ms=None if fill is None else fill.fill_ms,
+                check=None if fill is None else fill.check,
             )
         )
         logger.info(

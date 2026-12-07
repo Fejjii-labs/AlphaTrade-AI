@@ -28,12 +28,17 @@ Every shape below is reproduced by the fake venue in
 | Fired order | `GET /api/v1/trade/orders-history` | `clientOrderId ""` (**empty**), `algoClientOrderId` = our clientOrderId, `algoId` = our algoId, `orderCategory "normal"`; its `attachAlgoOrders` carry a `tpslId` |
 | Fills | `GET /api/v1/trade/fills-history` | linked **only by `orderId`** |
 | Attached stop | `GET /api/v1/trade/orders-tpsl-pending` | a separate TP/SL with its own `tpslId`, `sourceOrderId` = the filled order id, `clientOrderId ""`, `size` = the full position, `reduceOnly true` |
+| Attached stop id | fired order vs resting TP/SL (measured again 7 Dec) | **they differ**: the fired order's `attachAlgoOrders` carried `tpslId "639db3f7d63e41b78acf53bb9a3bdc26"`, the resting TP/SL in `/orders-tpsl-pending` had `tpslId "10004840071"`. The only link is `sourceOrderId` (plus coin, closing side, reduce-only, blank client id) |
+| Cancel TP/SL | `POST /api/v1/trade/cancel-tpsl` | **not measured on demo**: its answer is ignored (an error too); only a read-back of `/orders-tpsl-pending` decides |
 | Close | reduce-only market close of the position | BloFin removed that TP/SL automatically |
 | Auth | every account/trade read | signed; unsigned answers 401 |
 
 ## 2. Routing
 
-At arming (`GovernedDemoInstructionExecutor.venue_route`), with the flag on:
+At arming (`GovernedDemoInstructionExecutor.venue_route`), with the flag on **and
+demo data mode on** (`GOVERNED_DEMO_DATA_MODE_ENABLED=true`, one entry per coin; staging
+runs with it). Outside data mode the one-entry gate is account-wide, so a trigger
+resting for hours would block every bot entry: every level is then bot-watched.
 
 - a level with **no conditions to watch** rests on BloFin: no volume, candle-close
   or slice-through guard. A level that trades *against* the move into it gets the
@@ -59,14 +64,22 @@ position. So:
   trigger as a hash-bound calculation input (`venue_trigger_price`,
   `blofin-trigger-last:<direction>`) and is valid until the instruction expires;
 - the claim reserves its daily-loss risk and takes the coin while it rests, so
-  the daily budget, one-position-per-coin and both trade caps count it. Outside
-  demo data mode the one-entry rule is account-wide: a resting trigger blocks
-  other demo entries exactly like an open position;
+  the daily budget, one-position-per-coin and both trade caps count it;
+- the entry zone and the sizing use a **30 bp allowance** past the level
+  (`TRIGGER_ENTRY_ALLOWANCE_BPS`; a bot market entry uses 10 bp), because the
+  market order fills after the touch in whatever market that is;
 - a BLOCK refuses arming; nothing is placed;
 - the governed dispatcher sends it (`GovernedBloFinDemoProvider.submit` places
   the algo order for a trigger plan). A refusal with `algoId` null (102071) is
   recorded as rejected and releases the claim at once; a lost response stays
-  ambiguous and is read back by client id, never re-sent.
+  ambiguous and is read back by client id, never re-sent;
+- **send window**: the plan lives until the instruction expires, but its one POST
+  must start within 10 s of the snapshot read just before dispatch. So a lost
+  response, a crash between claim and POST, a safety block or a deadline failure is
+  resolved after dispatch (or claim) + 10 s + the 5 min venue-absence margin, not at
+  the expiry: complete paged reads of the algo orders and their history then decide
+  (present: adopted; absent: released, and the owner is told BloFin never received
+  it). Until then an `absent` read proves nothing and the row is kept.
 
 ## 4. What rides on the trigger
 
@@ -77,7 +90,7 @@ position. So:
   after the fill and, **once that backup stop rests**, cancels the trigger's
   attached stop, so one stop manages the trade. Until then (and always when the
   backup stop is off) the attached stop protects the fill. If it fires first the
-  exit proof accepts it (`tpslId` from the fired order, `sourceOrderId` = the
+  exit proof accepts it (the TP/SL whose `sourceOrderId` is the
   entry, no looser than the approved stop).
 - **Single target** (stepped exits off): stop and take-profit are attached, as
   for a bot market entry with attached TP/SL; the exit proof links that TP/SL by
@@ -85,14 +98,24 @@ position. So:
 
 ## 5. Adoption on fill
 
+Every venue read pages (`after` = last id, 100 per page, bounded) and the histories
+start at the plan's start (`begin`): a busy coin with hundreds of orders still finds
+the fired order. The exit proof starts at the fired market order's creation, not at
+arming, so activity on the coin while the trigger rested is not read as this trade.
+
+Slippage: the fill is compared with the plan. Beyond the stop (a gap): the governed
+loop closes it at once with one reduce-only market order (client id `sx…`, once) and
+the owner is told. Past the zone but before the stop: the trade is kept and the owner
+is told the actual distance to the stop in R of the planned risk.
+
 - The governed loop reconciles the command like any bot entry:
   `reconcile_trigger_native` reads algo pending/history by our client id;
   `live` keeps it claimed (`demo_trigger_resting`); `effective` finds BloFin's
   market order by `algoClientOrderId` (its own client id is empty), reads fills
-  by `orderId`, links the attached stop by `sourceOrderId`/`tpslId`, then the
+  by `orderId`, links the attached stop by `sourceOrderId` (never by tpslId), then the
   journal ("Telegram instruction"), ladder, backup stop, exit tracking and trade
   pages run unchanged. The exit proof accepts the entry row by
-  `algoClientOrderId`.
+  `algoClientOrderId`, and an attached stop that fired by its `sourceOrderId`.
 - The Telegram side (`reconcile_venue_triggers`, each runtime cycle and at
   startup) moves the row `armed` → `entered` once (compare-and-set) and tells the
   owner: "✅ Entered at 61,000.5 (BloFin trigger, filled in 37 ms)". The time is
@@ -122,11 +145,7 @@ Only rows with our exact client id are read as ours. The owner's own algo orders
 
 ## 7. Open points
 
-- A trigger resting for hours keeps the account's one-entry slot; outside demo
-  data mode no other demo entry can be claimed meanwhile.
-- The exit proof reads the account's order history from arming time, so other
-  activity on a non-data-mode account while a trigger rests (for example the
-  owner's own manual orders) holds the exit for review, as for any bot trade.
-- A market order at the trigger can slip past the planned entry zone in a fast
-  market; the plan's risk covers the zone allowance only. The claim's dollar
-  risk is the planned one.
+- A trigger resting for hours keeps its coin's one-entry slot (data mode only).
+- The claimed dollar risk covers the 30 bp allowance; a worse fill before the stop
+  is kept and reported, not resized.
+- `cancel-tpsl` on demo is unmeasured (its answer is ignored; read-back decides).

@@ -598,14 +598,16 @@ def _demo_calculation_inputs(
     return inputs
 
 
-def _widened_zone(low: Decimal, high: Decimal, tick: Decimal) -> tuple[Decimal, Decimal]:
+def _widened_zone(
+    low: Decimal, high: Decimal, tick: Decimal, *, rate_bps: Decimal = DEMO_ENTRY_ZONE_ALLOWANCE_BPS
+) -> tuple[Decimal, Decimal]:
     """The entry zone plus the slippage allowance, rounded inward to the venue tick.
 
     Fills land on ticks, so rounding inward drops no fill within the allowance; the
     stored prices, and the amounts derived from them, keep the venue's precision.
     A tick wider than the allowance leaves the zone at [low, high].
     """
-    rate = DEMO_ENTRY_ZONE_ALLOWANCE_BPS / Decimal("10000")
+    rate = rate_bps / Decimal("10000")
     lower = (low * (1 - rate) / tick).to_integral_value(rounding=ROUND_CEILING) * tick
     upper = (high * (1 + rate) / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
     # Book levels are on the tick, so this never binds today; an off-tick input
@@ -2412,6 +2414,12 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                         opened=True,
                         filled_contracts=_filled_contracts(evidence),
                     )
+                if venue_trigger(envelope.plan) is not None:
+                    slipped = self._trigger_fill_beyond_stop(
+                        session, command, envelope.plan, evidence
+                    )
+                    if slipped is not None:
+                        return slipped
                 # Persist actual entry facts before separate bounded venue reads.
                 # No DB transaction/epoch lock spans the exit provider IO.
                 session.commit()
@@ -2651,6 +2659,49 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             status.state,
         )
         return f"demo_trigger_cancel_{status.state}"
+
+    def _trigger_fill_beyond_stop(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        evidence: DemoOrderEvidence,
+    ) -> str | None:
+        """A trigger's market order can slip in a fast market. Filled beyond the stop
+        (the trade is already lost): close it at once with one reduce-only market order;
+        the exit proof then closes the record. Outside the zone but before the stop: kept
+        (the owner is told the actual R). None when the fill is not beyond the stop."""
+
+        filled = sum((fill.quantity for fill in evidence.fills), Decimal("0"))
+        if filled <= 0 or evidence.status not in {"filled", "canceled", "cancelled"}:
+            return None
+        average = sum((f.quantity * f.price for f in evidence.fills), Decimal("0")) / filled
+        stop = plan.risk_and_exits.stop.value
+        is_long = plan.side.value == "BUY"
+        if (is_long and average > stop) or (not is_long and average < stop):
+            return None
+        if evidence.order_id in _TRIGGER_SLIPPAGE_CLOSED:
+            return None  # closed (or tried) already: the exit proof takes it from here
+        session.commit()  # the fill facts above are kept; no transaction over the close
+        # One attempt per process: a repeat after a restart is refused by BloFin (same
+        # client id, or nothing left to reduce) and the stops still close it.
+        _TRIGGER_SLIPPAGE_CLOSED.add(evidence.order_id)
+        try:
+            self._get_provider().close_trigger_fill(plan=plan, entry=evidence)
+        except Exception:
+            logger.warning(
+                "demo_trigger_slippage_close_failed command_id=%s", command.id, exc_info=True
+            )
+            _alert_ladder_problem(self._settings, session, command, plan, "close_place_failed")
+            session.commit()
+            return "demo_trigger_fill_beyond_stop_close_failed"
+        logger.warning(
+            "demo_trigger_fill_beyond_stop command_id=%s average=%s stop=%s",
+            command.id,
+            average,
+            stop,
+        )
+        return "demo_trigger_fill_beyond_stop_closing"
 
     def _retire_trigger_stop(self, plan: PlanRevision, evidence: DemoOrderEvidence) -> None:
         """One stop per trade, as for a bot ladder: once the bot's backup stop rests,
@@ -3176,10 +3227,29 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             session.rollback()
             return "demo_reconcile_failed"
 
-    def _past_send_window(self, plan: PlanRevision) -> bool:
-        """True once no POST can still pass its final gate, plus the venue margin."""
+    def _past_send_window(
+        self,
+        plan: PlanRevision,
+        *,
+        command: ExecutionCommand | None = None,
+        effect: VenueSubmitEffect | None = None,
+    ) -> bool:
+        """True once no POST can still pass its final gate, plus the venue margin.
 
-        return self._clock.now() > plan.valid_until + VENUE_ABSENCE_MARGIN
+        A BloFin trigger plan is valid until the instruction expires (hours), but its
+        one POST must start within seconds of dispatch (or, never dispatched, of the
+        claim): that bound ends its window, so a lost response or a crash before the
+        POST does not hold the claim until the expiry."""
+
+        deadline = plan.valid_until
+        if venue_trigger(plan) is not None:
+            from app.providers.exchange.governed_blofin_trigger import trigger_send_deadline
+
+            anchor = effect.dispatch_authorized_at if effect is not None else None
+            if anchor is None and command is not None:
+                anchor = command.created_at
+            deadline = trigger_send_deadline(plan, anchor=anchor)
+        return self._clock.now() > deadline + VENUE_ABSENCE_MARGIN
 
     def _record_retirement(
         self, session: Session, command: ExecutionCommand, plan: PlanRevision, *, action: str
@@ -3224,7 +3294,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             VenueSubmitEffectState.LEASED,
         }:
             return False
-        if not self._past_send_window(plan):
+        if not self._past_send_window(plan, command=command, effect=effect):
             return False
         try:
             with session.begin_nested():
@@ -3255,19 +3325,29 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
 
         if effect.state is not VenueSubmitEffectState.SEND_AMBIGUOUS:
             return False
-        if not self._past_send_window(plan):
+        if not self._past_send_window(plan, command=command, effect=effect):
             return False
         client = getattr(self._get_provider(), "_client", None)
         if client is None:
             return False
         checked_at = self._clock.now()
+        client_order_id = effect.client_order_id
         try:
             session.rollback()  # no transaction open across the venue reads
-            if (
+            if venue_trigger(plan) is not None:
+                # An algo order is invisible to the order reads: complete paged reads of
+                # the algo orders and their history must show none (else it is adopted
+                # by the next reconcile).
+                status = self._get_provider().trigger_status(
+                    plan=plan, client_order_id=client_order_id
+                )
+                if status.state != "absent":
+                    return False
+            elif (
                 venue_order_trace(
                     client,
                     inst_id=plan.execution_instrument,
-                    client_order_id=effect.client_order_id,
+                    client_order_id=client_order_id,
                 )
                 is not None
             ):
@@ -3703,6 +3783,8 @@ MISMATCH_ALERT_AFTER = timedelta(minutes=5)
 _MISMATCH_SINCE: dict[UUID, datetime] = {}
 # Fired-trigger entries whose attached stop was cancelled for the backup stop.
 _TRIGGER_STOPS_RETIRED: set[str] = set()
+# Fired-trigger entries filled beyond their stop, already closed by a reduce-only order.
+_TRIGGER_SLIPPAGE_CLOSED: set[str] = set()
 # An owner close that cannot be sent (position mismatch, a target that will not cancel)
 # for this long is refused, so the request does not stay open (normal management runs).
 # The start is a stored audit event (demo_close_requests), not process memory.

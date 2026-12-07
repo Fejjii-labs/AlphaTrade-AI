@@ -42,6 +42,10 @@ from app.services.owner_instruction_plans import (
 )
 from app.services.planned_reward_risk import PlannedRewardRiskError, planned_reward_risk
 
+# Entry allowance for a BloFin trigger (Option 2), in basis points of the level: the
+# risk is sized as if the market order fills this far past the level (bot market
+# entries: DEMO_ENTRY_ZONE_ALLOWANCE_BPS, 10). docs/blofin_trigger_orders.md.
+TRIGGER_ENTRY_ALLOWANCE_BPS = Decimal("30")
 _NAMESPACE = UUID("4a3c1f0e-9b8d-4e2a-8f6b-1d2c3e4f5a6b")
 
 
@@ -117,7 +121,12 @@ def build_owner_plan(
     entry = snapshot.price
     if (is_long and not stop < entry) or (not is_long and not stop > entry):
         return "demo_price_invalidates_setup"
-    allowance = DEMO_ENTRY_ZONE_ALLOWANCE_BPS / Decimal("10000")
+    # A trigger's market order fills after the touch, in whatever market that is:
+    # it is sized and zoned with a wider allowance than a market entry read just now.
+    allowance_bps = (
+        DEMO_ENTRY_ZONE_ALLOWANCE_BPS if request.trigger is None else TRIGGER_ENTRY_ALLOWANCE_BPS
+    )
+    allowance = allowance_bps / Decimal("10000")
     raw = demo_stop_sized_contracts(snapshot, stop=stop, risk=request.risk_usd, allowance=allowance)
     quantity = (raw / snapshot.lot).to_integral_value(rounding=ROUND_FLOOR) * snapshot.lot
     if quantity < snapshot.minimum or quantity * snapshot.multiplier * entry < Decimal("5"):
@@ -128,7 +137,7 @@ def build_owner_plan(
         )
     except ValueError:
         return "demo_quote_depth_insufficient"
-    lower, upper = _widened_zone(min(entry, worst), max(entry, worst), tick)
+    lower, upper = _widened_zone(min(entry, worst), max(entry, worst), tick, rate_bps=allowance_bps)
     base = quantity * snapshot.multiplier
     adverse = upper if is_long else lower
     nearest = lower if is_long else upper

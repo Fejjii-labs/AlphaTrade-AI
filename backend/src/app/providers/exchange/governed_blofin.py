@@ -147,6 +147,9 @@ class DemoOrderEvidence:
     native_tpsl_id: str | None = None
     protection_configured: bool = False
     native_account_uid: str | None = None
+    # A fired BloFin trigger only: when BloFin created the market order (the trade's
+    # start; the plan itself started when the trigger was armed, maybe hours earlier).
+    created_at: datetime | None = None
 
 
 REUSED_SNAPSHOT_MAX_AGE_SECONDS = 3
@@ -953,12 +956,15 @@ class GovernedBloFinDemoProvider:
         return algo_id
 
     def trigger_status(self, *, plan: TradePlanRevision, client_order_id: str) -> TriggerStatus:
-        """Where the plan's resting trigger is (read only)."""
+        """Where the plan's resting trigger is (read only, every page since arming)."""
         from app.providers.exchange.governed_blofin_trigger import read_trigger
 
         self.verify_permissions()
         return read_trigger(
-            self._client, inst_id=plan.execution_instrument, client_order_id=client_order_id
+            self._client,
+            inst_id=plan.execution_instrument,
+            client_order_id=client_order_id,
+            since=plan.valid_from,
         )
 
     def cancel_trigger(self, *, plan: TradePlanRevision, client_order_id: str) -> TriggerStatus:
@@ -977,13 +983,22 @@ class GovernedBloFinDemoProvider:
             raise ValueError("Only a BloFin demo trigger plan can be cancelled here.")
         self.verify_permissions()
         inst_id = plan.execution_instrument
-        status = read_trigger(self._client, inst_id=inst_id, client_order_id=client_order_id)
+
+        def read() -> TriggerStatus:
+            return read_trigger(
+                self._client,
+                inst_id=inst_id,
+                client_order_id=client_order_id,
+                since=plan.valid_from,
+            )
+
+        status = read()
         if status.state != "live" or status.algo_id is None:
             return status
         # Already fired or cancelled between the read and the cancel: the read decides.
         with suppress(ExchangeRequestError):
             cancel_trigger(self._client, inst_id=inst_id, algo_id=status.algo_id)
-        return read_trigger(self._client, inst_id=inst_id, client_order_id=client_order_id)
+        return read()
 
     def cancel_trigger_attached_stop(self, *, plan: TradePlanRevision, entry_order_id: str) -> bool:
         """Remove the trigger's attached stop once the bot's backup stop rests."""
@@ -993,8 +1008,42 @@ class GovernedBloFinDemoProvider:
             raise ValueError("Attached stops are cancelled on the BloFin demo host only.")
         self.verify_permissions()
         return cancel_attached_stop(
-            self._client, inst_id=plan.execution_instrument, entry_order_id=entry_order_id
+            self._client,
+            inst_id=plan.execution_instrument,
+            entry_order_id=entry_order_id,
+            close_side="sell" if plan.side is EntrySide.BUY else "buy",
         )
+
+    def close_trigger_fill(self, *, plan: TradePlanRevision, entry: DemoOrderEvidence) -> None:
+        """A fired trigger filled beyond its stop (fast market): close it now with one
+        reduce-only market order for the filled size (it can only reduce the position).
+        Client id ``sx`` + 24 hex of the entry's, so a repeat is refused by BloFin and the
+        exit proof reads it as an ordinary reduce-only close."""
+        import hashlib
+
+        from app.providers.exchange.governed_blofin_trigger import venue_trigger
+
+        if venue_trigger(plan) is None or not is_allowlisted_demo_host(self._client.base_url):
+            raise ValueError("Only a fired BloFin demo trigger can be closed here.")
+        size = sum((fill.quantity for fill in entry.fills), Decimal("0"))
+        if size <= 0:
+            raise ValueError("Nothing filled to close.")
+        self._require_close_identity()
+        body = {
+            "instId": plan.execution_instrument,
+            "marginMode": demo_order_margin_mode(
+                plan.risk_and_exits.margin_assumption_id, str(plan.margin_mode.value)
+            ),
+            "positionSide": "net",
+            "side": "sell" if plan.side is EntrySide.BUY else "buy",
+            "orderType": "market",
+            "size": str(size),
+            "reduceOnly": "true",
+            "clientOrderId": "sx" + hashlib.sha256(entry.client_order_id.encode()).hexdigest()[:24],
+        }
+        rows = _rows(self._client.request("POST", "/api/v1/trade/order", body=body, signed=True))
+        if len(rows) != 1 or str(rows[0].get("code", "0")) != "0":
+            raise ExchangeRequestError("Demo slippage close refused.")
 
     def partial_exit_venue(
         self, plan: TradePlanRevision, *, entry_client_order_id: str | None = None

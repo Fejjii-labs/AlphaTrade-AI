@@ -158,20 +158,37 @@ _VENUE_CANCEL_WORDS = {
     "venue_triggers_disabled": "BloFin-held level orders were switched off",
     "venue_cancelled": "BloFin cancelled the resting order",
     "venue_failed": "BloFin could not place the order when the price touched it",
+    "venue_absent": "BloFin never received the order (no answer, and none rests there)",
 }
 
 
 def format_venue_entered(
-    view: InstructionView, *, price: Decimal | None, fill_ms: int | None
+    view: InstructionView,
+    *,
+    price: Decimal | None,
+    fill_ms: int | None,
+    check: object = None,
 ) -> str:
-    """The trigger fired on BloFin and the bot took the trade over."""
+    """The trigger fired on BloFin and the bot took the trade over. ``check`` (a
+    ``venue.FillCheck``) says when the fill slipped past the planned entry or stop."""
 
     at = f" at {_grouped(price)}" if price is not None else ""
     timing = f", filled in {fill_ms} ms" if fill_ms is not None else ""
-    return (
-        f"✅ Entered{at} (BloFin trigger{timing})\n{_summary(view)}\n"
-        "Managed like any bot trade from here (Bot page, Journal)."
-    )
+    head = f"✅ Entered{at} (BloFin trigger{timing})\n{_summary(view)}\n"
+    outcome = getattr(check, "outcome", None)
+    if outcome == "beyond_stop":
+        return (
+            f"⚠️ Filled{at} (BloFin trigger{timing}), beyond your stop {_price(view.stop)} "
+            f"in a fast market. The bot is closing it now.\n{_summary(view)}"
+        )
+    if outcome == "outside_zone":
+        risk_r = getattr(check, "risk_r", None)
+        actual = f" Your stop is now {risk_r}R away (planned 1R)." if risk_r is not None else ""
+        return (
+            head + f"The fill slipped past your planned entry.{actual}\n"
+            "Managed like any bot trade from here (Bot page, Journal)."
+        )
+    return head + "Managed like any bot trade from here (Bot page, Journal)."
 
 
 def format_venue_cancelled(view: InstructionView, reason: str) -> str:

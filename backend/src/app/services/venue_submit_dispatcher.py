@@ -799,7 +799,24 @@ class VenueSubmitDispatcher:
         plan = self._session.get(PlanRow, command.revision_id)
         if plan is None or plan.execution_policy_version != "governed-blofin-demo/v1":
             raise TradingPolicyError("Only a governed demo plan can be released as venue-absent.")
-        if _aware(venue_checked_at) <= _aware(plan.valid_until) + VENUE_ABSENCE_MARGIN:
+        send_deadline = _aware(plan.valid_until)
+        from app.providers.exchange.governed_blofin_trigger import (
+            trigger_send_deadline,
+            venue_trigger,
+        )
+        from app.services.mappers.trade_plan_mapper import trade_plan_revision_to_schema
+
+        semantic = trade_plan_revision_to_schema(plan)
+        if venue_trigger(semantic) is not None:
+            # A BloFin trigger plan lives until the instruction expires, but its one POST
+            # had to start within seconds of the dispatch authorization.
+            authorized = self._require_effect(command_id).dispatch_authorized_at
+            send_deadline = _aware(
+                trigger_send_deadline(
+                    semantic, anchor=None if authorized is None else _aware(authorized)
+                )
+            )
+        if _aware(venue_checked_at) <= send_deadline + VENUE_ABSENCE_MARGIN:
             raise TradingPolicyError("Venue absence read too close to plan expiry.")
         if _aware(venue_checked_at) > _aware(self._clock()):
             raise TradingPolicyError("Venue absence read time is in the future.")
