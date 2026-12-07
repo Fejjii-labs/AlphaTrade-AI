@@ -113,7 +113,9 @@ class CoinCatalog(Protocol):
 
     def coins(self) -> frozenset[str]: ...
 
-    def coins_for(self, text: str, configured: frozenset[str]) -> frozenset[str]: ...
+    def coins_for(
+        self, text: str, configured: frozenset[str], lowercase_ok: frozenset[str] = ...
+    ) -> frozenset[str]: ...
 
 
 class Replier(Protocol):
@@ -192,7 +194,8 @@ class TradeInstructionInbound:
         if self._catalog is None or not self._settings.telegram_trade_any_coin_enabled:
             return self.coins
         try:
-            return self._catalog.coins_for(text, self.coins)
+            lowercase = frozenset(self._settings.telegram_trade_lowercase_coins)
+            return self._catalog.coins_for(text, self.coins, lowercase)
         except Exception:
             logger.warning("telegram_coin_catalog_failed", exc_info=True)
             return self.coins
@@ -360,7 +363,13 @@ class TradeInstructionInbound:
         if callable(method):
             method()
         if active and self._catalog is not None and self._settings.telegram_trade_any_coin_enabled:
-            self._catalog.coins()  # warm the coin list before the first message
+            # Warm the coin list before the first message (activation may wait; the update
+            # loop never does).
+            refresh = getattr(self._catalog, "refresh", None)
+            if callable(refresh):
+                refresh()
+            else:
+                self._catalog.coins()
 
     def recover_triggered(self) -> int:
         """Resolve rows left ``triggered`` for over ``TRIGGER_RECOVERY_SECONDS``: adopt an

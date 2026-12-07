@@ -11,9 +11,13 @@ catalog never read successfully adds nothing, so the bot falls back to its own l
 The governed send reads the instrument again (contract terms, tiers), so a coin
 delisted since the last read is still refused there.
 
-Tickers that are also everyday English words (``NOT``, ``ME``, ``ONE``) count as a coin
-only when the message writes them in capitals or with a pair suffix (``NOTUSDT``,
-``not-perp``), so "not now" never becomes an order on NOT.
+A lower-case word counts as a coin only when it is one of the everyday coin names the
+owner lists (``TELEGRAM_TRADE_LOWERCASE_COINS``: btc, eth, link ...) or carries a pair
+suffix (``linkusdt``, ``not-perp``); every other ticker needs capitals (``NOT``, ``ONE``),
+or a digit in it (``1000pepe``), so "not now" never becomes an order on NOT.
+
+The update loop never waits on BloFin: an expired list is served as it was while one
+background thread refreshes it (a never-read list is warmed when the runtime activates).
 """
 
 from __future__ import annotations
@@ -31,20 +35,13 @@ from app.telegram_trade_instructions.feed import DEMO_PUBLIC_REST_URL
 logger = structlog.get_logger(__name__)
 
 FetchInstruments = Callable[[], list[object]]
+Spawn = Callable[[Callable[[], None]], None]
 
-# Tickers that read as ordinary words in a chat message. Written in lower or mixed case
-# they are words; in capitals (or with a pair suffix) they are coins.
-ENGLISH_WORD_TICKERS: frozenset[str] = frozenset(
-    {
-        "A", "ACE", "ACT", "AI", "ALL", "ANY", "APE", "ARE", "BAD", "BAN", "BAT", "BIG",
-        "BOB", "BOND", "BUY", "CAT", "COOK", "COW", "DOG", "DOGS", "EAT", "EDGE", "END",
-        "EVERY", "FUN", "GAS", "GOAT", "GOOD", "HIGH", "HOT", "HOOK", "ID", "IN", "IO",
-        "IS", "IT", "JOE", "KEY", "LOOM", "LOW", "MAX", "ME", "MOVE", "MY", "NEAR", "NEW",
-        "NOT", "NOW", "OK", "ON", "ONE", "OP", "OUT", "PEOPLE", "PUMP", "RARE", "REAL",
-        "RED", "SAFE", "SAND", "SO", "SUN", "SUPER", "TOP", "TRUMP", "UP", "USUAL", "WAVE",
-        "WIN", "YES", "ZERO",
-    }
-)  # fmt: skip
+
+def _thread_spawn(job: Callable[[], None]) -> None:
+    threading.Thread(target=job, name="telegram-coin-catalog", daemon=True).start()
+
+
 _SUFFIXED = re.compile(
     r"^(?P<base>[a-z0-9]{1,12})(?:usdt-perp|usdtperp|-usdt|/usdt|usdt|-perp|perp|\.p)$"
 )
@@ -98,7 +95,9 @@ class BloFinCoinCatalog:
         ttl_seconds: float = 600.0,
         retry_seconds: float = 30.0,
         monotonic: Callable[[], float] = time.monotonic,
+        spawn: Spawn = _thread_spawn,
     ) -> None:
+        self._spawn = spawn
         self._fetch = fetch
         self._ttl = ttl_seconds
         self._retry = retry_seconds
@@ -113,7 +112,9 @@ class BloFinCoinCatalog:
         return self._read_at is not None
 
     def coins(self) -> frozenset[str]:
-        """The cached coins, refreshed when older than the TTL (empty if never read)."""
+        """The cached coins; never waits on BloFin. Older than the TTL (or never read), one
+        background refresh starts (a failure waits ``retry_seconds``) and this call still
+        returns the last good list (empty if never read)."""
 
         now = self._monotonic()
         with self._lock:
@@ -121,11 +122,16 @@ class BloFinCoinCatalog:
             waiting = self._next_try is not None and now < self._next_try
             if fresh or waiting:
                 return self._coins
-            # One refresh at a time; a failure waits ``retry_seconds`` before the next.
             self._next_try = now + self._retry
-        self.refresh()
+        try:
+            self._spawn(self._refresh_job)
+        except Exception:
+            logger.warning("telegram_coin_catalog_spawn_failed", exc_info=True)
         with self._lock:
-            return self._coins
+            return self._coins  # the refresh may already be done (an inline spawn)
+
+    def _refresh_job(self) -> None:
+        self.refresh()
 
     def refresh(self) -> bool:
         """Read the instruments now. False (last good list kept) when the read fails."""
@@ -148,9 +154,12 @@ class BloFinCoinCatalog:
     def tradable(self, coin: str) -> bool:
         return coin.upper() in self.coins()
 
-    def coins_for(self, text: str, configured: frozenset[str]) -> frozenset[str]:
-        """The coins one message may name: the bot's own list, plus every catalog coin,
-        except English-word tickers written as words (not in capitals, no suffix)."""
+    def coins_for(
+        self, text: str, configured: frozenset[str], lowercase_ok: frozenset[str] = frozenset()
+    ) -> frozenset[str]:
+        """The coins one message may name: the bot's own list, plus every catalog coin the
+        message writes as a coin: in capitals, with a pair suffix, with a digit in it, or
+        (lower case) when it is in ``lowercase_ok``. A word like ``not`` is never one."""
 
         catalog = self.coins()
         if not catalog:
@@ -162,6 +171,11 @@ class BloFinCoinCatalog:
             base = suffixed.group("base").upper() if suffixed else upper
             if base not in catalog or base in allowed:
                 continue
-            if base not in ENGLISH_WORD_TICKERS or suffixed or word == upper:
+            if (
+                suffixed
+                or word == upper
+                or any(ch.isdigit() for ch in word)
+                or word.lower() in lowercase_ok
+            ):
                 allowed.add(base)
         return frozenset(allowed)

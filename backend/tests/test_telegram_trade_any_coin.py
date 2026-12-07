@@ -26,6 +26,7 @@ from tests.test_telegram_trade_instructions_inbound import (
 )
 
 CONFIGURED = frozenset({"BTC", "ETH", "SOL", "ZEC", "TAO", "HYPE"})
+LOWERCASE = frozenset(_settings().telegram_trade_lowercase_coins)
 
 
 def _row(base: str, **overrides: object) -> dict[str, object]:
@@ -71,6 +72,7 @@ def _catalog(rows: list[object] | None = None, **kw: object) -> tuple[BloFinCoin
         calls.append(1)
         return ROWS if rows is None else rows
 
+    kw.setdefault("spawn", lambda job: job())  # refresh inline for a deterministic test
     return BloFinCoinCatalog(fetch=fetch, **kw), calls  # type: ignore[arg-type]
 
 
@@ -103,7 +105,9 @@ def test_failed_refresh_keeps_the_last_good_list_and_waits_before_retrying() -> 
             raise RuntimeError("down")
         return ROWS
 
-    catalog = BloFinCoinCatalog(fetch=fetch, ttl_seconds=60, retry_seconds=30, monotonic=clock)
+    catalog = BloFinCoinCatalog(
+        fetch=fetch, ttl_seconds=60, retry_seconds=30, monotonic=clock, spawn=lambda job: job()
+    )
     assert catalog.tradable("link")
     state["fail"] = True
     clock.t += 61
@@ -116,7 +120,7 @@ def test_never_read_catalog_adds_nothing() -> None:
     def fetch() -> list[object]:
         raise RuntimeError("blocked")
 
-    catalog = BloFinCoinCatalog(fetch=fetch)
+    catalog = BloFinCoinCatalog(fetch=fetch, spawn=lambda job: job())
     assert catalog.coins() == frozenset()
     assert catalog.loaded is False
     assert catalog.coins_for("long LINK now sl 14", CONFIGURED) == CONFIGURED
@@ -142,6 +146,9 @@ def test_public_read_targets_the_demo_host_only() -> None:
         ("long 1000PEPE now sl 0.009", {"1000PEPE"}, set()),
         ("long NOT now sl 0.004", {"NOT"}, set()),
         ("long not now sl 0.004", set(), {"NOT"}),
+        ("Not now, sl 0.004", set(), {"NOT"}),
+        ("long Not now sl 0.004", set(), {"NOT"}),
+        ("buy me one now", set(), {"ONE"}),
         ("long notusdt now sl 0.004", {"NOT"}, set()),
         ("long not-perp now sl 0.004", {"NOT"}, set()),
         ("buy one at 0.02 sl 0.018", set(), {"ONE"}),
@@ -151,7 +158,7 @@ def test_public_read_targets_the_demo_host_only() -> None:
 )
 def test_coins_for_a_message(text: str, included: set[str], excluded: set[str]) -> None:
     catalog, _ = _catalog()
-    coins = catalog.coins_for(text, CONFIGURED)
+    coins = catalog.coins_for(text, CONFIGURED, LOWERCASE)
     assert coins >= CONFIGURED
     assert included <= coins
     assert not excluded & coins
@@ -258,3 +265,69 @@ def test_composition_attaches_a_catalog_only_with_the_flag(monkeypatch: pytest.M
     assert build()._catalog is None
     with_catalog = build(telegram_trade_any_coin_enabled=True)
     assert isinstance(with_catalog._catalog, BloFinCoinCatalog)
+
+
+def test_lower_case_needs_the_allowlist_or_a_suffix_or_capitals() -> None:
+    rows = [_row(c) for c in ("LINK", "WIF", "DOGS", "ME", "UP", "MOVE", "1000PEPE")]
+    catalog, _ = _catalog(rows=rows)
+    allow = frozenset({"link", "wif"})
+    pick = lambda text: catalog.coins_for(text, frozenset(), allow)  # noqa: E731
+    assert pick("long link now sl 14") == {"LINK"}
+    assert pick("long dogs now sl 1") == frozenset()  # a word, not on the allowlist
+    assert pick("long DOGS now sl 1") == {"DOGS"}
+    assert pick("long dogsusdt now sl 1") == {"DOGS"}
+    assert pick("move me up") == frozenset()
+    assert pick("long 1000pepe now sl 1") == {"1000PEPE"}
+    # The allowlist is config: an owner who removes a name stops it counting.
+    assert catalog.coins_for("long link now sl 14", frozenset(), frozenset()) == frozenset()
+
+
+def test_lowercase_allowlist_setting_is_parsed_lower_case() -> None:
+    assert "link" in _settings().telegram_trade_lowercase_coins
+    custom = _settings(telegram_trade_lowercase_coins="BTC, Eth ,link")
+    assert custom.telegram_trade_lowercase_coins == ["btc", "eth", "link"]
+
+
+def test_an_expired_catalog_is_served_stale_and_never_read_inline() -> None:
+    clock = Clocked()
+    jobs: list[object] = []
+    state = {"rows": ROWS}
+    catalog = BloFinCoinCatalog(
+        fetch=lambda: state["rows"],
+        ttl_seconds=60,
+        retry_seconds=30,
+        monotonic=clock,
+        spawn=jobs.append,
+    )
+    assert catalog.coins() == frozenset() and len(jobs) == 1  # first call: nothing yet
+    jobs.pop()()  # the background refresh runs
+    assert "LINK" in catalog.coins() and not jobs
+    clock.t += 61
+    state["rows"] = [_row("BTC")]
+    assert "LINK" in catalog.coins()  # expired: the last good list, immediately
+    assert len(jobs) == 1
+    assert "LINK" in catalog.coins() and len(jobs) == 1  # one refresh in flight at a time
+    jobs.pop()()
+    assert catalog.coins() == {"BTC"}
+
+
+def test_claims_message_does_not_block_on_the_network() -> None:
+    import threading
+
+    release = threading.Event()
+    started = threading.Event()
+
+    def slow() -> list[object]:
+        started.set()
+        release.wait(5)
+        return ROWS
+
+    catalog = BloFinCoinCatalog(fetch=slow, ttl_seconds=60)
+    inbound, _, _ = _inbound(catalog, telegram_trade_any_coin_enabled=True)
+    import time
+
+    begun = time.monotonic()
+    assert inbound.claims_message("long LINK now sl 14") is False  # list not loaded yet
+    assert time.monotonic() - begun < 1.0
+    assert started.wait(2)
+    release.set()

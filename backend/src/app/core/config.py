@@ -255,6 +255,16 @@ class Settings(BaseSettings):
     # telegram_trade_coin_catalog_ttl_seconds). Off by default: TELEGRAM_TRADE_COINS only.
     telegram_trade_any_coin_enabled: bool = False
     telegram_trade_coin_catalog_ttl_seconds: int = Field(default=600, ge=60, le=86400)
+    # With any-coin on, a catalog coin counts when written in lower case only if it is
+    # listed here (everyday coin names); any other ticker needs capitals or a pair suffix
+    # (``NOT``, ``ONEUSDT``), so "not now" never becomes an order.
+    telegram_trade_lowercase_coins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "btc", "eth", "sol", "xrp", "bnb", "doge", "ada", "link", "avax", "dot", "ltc",
+            "zec", "tao", "hype", "sui", "apt", "arb", "op", "pepe", "trx", "atom", "near",
+            "uni", "aave", "inj", "ton", "shib", "bch", "etc", "fil", "wif", "bonk",
+        ]
+    )  # fmt: skip
     # Entry or trigger must sit within this percent of the current price.
     telegram_trade_max_distance_percent: Decimal = Field(default=Decimal("8"), gt=0, le=25)
     # Stop distance from the entry, at most this percent.
@@ -1278,6 +1288,21 @@ class Settings(BaseSettings):
             for coin in coins:
                 if not coin.isalnum() or not 2 <= len(coin) <= 10:
                     raise ValueError(f"TELEGRAM_TRADE_COINS has an invalid coin: {coin!r}")
+            return coins
+        return value
+
+    @field_validator("telegram_trade_lowercase_coins", mode="before")
+    @classmethod
+    def _split_telegram_trade_lowercase_coins(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = value.split(",")
+        if isinstance(value, list):
+            coins = [str(item).strip().lower() for item in value if str(item).strip()]
+            for coin in coins:
+                if not coin.isalnum() or not 2 <= len(coin) <= 12:
+                    raise ValueError(
+                        f"TELEGRAM_TRADE_LOWERCASE_COINS has an invalid coin: {coin!r}"
+                    )
             return coins
         return value
 
