@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from types import SimpleNamespace
 from typing import Literal
-from uuid import UUID, uuid4, uuid5
+from uuid import UUID, uuid5
 
 from sqlalchemy import ColumnElement, String, and_, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -2794,7 +2794,9 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 ExecutionCommand.account_id == UUID(self._settings.governed_blofin_demo_account_id),
                 ExecutionCommand.outcome == ExecutionCommandOutcome.ALLOW,
                 TradePlanRevision.plan_authority == OWNER_INSTRUCTION_AUTHORITY,
-                TradePlanRevision.valid_until > now,
+                # Past the expiry too: a POST that left before it can land within the
+                # venue margin, and the last sweep must still see it.
+                TradePlanRevision.valid_until > now - VENUE_ABSENCE_MARGIN - LATE_TRIGGER_SWEEP,
                 VenueSubmitEffect.state == VenueSubmitEffectState.PROVEN_UNSENT,
                 VenueSubmitEffect.dispatch_authorized_at.is_not(None),
             )
@@ -2845,8 +2847,16 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         evidence = provider.reconcile(plan=plan, client_order_id=trigger_client_order_id(plan))
         if evidence is None or not evidence.fills:
             return None
-        if provider.trigger_position(plan=plan) > 0:
-            provider.close_trigger_fill(plan=plan, entry=evidence)
+        # The coin may also hold another trade (that is usually why the claim blocked):
+        # only the late fill's own quantity is closed, reduce-only, never the net
+        # position. The attempt is stored first, so a crash never sends it twice.
+        if not self._audited(session, command, "late_trigger_close"):
+            self._audit_trigger(session, command, plan, "late_trigger_close")
+            session.commit()
+            if not self._audited(session, command, "late_trigger_close"):
+                return None  # unrecorded: asked again next sweep
+            if provider.trigger_position(plan=plan) > 0:
+                provider.close_trigger_fill(plan=plan, entry=evidence)
         return self._late_resolved(
             session,
             command,
@@ -2861,6 +2871,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         """A fresh claim on the same plan terms (same trigger, so the same BloFin id),
         recorded as sent without any POST. None when the claim blocks."""
 
+        from app.db.models import TradePlanRevision as PlanRow
         from app.schemas.execution_protocol import ExecutePaperPlanRequest
         from app.schemas.trade_plan import (
             AuthorizationChannel,
@@ -2872,15 +2883,20 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         from app.telegram_trade_instructions.owner_plan import insert_owner_plan
 
         # The same terms and validity (it starts before the fill, so the fill is read
-        # as this plan's), under new plan ids: the released plan's claim is spent.
+        # as this plan's), under new plan ids derived from the released command: a
+        # sweep that crashed half-way resumes the same plan, approval, authorization
+        # and claim (each step reuses what exists) instead of starting another.
         payload = plan.model_dump(
             mode="python",
             include=set(TradePlanRevisionSemantic.model_fields),
         )
-        payload.update(plan_id=uuid4(), revision_id=uuid4())
+        payload.update(
+            plan_id=uuid5(_LATE_NAMESPACE, f"late-plan:{command.id}"),
+            revision_id=uuid5(_LATE_NAMESPACE, f"late-revision:{command.id}"),
+        )
         semantic = TradePlanRevisionSemantic.model_validate(payload)
         equity = self._get_provider().read_demo_equity()
-        row = insert_owner_plan(session, semantic)
+        row = session.get(PlanRow, semantic.revision_id) or insert_owner_plan(session, semantic)
         audit = AuditService(session)
         approval = ApprovalService(session, audit, clock=self._clock.now)
         pending = approval.create_for_plan_revision(
@@ -2922,7 +2938,11 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 result.blocked_reason_code,
             )
             return None
-        self._dispatcher(session).adopt_late_venue_order(command_id=result.command_id)
+        effect = session.scalar(
+            select(VenueSubmitEffect).where(VenueSubmitEffect.command_id == result.command_id)
+        )
+        if effect is not None and effect.state is VenueSubmitEffectState.CREATED:
+            self._dispatcher(session).adopt_late_venue_order(command_id=result.command_id)
         session.commit()
         return result.command_id
 
@@ -4028,6 +4048,7 @@ _MISMATCH_SINCE: dict[UUID, datetime] = {}
 _TRIGGER_STOPS_RETIRED: set[str] = set()
 # The late-trigger sweep (claims released as venue-absent) runs at most this often.
 LATE_TRIGGER_SWEEP = timedelta(minutes=5)
+_LATE_NAMESPACE = UUID("8d0c2f4e-6a1b-4c3d-9e5f-7a8b9c0d1e2f")
 _LATE_SWEEP_AT: list[datetime] = []
 
 

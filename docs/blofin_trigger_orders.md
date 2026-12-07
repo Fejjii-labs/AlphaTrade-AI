@@ -90,7 +90,11 @@ position. So:
   algo orders every 5 minutes until the instruction expires. Found resting: cancelled
   (read back) and the owner paged. Found filled: adopted with a fresh claim on the same
   plan terms (recorded as sent, never re-POSTed), or, if that claim blocks, closed at
-  once with one reduce-only order; the owner is paged. Handled once (audit event).
+  once with one reduce-only order for the late fill's own size only (the coin may
+  hold another trade on the same net position); the owner is paged. Handled once
+  (audit event); a sweep that crashed half-way resumes the same plan and claim (ids
+  derived from the released command). The sweep runs until the expiry plus the venue
+  margin and one sweep interval.
 
 ## 4. What rides on the trigger
 
@@ -157,7 +161,14 @@ told it was too late). An unproven cancel changes nothing and is retried.
 Only rows with our exact client id are read as ours. The owner's own algo orders
 (any other id, e.g. `attest…`) are ignored and never cancelled.
 
-## 7. Open points
+## 7. Deploy note
+
+The trigger's BloFin clientOrderId derivation changed during review of PR #662 (from
+the command to the instruction). A trigger placed by an earlier head of that branch
+would not be found by this code. None exist: `TELEGRAM_TRADE_VENUE_TRIGGERS_ENABLED`
+was never enabled on staging or anywhere else, and the agent placed no venue orders.
+
+## 8. Open points
 
 - A trigger resting for hours keeps its coin's one-entry slot (data mode only).
 - The claimed dollar risk covers the 30 bp allowance; a worse fill before the stop

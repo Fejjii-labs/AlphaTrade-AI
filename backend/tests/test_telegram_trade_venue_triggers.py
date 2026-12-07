@@ -109,6 +109,8 @@ class TriggerVenue(Venue):
     skew_ms: int = 0
     # False: BloFin accepted the slippage close but it has not filled yet.
     close_fills: bool = True
+    # Contracts of another trade on the same coin (one net position on BloFin).
+    other_position: int = 0
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -153,7 +155,8 @@ class TriggerVenue(Venue):
             if not self.position_open():
                 return self._ok([])
             assert self.algo is not None
-            size = self.algo["size"] if self.algo["side"] == "buy" else "-" + self.algo["size"]
+            total = int(self.algo["size"]) + self.other_position
+            size = str(total) if self.algo["side"] == "buy" else f"-{total}"
             row = {
                 "instId": "BTC-USDT",
                 "positions": size,
@@ -1068,9 +1071,9 @@ def test_a_slow_send_past_the_window_never_posts() -> None:
     assert world.venue.algo_posts == []
 
 
-def _released_after_lost_response(world: World) -> None:
+def _released_after_lost_response(world: World, text: str = "long BTC @61000 sl 60400") -> None:
     world.venue.algo_post = "lost"
-    world.send("long BTC @61000 sl 60400")
+    world.send(text)
     world.clock.now = EVALUATED_AT + timedelta(minutes=6)
     assert world.reconcile() == "demo_venue_absent_retired"
     assert not world.entry_claimed()
@@ -1117,3 +1120,71 @@ def test_turning_data_mode_off_cancels_resting_triggers() -> None:
     assert world.reconcile() == "demo_trigger_cancel_canceled"
     world.executor._settings = world.settings
     assert world.executor.venue_hold_reason() == "venue_triggers_disabled"
+
+
+# ------------------------------------------------------------------- third review of #662
+
+
+def test_a_late_fill_sweep_that_crashed_resumes_the_same_claim() -> None:
+    from app.db.models import TradePlanRevision as PlanRow
+
+    world = _world()
+    _released_after_lost_response(world)
+    world.clock.now = EVALUATED_AT + timedelta(minutes=7)
+    world.venue.fire()
+    world.clock.now = EVALUATED_AT + timedelta(minutes=8)
+    loop = world.loop()
+
+    def crash(*_args: object, **_kwargs: object) -> str:
+        raise RuntimeError("worker died after the claim, before the outcome was stored")
+
+    resolved = loop._late_resolved
+    loop._late_resolved = crash  # type: ignore[method-assign]
+    with world.factory() as session:
+        assert loop.sweep_released_triggers(session, force=True) == ()
+    loop._late_resolved = resolved  # type: ignore[method-assign]
+    with world.factory() as session:
+        assert loop.sweep_released_triggers(session, force=True) == ("demo_late_trigger_adopted",)
+    with world.factory() as session:
+        # One late plan and one late command: the second sweep resumed the first.
+        assert session.scalar(select(func.count()).select_from(PlanRow)) == 2
+        assert session.scalar(select(func.count()).select_from(ExecutionCommand)) == 2
+    assert world.reconcile(latest=True) == "demo_filled_protected"
+
+
+def test_the_sweep_still_runs_just_after_the_instruction_expires() -> None:
+    world = _world()
+    _released_after_lost_response(world, "long BTC @61000 sl 60400 exp 1h")
+    world.clock.now = EVALUATED_AT + timedelta(hours=1, minutes=3)  # expired 3 min ago
+    with world.factory() as session:
+        assert world.loop().sweep_released_triggers(session, force=True) == (
+            "demo_late_trigger_cancelled",
+        )
+    assert world.venue.algo_state == "canceled"
+
+
+def test_a_blocked_late_fill_closes_only_its_own_quantity() -> None:
+    world = _world()
+    _released_after_lost_response(world)
+    world.venue.other_position = 300  # another trade holds the same coin
+    world.clock.now = EVALUATED_AT + timedelta(minutes=7)
+    world.venue.fire()
+    world.clock.now = EVALUATED_AT + timedelta(minutes=8)
+    with world.factory() as session:  # the fresh claim is refused (kill switch on)
+        KillSwitchService(session, AuditService(session), world.settings).activate(
+            organization_id=ORG,
+            actor_user_id=USER,
+            payload=KillSwitchMutationRequest(confirm=True, reason="Simulated operator stop"),
+        )
+        session.commit()
+    with world.factory() as session:
+        assert world.loop().sweep_released_triggers(session, force=True) == (
+            "demo_late_trigger_closed",
+        )
+    assert len(world.venue.closes) == 1
+    close = world.venue.closes[0]
+    assert close["reduceOnly"] == "true" and close["side"] == "sell"
+    assert close["size"] == world.venue.algo["size"]  # type: ignore[index]  # not 300 more
+    with world.factory() as session:  # handled once; never closed twice
+        assert world.loop().sweep_released_triggers(session, force=True) == ()
+    assert len(world.venue.closes) == 1
