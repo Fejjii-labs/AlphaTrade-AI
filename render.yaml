@@ -120,7 +120,10 @@ services:
       - key: JWT_SECRET
         sync: false
       - key: CORS_ORIGINS
-        value: https://alpha-trade-ai-eight.vercel.app,https://alpha-trade-ai-alphatrade-ai.vercel.app,https://alpha-trade-ai-git-main-alphatrade-ai.vercel.app
+        value: https://alpha-trade-ai-eight.vercel.app,https://alpha-trade-ai-alphatrade-ai.vercel.app,https://alpha-trade-ai-git-main-alphatrade-ai.vercel.app,https://alphatrade.sofienfejji.com
+      # The Dashboard's Close buttons and owner close requests read it; it matches the worker.
+      - key: GOVERNED_DEMO_PARTIAL_EXITS_ENABLED
+        sync: false
       - key: OPENAI_API_KEY
         sync: false
 
@@ -227,7 +230,7 @@ services:
       - key: ACCESS_TOKEN_DENYLIST_FAIL_CLOSED
         value: true
       - key: CORS_ORIGINS
-        value: https://alpha-trade-ai-eight.vercel.app,https://alpha-trade-ai-alphatrade-ai.vercel.app,https://alpha-trade-ai-git-main-alphatrade-ai.vercel.app
+        value: https://alpha-trade-ai-eight.vercel.app,https://alpha-trade-ai-alphatrade-ai.vercel.app,https://alpha-trade-ai-git-main-alphatrade-ai.vercel.app,https://alphatrade.sofienfejji.com
       - key: RATE_LIMIT_USE_REDIS
         value: true
       - key: RATE_LIMIT_ALLOW_IN_MEMORY_FALLBACK
