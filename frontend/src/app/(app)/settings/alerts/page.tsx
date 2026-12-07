@@ -3,6 +3,7 @@
 import { AttentionCard } from "@/components/dashboard/AttentionCard";
 import { NotificationSettingsPanel } from "@/components/NotificationSettingsPanel";
 import { GuestUnavailable } from "@/components/guest/GuestGate";
+import { TelegramSamplePreview } from "@/components/guest/TelegramSamplePreview";
 import { SessionScoped } from "@/components/settings/SessionScoped";
 import { PageHeader } from "@/components/ui/page-header";
 import { useGuestSandbox } from "@/hooks/useGuestSandbox";
@@ -24,6 +25,7 @@ function AlertsSettings() {
       <div className="page-sections" data-testid="settings-alerts">
         <PageHeader title="Alerts" />
         <GuestUnavailable title="Telegram: Not connected" />
+        <TelegramSamplePreview />
         <AttentionCard collapsible />
       </div>
     );

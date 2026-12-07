@@ -35,6 +35,14 @@ Research (read-only, sample data only):
   `python -m app.services.research_results_sample --write`). Only this sample run is drawn on sample
   candles; a real run's levels are never drawn on them.
 
+Telegram (sample only): Settings > Alerts shows a guest the sample messages for one made-up trade
+(opened, TP1 hit with the stop moved to break-even, TP2 hit, two trailing-stop moves, runner closed,
+trade closed), chosen by the live `ladder_update` and written by the live formatters
+(`services/guest_demo_telegram_sample.py`, committed as `frontend/src/lib/guest-demo/telegram-samples.json`;
+regenerate with `python -m app.services.guest_demo_telegram_sample --write`; a change to the formatters
+or `partial_exits/` selects its staleness test in focused CI). Nothing is sent. The Bot
+page's "Telegram instructions" sample is separate: it shows messages the owner sends to the bot.
+
 A guest can use the dashboard, Trades, Stats, journal, Strategies (read-only strategy brain), Risk
 settings, Knowledge (read-only while the agent is off), alerts (in-app) and Settings (account tabs minus
 security).

@@ -398,3 +398,22 @@ def test_full_backend_job_checks_out_the_history_the_rollback_test_archives() ->
     rollback = (ROOT / "backend/tests/test_pr237_migration_aware_rollback.py").read_text()
     for sha in ("BASELINE", "ROLLBACK_BASE", "REVIEWED_BASE"):
         assert f"{sha} = " in rollback
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        "backend/src/app/services/demo_trade_telegram.py",
+        "backend/src/app/services/demo_ladder_telegram.py",
+        "backend/src/app/candidate_alerts/content.py",
+        "backend/src/app/services/partial_exits/position.py",
+        "backend/src/app/services/guest_demo_telegram_sample.py",
+    ],
+)
+def test_telegram_formatters_select_the_guest_demo_sample_test(changed):
+    for path in scope.GUEST_TELEGRAM_SAMPLE_PATHS:
+        if not path.endswith("/"):
+            assert (ROOT / path).is_file(), path
+    assert "tests/test_guest_demo_telegram_sample.py" in scope.select_tests(
+        [changed], ROOT / "backend"
+    )
