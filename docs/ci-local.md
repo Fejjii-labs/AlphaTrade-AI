@@ -103,6 +103,11 @@ Guards in `--full`:
   the focused target). Add a module to that list when it is clean. Not yet clean:
   `core/exchange_readiness.py`, `providers/exchange/blofin_market_data.py` and
   `services/autonomous_trading_settings_service.py`.
+- **Decision judge gate.** After mypy, both targets run
+  `evaluation/evaluate_decision_judge.py` in replay mode (also `make eval-judge`):
+  offline, no provider call, fails on a regression against
+  `evaluation/baselines/decision_judge_baseline.json` or a stale replay entry.
+  See [evaluation](evaluation.md#decision-record-judge).
 - **One run per database.** Each test's fixture truncates tables and ends other
   sessions on the database. A second run on the same `alphatrade_test` fails
   with `psycopg.errors.AdminShutdown` setup errors. The gate refuses to start
