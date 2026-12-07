@@ -288,8 +288,52 @@ _FIELD_LABELS: dict[str, str] = {
 }
 
 
+# Reasons and states that arrive as a fixed token, in the owner's words.
+_REASON_WORDS: dict[str, str] = {
+    "http_418": "Binance blocked this server",
+    "http_429": "Binance asked this server to slow down",
+}
+_STATUS_WORDS: dict[str, str] = {
+    "on_backup": "using the Bybit backup",
+    "on_primary": "back on Binance",
+    "banned": "blocked",
+    "starved": "read limit reached",
+}
+
+
 def _plain(value: str) -> str:
     return redact_text(value).replace("_", " ").strip()[:160]
+
+
+def _local_until(value: str, *, now: datetime | None = None) -> str:
+    """``2026-12-07T08:41:00+00:00`` -> ``09:41 CET`` (``Tue 09:41 CET`` on another day).
+
+    Same zone as the other Telegram messages. A value that is not a timestamp is shown
+    as plain text, never raw.
+    """
+
+    from app.candidate_alerts.content import ALERT_TIMEZONE
+
+    try:
+        moment = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return _plain(value)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    local = moment.astimezone(ALERT_TIMEZONE)
+    today = (now or datetime.now(UTC)).astimezone(ALERT_TIMEZONE).date()
+    layout = "%H:%M %Z" if local.date() == today else "%a %H:%M %Z"
+    return local.strftime(layout)
+
+
+def _field_text(key: str, value: str) -> str:
+    if key == "until":
+        return _local_until(value)
+    if key == "reason":
+        return _REASON_WORDS.get(value.strip(), _plain(value))
+    if key == "status":
+        return _STATUS_WORDS.get(value.strip(), _plain(value))
+    return _plain(value)
 
 
 def safety_alert_message(
@@ -318,7 +362,7 @@ def safety_alert_message(
     for key, label in _FIELD_LABELS.items():
         value = fields.get(key)
         if isinstance(value, str) and value.strip():
-            lines.append(f"{label}: {_plain(value)}")
+            lines.append(f"{label}: {_field_text(key, value)}")
     return _AMOUNT.sub("[redacted]", "\n".join(lines))
 
 
