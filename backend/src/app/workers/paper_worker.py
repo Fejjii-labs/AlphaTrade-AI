@@ -1326,14 +1326,17 @@ def _build_armed_supervisor(
 
     on_stop = compose_watcher_on_stop(stops, releases, closers)
     from app.services.market_ban_visibility import MarketBanPublisher
+    from app.services.price_source_status import PriceSourcePublisher
 
     ban_publisher = MarketBanPublisher(watcher_settings, factory)
+    price_source = PriceSourcePublisher(watcher_settings, factory)
 
     def published_watcher_cycle() -> CycleOutcome:
         try:
             return research_watcher_cycle()
         finally:
             ban_publisher.observe()
+            price_source.observe()
 
     supervisor = PaperWorkerSupervisor(
         watcher_cycle=_with_worker_heartbeat(watcher_settings, published_watcher_cycle),
