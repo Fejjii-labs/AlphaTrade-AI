@@ -40,9 +40,9 @@
     "version": 1
   },
   "telegram_conversation": {
-    "body_sha256": "4aad0b6977af07f91de171c62dddc3f9fec0936f9e0be572ef5e25f1bb7dc671",
-    "sent_sha256": "314f0272b27eec554040c5b25d951c9b1b9e71a4af28cfc673097f16d29fd8d3",
-    "version": 5
+    "body_sha256": "25d7b16beaeb52c01401f934f8ddc2cc8c16234c9cc5b40d0dd6ec8f40b1d81e",
+    "sent_sha256": "d99204560b1f14ce298f10e4754f452ae025d15a6d5e740718b27eebcdf980c6",
+    "version": 6
   },
   "telegram_trade_instruction": {
     "body_sha256": "f45c497df90218042daec33bcd8a83e2f9ee1cc494253ea1423380eaa6f1a987",
