@@ -48,6 +48,10 @@ ROWS: list[object] = [
     _row("1000PEPE"),
     _row("NOT"),
     _row("ONE"),
+    _row("NEAR"),
+    _row("DOT"),
+    _row("TON"),
+    _row("ETC"),
     _row("ARB", state="suspend"),
     _row("INV", contractType="inverse"),
     _row("USDC", instId="USDC-USD", quoteCurrency="USD"),
@@ -80,7 +84,17 @@ def _catalog(rows: list[object] | None = None, **kw: object) -> tuple[BloFinCoin
 
 
 def test_only_live_linear_usdt_swaps_are_listed() -> None:
-    assert live_usdt_perpetual_coins(ROWS) == {"BTC", "LINK", "1000PEPE", "NOT", "ONE"}
+    assert live_usdt_perpetual_coins(ROWS) == {
+        "BTC",
+        "LINK",
+        "1000PEPE",
+        "NOT",
+        "ONE",
+        "NEAR",
+        "DOT",
+        "TON",
+        "ETC",
+    }
 
 
 def test_catalog_is_cached_for_the_ttl_and_refreshed_after() -> None:
@@ -154,6 +168,12 @@ def test_public_read_targets_the_demo_host_only() -> None:
         ("buy one at 0.02 sl 0.018", set(), {"ONE"}),
         ("buy ONE at 0.02 sl 0.018", {"ONE"}, set()),
         ("long ARB now sl 0.5", set(), {"ARB"}),  # suspended on BloFin
+        # Everyday words that are also coins need capitals or a pair suffix.
+        ("long near now sl 4", set(), {"NEAR"}),
+        ("close it, ton of risk, dot the i, etc", set(), {"TON", "DOT", "ETC"}),
+        ("long NEAR now sl 4", {"NEAR"}, set()),
+        ("long dotusdt now sl 6", {"DOT"}, set()),
+        ("long TON now sl 3", {"TON"}, set()),
     ],
 )
 def test_coins_for_a_message(text: str, included: set[str], excluded: set[str]) -> None:

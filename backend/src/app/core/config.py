@@ -271,12 +271,14 @@ class Settings(BaseSettings):
     telegram_trade_coin_catalog_ttl_seconds: int = Field(default=600, ge=60, le=86400)
     # With any-coin on, a catalog coin counts when written in lower case only if it is
     # listed here (everyday coin names); any other ticker needs capitals or a pair suffix
-    # (``NOT``, ``ONEUSDT``), so "not now" never becomes an order.
+    # (``NOT``, ``ONEUSDT``), so "not now" never becomes an order. Everyday words that are
+    # also coins ("near", "dot", "ton", "etc") are left out: write NEAR / DOT / TON / ETC in
+    # capitals or as a pair (``nearusdt``).
     telegram_trade_lowercase_coins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: [
-            "btc", "eth", "sol", "xrp", "bnb", "doge", "ada", "link", "avax", "dot", "ltc",
-            "zec", "tao", "hype", "sui", "apt", "arb", "op", "pepe", "trx", "atom", "near",
-            "uni", "aave", "inj", "ton", "shib", "bch", "etc", "fil", "wif", "bonk",
+            "btc", "eth", "sol", "xrp", "bnb", "doge", "ada", "link", "avax", "ltc",
+            "zec", "tao", "hype", "sui", "apt", "arb", "op", "pepe", "trx", "atom",
+            "uni", "aave", "inj", "shib", "bch", "fil", "wif", "bonk",
         ]
     )  # fmt: skip
     # Entry or trigger must sit within this percent of the current price.

@@ -637,3 +637,32 @@ def test_kill_switch_stops_the_leverage_write() -> None:
     )
     assert result.state == "refused"
     assert venue.account_writes == [] and venue.post_count == 0
+
+
+class _NotFlatProvider:
+    """A provider whose leverage write is refused because the account is not flat."""
+
+    def apply_configured_leverage(self, **_kw: object) -> dict[str, str]:
+        raise ValueError("Demo position already open or unreadable; new entry refused.")
+
+
+@pytest.mark.parametrize(
+    ("open_coins", "expected"),
+    [
+        (["SOL"], "you have an open SOL position on BloFin"),
+        (["ETH", "SOL"], "you have an open ETH and SOL position on BloFin"),
+        ([], "you have an open position on another market on BloFin"),
+    ],
+)
+def test_not_flat_leverage_refusal_names_the_coin_that_has_the_position(
+    monkeypatch: pytest.MonkeyPatch, open_coins: list[str], expected: str
+) -> None:
+    _f, _s, _venue, _p, executor = _world(venue=_LinkVenue(PRICE, leverage="5"))
+    monkeypatch.setattr(executor, "_provider", _NotFlatProvider())
+    monkeypatch.setattr(executor, "_open_trade_coins", lambda _org: open_coins)
+    words = executor._apply_leverage("LINK", Decimal("10"), "isolated")
+    assert words is not None and expected in words
+    # The coin being armed is only named as the one to set, never as the open position.
+    assert "Set LINK" not in words and "set LINK to 10x isolated on BloFin yourself" in words
+    if "LINK" not in open_coins:
+        assert "open LINK" not in words

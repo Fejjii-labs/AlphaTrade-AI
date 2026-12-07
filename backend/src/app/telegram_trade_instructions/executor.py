@@ -1363,10 +1363,21 @@ class GovernedDemoInstructionExecutor:
             code = failure_diagnostics(exc, stage="leverage_write").get("reason_code")
             logger.warning("telegram_instruction_leverage_not_set", reason=code)
             if code in {"account_not_flat", "pending_orders_present"}:
+                # The flat check is account-wide: the open trade may be on another coin, so
+                # name the coin(s) that actually have one (never the coin being armed).
+                if code == "account_not_flat":
+                    held = self._open_trade_coins(organization_id)
+                    open_words = (
+                        f"an open {' and '.join(held)} position"
+                        if held
+                        else "an open position on another market"
+                    )
+                else:
+                    open_words = "an order pending"
                 return (
-                    f"you have a {coin} position or order open on BloFin at another leverage, "
-                    "and I never change leverage under an open trade. Close it first, or set "
-                    "the bot's leverage to match, then send it again."
+                    f"you have {open_words} on BloFin, and I never change leverage under an "
+                    f"open trade. Close it first, or set {coin} to {setting} on BloFin "
+                    "yourself, then send it again."
                 )
             return (
                 f"I could not set {coin} to {setting} on BloFin ({code or 'unknown'!s}). "
@@ -1378,6 +1389,36 @@ class GovernedDemoInstructionExecutor:
             )
         logger.info("telegram_instruction_leverage_set", coin=coin, setting=setting)
         return None
+
+    def _open_trade_coins(self, organization_id: UUID) -> list[str]:
+        """Coins with an open journal trade on the governed demo account (read-only; an
+        unreadable book gives none, and the caller then words it without a coin)."""
+
+        from sqlalchemy import select
+
+        from app.db.models import ExecutionCommand, JournalTrade
+        from app.schemas.common import JournalTradeStatus
+
+        try:
+            demo_account = UUID(self._settings.governed_blofin_demo_account_id)
+            with self._factory() as session:
+                symbols = session.scalars(
+                    select(JournalTrade.symbol)
+                    .join(
+                        ExecutionCommand, ExecutionCommand.id == JournalTrade.execution_lifecycle_id
+                    )
+                    .where(
+                        JournalTrade.organization_id == organization_id,
+                        JournalTrade.status == JournalTradeStatus.OPEN,
+                        ExecutionCommand.organization_id == organization_id,
+                        ExecutionCommand.account_id == demo_account,
+                    )
+                    .limit(12)
+                ).all()
+        except Exception:
+            return []
+        coins = {s.split("-")[0].split("/")[0].removesuffix("USDT") for s in symbols}
+        return sorted(coin for coin in coins if coin)
 
     # ------------------------------------------------------------ helpers
 
