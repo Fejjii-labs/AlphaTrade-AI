@@ -22,12 +22,17 @@ from sqlalchemy.pool import StaticPool
 from app.market_contracts.adapters.binance_rest_gate import BinanceRestGate
 from app.market_contracts.adapters.binance_usdm import BinanceUsdmPerpetualSource
 from app.market_contracts.adapters.closed_kline_cache import ClosedKlineCache
-from app.market_contracts.adapters.http import ReadOnlyHttpGetClient
+from app.market_contracts.adapters.http import ReadOnlyHttpGetClient, UpstreamPause
 from app.market_contracts.adapters.public_read_cache import ShortTtlSingleflight
 from app.market_contracts.adapters.request_budget import SlidingWeightBudget, request_weight
 from app.market_contracts.catalog import catalog_for_symbols
 from app.market_contracts.enums import VenueId
-from app.market_contracts.errors import FormingCandleError, RateLimitedError
+from app.market_contracts.errors import (
+    FormingCandleError,
+    RateLimitedError,
+    SettlementGuardError,
+    UpstreamBanError,
+)
 from app.market_contracts.first_slice import first_slice_identity
 from app.market_contracts.identity import binance_usdm_perpetual, interval_timedelta
 from app.schemas.common import Timeframe
@@ -410,3 +415,114 @@ def test_reads_open_hook_runs_when_the_standby_ends_and_not_before() -> None:
     # The aggTrades boot spacing counts from now, not from process start.
     assert new_gate.reserve_spacing("/fapi/v1/aggTrades") == 0.0
     assert new_gate.reserve_spacing("/fapi/v1/aggTrades") == 1.0
+
+
+def test_header_from_the_previous_minute_does_not_pin_the_new_one() -> None:
+    """Review of #661: a read sent at 00:00:59.8 that returns at 00:01:00.05 carries
+    the old minute's 1 950. Filed under the arrival minute it pinned the new minute
+    near the soft limit: 5 s delays, then the gate shut for 61 s and every symbol
+    failed over to Bybit at the moment its settled read was due."""
+
+    clock = _Clock(MIDNIGHT + timedelta(seconds=59.8))
+    responses: list[httpx.Response] = []
+
+    def exchange(_request: httpx.Request) -> httpx.Response:
+        clock.mono += 0.25  # crosses into 00:01
+        return responses.pop(0)
+
+    gate = BinanceRestGate(
+        clock=clock.now, wall_clock=clock.wall, rng=lambda: 0.0, boot_ramp_seconds=0.0
+    )
+    budget = SlidingWeightBudget(limit=1200, _clock=clock.now)
+    client = ReadOnlyHttpGetClient(
+        base_url="https://fapi.binance.com",
+        timeout_seconds=1.0,
+        transport=httpx.MockTransport(exchange),
+        rest_gate=gate,
+        budget=budget,
+        sleeper=clock.sleep,
+        wall_clock=clock.wall,
+        max_retries=0,
+    )
+    window = {"symbol": "BTCUSDT", "startTime": 1, "endTime": 2}
+    responses.append(httpx.Response(200, json=[], headers={"X-MBX-USED-WEIGHT-1M": "1950"}))
+    client.get_json("/fapi/v1/aggTrades", window)
+    assert gate.remaining() is None
+    assert gate.reserve_ip_weight(20) == 0.0  # a new minute, nothing predicted
+
+    # Above the soft limit, same crossing: still not a reason to close the new minute.
+    clock.mono = 1000.0 + 60.0  # 00:01:59.8
+    responses.append(httpx.Response(200, json=[], headers={"X-MBX-USED-WEIGHT-1M": "2100"}))
+    client.get_json("/fapi/v1/aggTrades", window)
+    assert gate.remaining() is None
+
+    # A 429 for the minute that just ended: the short backoff, not another full minute.
+    clock.mono = 1000.0 + 120.0  # 00:02:59.8
+    responses.append(httpx.Response(429, json={}))
+    with pytest.raises(RateLimitedError):
+        client.get_json("/fapi/v1/aggTrades", window)
+    closed = gate.remaining()
+    assert closed is not None and closed[1] <= 5.0
+
+
+def test_lower_header_without_a_send_time_starts_a_new_window() -> None:
+    clock = _Clock(MIDNIGHT + timedelta(seconds=30))
+    gate = BinanceRestGate(clock=clock.now, wall_clock=clock.wall, rng=lambda: 0.0)
+    gate.note_used_weight({"x-mbx-used-weight-1m": "1950"})
+    gate.note_used_weight({"x-mbx-used-weight-1m": "40"})
+    assert gate.reserve_ip_weight(20) == 0.0
+
+
+def test_refused_ip_reservation_charges_no_budget() -> None:
+    clock = _Clock(MIDNIGHT + timedelta(seconds=10))
+    gate = BinanceRestGate(clock=clock.now, wall_clock=clock.wall, rng=lambda: 0.0)
+    gate.note_success({"x-mbx-used-weight-1m": "1990"}, sent_minute=gate.current_minute())
+    budget = SlidingWeightBudget(limit=1200, _clock=clock.now)
+    sent: list[httpx.Request] = []
+    client = ReadOnlyHttpGetClient(
+        base_url="https://fapi.binance.com",
+        timeout_seconds=1.0,
+        transport=httpx.MockTransport(lambda r: sent.append(r) or httpx.Response(200, json=[])),
+        rest_gate=gate,
+        budget=budget,
+        sleeper=clock.sleep,
+        wall_clock=clock.wall,
+    )
+    with pytest.raises(RateLimitedError):
+        client.get_json("/fapi/v1/aggTrades", {"symbol": "BTCUSDT", "startTime": 1, "endTime": 2})
+    assert sent == [] and budget.used() == 0
+    assert gate.remaining() is not None
+
+
+def test_a_ban_inside_the_admission_window_is_raised_before_the_settlement_memo() -> None:
+    exchange = _KlineExchange()
+    pause = UpstreamPause()
+    source = BinanceUsdmPerpetualSource(
+        catalog=catalog_for_symbols(["BTCUSDT"], venue=VenueId.BINANCE),
+        transport=httpx.MockTransport(exchange),
+        pause=pause,
+    )
+    instrument = binance_usdm_perpetual("BTCUSDT")
+    identity = first_slice_identity(
+        timeframe=Timeframe.M15, replay=False, is_live=True, instrument=instrument
+    )
+
+    def read(second: int) -> None:
+        source.fetch_closed_ohlcv(
+            identity=identity,
+            instrument=instrument,
+            timeframe=Timeframe.M15,
+            min_final_bars=100,
+            evaluated_at=MIDNIGHT + timedelta(seconds=second),
+        )
+
+    with pytest.raises(SettlementGuardError):
+        read(5)  # meets the guard; remembered
+    with pytest.raises(SettlementGuardError):
+        read(15)  # memo, no request
+    assert len(exchange.requests) == 1
+    pause.note("ban", 120.0)
+    with pytest.raises(UpstreamBanError):  # failover sees the ban at once
+        read(25)
+    assert len(exchange.requests) == 1
+    source.close()

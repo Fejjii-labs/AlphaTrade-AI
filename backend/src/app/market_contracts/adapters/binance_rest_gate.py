@@ -204,10 +204,19 @@ class BinanceRestGate:
             if self._kind != "ban" or kind == "ban":
                 self._kind = kind
 
-    def note_failure(self, kind: str, retry_after_seconds: float | None) -> float:
+    def current_minute(self) -> int:
+        """Wall-clock minute index. Callers take it when they send, for ``sent_minute``."""
+
+        return int(self._wall_clock() // 60)
+
+    def note_failure(
+        self, kind: str, retry_after_seconds: float | None, *, sent_minute: int | None = None
+    ) -> float:
         """Close the gate after a 418 (``ban``) or 429 (``rate_limit``).
 
         Returns the pause length. It is never shorter than Retry-After.
+        ``sent_minute`` is the minute the request left; a 429 for a minute that has
+        already ended does not wait for the next one.
         """
 
         server = sanitize_retry_after(retry_after_seconds)
@@ -225,7 +234,8 @@ class BinanceRestGate:
             base = max(server or 0.0, backoff)
             # Jitter is bounded by the backoff cap so a 3-day ban is not stretched by hours.
             seconds = base + min(base, self._cap) * self._jitter * self._rng()
-            if kind == "rate_limit" and server is None:
+            current = sent_minute is None or sent_minute == self.current_minute()
+            if kind == "rate_limit" and server is None and current:
                 # The weight window is a calendar minute: retrying inside it only
                 # earns another 429. Wait for the next one.
                 seconds = max(seconds, self._seconds_to_next_minute_locked())
@@ -259,14 +269,17 @@ class BinanceRestGate:
             )
         return seconds
 
-    def note_success(self, headers: Mapping[str, str] | None = None) -> None:
+    def note_success(
+        self, headers: Mapping[str, str] | None = None, *, sent_minute: int | None = None
+    ) -> None:
         with self._lock:
             self._strikes = 0
         used = _used_weight(headers)
         if used is None:
             return
-        self._record_used_weight(used)
-        if used >= self._soft_limit:
+        self._record_used_weight(used, sent_minute=sent_minute)
+        # A header for a minute that already ended says nothing about this one.
+        if used >= self._soft_limit and sent_minute in (None, self.current_minute()):
             with self._lock:
                 self._close_locked("rate_limit", self._seconds_to_next_minute_locked())
 
@@ -321,23 +334,33 @@ class BinanceRestGate:
         self._ip_next_slot = now + delay + interval
         return delay
 
-    def note_used_weight(self, headers: Mapping[str, str] | None) -> None:
+    def note_used_weight(
+        self, headers: Mapping[str, str] | None, *, sent_minute: int | None = None
+    ) -> None:
         used = _used_weight(headers)
         if used is not None:
-            self._record_used_weight(used)
+            self._record_used_weight(used, sent_minute=sent_minute)
 
-    def _record_used_weight(self, used: int) -> None:
-        """Remember the header and warn above the threshold, once per warn interval."""
+    def _record_used_weight(self, used: int, *, sent_minute: int | None = None) -> None:
+        """Remember the header and warn above the threshold, once per warn interval.
+
+        The header is filed under the minute the request was sent: a reply sent at
+        :59.8 that arrives at :00.05 still carries the old minute's count, and filing
+        it under the new minute pinned that minute near the soft limit (review of #661).
+        """
 
         self.last_used_weight = used
         with self._lock:
-            minute = int(self._wall_clock() // 60)
-            if minute != self._ip_minute:
+            minute = self.current_minute() if sent_minute is None else sent_minute
+            if self._ip_minute is None or minute > self._ip_minute:
                 self._ip_minute, self._ip_used, self._ip_own_since = minute, used, 0
-            elif used > self._ip_used:
+            elif minute == self._ip_minute and used > self._ip_used:
                 # The higher header already counts some of what this process reserved.
                 self._ip_own_since = max(self._ip_own_since - (used - self._ip_used), 0)
                 self._ip_used = used
+            elif minute == self._ip_minute and sent_minute is None and used < self._ip_used:
+                # Send time unknown and the count fell: Binance started a new window.
+                self._ip_used, self._ip_own_since = used, 0
         if used <= self._warn_threshold:
             return
         with self._lock:

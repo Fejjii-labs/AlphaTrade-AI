@@ -5011,10 +5011,16 @@ See docs/trendpulse_screening_contract.md and verification handoff.
      headroom to the 2000 soft limit lasts the minute (at most 5 s per send);
      a send that would reach the soft limit closes the gate until the next
      minute and is not sent (callers fail closed, as for the existing
-     post-response soft limit). Agent chat reads are not delayed.
+     post-response soft limit). Agent chat reads are not delayed. Each header
+     is filed under the minute its request was sent, so a reply that crosses a
+     minute boundary neither pins the new minute nor closes the gate, and a 429
+     for a minute that already ended waits only the short backoff. A refused
+     reservation charges no budget. A ban or pause is raised before the
+     settlement memo of decision 1, so failover is not delayed by it.
   4. When reads open in the paper worker (lease taken at start, standby
      ended, or the standby wait ran out) the aggTrades boot spacing restarts
-     and the shared budget runs at half its minute and 10 s caps for 60 s.
+     and the shared budget runs at half its minute and 10 s caps for 60 s. The
+     coordinator wakes when the standby wait runs out, so the ramp starts then.
   5. The lease, the shared ban deadline, AT-ADR-068/153 failover (one venue
      per decision) and fail-closed freshness are unchanged.
 - **Alternatives considered:** A per-symbol jitter added to the admission

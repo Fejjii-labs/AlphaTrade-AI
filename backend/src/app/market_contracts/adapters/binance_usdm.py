@@ -426,6 +426,8 @@ class BinanceUsdmPerpetualSource:
         if self._closed_klines.settling(closed_key, end_ms=end_ms, interval_ms=interval_ms):
             # A read at this close already met the settlement guard: the same bar is
             # still inside it, so another request would only be weighed and dropped.
+            # A ban or pause still comes first, so failover is not delayed by the memo.
+            self._raise_if_blocked()
             raise SettlementGuardError(
                 "Binance REST candle is inside the post-close settlement guard."
             )
@@ -992,6 +994,20 @@ class BinanceUsdmPerpetualSource:
                 return rows
         finally:
             self._trade_cache.release_idle(key)
+
+    def _raise_if_blocked(self) -> None:
+        """Raise the ban or pause a request would meet now, recorded as ``_get`` does."""
+
+        try:
+            self._http.raise_if_closed()
+        except UpstreamBanError as exc:
+            self._last_error = str(exc)[:200]
+            self._remember_status(self._banned_status(self._last_error))
+            raise
+        except RateLimitedError as exc:
+            self._last_error = str(exc)[:200]
+            self._remember_status(self._rate_limited_status(self._last_error))
+            raise
 
     def _get(self, path: str, params: Mapping[str, str | int] | None) -> Any:
         try:

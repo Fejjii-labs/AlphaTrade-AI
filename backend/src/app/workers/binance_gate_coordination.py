@@ -160,8 +160,11 @@ class BinanceGateCoordinator:
     def _run(self) -> None:
         while not self._stop.is_set():
             interval = self._heartbeat
-            if self._in_standby():
-                interval = min(interval, _STANDBY_POLL_SECONDS)
+            if self._in_standby() and self._standby_until is not None:
+                # Wake when the standby wait runs out too, so the read ramp starts
+                # when reads open, not up to one poll later.
+                left = self._standby_until - self._monotonic()
+                interval = min(interval, _STANDBY_POLL_SECONDS, max(left, 0.0) + 0.01)
             self._wake.wait(interval)
             self._wake.clear()
             if self._stop.is_set():
