@@ -411,3 +411,59 @@ def module_stamped(value: Any) -> Any:
     from app.telegram_trade_instructions.warm_state import _Stamped
 
     return _Stamped(value, time.monotonic())
+
+
+def test_restart_churn_with_a_blocked_read_leaves_one_live_warm_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Final re-review M2 (reproduced: 2 live warm-state threads)."""
+
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from app.telegram_trade_instructions import warm_state as module
+
+    release = threading.Event()
+    calls: list[str] = []
+
+    def account(provider: object, *, instruments: tuple[str, ...]) -> Any:
+        name = threading.current_thread().name
+        calls.append(name)
+        if len(calls) == 1:
+            release.wait(5)  # the first generation is stuck in a slow read
+            return SimpleNamespace(margin_mode="isolated", balance=SimpleNamespace(equity=1))
+        return SimpleNamespace(margin_mode="isolated", balance=SimpleNamespace(equity=Decimal(2)))
+
+    monkeypatch.setattr(module, "read_account", account)
+    monkeypatch.setattr(module, "read_instrument", lambda provider, **_: object())
+    warm = WarmDemoState(
+        provider_factory=lambda: Any,  # type: ignore[arg-type,return-value]
+        instruments=(),
+        account_interval=0.05,
+    )
+    warm.start()
+    deadline = time.monotonic() + 3
+    while not calls and time.monotonic() < deadline:
+        time.sleep(0.01)
+    first = warm._thread
+    warm.stop()
+    began = time.monotonic()
+    warm.start()  # non-blocking although the old read is still running
+    assert time.monotonic() - began < 0.5
+    second = warm._thread
+    assert first is not None and second is not None and first is not second
+    deadline = time.monotonic() + 3
+    while warm.equity() != Decimal(2) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert warm.equity() == Decimal(2)
+    release.set()
+    first.join(timeout=5)
+    assert not first.is_alive()
+    # The stuck read finished after its generation stopped: it stored nothing.
+    assert warm.equity() == Decimal(2)
+    live = [t for t in threading.enumerate() if t.name == "telegram-warm-state" and t.is_alive()]
+    assert live == [second]
+    warm.stop()
+    second.join(timeout=5)
+    assert not second.is_alive()

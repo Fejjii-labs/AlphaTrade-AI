@@ -114,19 +114,26 @@ class WarmDemoState:
 
     # ------------------------------------------------------------ refresh
 
-    def refresh(self) -> None:
+    def refresh(self, generation: threading.Event | None = None) -> None:
         """One pass: the account group, then contract terms when due, then keep-warm.
 
         Each read is stamped with the monotonic time it started, so its age counts
-        the time the read itself took. Skipped while backing off.
+        the time the read itself took. Skipped while backing off. With
+        ``generation`` (the thread's own stop event), nothing is stored once that
+        generation was stopped or replaced: a read that outlived its thread is
+        dropped.
         """
 
         if self.backing_off:
             return
         try:
             started = self._monotonic()
-            account = self._read("account", partial(read_account, instruments=self._instruments))
+            account = self._read(
+                "account", partial(read_account, instruments=self._instruments), generation
+            )
             with self._lock:
+                if not self._current(generation):
+                    return
                 previous = None if self._account is None else self._account.value
                 self._account = None if account is None else _Stamped(account, started)
                 if account is None or (
@@ -135,14 +142,21 @@ class WarmDemoState:
                     # Position tiers were read in the old margin mode.
                     self._instrument.clear()
             if account is not None:
-                self._refresh_instruments(account.margin_mode)
+                self._refresh_instruments(account.margin_mode, generation)
                 self._backoff_delay = 0.0
         except _BackOffError:
             return
         self._keep_order_client_warm()
         self.refreshes += 1
 
-    def _refresh_instruments(self, margin_mode: str) -> None:
+    def _current(self, generation: threading.Event | None) -> bool:
+        """Under ``self._lock``: may this generation still store what it read?"""
+
+        return generation is None or (generation is self._stop and not generation.is_set())
+
+    def _refresh_instruments(
+        self, margin_mode: str, generation: threading.Event | None = None
+    ) -> None:
         now = self._monotonic()
         for instrument in self._instruments:
             with self._lock:
@@ -155,30 +169,42 @@ class WarmDemoState:
                 partial(
                     read_instrument, symbol=instrument.replace("-", ""), margin_mode=margin_mode
                 ),
+                generation,
             )
             with self._lock:
+                if not self._current(generation):
+                    return
                 if rules is None:
                     self._instrument.pop(instrument, None)
                 else:
                     self._instrument[instrument] = _Stamped(rules, started)
 
-    def _read(self, group: str, read: Callable[[GovernedBloFinDemoProvider], Any]) -> Any:
+    def _read(
+        self,
+        group: str,
+        read: Callable[[GovernedBloFinDemoProvider], Any],
+        generation: threading.Event | None = None,
+    ) -> Any:
         try:
             if self._provider is None:
                 self._provider = self._provider_factory()
             return read(self._provider)
         except (ExchangeRateLimitError, ExchangeAuthError) as exc:
-            self._back_off(group, exc)
+            self._back_off(group, exc, generation)
             raise _BackOffError from exc
         except Exception as exc:
             logger.info("telegram_warm_read_failed", group=group, error_class=type(exc).__name__)
             return None
 
-    def _back_off(self, group: str, exc: Exception) -> None:
-        delay = BACKOFF_FIRST if self._backoff_delay <= 0 else self._backoff_delay * 2
-        self._backoff_delay = min(delay, BACKOFF_CAP)
-        self._backoff_until = self._monotonic() + self._backoff_delay
+    def _back_off(
+        self, group: str, exc: Exception, generation: threading.Event | None = None
+    ) -> None:
         with self._lock:
+            if not self._current(generation):
+                return
+            delay = BACKOFF_FIRST if self._backoff_delay <= 0 else self._backoff_delay * 2
+            self._backoff_delay = min(delay, BACKOFF_CAP)
+            self._backoff_until = self._monotonic() + self._backoff_delay
             self._account = None  # the fast path falls back while backing off
         logger.warning(
             "telegram_warm_backoff",
@@ -213,30 +239,37 @@ class WarmDemoState:
     # ------------------------------------------------------------ thread
 
     def start(self) -> None:
-        if self._thread is not None and self._thread.is_alive():
-            if not self._stop.is_set():
+        """Start a new generation (non-blocking). A thread still inside a slow read
+        keeps its own, already set, stop event: it stores nothing and exits."""
+
+        with self._lock:
+            alive = self._thread is not None and self._thread.is_alive()
+            if alive and not self._stop.is_set():
                 return
-            self._thread.join(timeout=5.0)
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="telegram-warm-state", daemon=True)
-        self._thread.start()
+            stop = threading.Event()
+            self._stop = stop
+            thread = threading.Thread(
+                target=self._run, args=(stop,), name="telegram-warm-state", daemon=True
+            )
+            self._thread = thread
+        thread.start()
 
     def stop(self) -> None:
         """Stop reading and drop everything read (nothing stale survives a restart)."""
 
-        self._stop.set()
         with self._lock:
+            self._stop.set()
             self._account = None
             self._instrument.clear()
 
-    def _run(self) -> None:
-        while not self._stop.is_set():
+    def _run(self, stop: threading.Event) -> None:
+        while not stop.is_set():
             started = self._monotonic()
-            self.refresh()
+            self.refresh(stop)
             wait = self._account_interval - (self._monotonic() - started)
             if self._backoff_until is not None:
                 wait = max(wait, self._backoff_until - self._monotonic())
-            self._stop.wait(max(0.1, wait))
+            stop.wait(max(0.1, wait))
 
     # ------------------------------------------------------------ use
 
