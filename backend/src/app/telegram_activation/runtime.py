@@ -153,11 +153,11 @@ class TelegramPaperRuntime:
     def _set_trade_instructions_active(self, active: bool) -> None:
         """Instruction feed and watches only on the lease holder (kill switch off)."""
 
-        controller = self._controller
-        if controller is None or self._posture != "projection":
+        method = getattr(self._controller, "set_trade_instructions_active", None)
+        if not callable(method) or self._posture != "projection":
             return
         try:
-            controller.set_trade_instructions_active(active)
+            method(active)
         except Exception:
             logger.warning("telegram_instruction_lifecycle_failed", worker_id=self._worker_id)
 
