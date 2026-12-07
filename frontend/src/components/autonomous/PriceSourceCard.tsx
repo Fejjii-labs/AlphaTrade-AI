@@ -1,16 +1,18 @@
 "use client";
 
-import { useCallback } from "react";
+import { useEffect, useState } from "react";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { StatusTone } from "@/components/ui/status-tile";
 import { useAuth } from "@/contexts/AuthContext";
-import { useAsyncData } from "@/hooks/useAsyncData";
 import { useGuestSandbox } from "@/hooks/useGuestSandbox";
 import { api } from "@/lib/api";
 import type { PriceSourceView } from "@/lib/api/types";
 import { priceSourceStatus, priceSourceSwitchText } from "@/lib/price-source";
 import { cn } from "@/lib/utils";
+
+/** Refresh while the page is visible; paused while the tab is hidden. */
+export const PRICE_SOURCE_REFRESH_MS = 30_000;
 
 const DOT: Record<StatusTone, string> = {
   ok: "bg-success",
@@ -23,9 +25,9 @@ const DOT: Record<StatusTone, string> = {
  * Compact "Price source" status: Binance, or the Bybit backup, why and since when, and
  * the last few switches. Presentational, so the dashboard strip can include it later.
  */
-export function PriceSourceStatus({ view, now }: { view: PriceSourceView | null; now?: number }) {
-  const status = priceSourceStatus(view, now);
-  const switches = view?.switches ?? [];
+export function PriceSourceStatus({ view, failed = false, now }: { view: PriceSourceView | null; failed?: boolean; now?: number }) {
+  const status = priceSourceStatus(view, now, { failed });
+  const switches = failed ? [] : (view?.switches ?? []);
   return (
     <div className="space-y-3" data-testid="price-source" data-tone={status.tone}>
       {view?.simulation ? (
@@ -71,10 +73,53 @@ export function PriceSourceCard() {
   );
 }
 
+interface PriceSourceLoad {
+  loaded: boolean;
+  failed: boolean;
+  view: PriceSourceView | null;
+}
+
+/** Loads now, then every 30 s while visible. A failed read clears the old answer. */
+function usePriceSource(): PriceSourceLoad {
+  const [state, setState] = useState<PriceSourceLoad>({ loaded: false, failed: false, view: null });
+  useEffect(() => {
+    let active = true;
+    let generation = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+    };
+    const load = async () => {
+      stop();
+      const mine = ++generation;
+      let next: PriceSourceLoad;
+      try {
+        next = { loaded: true, failed: false, view: await api.autonomous.priceSource() };
+      } catch {
+        next = { loaded: true, failed: true, view: null };
+      }
+      if (!active || mine !== generation) return;
+      setState(next);
+      if (document.visibilityState !== "hidden") timer = setTimeout(() => void load(), PRICE_SOURCE_REFRESH_MS);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") stop();
+      else void load();
+    };
+    void load();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      active = false;
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+  return state;
+}
+
 function PriceSourceBody() {
-  const loader = useCallback(() => api.autonomous.priceSource(), []);
-  const { data, loading, error } = useAsyncData<PriceSourceView>(loader, []);
-  if (loading) return <p className="text-sm text-text-muted">Loading…</p>;
-  // An unreadable answer is "Unknown", never a guess.
-  return <PriceSourceStatus view={error ? null : (data ?? null)} />;
+  const { loaded, failed, view } = usePriceSource();
+  if (!loaded) return <p className="text-sm text-text-muted">Loading…</p>;
+  return <PriceSourceStatus view={view} failed={failed} />;
 }

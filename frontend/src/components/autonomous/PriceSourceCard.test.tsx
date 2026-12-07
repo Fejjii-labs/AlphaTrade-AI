@@ -81,11 +81,51 @@ describe("PriceSourceCard", () => {
     expect(screen.getByTestId("price-source-switches")).toBeInTheDocument();
   });
 
-  it("says Unknown when the status cannot be read", async () => {
+  it("says it couldn't load the price source when the request fails", async () => {
     vi.spyOn(api.autonomous, "priceSource").mockRejectedValue(new Error("offline"));
     render(<PriceSourceCard />);
     expect(await screen.findByText("Unknown")).toBeInTheDocument();
-    expect(screen.getByText("The bot has not reported its price source yet.")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't load the price source.")).toBeInTheDocument();
+    expect(screen.queryByText(/has not reported/)).not.toBeInTheDocument();
+  });
+
+  it("is never green while Binance refuses reads and no coin has moved yet", () => {
+    const switching = priceSourceStatus(view({ state: "switching", reason: "banned", since: null }));
+    expect(switching).toEqual({ tone: "warn", text: "Switching to Bybit (backup)", detail: "Binance blocked this server" });
+    const paused = priceSourceStatus(view({ state: "paused", reason: "rate_limited", since: null }));
+    expect(paused.tone).toBe("down");
+    expect(paused.text).toBe("Paused");
+  });
+
+  it("does not call refused coins Binance, and counts coins that did not fit", () => {
+    const status = priceSourceStatus(
+      view({ state: "mixed", reason: "banned", since: null, backup_coins: ["BTC", "ETH"], backup_coin_count: 5, others_paused: true }),
+    );
+    expect(status.text).toBe("Bybit (backup) for BTC, ETH +3 more · other coins paused");
+  });
+
+  it("refreshes every 30 s while visible and pauses while hidden", async () => {
+    vi.useFakeTimers();
+    try {
+      const spy = vi.spyOn(api.autonomous, "priceSource").mockResolvedValue(view());
+      render(<PriceSourceCard />);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(spy).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(spy).toHaveBeenCalledTimes(2);
+
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(spy).toHaveBeenCalledTimes(2);
+
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(spy).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("labels the guest demo's sample as a simulation", async () => {
@@ -106,8 +146,8 @@ describe("PriceSourceCard", () => {
   });
 
   it("uses plain words only: no codes or ids", () => {
-    for (const state of ["binance", "bybit", "mixed", "paused", "unknown"] as const) {
-      const status = priceSourceStatus(view({ state, reason: "banned" }));
+    for (const state of ["binance", "bybit", "mixed", "paused", "switching", "unknown"] as const) {
+      const status = priceSourceStatus(view({ state, reason: "on_hold" }));
       expect(`${status.text} ${status.detail ?? ""}`).not.toMatch(/_|usdm|perpetual|http|418|429/i);
     }
   });

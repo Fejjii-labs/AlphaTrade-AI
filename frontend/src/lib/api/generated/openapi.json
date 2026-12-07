@@ -45650,6 +45650,12 @@
             "title": "At",
             "type": "string"
           },
+          "coin_count": {
+            "default": 0,
+            "description": "How many coins moved; 'coins' may list fewer when there are many.",
+            "title": "Coin Count",
+            "type": "integer"
+          },
           "coins": {
             "description": "Coins that moved when only some did (to 'mixed'); empty means all coins.",
             "items": {
@@ -45663,7 +45669,8 @@
               "binance",
               "bybit",
               "mixed",
-              "paused"
+              "paused",
+              "switching"
             ],
             "title": "From Source",
             "type": "string"
@@ -45674,6 +45681,7 @@
                 "enum": [
                   "banned",
                   "rate_limited",
+                  "on_hold",
                   "unreachable",
                   "recovered",
                   "restart"
@@ -45691,7 +45699,8 @@
               "binance",
               "bybit",
               "mixed",
-              "paused"
+              "paused",
+              "switching"
             ],
             "title": "To Source",
             "type": "string"
@@ -45708,6 +45717,12 @@
       "PriceSourceView": {
         "additionalProperties": false,
         "properties": {
+          "backup_coin_count": {
+            "default": 0,
+            "description": "How many coins are on Bybit; 'backup_coins' may list fewer.",
+            "title": "Backup Coin Count",
+            "type": "integer"
+          },
           "backup_coins": {
             "description": "Coins read from Bybit while the state is 'mixed'.",
             "items": {
@@ -45729,12 +45744,19 @@
             "description": "The worker's last report, also when it is too old to trust.",
             "title": "Checked At"
           },
+          "others_paused": {
+            "default": false,
+            "description": "'mixed' only: Binance refuses reads, so the other coins are paused.",
+            "title": "Others Paused",
+            "type": "boolean"
+          },
           "reason": {
             "anyOf": [
               {
                 "enum": [
                   "banned",
                   "rate_limited",
+                  "on_hold",
                   "unreachable",
                   "recovered",
                   "restart"
@@ -45745,7 +45767,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why the bot is on the backup (or paused); null on Binance.",
+            "description": "Why the bot is not on Binance alone; null on Binance.",
             "title": "Reason"
           },
           "simulation": {
@@ -45773,7 +45795,8 @@
                   "binance",
                   "bybit",
                   "mixed",
-                  "paused"
+                  "paused",
+                  "switching"
                 ],
                 "type": "string"
               },

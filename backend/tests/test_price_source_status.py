@@ -82,9 +82,27 @@ def test_some_coins_on_bybit_list_those_coins() -> None:
 def test_a_ban_with_no_backup_reads_paused() -> None:
     snapshot = summarize_price_source([], gate_kind="ban", backup_configured=False)
     assert (snapshot.state, snapshot.reason) == ("paused", "banned")
-    # With the backup configured the first read switches; until then it is still Binance.
+    # With the backup configured the next read switches; until then it is not green Binance.
     waiting = summarize_price_source([], gate_kind="ban", backup_configured=True)
-    assert waiting.state == "binance"
+    assert (waiting.state, waiting.reason, waiting.refused) == ("switching", "banned", True)
+
+
+def test_a_closed_gate_says_why_and_pauses_the_coins_still_on_binance() -> None:
+    states = [
+        _venue("BTCUSDT", backup=True, reason="rate_limited"),
+        _venue("ETHUSDT", backup=False),
+    ]
+    limited = summarize_price_source(
+        states, gate_kind="rate_limit", backup_configured=True, last_status_code=429
+    )
+    assert (limited.state, limited.reason, limited.refused) == ("mixed", "rate_limited", True)
+    # The startup standby closes the gate with no 429 behind it.
+    hold = summarize_price_source([], gate_kind="rate_limit", backup_configured=True)
+    assert (hold.state, hold.reason) == ("switching", "on_hold")
+    short = summarize_price_source(
+        [], gate_kind="rate_limit", backup_configured=False, last_status_code=429
+    )
+    assert (short.state, short.reason, short.recorded) == ("paused", "rate_limited", False)
 
 
 # --------------------------------------------------------------------------- publisher
@@ -224,6 +242,39 @@ def test_a_restart_keeps_since_and_records_the_return_to_binance(world: _World) 
     assert [(s.from_source, s.to_source, s.reason) for s in view.switches] == [
         ("bybit", "binance", "restart")
     ]
+
+
+def test_a_restart_inside_a_ban_shows_switching_and_records_no_pair(world: _World) -> None:
+    world.ban(BAN)
+    world.publisher().observe(now=BAN + timedelta(seconds=10))
+
+    restarted = world.publisher()
+    world.states = []  # restarted inside the ban: no coin has moved to Bybit yet
+    restarted.observe(now=BAN + timedelta(minutes=30))
+    switching = world.view(BAN + timedelta(minutes=30))
+    assert (switching.state, switching.reason, switching.switches) == ("switching", "banned", [])
+
+    world.ban(BAN + timedelta(minutes=30))
+    restarted.observe(now=BAN + timedelta(minutes=31))
+    back = world.view(BAN + timedelta(minutes=31))
+    assert (back.state, back.since, back.switches) == ("bybit", BAN, [])
+
+
+def test_coins_still_on_a_closed_binance_are_paused_and_many_coins_are_counted(
+    world: _World,
+) -> None:
+    publisher = world.publisher()
+    world.unban()
+    publisher.observe(now=BAN)
+    coins = [f"COIN{index:02d}USDT" for index in range(14)]
+    world.gate.closed_kind = "ban"
+    world.states = [_venue(symbol, backup=True, reason="banned", since=BAN) for symbol in coins]
+    world.states.append(_venue("ETHUSDT", backup=False))
+    publisher.observe(now=BAN + timedelta(seconds=20))
+    view = world.view(BAN + timedelta(seconds=30))
+    assert (view.state, view.reason, view.others_paused) == ("mixed", "banned", True)
+    assert view.backup_coin_count == 14 and 0 < len(view.backup_coins) < 14
+    assert view.switches[0].coin_count == 14
 
 
 def test_the_history_keeps_the_last_few_switches_newest_first(world: _World) -> None:

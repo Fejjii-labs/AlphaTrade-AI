@@ -1320,9 +1320,12 @@ export interface TelegramInstructionsView {
   example: TelegramExchangeLine[];
 }
 
-/** Which venue the bot reads prices from ("mixed": some coins on the Bybit backup). */
-export type PriceSourceState = "binance" | "bybit" | "mixed" | "paused";
-export type PriceSourceReason = "banned" | "rate_limited" | "unreachable" | "recovered" | "restart";
+/**
+ * Which venue the bot reads prices from. "mixed": some coins on the Bybit backup;
+ * "switching": Binance refuses reads and no coin has moved yet; "paused": no backup set up.
+ */
+export type PriceSourceState = "binance" | "bybit" | "mixed" | "paused" | "switching";
+export type PriceSourceReason = "banned" | "rate_limited" | "on_hold" | "unreachable" | "recovered" | "restart";
 
 /** One switch between price sources (newest first in `PriceSourceView.switches`). */
 export interface PriceSourceSwitch {
@@ -1332,6 +1335,8 @@ export interface PriceSourceSwitch {
   reason?: PriceSourceReason | null;
   /** Coins that moved when only some did; empty means all coins. */
   coins?: string[];
+  /** How many coins moved; `coins` may list fewer. */
+  coin_count?: number;
 }
 
 /** GET /autonomous/price-source: the worker's report, or a guest sandbox's sample. */
@@ -1341,6 +1346,10 @@ export interface PriceSourceView {
   since?: string | null;
   reason?: PriceSourceReason | null;
   backup_coins?: string[];
+  /** How many coins are on Bybit; `backup_coins` may list fewer. */
+  backup_coin_count?: number;
+  /** "mixed" only: Binance refuses reads, so the other coins are paused. */
+  others_paused?: boolean;
   checked_at?: string | null;
   simulation?: boolean;
   switches?: PriceSourceSwitch[];
