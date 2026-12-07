@@ -140,7 +140,7 @@ _JOURNAL: tuple[
         "Only trade levels with at least two tests.",
     ),
     (
-        "HYPEUSDT",
+        "SOLUSDT",
         "30m",
         TradeDirection.LONG,
         StrategyId.MANUAL_REVIEW,

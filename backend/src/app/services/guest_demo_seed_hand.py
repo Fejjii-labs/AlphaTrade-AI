@@ -105,19 +105,19 @@ DEMO_BATCHES = (
 _REAL_SCRIPT: tuple[tuple[int, str, str, str, int, str, str], ...] = (
     (56, "BTCUSDT", "long", "1h", 10, "win", "2.1"),
     (52, "ETHUSDT", "short", "30m", 15, "win", "1.4"),
-    (49, "HYPEUSDT", "long", "15m", 20, "loss", "-1.0"),
+    (49, "SOLUSDT", "long", "15m", 20, "loss", "-1.0"),
     (45, "ZECUSDT", "long", "1h", 10, "win", "2.8"),
     (41, "BTCUSDT", "short", "15m", 25, "win", "1.1"),
-    (38, "TAOUSDT", "long", "1h", 25, "liquidation", "220"),
+    (38, "XRPUSDT", "long", "1h", 25, "liquidation", "220"),
     (34, "ETHUSDT", "long", "30m", 15, "win", "1.9"),
     (30, "BTCUSDT", "long", "1h", 10, "loss", "-1.0"),
-    (27, "HYPEUSDT", "short", "15m", 20, "win", "1.6"),
+    (27, "SOLUSDT", "short", "15m", 20, "win", "1.6"),
     (23, "ZECUSDT", "short", "30m", 20, "full_margin_loss", "180"),
     (19, "BTCUSDT", "long", "1h", 10, "win", "2.4"),
     (16, "ETHUSDT", "short", "1h", 15, "loss", "-0.8"),
-    (12, "HYPEUSDT", "long", "30m", 25, "liquidation", "310"),
+    (12, "SOLUSDT", "long", "30m", 25, "liquidation", "310"),
     (9, "BTCUSDT", "short", "30m", 15, "win", "1.3"),
-    (5, "TAOUSDT", "short", "1h", 10, "win", "2.0"),
+    (5, "XRPUSDT", "short", "1h", 10, "win", "2.0"),
     (2, "ETHUSDT", "long", "15m", 20, "win", "0.9"),
 )
 _REAL_NOTES = {
@@ -155,10 +155,10 @@ def _open_hand_trade(ctx: SeedContext, handles: dict[str, StrategyHandle]) -> Jo
     rng = ctx.rng("hand-open")  # its own stream: the closed rows above stay as they were
     entry_time = ctx.now - timedelta(hours=5)
     ex = execute(
-        symbol="HYPEUSDT",
+        symbol="SOLUSDT",
         direction="long",
         timeframe="1h",
-        entry=price_at("HYPEUSDT", 0.2, rng),
+        entry=price_at("SOLUSDT", 0.2, rng),
         risk_amount=Decimal("60"),
         legs=[],
         rng=rng,
@@ -166,7 +166,7 @@ def _open_hand_trade(ctx: SeedContext, handles: dict[str, StrategyHandle]) -> Jo
     trade = _closed_row(
         ctx,
         ex,
-        "HYPEUSDT",
+        "SOLUSDT",
         "long",
         "1h",
         JournalTradeSource.BLOFIN_DEMO_MANUAL,

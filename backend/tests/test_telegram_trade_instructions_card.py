@@ -128,18 +128,18 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
     assert entered.latency_ms == 400
     # Option 2 (demo parity): one sample rests on BloFin as a trigger order.
     resting = next(item for item in view.items if item.route == "venue" and item.state == "entered")
-    assert resting.latency_ms == 37 and resting.entry == "rises to 3300"
+    assert resting.latency_ms == 37 and resting.entry == "rises to 2900"
     # A1 (demo parity): a coin outside the bot's own list.
     assert any(item.coin == "LINK" and item.state == "entered" for item in view.items)
     watched = next(item for item in view.items if item.state == "watching")
     assert watched.route == "bot"
     texts = [line.text for line in view.example]
-    assert texts[0] == "long ETH now sl 3120"
+    assert texts[0] == "long ETH now sl 2720"
     assert view.example[1].button == "Cancel"
     assert "in 0.4 s" in texts[2]
-    assert texts[3] == "long ETH @3300 sl 3240 instant"
-    assert "Resting on BloFin at 3,300 (fills instantly when touched)" in texts[4]
-    assert texts[5] == "✅ Entered at 3,300 (BloFin trigger, filled in 37 ms)"
+    assert texts[3] == "long ETH @2900 sl 2840 instant"
+    assert "Resting on BloFin at 2,900 (fills instantly when touched)" in texts[4]
+    assert texts[5] == "✅ Entered at 2,900 (BloFin trigger, filled in 37 ms)"
     assert any(text.startswith("Skipped: price sliced through the level") for text in texts)
     # A3 (demo parity): the trade-control commands as a sample exchange.
     assert "move ETH stop to break-even" in texts and "close ETH now" in texts

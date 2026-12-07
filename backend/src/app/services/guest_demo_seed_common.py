@@ -40,11 +40,11 @@ class Market:
 MARKETS: dict[str, Market] = {
     m.symbol: m
     for m in (
-        Market("BTCUSDT", Decimal("92000"), Decimal("0.1"), Decimal("0.0001"), 0.0),
-        Market("ETHUSDT", Decimal("3300"), Decimal("0.01"), Decimal("0.001"), 1.3),
-        Market("ZECUSDT", Decimal("480"), Decimal("0.01"), Decimal("0.01"), 2.1),
-        Market("TAOUSDT", Decimal("330"), Decimal("0.01"), Decimal("0.01"), 3.4),
-        Market("HYPEUSDT", Decimal("31"), Decimal("0.001"), Decimal("0.1"), 4.2),
+        Market("BTCUSDT", Decimal("88000"), Decimal("0.1"), Decimal("0.0001"), 0.0),
+        Market("ETHUSDT", Decimal("2850"), Decimal("0.01"), Decimal("0.001"), 1.3),
+        Market("ZECUSDT", Decimal("420"), Decimal("0.01"), Decimal("0.01"), 2.1),
+        Market("SOLUSDT", Decimal("140"), Decimal("0.01"), Decimal("0.01"), 3.4),
+        Market("XRPUSDT", Decimal("1.9"), Decimal("0.0001"), Decimal("1"), 4.2),
     )
 }
 
@@ -83,9 +83,9 @@ LANES: tuple[Lane, ...] = (
     Lane("dl_zec", "D-line", StrategyId.D_LINE, "ZECUSDT", "short", "30m", 5, 0.40),
     Lane("ne_eth", "Nested", StrategyId.NESTED_CONTINUATION, "ETHUSDT", "long", "15m", 8, 0.55),
     Lane("ne_btc", "Nested", StrategyId.NESTED_CONTINUATION, "BTCUSDT", "long", "30m", 6, 0.50, 2),
-    Lane("ne_hype", "Nested", StrategyId.NESTED_CONTINUATION, "HYPEUSDT", "long", "15m", 5, 0.60),
+    Lane("ne_sol", "Nested", StrategyId.NESTED_CONTINUATION, "SOLUSDT", "long", "15m", 5, 0.60),
     Lane("sfp_btc", "SFP", StrategyId.SFP, "BTCUSDT", "long", "15m", 6, 0.50),
-    Lane("sfp_tao", "SFP", StrategyId.SFP, "TAOUSDT", "short", "15m", 5, 0.40),
+    Lane("sfp_xrp", "SFP", StrategyId.SFP, "XRPUSDT", "short", "15m", 5, 0.40),
     Lane("sfp_zec", "SFP", StrategyId.SFP, "ZECUSDT", "short", "15m", 3, 0.34),
 )
 MANUAL_STRATEGY_NAME = "Manual discretionary"

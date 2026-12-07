@@ -452,7 +452,7 @@ def _planned_trades(
 ) -> list[BotTrade]:
     """Two planned (not yet entered) setups."""
     out: list[BotTrade] = []
-    for number, key in enumerate(("sfp_btc", "ne_hype")):
+    for number, key in enumerate(("sfp_btc", "ne_sol")):
         lane = next(item for item in LANES if item.key == key)
         ex = execute(
             symbol=lane.symbol,

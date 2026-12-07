@@ -8,7 +8,7 @@ Off by default (`GUEST_DEMO_ENABLED=false`); turning it on is a deliberate act o
 
 - A new organization (`organizations.is_guest_sandbox = true`, `guest_expires_at` = now + TTL) and an
   owner user with no password. Tokens carry a `gst` marker.
-- About 100 fictional journal trades over the last 60 days on BTC, ETH, ZEC, TAO and HYPE: bot trades
+- About 100 fictional journal trades over the last 60 days on BTC, ETH, SOL, XRP and ZEC: bot trades
   for D-line, Nested and SFP (partial take-profits, stop moves, post-trade reviews), manual trades, and a
   sample "Real money" account (including two liquidations and one full-margin loss).
 - Three open sample positions for the dashboard's "Open positions" section: a bot long in profit after
