@@ -129,6 +129,9 @@ class _Reply:
     fields: dict[str, object] = field(default_factory=dict)
 
 
+# A row still ``triggered`` this long after its trigger had its entry interrupted.
+TRIGGER_RECOVERY_SECONDS = 120
+
 _CANCELLED = "cancelled"
 _TOO_LATE = "too_late"
 _VENUE_FAILED = "venue_failed"
@@ -320,6 +323,63 @@ class TradeInstructionInbound:
             reason="triggered",
             unexpired_at=now,
         )
+
+    def set_active(self, active: bool) -> None:
+        """Start or stop the executor's feed and watches (Telegram runtime, lease)."""
+
+        method = getattr(self._executor, "activate" if active else "deactivate", None)
+        if callable(method):
+            method()
+
+    def recover_triggered(self) -> int:
+        """Resolve rows left ``triggered`` for over ``TRIGGER_RECOVERY_SECONDS``: adopt an
+        order that went out, or mark the row failed and say nothing was sent."""
+
+        recover = getattr(self._executor, "recover_trigger", None)
+        if not callable(recover):
+            return 0
+        now = self._clock()
+        before = now - timedelta(seconds=TRIGGER_RECOVERY_SECONDS)
+        organization_id = self._recipient.organization_id
+        resolved = 0
+        for instruction_id in self._store.stale_triggered(organization_id, before=before):
+            try:
+                outcome, command_id = recover(instruction_id)
+            except Exception:
+                logger.warning("telegram_instruction_recover_failed", exc_info=True)
+                continue
+            if outcome == "pending":
+                continue
+            view = self._store.view(instruction_id, organization_id=organization_id)
+            entered = outcome == "entered"
+            moved = self._store.transition(
+                instruction_id,
+                organization_id=organization_id,
+                from_states=(STATE_TRIGGERED,),
+                to_state=STATE_ENTERED if entered else STATE_FAILED,
+                at=now,
+                reason="recovered_entered" if entered else "entry_interrupted",
+                finished=not entered,
+            )
+            if not moved:
+                continue
+            resolved += 1
+            if entered:
+                self._store.record(instruction_id, execution_command_id=command_id)
+            if view is not None:
+                summary = messages.summary(view)
+                self._replier.send(
+                    text=(
+                        f"✅ Entered: {summary}\nThe bot restarted during the entry; the "
+                        "order had gone out and is managed like any bot trade."
+                    )
+                    if entered
+                    else (
+                        f"Not sent: {summary}\nThe bot restarted before the order went out. "
+                        "Nothing was sent; send it again if you still want it."
+                    )
+                )
+        return resolved
 
     def ensure_watching(self) -> int:
         """Resume watching armed, unexpired level instructions this process is not watching

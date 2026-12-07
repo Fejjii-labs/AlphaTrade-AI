@@ -329,3 +329,72 @@ def test_lane_is_off_by_default() -> None:
     runtime._controller = cast(Any, fake)
     runtime._projection_pass()
     assert fake.polls == 1
+
+
+class _LifecycleController(_LaneController):
+    def __init__(self, runtime_stop: threading.Event) -> None:
+        super().__init__(runtime_stop)
+        self.active: list[bool] = []
+
+    def set_trade_instructions_active(self, active: bool) -> None:
+        self.active.append(active)
+
+
+def test_instruction_feed_runs_only_on_the_lease_holder_without_kill_switch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Final review D2: start on the lease, stop on lease loss, kill switch and shutdown."""
+
+    import app.telegram_activation.runtime as runtime_module
+
+    runtime = _runtime(0)
+    fake = _LifecycleController(runtime._stop)
+    runtime._controller = cast(Any, fake)
+    monkeypatch.setattr(runtime, "_publish", lambda cycle: None)
+    monkeypatch.setattr(runtime, "_projection_pass", lambda: (0, 0, 0, ""))
+    held = {"value": True}
+    killed = {"value": False}
+    monkeypatch.setattr(runtime_module, "try_acquire_runtime_lease", lambda *a, **k: held["value"])
+    monkeypatch.setattr(runtime, "_kill_switch_active", lambda: killed["value"])
+    runtime.run_cycle()
+    held["value"] = False
+    runtime.run_cycle()  # another replica took the lease
+    held["value"] = True
+    killed["value"] = True
+    runtime.run_cycle()
+    killed["value"] = False
+    runtime.run_cycle()
+    runtime.stop()
+    assert fake.active == [True, False, False, True, False]
+    # The lane's per-batch gate stops it too when the lease is lost mid-cycle.
+    fake.active.clear()
+    held["value"] = False
+    assert not runtime._lane_gate()
+    assert fake.active == [False]
+
+
+def test_a_watcher_session_projection_never_starts_the_feed() -> None:
+    """The executor is built wherever a projection is; only activate() starts its feed."""
+
+    from app.telegram_trade_instructions import composition
+    from app.telegram_trade_instructions.feed import BloFinCandleFeed
+
+    started: list[str] = []
+    stopped: list[str] = []
+    original_start, original_stop = BloFinCandleFeed.start, BloFinCandleFeed.stop
+    BloFinCandleFeed.start = lambda self: started.append("feed")  # type: ignore[method-assign]
+    BloFinCandleFeed.stop = lambda self: stopped.append("feed")  # type: ignore[method-assign]
+    try:
+        settings = Settings(  # type: ignore[call-arg]
+            _env_file=None, environment="local", telegram_trade_instructions_enabled=True
+        )
+        executor: Any = composition.build_governed_executor(settings, cast(Any, None))
+        assert started == [] and not executor.active
+        executor.activate()
+        executor.activate()
+        assert started == ["feed"] and executor.active
+        executor.deactivate()
+        executor.deactivate()
+        assert stopped == ["feed"] and not executor.active
+    finally:
+        BloFinCandleFeed.start, BloFinCandleFeed.stop = original_start, original_stop  # type: ignore[method-assign]

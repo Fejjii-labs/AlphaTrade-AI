@@ -80,6 +80,14 @@ class ConditionMonitor:
             self._last.pop(instruction_id, None)
             self._arming.pop(instruction_id, None)
 
+    def forget_all(self) -> None:
+        """Stop watching everything (lease lost, kill switch, shutdown)."""
+
+        with self._lock:
+            self._watches.clear()
+            self._last.clear()
+            self._arming.clear()
+
     def last_reason(self, instruction_id: UUID) -> str | None:
         with self._lock:
             return self._last.get(instruction_id)
