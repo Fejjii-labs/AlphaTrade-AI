@@ -337,12 +337,12 @@ def test_card_shows_alerts_and_the_guest_demo_has_one(world: SimpleNamespace) ->
         demo = telegram_instructions_view(session, _settings(), organization_id=guest)
     assert demo.simulation and demo.alerts_enabled
     (alert,) = demo.alerts
-    assert alert.state == "sent" and alert.watch == "SOL rises to $185"
+    assert alert.state == "sent" and alert.watch == "SOL rises to $148"
     texts = [line.text for line in demo.example]
-    index = texts.index("tell me when SOL hits 185")
-    assert texts[index + 1].startswith("🔔 Alert set: SOL rises to $185")
+    index = texts.index("tell me when SOL hits 148")
+    assert texts[index + 1].startswith("🔔 Alert set: SOL rises to $148")
     assert demo.example[index + 1].button == "Cancel"
-    assert texts[index + 2].startswith("🔔 SOL rose to $185")
+    assert texts[index + 2].startswith("🔔 SOL rose to $148")
     assert any(text.startswith("Skipped: price sliced through the level") for text in texts)
 
 
