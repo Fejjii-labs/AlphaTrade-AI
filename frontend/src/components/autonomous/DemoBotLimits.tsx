@@ -149,6 +149,12 @@ export function DemoBotLimits({
               : `The equity stop on the simulator's books (${plainNumber(limits.simulator_equity_stop_percent)}%, a deployment setting). Read-only here.`}
             {limits.kill_switch_tripped_today ? " It was switched on today." : ""}
           </p>
+          {demoStop ? (
+            <p data-testid="demo-limit-kill-books">
+              A second level, −{plainNumber(limits.simulator_equity_stop_percent)}% on the paper simulator&apos;s books
+              (ACCOUNT_EQUITY_STOP_THRESHOLD_PERCENT, a deployment setting), also switches the same kill switch on.
+            </p>
+          ) : null}
         </LimitRow>
       </dl>
     </div>

@@ -21,7 +21,7 @@ describe("DailyStatusStrip", () => {
     expect(screen.getByTestId("dashboard-strip-kill-switch")).toHaveTextContent("Not paused");
     expect(screen.getByTestId("dashboard-strip-pnl")).toHaveTextContent("Today −1.0% · −$1,272");
     const budget = screen.getByTestId("dashboard-strip-budget");
-    expect(budget).toHaveTextContent("Daily budget used 20% of 5%");
+    expect(budget).toHaveTextContent("Daily budget used 1% of 5%");
     expect(budget.className).not.toMatch(/warning|danger/);
     expect(screen.getByTestId("dashboard-strip-source")).toHaveTextContent("BloFin demo · as of 14:28 UTC");
     expect(section).toHaveTextContent("3 alerts");
@@ -31,7 +31,7 @@ describe("DailyStatusStrip", () => {
   it("uses the warning colour only near the budget", () => {
     strip({ ...demoLimits, daily_loss_used_percent: "4.20" });
     const budget = screen.getByTestId("dashboard-strip-budget");
-    expect(budget).toHaveTextContent("Daily budget used 84% of 5%");
+    expect(budget).toHaveTextContent("Daily budget used 4.2% of 5%");
     expect(budget.className).toMatch(/warning/);
     expect(budget).not.toHaveTextContent("No new trades today");
   });
@@ -39,7 +39,7 @@ describe("DailyStatusStrip", () => {
   it("says no new trades today at the budget", () => {
     strip({ ...demoLimits, daily_loss_used_percent: "5.00", daily_budget_reached: true });
     const budget = screen.getByTestId("dashboard-strip-budget");
-    expect(budget).toHaveTextContent("Daily budget used 100% of 5% · No new trades today");
+    expect(budget).toHaveTextContent("Daily budget used 5% of 5% · No new trades today");
     expect(budget.className).toMatch(/danger/);
     // The budget stops new trades; only the kill switch pauses trading.
     expect(screen.getByTestId("dashboard-strip-kill-switch")).toHaveTextContent("Not paused");
@@ -61,7 +61,7 @@ describe("DailyStatusStrip", () => {
     cleanup();
     strip({ ...demoLimits, pnl_today: null, pnl_today_percent: null, day_start_equity: null });
     expect(screen.getByTestId("dashboard-strip-pnl")).toHaveTextContent("Today Unavailable");
-    expect(screen.getByTestId("dashboard-strip-budget")).toHaveTextContent("Daily budget used 20% of 5%");
+    expect(screen.getByTestId("dashboard-strip-budget")).toHaveTextContent("Daily budget used 1% of 5%");
   });
 
   it("marks a stale equity reading", () => {
@@ -74,7 +74,7 @@ describe("DailyStatusStrip", () => {
   it("shows the guest demo the same strip, labelled as sample data", () => {
     strip(sampleLimits);
     expect(screen.getByTestId("dashboard-strip-pnl")).toHaveTextContent("Today −1.0% · −$1,272");
-    expect(screen.getByTestId("dashboard-strip-budget")).toHaveTextContent("Daily budget used 20% of 5%");
+    expect(screen.getByTestId("dashboard-strip-budget")).toHaveTextContent("Daily budget used 1% of 5%");
     expect(screen.getByTestId("dashboard-strip-source")).toHaveTextContent("Sample data");
     expect(screen.getByTestId("dashboard-strip-source")).not.toHaveTextContent("BloFin");
   });

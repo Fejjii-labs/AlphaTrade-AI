@@ -47,7 +47,7 @@ describe("limits formatting", () => {
   it("labels today's figures from the overview", () => {
     expect(todayPnlLabel(demoLimits)).toBe("−1.0% · −$1,272");
     expect(killSwitchProgress(demoLimits)).toBe("−1.0% of 5%");
-    expect(budgetUse(demoLimits)).toMatchObject({ share: 20, tone: "ok", label: "Daily budget used 20% of 5%" });
+    expect(budgetUse(demoLimits)).toMatchObject({ share: 20, tone: "ok", label: "Daily budget used 1% of 5%" });
     expect(budgetUse({ ...demoLimits, daily_loss_used_percent: "4.00" })?.tone).toBe("near");
     expect(budgetUse({ ...demoLimits, daily_budget_reached: true })?.tone).toBe("reached");
     expect(budgetUse({ ...demoLimits, daily_loss_used_percent: null })).toBeNull();

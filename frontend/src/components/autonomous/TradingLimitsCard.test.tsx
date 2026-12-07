@@ -146,6 +146,8 @@ describe("TradingLimitsCard", () => {
     expect(kill).toHaveTextContent("−5% on the day");
     expect(screen.getByTestId("demo-limit-kill-progress")).toHaveTextContent("Today: −1.0% of 5%");
     expect(kill.querySelector("input")).toBeNull();
+    // The simulator-books stop (ACCOUNT_EQUITY_STOP_THRESHOLD_PERCENT) arms the same switch.
+    expect(screen.getByTestId("demo-limit-kill-books")).toHaveTextContent("−10% on the paper simulator's books");
   });
 
   it("has no dollar-denominated limit and keeps simulator values in their own section", () => {

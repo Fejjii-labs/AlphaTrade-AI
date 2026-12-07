@@ -76,7 +76,7 @@ export type BudgetUse = {
   /** Share of the daily budget used, 0–100+ (20 = a fifth of the budget). */
   share: number;
   tone: "ok" | "near" | "reached";
-  /** "Daily budget used 20% of 5%". */
+  /** "Daily budget used 1% of 5%": percent of equity used, against the budget. Same units on both sides. */
   label: string;
 };
 
@@ -92,7 +92,7 @@ export function budgetUse(limits: TradingLimitsOverview | null | undefined): Bud
   return {
     share,
     tone: reached ? "reached" : share >= BUDGET_NEAR_SHARE ? "near" : "ok",
-    label: `Daily budget used ${share}% of ${plainNumber(limits.daily_loss_budget_percent)}%`,
+    label: `Daily budget used ${plainNumber(limits.daily_loss_used_percent)}% of ${plainNumber(limits.daily_loss_budget_percent)}%`,
   };
 }
 

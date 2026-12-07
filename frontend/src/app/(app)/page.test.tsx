@@ -342,13 +342,13 @@ describe("Trader dashboard", () => {
     const strip = screen.getByTestId("dashboard-status-strip");
     expect(strip).toHaveTextContent("Not paused");
     expect(screen.getByTestId("dashboard-strip-pnl")).toHaveTextContent("Today −1.0% · −$1,272");
-    expect(screen.getByTestId("dashboard-strip-budget")).toHaveTextContent("Daily budget used 20% of 5%");
+    expect(screen.getByTestId("dashboard-strip-budget")).toHaveTextContent("Daily budget used 1% of 5%");
     expect(screen.getByTestId("dashboard-strip-source")).toHaveTextContent("BloFin demo · as of 14:28 UTC");
     expect(strip).not.toHaveTextContent(/Locked|Loss limit reached|No new trades today/);
     expect(strip).not.toHaveTextContent("Europe/Paris");
     fireEvent.change(screen.getByRole("combobox", { name: "Other views" }), { target: { value: "paper" } });
     expect(screen.getByTestId("dashboard-status-strip")).toHaveTextContent("Not paused");
-    expect(screen.getByTestId("dashboard-status-strip")).toHaveTextContent("Daily budget used 20% of 5%");
+    expect(screen.getByTestId("dashboard-status-strip")).toHaveTextContent("Daily budget used 1% of 5%");
   });
 
   it("never shows an unknown kill switch as off", () => {

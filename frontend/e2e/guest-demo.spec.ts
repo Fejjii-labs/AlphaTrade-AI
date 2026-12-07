@@ -50,7 +50,7 @@ test("guest demo: login, populated dashboard, main pages", async ({ page }) => {
 
   // Today's status strip: percent of equity, sample figures, labelled as sample data.
   await expect(page.getByTestId("dashboard-strip-pnl")).toContainText(/Today [−+]?\d+\.\d% · /);
-  await expect(page.getByTestId("dashboard-strip-budget")).toContainText(/Daily budget used \d+% of 5%/);
+  await expect(page.getByTestId("dashboard-strip-budget")).toContainText(/Daily budget used [\d.]+% of 5%/);
   await expect(page.getByTestId("dashboard-strip-source")).toHaveText("Sample data");
 
   // Nothing that reaches outside the sandbox is offered.
