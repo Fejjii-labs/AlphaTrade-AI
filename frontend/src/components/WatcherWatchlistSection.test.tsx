@@ -82,10 +82,10 @@ describe("WatcherWatchlistEditor", () => {
     expect(disabled[1]?.enabled).toBe(false);
 
     fireEvent.change(screen.getByLabelText("Symbol for slot 3"), {
-      target: { value: "linkusdt" },
+      target: { value: "solusdt" },
     });
     const replaced = onChange.mock.calls.at(-1)?.[0] as typeof DEFAULT_WATCHLIST_SLOTS;
-    expect(replaced[2]?.symbol).toBe("LINKUSDT");
+    expect(replaced[2]?.symbol).toBe("SOLUSDT");
 
     fireEvent.click(screen.getByLabelText("Move slot 1 down"));
     const reordered = onChange.mock.calls.at(-1)?.[0] as typeof DEFAULT_WATCHLIST_SLOTS;
@@ -104,7 +104,7 @@ describe("symbol and revision status boundaries", () => {
     view.rerender(<WatcherWatchlistEditor {...props} slots={reordered} />);
     expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Unavailable");
     expect(screen.getByTestId("watchlist-status-2")).toHaveTextContent("Scanned");
-    const replaced = reordered.map((slot, index) => index === 1 ? {...slot, symbol: "LINKUSDT"} : slot);
+    const replaced = reordered.map((slot, index) => index === 1 ? {...slot, symbol: "SOLUSDT"} : slot);
     view.rerender(<WatcherWatchlistEditor {...props} slots={replaced} />);
     expect(screen.getByTestId("watchlist-status-2")).toBeEmptyDOMElement();
     expect(screen.getByTestId("watchlist-status-2")).not.toHaveTextContent("Scanned");
@@ -132,9 +132,9 @@ describe("symbol and revision status boundaries", () => {
     const replace = vi.spyOn(api.watcherWatchlist, "replace").mockResolvedValue({...config, revision:1});
     render(<WatcherWatchlistSection />);
     await waitFor(() => expect(screen.getByTestId("watchlist-save")).not.toBeDisabled());
-    fireEvent.change(screen.getByLabelText("Symbol for slot 1"), {target:{value:"LINKUSDT"}});
+    fireEvent.change(screen.getByLabelText("Symbol for slot 1"), {target:{value:"SOLUSDT"}});
     expect(screen.getByTestId("watchlist-status-1")).toBeEmptyDOMElement();
-    configuration.mockResolvedValue({...config, revision:1, slots:config.slots.map((slot, i) => i ? slot : {...slot, symbol:"LINKUSDT"})});
+    configuration.mockResolvedValue({...config, revision:1, slots:config.slots.map((slot, i) => i ? slot : {...slot, symbol:"SOLUSDT"})});
     fireEvent.click(screen.getByTestId("watchlist-save"));
     // Replacing BTCUSDT drops it from the watchlist, so the save is confirmed first.
     expect(screen.getByTestId("watchlist-remove-confirm")).toHaveTextContent("The bot will stop watching and trading BTCUSDT.");
@@ -238,8 +238,8 @@ describe("watchlist request coordination", () => {
     vi.useFakeTimers();
     const { api } = await import("@/lib/api");
     const { config, status } = responses();
-    const saved = { ...config, revision: 1, slots: config.slots.map((slot, index) => index ? slot : { ...slot, symbol: "LINKUSDT" }) };
-    const savedStatus = { ...status, configuration_revision: 1, symbols: statuses.map((row, index) => ({ ...row, configuration_revision: 1, symbol: index ? row.symbol : "LINKUSDT", observed_at: new Date().toISOString(), market_source: "fresh-saved", error_state: null })) };
+    const saved = { ...config, revision: 1, slots: config.slots.map((slot, index) => index ? slot : { ...slot, symbol: "SOLUSDT" }) };
+    const savedStatus = { ...status, configuration_revision: 1, symbols: statuses.map((row, index) => ({ ...row, configuration_revision: 1, symbol: index ? row.symbol : "SOLUSDT", observed_at: new Date().toISOString(), market_source: "fresh-saved", error_state: null })) };
     vi.spyOn(api.watcherWatchlist, "configuration").mockResolvedValueOnce(config).mockResolvedValue(saved);
     let resolveOldPoll!: (value: typeof status) => void;
     vi.spyOn(api.watcherWatchlist, "status").mockResolvedValueOnce(status)
@@ -249,13 +249,13 @@ describe("watchlist request coordination", () => {
     await act(async () => { render(<WatcherWatchlistSection />); });
     await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
     await act(async () => {
-      fireEvent.change(screen.getByLabelText("Symbol for slot 1"), { target: { value: "LINKUSDT" } });
+      fireEvent.change(screen.getByLabelText("Symbol for slot 1"), { target: { value: "SOLUSDT" } });
     });
     await act(async () => { fireEvent.click(screen.getByTestId("watchlist-save")); });
     await act(async () => { fireEvent.click(screen.getByTestId("watchlist-remove-confirm-confirm")); });
     expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Scanned");
     await act(async () => { resolveOldPoll(status); });
-    expect(screen.getByLabelText("Symbol for slot 1")).toHaveValue("LINKUSDT");
+    expect(screen.getByLabelText("Symbol for slot 1")).toHaveValue("SOLUSDT");
     expect(screen.getByTestId("watchlist-status-1")).toHaveTextContent("Scanned");
     expect(screen.getByTestId("watchlist-save")).not.toBeDisabled();
   });
@@ -305,15 +305,15 @@ describe("market configuration availability", () => {
 
 describe("strategy coverage and removal guard", () => {
   it("warns about a watched coin with no strategies, or with every strategy off", () => {
-    const slots = DEFAULT_WATCHLIST_SLOTS.map((slot, i) => (i === 0 ? { ...slot, symbol: "LINKUSDT" } : slot));
-    const coverage = new Map([["ZECUSDT", true], ["ETHUSDT", false], ["SOLUSDT", true], ["XRPUSDT", true]]);
+    const slots = DEFAULT_WATCHLIST_SLOTS.map((slot, i) => (i === 0 ? { ...slot, symbol: "SOLUSDT" } : slot));
+    const coverage = new Map([["ZECUSDT", true], ["ETHUSDT", false], ["TAOUSDT", true], ["HYPEUSDT", true]]);
     expect(coverageWarnings(slots, coverage)).toEqual([
-      "No strategies for LINKUSDT yet — nothing will be scanned or traded.",
+      "No strategies for SOLUSDT yet — nothing will be scanned or traded.",
       "All strategies for ETHUSDT are off — nothing will be scanned or traded.",
     ]);
     expect(coverageWarnings(slots, null)).toEqual([]);
     render(<WatcherWatchlistEditor slots={slots} statuses={[]} coverage={coverage} onChange={vi.fn()} onSave={vi.fn()} />);
-    expect(screen.getByTestId("watchlist-coverage-warnings")).toHaveTextContent("No strategies for LINKUSDT yet");
+    expect(screen.getByTestId("watchlist-coverage-warnings")).toHaveTextContent("No strategies for SOLUSDT yet");
   });
 
   it("lists removed coins and empty slots", () => {

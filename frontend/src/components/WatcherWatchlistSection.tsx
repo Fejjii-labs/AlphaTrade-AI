@@ -17,8 +17,8 @@ export const DEFAULT_WATCHLIST_SLOTS: WatcherWatchlistSlot[] = [
   { position: 1, symbol: "BTCUSDT", enabled: true },
   { position: 2, symbol: "ZECUSDT", enabled: true },
   { position: 3, symbol: "ETHUSDT", enabled: true },
-  { position: 4, symbol: "SOLUSDT", enabled: true },
-  { position: 5, symbol: "XRPUSDT", enabled: true },
+  { position: 4, symbol: "TAOUSDT", enabled: true },
+  { position: 5, symbol: "HYPEUSDT", enabled: true },
 ];
 
 function problemLabel(errorState: string): string {
