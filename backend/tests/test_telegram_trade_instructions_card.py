@@ -115,7 +115,7 @@ def test_guest_sandbox_shows_its_samples_as_a_simulation(world: SimpleNamespace)
         ctx = SeedContext(
             session, _settings(False), organization_id=guest, user_id=world.user, now=NOW
         )
-        assert seed_telegram_instructions(ctx) == 7
+        assert seed_telegram_instructions(ctx) == 8  # seven trades, one alert
         session.commit()
         view = telegram_instructions_view(session, _settings(False), organization_id=guest)
         owner = telegram_instructions_view(session, _settings(False), organization_id=world.org)

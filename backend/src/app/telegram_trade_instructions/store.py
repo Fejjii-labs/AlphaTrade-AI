@@ -27,6 +27,11 @@ from app.db.telegram_trade_instructions import (
 from app.telegram_trade_instructions.messages import InstructionView
 
 _MAX_RAW_TEXT = 4096
+# Alert rows (kind ``alert``) have their own module (``alert_store``); the trade
+# paths here (list, cancel, expiry, resume, venue reconcile) never see them.
+_TRADE_ROW = or_(
+    TelegramTradeInstructionRow.kind.is_(None), TelegramTradeInstructionRow.kind != "alert"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +165,7 @@ class InstructionStore:
         query = select(TelegramTradeInstructionRow).where(
             TelegramTradeInstructionRow.organization_id == organization_id,
             TelegramTradeInstructionRow.state.in_(OPEN_STATES),
+            _TRADE_ROW,
         )
         if coin is not None:
             query = query.where(TelegramTradeInstructionRow.coin == coin)
@@ -185,6 +191,7 @@ class InstructionStore:
                 TelegramTradeInstructionRow.organization_id == organization_id,
                 TelegramTradeInstructionRow.state == STATE_ARMED,
                 TelegramTradeInstructionRow.expires_at > now,
+                _TRADE_ROW,
             )
             .order_by(TelegramTradeInstructionRow.received_at)
             .limit(limit)
@@ -243,6 +250,7 @@ class InstructionStore:
                 .where(
                     TelegramTradeInstructionRow.state.in_(OPEN_STATES),
                     TelegramTradeInstructionRow.expires_at <= now,
+                    _TRADE_ROW,
                 )
                 .order_by(TelegramTradeInstructionRow.expires_at)
                 .limit(limit)

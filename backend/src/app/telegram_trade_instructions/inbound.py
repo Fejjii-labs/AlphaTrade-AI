@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
 import httpx
@@ -45,7 +45,7 @@ from app.telegram_trade_instructions.contracts import (
     TradeInstruction,
 )
 from app.telegram_trade_instructions.llm_fallback import LlmInstructionReader, imperative
-from app.telegram_trade_instructions.parser import claims, parse
+from app.telegram_trade_instructions.parser import claims, message_sides, parse
 from app.telegram_trade_instructions.rehydrate import NotResumableError, armed_plan_from_row
 from app.telegram_trade_instructions.store import ArmedRow, InstructionStore
 from app.telegram_trade_instructions.validation import (
@@ -55,6 +55,9 @@ from app.telegram_trade_instructions.validation import (
     Refusal,
     validate,
 )
+
+if TYPE_CHECKING:
+    from app.telegram_trade_instructions.alert_hook import AlertHook
 
 logger = structlog.get_logger(__name__)
 
@@ -153,8 +156,11 @@ class TradeInstructionInbound:
         executor: InstructionExecutor | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         llm: LlmInstructionReader | None = None,
+        alerts: AlertHook | None = None,
     ) -> None:
         self._settings = settings
+        # Market alerts (notify only); their own module, rows of kind ``alert``.
+        self._alerts = alerts
         self._store = store
         self._replier = replier
         self._recipient = recipient
@@ -187,11 +193,18 @@ class TradeInstructionInbound:
         return value if isinstance(value, Decimal) else None
 
     def claims_message(self, text: str) -> bool:
+        if self._alerts is not None and self._alerts.claims(text):
+            return True
+        if not self._settings.telegram_trade_instructions_enabled:
+            # Alerts only: of the trade grammar, just list / cancel.
+            return self._alerts is not None and claims(text, self.coins) and not message_sides(text)
         return claims(text, self.coins)
 
     @staticmethod
     def is_instruction_callback(data: str | None) -> bool:
-        return bool(data) and str(data).startswith(messages.CALLBACK_PREFIX)
+        from app.telegram_trade_instructions.alerts import CALLBACK_PREFIX as ALERT_PREFIX
+
+        return bool(data) and str(data).startswith((messages.CALLBACK_PREFIX, ALERT_PREFIX))
 
     def handle_message(
         self,
@@ -209,7 +222,8 @@ class TradeInstructionInbound:
         """
 
         stages = StageClock(received_monotonic)
-        outcome = parse(text, self.coins, price_of=self._price_hint)
+        alert = None if self._alerts is None else self._alerts.read(text)
+        outcome = alert if alert is not None else parse(text, self.coins, price_of=self._price_hint)
         stages.mark("parsed")
         if isinstance(outcome, NotAnInstruction):
             return False
@@ -250,7 +264,9 @@ class TradeInstructionInbound:
                 prompt_version=str(llm_read.prompt.version),
                 prompt_sha256=llm_read.prompt.sha256,
             )
-        if isinstance(outcome, ListCommand):
+        if self._alerts is not None and self._alerts.handles(outcome):
+            reply = _Reply(*self._alerts.answer(instruction_id, outcome))  # type: ignore[arg-type]
+        elif isinstance(outcome, ListCommand):
             reply = self._list()
             self._store.record(instruction_id, outcome="list", state=STATE_ANSWERED)
         elif isinstance(outcome, CancelCommand):
@@ -283,6 +299,11 @@ class TradeInstructionInbound:
         return True
 
     def handle_callback(self, *, message_id: str | None, callback_query_id: str, data: str) -> None:
+        if self._alerts is not None and self._alerts.is_callback(data):
+            self._alerts.handle_callback(
+                message_id=message_id, callback_query_id=callback_query_id, data=data
+            )
+            return
         instruction_id = messages.parse_cancel_callback(data)
         view = (
             None
@@ -335,6 +356,8 @@ class TradeInstructionInbound:
         method = getattr(self._executor, "activate" if active else "deactivate", None)
         if callable(method):
             method()
+        if self._alerts is not None:
+            self._alerts.set_active(active)
 
     def recover_triggered(self) -> int:
         """Resolve rows left ``triggered`` for over ``TRIGGER_RECOVERY_SECONDS``: adopt an
@@ -410,7 +433,7 @@ class TradeInstructionInbound:
         resume = getattr(executor, "resume", None)
         watching = getattr(executor, "watching", None)
         now = self._clock()
-        resumed = 0
+        resumed = 0 if self._alerts is None else self._alerts.ensure_watching()
         for row in self._store.armed_rows(self._recipient.organization_id, now=now):
             if row.on_venue:
                 continue  # rests on BloFin (reconcile_venue_triggers); never watched
@@ -467,7 +490,7 @@ class TradeInstructionInbound:
         """Expire open instructions past their expiry. Returns how many expired."""
 
         now = self._clock()
-        expired = 0
+        expired = 0 if self._alerts is None else self._alerts.sweep_expired()
         for instruction_id, organization_id in self._store.due_expired(now=now):
             if organization_id != self._recipient.organization_id:
                 continue
@@ -499,9 +522,18 @@ class TradeInstructionInbound:
 
     def _list(self) -> _Reply:
         views = self._store.open_views(self._recipient.organization_id)
-        return _Reply(messages.format_list(views))
+        alerts = [] if self._alerts is None else self._alerts.list_lines()
+        if not alerts:
+            return _Reply(messages.format_list(views))
+        head = messages.format_list(views) + "\n" if views else ""
+        return _Reply(head + "Alerts:\n" + "\n".join(alerts))
 
     def _cancel_command(self, command: CancelCommand) -> _Reply:
+        alerts_text = ""
+        if self._alerts is not None and command.scope != "trades":
+            alerts_text = self._alerts.cancel(command.coin)
+        if command.scope == "alerts":
+            return _Reply(alerts_text or "No open alerts to cancel.")
         views = self._store.open_views(self._recipient.organization_id, coin=command.coin)
         outcomes = [(view, self._cancel_one(view)) for view in views]
         cancelled = [view for view, outcome in outcomes if outcome == _CANCELLED]
@@ -511,6 +543,8 @@ class TradeInstructionInbound:
             text = (text + "\n" if text else "") + messages.format_too_late(too_late)
         if any(outcome == _VENUE_FAILED for _, outcome in outcomes):
             text += "\nSome could not be cancelled on BloFin. Try again."
+        if alerts_text:
+            text = alerts_text if not outcomes else f"{text}\n{alerts_text}"
         return _Reply(text)
 
     def _cancel_one(self, view: messages.InstructionView) -> str:
