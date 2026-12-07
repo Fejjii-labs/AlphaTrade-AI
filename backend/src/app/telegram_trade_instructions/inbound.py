@@ -108,6 +108,14 @@ class InstructionExecutor(Protocol):
         ...
 
 
+class CoinCatalog(Protocol):
+    """BloFin's live USDT perpetuals (``coin_catalog.BloFinCoinCatalog``)."""
+
+    def coins(self) -> frozenset[str]: ...
+
+    def coins_for(self, text: str, configured: frozenset[str]) -> frozenset[str]: ...
+
+
 class Replier(Protocol):
     def send(self, *, text: str, keyboard: dict[str, object] | None = None) -> bool: ...
 
@@ -151,6 +159,7 @@ class TradeInstructionInbound:
         executor: InstructionExecutor | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         llm: LlmInstructionReader | None = None,
+        catalog: CoinCatalog | None = None,
     ) -> None:
         self._settings = settings
         self._store = store
@@ -159,6 +168,7 @@ class TradeInstructionInbound:
         self._executor = executor
         self._clock = clock
         self._llm = llm
+        self._catalog = catalog
 
     @property
     def limits(self) -> InstructionLimits:
@@ -170,7 +180,22 @@ class TradeInstructionInbound:
 
     @property
     def coins(self) -> frozenset[str]:
+        """The bot's own list (``TELEGRAM_TRADE_COINS``)."""
+
         return frozenset(coin.upper() for coin in self._settings.telegram_trade_coins)
+
+    def coins_for(self, text: str) -> frozenset[str]:
+        """The coins this message may name: the bot's list, plus every live BloFin USDT
+        perpetual when ``TELEGRAM_TRADE_ANY_COIN_ENABLED`` (A1). An unreadable catalog
+        adds nothing."""
+
+        if self._catalog is None or not self._settings.telegram_trade_any_coin_enabled:
+            return self.coins
+        try:
+            return self._catalog.coins_for(text, self.coins)
+        except Exception:
+            logger.warning("telegram_coin_catalog_failed", exc_info=True)
+            return self.coins
 
     def _price_hint(self, coin: str) -> Decimal | None:
         """A cached price (no venue call) to read ``185,190`` vs ``98,500``."""
@@ -185,7 +210,7 @@ class TradeInstructionInbound:
         return value if isinstance(value, Decimal) else None
 
     def claims_message(self, text: str) -> bool:
-        return claims(text, self.coins)
+        return claims(text, self.coins_for(text))
 
     @staticmethod
     def is_instruction_callback(data: str | None) -> bool:
@@ -207,7 +232,8 @@ class TradeInstructionInbound:
         """
 
         stages = StageClock(received_monotonic)
-        outcome = parse(text, self.coins, price_of=self._price_hint)
+        coins = self.coins_for(text)
+        outcome = parse(text, coins, price_of=self._price_hint)
         stages.mark("parsed")
         if isinstance(outcome, NotAnInstruction):
             return False
@@ -220,10 +246,10 @@ class TradeInstructionInbound:
             and outcome.missing == "unreadable"
             and self._llm is not None
         ):
-            if not imperative(text, self.coins):
+            if not imperative(text, coins):
                 # A question or a thought about a trade: the chat agent answers it.
                 return False
-            llm_read = self._llm.read(text, coins=self.coins)
+            llm_read = self._llm.read(text, coins=coins)
             outcome = llm_read.outcome
             stages.mark("llm")
         recipient = self._recipient
@@ -333,6 +359,8 @@ class TradeInstructionInbound:
         method = getattr(self._executor, "activate" if active else "deactivate", None)
         if callable(method):
             method()
+        if active and self._catalog is not None and self._settings.telegram_trade_any_coin_enabled:
+            self._catalog.coins()  # warm the coin list before the first message
 
     def recover_triggered(self) -> int:
         """Resolve rows left ``triggered`` for over ``TRIGGER_RECOVERY_SECONDS``: adopt an

@@ -250,6 +250,11 @@ class Settings(BaseSettings):
     telegram_trade_coins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["BTC", "ETH", "SOL", "ZEC", "TAO", "HYPE"]
     )
+    # A1 (docs/plans/2026-12-07-telegram-control-gate.md): also accept every live USDT
+    # perpetual BloFin lists (public instruments read on the demo host, cached for
+    # telegram_trade_coin_catalog_ttl_seconds). Off by default: TELEGRAM_TRADE_COINS only.
+    telegram_trade_any_coin_enabled: bool = False
+    telegram_trade_coin_catalog_ttl_seconds: int = Field(default=600, ge=60, le=86400)
     # Entry or trigger must sit within this percent of the current price.
     telegram_trade_max_distance_percent: Decimal = Field(default=Decimal("8"), gt=0, le=25)
     # Stop distance from the entry, at most this percent.

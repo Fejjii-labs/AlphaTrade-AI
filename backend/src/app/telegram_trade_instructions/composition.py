@@ -104,9 +104,15 @@ def build_trade_instruction_inbound(
                 settings, session_factory, organization_id=organization_id, user_id=user_id
             ),
         )
+    catalog = None
+    if settings.telegram_trade_any_coin_enabled:
+        from app.telegram_trade_instructions.coin_catalog import BloFinCoinCatalog
+
+        catalog = BloFinCoinCatalog(ttl_seconds=settings.telegram_trade_coin_catalog_ttl_seconds)
     inbound = TradeInstructionInbound(
         settings=settings,
         llm=llm,
+        catalog=catalog,
         store=InstructionStore(session_factory),
         replier=BotApiReplier(settings, chat_id=chat_id),
         recipient=InstructionRecipient(
