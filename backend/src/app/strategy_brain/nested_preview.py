@@ -17,7 +17,7 @@ from app.services.strategy_versioning import StrategyVersioningService
 from app.signal_fusion.errors import StrategyEvaluationPolicyError
 from app.strategy_brain.service import find_template
 
-NESTED_DEMO_MARKETS = ("BTCUSDT", "ETHUSDT", "ZECUSDT", "TAOUSDT", "HYPEUSDT")
+NESTED_DEMO_MARKETS = ("BTCUSDT", "ZECUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT")
 
 
 def preview_nested_subscriptions(

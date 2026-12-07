@@ -262,7 +262,7 @@ class Settings(BaseSettings):
     telegram_conversation_enabled: bool = False
     # Coins an instruction may name (base coin, USDT perpetual on BloFin demo).
     telegram_trade_coins: Annotated[list[str], NoDecode] = Field(
-        default_factory=lambda: ["BTC", "ETH", "SOL", "ZEC", "TAO", "HYPE"]
+        default_factory=lambda: ["BTC", "ZEC", "ETH", "SOL", "XRP"]
     )
     # A1 (docs/plans/2026-12-07-telegram-control-gate.md): also accept every live USDT
     # perpetual BloFin lists (public instruments read on the demo host, cached for
