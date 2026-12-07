@@ -20,6 +20,11 @@ _NEGATED = re.compile(
     r"(?![\w'])|^\W*no\b",
     _I,
 )
+# A condition clause inside an order ("go long SOL if volume does not spike"): its words
+# describe the market, not the owner's intent, so they are left out of the negation check.
+_CONDITION_CLAUSE = re.compile(
+    r"(?<!\w)(?:if|when|whenever|once|unless|as\s+long\s+as|only\s+if)\s+[^,.;!?]*", _I
+)
 # Questions and opinions about a trade are chat, not orders.
 _QUESTION = re.compile(
     r"\?"
@@ -29,13 +34,21 @@ _QUESTION = re.compile(
     r"|(?<!\w)is\s+it\s+(?:a\s+)?(?:good|bad|wise|smart|worth|safe|ok|okay)(?!\w)"
     r"|(?<!\w)(?:good|bad)\s+idea(?!\w)|(?<!\w)worth\s+it(?!\w)"
     r"|(?<!\w)(?:your|any)\s+(?:opinion|view|thoughts?)(?!\w)|(?<!\w)thoughts(?!\w)"
-    r"|^\W*(?:is|are|do(?!\s+it(?!\w))|does|did|why|what|how|when|where|which|who)(?!\w)",
+    # A leading "when"/"if" starts a conditional order ("when BTC hits 98k, short it"), not a
+    # question; a real "when ...?" question is caught by the "?" above.
+    r"|^\W*(?:is|are|do(?!\s+it(?!\w))|does|did|why|what|how|where|which|who)(?!\w)",
     _I,
 )
 _MUSING = re.compile(
     r"(?<!\w)(?:thinking|considering|wondering|wonder|maybe|perhaps|might|tempted|"
     r"hypothetically|planning\s+to|what\s+if|wait|later|hold(?:\s+(?:off|on))?|hang\s+on|"
-    r"let\s+me|not\s+yet|your\s+call|up\s+to\s+you|but|if)(?!\w)",
+    r"let\s+me|not\s+yet|your\s+call|up\s+to\s+you|"
+    # Only hesitant "if"/"but" clauses; a conditional order ("if ETH dips to 3180 and volume
+    # dries up, go long") is an order, not a musing.
+    r"if\s+(?:it|that|this|you|u)\s+(?:looks?|seems?|think|agree|want|like|feel|prefer)|"
+    r"if\s+you\s+(?:can|could)|but\s+(?:not|later|wait|hold|maybe|let)|"
+    # A dangling "if"/"but" with no condition after it ("ok if", "yes but").
+    r"(?:if|but)\W*$)(?!\w)",
     _I,
 )
 _NOT_ALL = re.compile(
@@ -81,7 +94,7 @@ def order_refusal(text: str, *, ignore_not_all: bool = False) -> str | None:
         return "question"
     if _MUSING.search(text):
         return "musing"
-    if _NEGATED.search(text):
+    if _NEGATED.search(_CONDITION_CLAUSE.sub(" ", text)):
         return "negated"
     return None
 

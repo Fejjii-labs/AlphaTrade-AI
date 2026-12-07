@@ -439,3 +439,36 @@ def test_yes_places_exactly_the_stop_shown_even_after_the_price_moved() -> None:
     ok.executor.price = D("1490")
     ok.say("yes", trade(stop=price_stop("1")))
     assert [p.instruction.stop for p in ok.executor.armed] == [D("1477.5")]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "if ETH dips to 3180 and volume dries up, go long, stop 3120",
+        "When BTC hits 98k, short it with a stop at 99.2k",
+        "long ETH at 3180 sl 3120 but only if volume slows",
+        "go long SOL if volume does not spike, stop 141",
+        "if SOL hits 145 tell me",
+        "short HYPE at 40 sl 41.5 if it breaks the low",
+    ],
+)
+def test_conditional_orders_are_orders_not_musings(text: str) -> None:
+    # The owner's core use: a conditional order with no confirmation step.
+    assert order_refusal(text) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("long ETH now sl 1467 if it looks good to you", "musing"),
+        ("long ETH now sl 1467 if you think so", "musing"),
+        ("long ETH now sl 1467 but not yet", "musing"),
+        ("not now, but long ETH later", "musing"),
+        ("don't long ETH", "negated"),
+        ("no, not that", "negated"),
+        ("when should I long ETH?", "question"),
+        ("what if ETH dumps", "musing"),
+    ],
+)
+def test_real_hesitation_is_still_refused(text: str, kind: str) -> None:
+    assert order_refusal(text) is not None
