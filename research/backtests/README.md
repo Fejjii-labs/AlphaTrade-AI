@@ -130,7 +130,6 @@ Signals come from `sfp_nested_study.py` as above, on BTC, ETH and ZEC data from 
 
 ## SOL and XRP check (`solxrp_*.py`)
 
-Results: `docs/strategies/sol_xrp_backtest_2026-12-07.md`. Wrappers around the scripts above (none of them edited): `solxrp_signals.py` adds the SOL/XRP tick sizes and runs the detectors (Nested, SFP, D-line 1h); `solxrp_simulate.py` runs `bt3y_simulate.py` with the live exits only; `solxrp_analyze.py` prints per-coin and per-year R tables with the live filters (D-line stop >= 1.5
-## SOL and XRP check (`solxrp_*.py`)
-
 Results: `docs/strategies/sol_xrp_backtest_2026-12-07.md`. Wrappers around the scripts above (none of them edited): `solxrp_signals.py` adds the SOL/XRP tick sizes and runs the detectors (Nested, SFP, D-line 1h); `solxrp_simulate.py` runs `bt3y_simulate.py` with the live exits only; `solxrp_analyze.py` prints per-coin and per-year R tables with the live filters (D-line stop >= 1.5%, Nested N2+, Nested 15m with the 4h trend). Commands are in section 5 of the report.
+
+The same three scripts screened the candidate coins BNB, DOGE, LINK, AVAX, ADA and SUI on 8 Dec (their tick sizes were added to `solxrp_signals.py` and `solxrp_simulate.py`; pass the symbols to `solxrp_analyze.py`). Results: `docs/strategies/new_coins_backtest_2026-12-08.md`.
