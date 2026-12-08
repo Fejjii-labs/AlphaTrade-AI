@@ -210,6 +210,15 @@ only (not `id` or `hypothesis`).
 | `entry` | entry extension. `{"max_break_distance_r": 0.5, "beyond": "skip"}`: skip a trade whose confirmation candle closed more than that many R past the break level. `{"max_break_distance_r": 0.5, "beyond": "retest", "retest_bars": 4}`: for such a trade, a limit entry at the break level that rests for `retest_bars` trigger candles (1-24); no fill = no trade; the ladder is rebuilt from the fill, the maker fee and no slippage apply to the entry, R is measured on the new risk |
 | `planned_reward` | entry extension. `{"reference": "next_level"}`: a signal the live 1:1 check refused is taken, with its first-level ladder unchanged, when the check passes with the next level in place of the first-level TP2 |
 
+| `tp3_cap_r` | owner-confirmed exit study of 8 Dec 2026 (`PREREG_exit_study_2026-12-08.md`). A number of R (0.5-20): on the trade's own ladder TP3 sits at the nearer of its level and that many R from the entry (nearest tick), never before TP2 (TP2 already beyond the cap = TP3 fills with TP2). Ladders without TP3 unchanged |
+| `filters.max_stop_pct` | 8 Dec study. Skip a trade whose stop is more than this percent of the entry away |
+| `filters.trend_4h` (scoped) | 8 Dec study. `{"families":[...],"timeframes":[...]}`: the 4h-trend filter for those families and timeframes only (`true` keeps meaning every trade) |
+| `limit_entry` | 8 Dec study. `{"price":"signal_close","until":"signal_expiry","families":["nested"]}`: a resting limit at the confirmation candle's close (the detector's entry) instead of the market entry, from the market-entry time until the detector's `expires_at` (impulse candle close + 24 trigger candles); fills only in a minute that trades strictly through it (no fill = no trade); maker fee, no entry slippage, ladder rebuilt from the fill. Reads the entry detail companion |
+
+The 8 Dec options need the trade's own ladder, do not combine with each other or with the entry
+extension, and are in the normalized candidate only when used (earlier hashes unchanged;
+`tests/test_exit_study_2026_12_08.py`).
+
 The three entry-extension options need the trade's own ladder (no `tp`, `legs`, `tp1_shift` or
 `stop.fractions`) and do not combine with each other. A key is in the normalized candidate only
 when used, so the hash of every earlier candidate is unchanged. They do not apply to live demo
