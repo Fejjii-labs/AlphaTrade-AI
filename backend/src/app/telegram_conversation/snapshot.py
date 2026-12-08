@@ -24,6 +24,7 @@ _MAX_ITEMS = 12
 
 PositionsSource = Callable[[], list[dict[str, Any]]]
 HoldSource = Callable[[], str | None]
+AccountSource = Callable[[], dict[str, Any]]
 
 
 @dataclass(slots=True)
@@ -48,6 +49,9 @@ class Snapshot:
             )
         if not armed and not trades:
             lines.append("Nothing armed and no open trades.")
+        account = self.data.get("account") or {}
+        if account.get("practice_account_equity_usd"):
+            lines.append(f"Practice account equity: ${account['practice_account_equity_usd']}")
         if self.data.get("kill_switch"):
             lines.append("The kill switch is on: no new entries.")
         if self.data.get("daily_loss_limit_reached"):
@@ -63,11 +67,13 @@ class SnapshotBuilder:
         clock: Callable[[], datetime],
         positions: PositionsSource | None = None,
         hold_reason: HoldSource | None = None,
+        account: AccountSource | None = None,
     ) -> None:
         self._services = services
         self._clock = clock
         self._positions = positions
         self._hold_reason = hold_reason
+        self._account = account
 
     def build(self, mentioned: set[str]) -> Snapshot:
         services = self._services
@@ -114,4 +120,12 @@ class SnapshotBuilder:
                 logger.warning("telegram_conversation_snapshot_hold_failed", exc_info=True)
         data["kill_switch"] = hold == "kill_switch"
         data["daily_loss_limit_reached"] = hold == "daily_loss_lock"
+        if self._account is not None:
+            try:
+                account = self._account()
+            except Exception:
+                logger.warning("telegram_conversation_snapshot_account_failed", exc_info=True)
+                account = {}
+            if account:
+                data["account"] = account
         return Snapshot(data)

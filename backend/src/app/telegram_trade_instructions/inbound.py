@@ -869,6 +869,8 @@ class TradeInstructionInbound:
             instruction_id, state=state, reason=(result.reason or state)[:80], finished_at=now
         )
         text = result.message or "Nothing was sent."
+        if text.startswith("Not sent: "):  # one prefix, not "Not armed: Not sent: ..."
+            return _Reply(f"Not placed: {text.removeprefix('Not sent: ')}")
         return _Reply(f"Not armed: {text}")
 
     def executor_event(self, instruction_id: UUID, result: ArmResult, reason: str) -> None:
