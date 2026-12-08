@@ -22157,6 +22157,13 @@
             "title": "Trade Count",
             "type": "integer"
           },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/JournalDashboardDayTrade"
+            },
+            "title": "Trades",
+            "type": "array"
+          },
           "win_rate": {
             "anyOf": [
               {
@@ -22181,6 +22188,88 @@
           "breakeven"
         ],
         "title": "JournalDashboardDay",
+        "type": "object"
+      },
+      "JournalDashboardDayTrade": {
+        "additionalProperties": false,
+        "description": "One closed trade on a calendar day, for the day's hover list.",
+        "properties": {
+          "coin": {
+            "title": "Coin",
+            "type": "string"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "exit_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Reason"
+          },
+          "net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
+          },
+          "r_multiple": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "R Multiple"
+          },
+          "result": {
+            "title": "Result",
+            "type": "string"
+          },
+          "strategy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "trade_id": {
+            "format": "uuid",
+            "title": "Trade Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_id",
+          "coin",
+          "direction",
+          "timeframe",
+          "result"
+        ],
+        "title": "JournalDashboardDayTrade",
         "type": "object"
       },
       "JournalDashboardFilters": {
