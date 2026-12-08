@@ -12,7 +12,7 @@
 <img alt="Research: pre-registered, unseen data" src="https://img.shields.io/badge/research-pre--registered%20%7C%20unseen%20data-64748B">
 </p>
 
-<p align="center"><b>An AI trading copilot I designed, built and run end to end.<br>An autonomous bot trades my strategies on a demo account, my real trades are mirrored read-only, an AI agent learns how I trade,<br>a Telegram co-pilot answers me in plain words, and a nightly research lab tests every new rule idea before it can reach the bot.</b></p>
+<p align="center"><b>An AI trading copilot I designed, built and run end to end, in one app: trading, journal, strategies, research and real-time tracking.<br>An autonomous bot trades my strategies on a demo account, my real trades are mirrored read-only, an AI agent learns how I trade,<br>a Telegram co-pilot answers me in plain words, and a nightly research lab tests every new rule idea before it can reach the bot.</b></p>
 
 <p align="center"><b>35</b> rule ideas tested &nbsp;·&nbsp; <b>0</b> passed so far &nbsp;·&nbsp; locked unseen data <b>never opened</b> &nbsp;·&nbsp; <b>44,000+</b> backtested setups</p>
 
