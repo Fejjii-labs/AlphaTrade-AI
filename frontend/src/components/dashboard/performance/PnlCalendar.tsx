@@ -1,8 +1,9 @@
 import { ChevronLeft, ChevronRight, RotateCcw } from "lucide-react";
+import Link from "next/link";
 
 import { Skeleton } from "@/components/ui/skeleton";
 
-import type { JournalDashboardDay, JournalDashboardSummary } from "@/lib/api/types";
+import type { JournalDashboardDay, JournalDashboardDayTrade, JournalDashboardSummary } from "@/lib/api/types";
 import { formatCount, formatMonetary, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -34,16 +35,75 @@ const valueTone = {
 const NAV_BUTTON =
   "inline-flex h-11 items-center justify-center rounded-control text-text-secondary hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:h-9";
 
+function signedR(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n).toFixed(2)}R`;
+}
+
+/** The day's trades on hover or keyboard focus: coin, side, strategy, P&L and R. */
+function DayTrades({
+  date,
+  trades,
+  alignRight,
+}: {
+  date: string;
+  trades: JournalDashboardDayTrade[];
+  alignRight: boolean;
+}) {
+  return (
+    <div
+      role="tooltip"
+      data-testid={`calendar-day-trades-${date}`}
+      className={cn(
+        "absolute top-full z-30 mt-1 hidden w-64 rounded-card border border-border bg-surface-1 p-2 text-left shadow-lg group-hover:block group-focus-within:block",
+        alignRight ? "right-0" : "left-0",
+      )}
+    >
+      <p className="mb-1 text-[11px] text-text-muted">{date}</p>
+      <ul className="space-y-1">
+        {trades.map((trade) => {
+          const tone = pnlTone(trade.net_pnl ?? null);
+          const r = signedR(trade.r_multiple);
+          return (
+            <li key={trade.trade_id} className="text-xs">
+              <Link
+                href={`/journal?trade_id=${encodeURIComponent(trade.trade_id)}`}
+                className="flex items-baseline justify-between gap-2 rounded-control px-1 py-0.5 hover:bg-surface-2"
+              >
+                <span className="min-w-0 truncate text-text-primary">
+                  {trade.coin} {trade.direction === "short" ? "short" : "long"}
+                  <span className="text-text-muted">
+                    {" · "}
+                    {[trade.strategy, trade.timeframe].filter(Boolean).join(" ")}
+                  </span>
+                </span>
+                <span className={cn("shrink-0 font-data", valueTone[tone])}>
+                  {trade.net_pnl === null || trade.net_pnl === undefined ? "pending" : formatMonetary(trade.net_pnl)}
+                  {r ? <span className="text-text-muted"> · {r}</span> : null}
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 function DayCell({
   date,
   day,
   isToday,
   loading,
+  alignRight = false,
 }: {
   date: string;
   day: JournalDashboardDay | undefined;
   isToday: boolean;
   loading: boolean;
+  alignRight?: boolean;
 }) {
   const dayNumber = Number(date.slice(8));
   const todayRing = isToday ? "ring-2 ring-accent ring-offset-1 ring-offset-surface-1" : "";
@@ -79,16 +139,18 @@ function DayCell({
   const label = `${date}${todaySuffix}: ${netText}${pending && !allPending ? " (some P&L pending from BloFin)" : ""}, ${
     day.trade_count
   } trade${day.trade_count === 1 ? "" : "s"}, win ${formatPercent(day.win_rate, 0)}`;
+  const trades = day.trades ?? [];
   return (
-    <div
-      role="cell"
-      className={cn(
-        "flex min-h-[56px] min-w-0 flex-col overflow-hidden rounded-control border p-0.5 text-center sm:min-h-[84px] sm:p-1.5",
-        cellTone[tone],
-        todayRing,
-      )}
-      title={label}
-      aria-label={label}
+    <div role="cell" className="group relative min-w-0">
+      <div
+        tabIndex={trades.length ? 0 : undefined}
+        className={cn(
+          "flex h-full min-h-[56px] min-w-0 flex-col overflow-hidden rounded-control border p-0.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:min-h-[84px] sm:p-1.5",
+          cellTone[tone],
+          todayRing,
+        )}
+        title={trades.length ? undefined : label}
+        aria-label={label}
       aria-current={isToday ? "date" : undefined}
       data-testid={`calendar-day-${date}`}
       data-tone={tone}
@@ -111,6 +173,8 @@ function DayCell({
       <span className="hidden text-[11px] text-text-muted sm:block">
         {formatPercent(day.win_rate, 0)}
       </span>
+      </div>
+      {trades.length ? <DayTrades date={date} trades={trades} alignRight={alignRight} /> : null}
     </div>
   );
 }
@@ -258,6 +322,7 @@ export function PnlCalendar({
                   day={byDate.get(date)}
                   isToday={date === todayIso}
                   loading={loading}
+                  alignRight={index >= 4}
                 />
               ) : (
                 <div key={`blank-${week.index}-${index}`} role="cell" />
