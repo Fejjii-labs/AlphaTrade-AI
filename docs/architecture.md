@@ -262,6 +262,27 @@ flowchart LR
 - **Storage limits:** unsent uploads are deleted after 24 hours, and each user has a byte quota.
 - **No orders:** the Agent never places or changes an order, a strategy or a setting.
 
+## Telegram co-pilot
+
+The owner chat on Telegram is a second interface to the same system, not a separate bot with its own authority.
+
+```mermaid
+flowchart LR
+  M(["My message<br/>plain words"]) --> P{"Grammar first,<br/>then LLM intent"}
+  P -->|question| Q["Read-only answers<br/>account · trades · 30-day strategy results"]
+  P -->|alert| A["Market alert<br/>price · volume · levels<br/>notify only"]
+  P -->|control| C["Watchlist / per-coin strategy<br/>with Undo"]
+  P -->|instruction| I["Demo trade plan<br/>same risk checks as the bot"]
+  I --> R{"Risk checks<br/>kill switch · caps · daily stop"}
+  R -->|allowed| D["BloFin demo"]
+  R -->|refused| X["Refused, reason sent"]
+```
+
+- A message is read by a strict grammar first. The language model is used only to understand free-form questions, and every system prompt it gets is versioned and fingerprinted.
+- Questions are answered from the database, read-only.
+- Instructions build the same immutable plan and pass the same risk checks as the bot's own trades, on the demo account only. Each step is behind its own switch.
+- Real money is refused here exactly as everywhere else.
+
 ## Operations
 
 - **Health check:**

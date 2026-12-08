@@ -8,18 +8,18 @@
 <img alt="AI agents" src="https://img.shields.io/badge/AI%20agents-RAG%20%7C%20vision%20%7C%20memory-8B5CF6">
 <img alt="Agentic engineering" src="https://img.shields.io/badge/agentic-engineering-F97316">
 <img alt="Evals" src="https://img.shields.io/badge/evals-agent%20%7C%20RAG%20%7C%20guardrails-10B981">
-<img alt="Telegram" src="https://img.shields.io/badge/Telegram-real--time%20alerts-26A5E4?logo=telegram&logoColor=white">
+<img alt="Telegram" src="https://img.shields.io/badge/Telegram-co--pilot%20%7C%20real--time%20alerts-26A5E4?logo=telegram&logoColor=white">
 <img alt="Research: pre-registered, unseen data" src="https://img.shields.io/badge/research-pre--registered%20%7C%20unseen%20data-64748B">
 </p>
 
-<p align="center"><b>An AI trading copilot I designed, built and run end to end.<br>An autonomous bot trades my strategies on a demo account, my real trades are mirrored read-only, an AI agent learns how I trade,<br>and a nightly research lab tests every new rule idea before it can reach the bot.</b></p>
+<p align="center"><b>An AI trading copilot I designed, built and run end to end.<br>An autonomous bot trades my strategies on a demo account, my real trades are mirrored read-only, an AI agent learns how I trade,<br>a Telegram co-pilot answers me in plain words, and a nightly research lab tests every new rule idea before it can reach the bot.</b></p>
 
-<p align="center"><b>31</b> rule ideas tested &nbsp;·&nbsp; <b>0</b> passed so far &nbsp;·&nbsp; locked unseen data <b>never opened</b> &nbsp;·&nbsp; <b>44,000+</b> backtested setups</p>
+<p align="center"><b>35</b> rule ideas tested &nbsp;·&nbsp; <b>0</b> passed so far &nbsp;·&nbsp; locked unseen data <b>never opened</b> &nbsp;·&nbsp; <b>44,000+</b> backtested setups</p>
 
 > [!NOTE]
 > This is the **public showcase** of AlphaTrade AI. The source code is private. **Code access is available on request** for interviews and technical reviews: reach out on LinkedIn.
 
-<p align="center"><a href="https://alpha-trade-ai-eight.vercel.app/login"><b>👉 Try the live demo</b></a> &nbsp;·&nbsp; click <b>Try the demo</b> on the sign-in page. No account needed.</p>
+<p align="center"><a href="https://alphatrade.sofienfejji.com/login"><b>👉 Try the live demo</b></a> &nbsp;·&nbsp; click <b>Try the demo</b> on the sign-in page. No account needed.</p>
 
 ---
 
@@ -38,6 +38,7 @@ I used to trade on gut feeling. Early wins, then the market took them back. The 
 | --- | --- | --- |
 | ⏱️ **Screen time** | Hours a day watching charts | The bot watches **5 markets on several timeframes, 24/7**. I only react to Telegram messages |
 | 📲 **Staying informed** | Checking charts and the exchange all day | A Telegram message when a trade opens or closes, and **the moment a take-profit step fills or the stop moves**, with the P&L locked in and what is left |
+| 💬 **Asking questions** | Opening the app and digging through tabs | A **Telegram co-pilot**: I ask "how are my strategies doing this month?" or "tell me when SOL hits 145" in plain words, and it answers from my own data |
 | 🧭 **Discipline** | Rules bent in the moment | **Every rule checked on every trade.** A setup that fails a check is skipped, with the reason recorded |
 | 🛡️ **Risk** | Decided by feel | Fixed risk per trade, a daily loss lock, an account equity stop and a kill switch |
 | 📓 **Journaling** | Rarely, and only the good trades | **100% automatic**, bot and real money, with the exchange's own figures. 398 real-money trades imported since September, with no manual entry |
@@ -102,7 +103,8 @@ flowchart LR
   BOT --> EX
   BOT -->|read-only| LV
   BOT --> TG
-  TG -->|"Take / Skip"| BOT
+  TG -->|"Take / Skip · questions<br/>alerts · instructions"| BOT
+  BOT -.->|co-pilot answers| AG
 ```
 
 </details>
@@ -113,7 +115,6 @@ flowchart LR
 - 46 strategy versions from three families: D-line breakouts, Nested trend continuation and SFP (swing failure).
 - The entry and the stop are placed together. Profits are taken in steps, with a trailing runner.
 - Take-profit orders **rest on the exchange**, so a quick wick fills them. A backup stop is held there too.
-- **Close now / Close all** buttons let me exit a demo trade by hand at any time.
 - Strategies, markets, timeframes and settings change **in the app**, with no code and no redeploy.
 
 **✋ Real-money trades, mirrored read-only**
@@ -131,16 +132,23 @@ flowchart LR
 **📓 Journal and analytics**
 - Every trade journaled with an **automatic post-trade review**.
 - A **weekly loss review** that explains what went wrong in each losing or break-even bot trade.
-- Dashboard KPIs, a P&L calendar, an equity curve and stats by strategy, market, timeframe and source.
+- Dashboard KPIs, a P&L calendar (hover a day to see its trades), an equity curve and stats by strategy, market, timeframe and source.
+- Installable on the phone's home screen like an app.
 
-**📲 Telegram**
+**💬 Telegram co-pilot**
+- **Plain-language chat** with the system: account size, recent trades and each strategy's last 30 days, answered from my own data.
+- **Market alerts** in a sentence: price levels, volume spikes, support and resistance. Notify only, they never trade.
+- **Watchlist and strategy control** from the chat ("watch SOL instead of TAO", "turn off Nested on XRP"), each with an **Undo** button.
+- **Trade instructions for the demo account** in plain words ("long ETH at 2,850, stop 2,790"), with optional conditions on volume, funding or open interest. Built behind switches and being turned on step by step. Real money stays refused.
+
+**📲 Telegram alerts**
 - Trade opened and closed, with $ P&L and R.
 - **Instant updates** when a take-profit step fills or the stop moves.
 - A daily summary, the weekly loss review and a monthly review with lessons.
 - One-tap **Take / Skip** ratings that feed the agent's trading profile.
 - Each message can be switched off. Safety alerts are always on.
 
-**👀 [Try the demo](https://alpha-trade-ai-eight.vercel.app/login)**
+**👀 [Try the demo](https://alphatrade.sofienfejji.com/login)**
 - A **guest mode** gives each visitor their own sandbox with sample data. My real data is never shown.
 - The demo is for getting a feel for the app and its features. The **AI agent chat is switched off in the demo** for security and cost reasons; the screenshots below show it at work.
 
@@ -206,16 +214,17 @@ flowchart LR
 
 | Ideas tested | Runs | Passed | Locked holdout opened |
 | :---: | :---: | :---: | :---: |
-| **31** | **52** | **0** | **Never** |
+| **35** | **56** | **0** | **Never** |
 
 ![Every idea tested so far: gain per trade vs the live rules with 95% intervals, none above the +0.05R pass line](docs/research/research-results.svg)
-<sub>Real results from the lab's leaderboard (development set, 3 bps slippage, latest run per idea), as of 6 Dec 2026.</sub>
+<sub>Real results from the lab's leaderboard (development set, 3 bps slippage, latest run per idea), as of 7 Dec 2026.</sub>
 
 > [!TIP]
 > **Honest negatives: what failed, and what it taught me**
 > - **Break-even after the first target** made results worse, not better.
 > - **Runner variants** (different trails, time stops, bigger or smaller legs) and **five stop-after-TP1 variants** all failed.
 > - **Structure-based stops** were rarely usable: a usable swing existed at only 26 of 427 first-target fills.
+> - **New coins are tested before they trade.** When SOL and XRP joined the watchlist, the live strategies were backtested on three years of their history, with the bar set before the results were read. None earned "keep"; only Nested 1h is worth watching.
 > - **The lesson:** about 7 in 10 losing Nested trades never reach the first target. The exits are not the weak point, so the work moved to **entries**.
 >
 > A rule I can't prove stays out of the bot. Rejecting ideas is the system working.
@@ -230,7 +239,7 @@ flowchart LR
 | **Audits** | Independent code and safety audits. The latest, on 1 Dec 2026, found 0 critical issues, and the top items were fixed within a day |
 | **Safety** | **The bot can never trade real money.** That is refused in five independent layers. My real account is reached only through a separate client that can read, never trade. An account-level daily loss stop and a kill switch sit on top |
 | **Data protection** | Trade history is append-only, protected in the database itself. A migration guard fails CI if a schema change would drop data. Each demo visitor gets an isolated sandbox that is cleaned up automatically. Two-factor sign-in |
-| **Reliability** | 24/7 health monitoring with Telegram paging and automatic recovery. Only one worker can trade at a time |
+| **Reliability** | 24/7 health monitoring with Telegram paging and automatic recovery. If the main market-data source blocks requests, the bot switches to a backup source on its own and shows which one it reads. Only one worker can trade at a time |
 | **Traceability** | Every trade is linked from market data to setup, plan, order, fills and review. Every AI system prompt is versioned and fingerprinted (SHA-256), so each answer can be traced to the exact instructions it got |
 
 ## Tech stack
@@ -247,7 +256,7 @@ flowchart LR
 ## What's next
 
 - **Better entries.** The research loop showed most losing trades never reach the first target, so entries come first.
-- **Planned, not built yet:** telling the bot from Telegram to take a trade at my levels, with volume and momentum checks.
+- **Telegram trade instructions on the demo account:** built, and being switched on step by step.
 - **Rebuild the fast Nested timeframes** from my hand-marked charts, then re-test them on unseen data.
 - **More demo evidence** for each strategy, and smarter runner exits, tested the same way before they go live.
 - **Real money for the bot**, only once the stats validate each strategy.
