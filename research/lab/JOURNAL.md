@@ -361,3 +361,20 @@ Note: First year +23.0R, second year -8.7R; it also costs D-line -6.8R. It remov
 
 (Holdout trials so far: 0. Dev trials: 50 = 34 distinct candidates; 24 on dev v2.)
 Harness note (not fixed; agents do not edit tests or harness files): `research/lab/tests/test_entry_extension.py::test_the_planned_reward_check_is_the_live_one_at_the_lines_the_build_cites` fails, on `main` too, before tonight's files: `services/governed_blofin_demo.py:1688` no longer holds `planned_reward_risk(revised)`, so the live line `build_entry.py` cites has moved. It does not affect tonight's runs (no entry option used). The maintainer should update the citation.
+
+## 2026-12-07 Nightly loop: coins, on dev v2 (`ceb1939b66e6`, config `70c8b0e23495`)
+Pre-registered and pushed before any run (`docs/strategies/research_loop_2026-12-07.md`, branch
+`claude/research-loop-2026-12-07`). Dev v2 rebuilt from the public archive; the build printed the
+registered fingerprint. Owner ideas: none tonight (0 in the export), so N = 3; one candidate
+used, `skip-coins-zec-hype` (skip ZECUSDT and HYPEUSDT), expected about +0.039R per trade,
+below the bar. Slots 2 and 3 left unused: no other group the harness can filter lost more than
+about 20R on dev v2, and a skip filter's result is that arithmetic (reasons in the doc).
+
+## 2026-12-07 skip-coins-zec-hype (7609d57d2ac9)
+Hypothesis: see candidates/skip-coins-zec-hype.json (skip every trade on ZECUSDT and HYPEUSDT)
+Dev: +0.039 R per trade [-0.018, +0.096], periods better 2/2, passed no; trades 791->517, losers skipped 185 (+187.7R), winners skipped 89 (-156.6R)
+Holdout: not run (did not pass dev)
+Note: Exactly the pre-registered arithmetic (+31.1R: HYPE +18.6, ZEC +12.5); better in both years (+15.8 / +15.2) and max drawdown 37.5R -> 24.3R, but it drops 35% of the trades and stays under the bar. The gain sits in Nested 30m (+30.7R). The strongest setup-selection result on v2 so far and still not a pass; with HYPE only in year 2 it is not a lead for a rule, at most an owner decision to watch on the demo.
+
+(Holdout trials so far: 0. Dev trials: 51 = 35 distinct candidates; 25 on dev v2.)
+Harness note (unchanged from 6 Dec, not fixed; agents do not edit tests): `test_entry_extension.py::test_the_planned_reward_check_is_the_live_one_at_the_lines_the_build_cites` still fails (201 passed, 1 skipped, 1 failed); the cited live line moved. Tonight's run uses no entry option.

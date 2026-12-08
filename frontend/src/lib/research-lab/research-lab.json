@@ -1,6 +1,6 @@
 {
   "source": "research/lab/leaderboard.csv",
-  "updated": "2026-12-06T22:33:24Z",
+  "updated": "2026-12-07T22:08:34Z",
   "passRule": {
     "primarySlippageBps": 3,
     "slippageBps": [
@@ -38,6 +38,34 @@
     "baselineVersion": 2
   },
   "runs": [
+    {
+      "key": "55:skip-coins-zec-hype:dev",
+      "timestamp": "2026-12-07T22:08:34Z",
+      "title": "Skip coins zec hype",
+      "hypothesis": "ZEC and HYPE lost money on both trade-set versions (v1 -0.110 and -0.302 R per trade, v2 -0.057 and -0.332), so skipping every trade on these two coins should remove a losing pocket without touching the coins that make money.",
+      "set": "dev",
+      "setVersion": 2,
+      "baselineVersion": 2,
+      "slippageBps": 3,
+      "trades": 791,
+      "tradesTaken": 517,
+      "rPerTradeBase": 0.00536,
+      "rPerTradeCandidate": 0.04464,
+      "diff": 0.03928,
+      "ciLow": -0.01782,
+      "ciHigh": 0.09638,
+      "losersFixed": 185,
+      "winnersBroken": 89,
+      "periodsBetter": 2,
+      "periodsTotal": 2,
+      "passed": false,
+      "fingerprint": "7609d57d",
+      "ideaIds": [],
+      "detail": {
+        "file": "1d2d8e2a0d04_dev.json",
+        "trades": true
+      }
+    },
     {
       "key": "54:filter-vol-max-67:dev",
       "timestamp": "2026-12-06T22:33:24Z",
