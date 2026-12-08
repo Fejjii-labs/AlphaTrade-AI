@@ -1,0 +1,5 @@
+{
+  "id": "legs-tp1-33",
+  "hypothesis": "Owner exit study (f), 8 Dec 2026: close 33% at TP1 (same levels and stop) and keep the 50:20:15 proportions of TP2, TP3 and the runner in the remaining 67% (39.41/15.76/11.83), so trades that fill TP1 and then return to the stop lose less.",
+  "legs": [0.33, 0.3941, 0.1576]
+}
