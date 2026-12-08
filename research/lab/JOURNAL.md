@@ -378,3 +378,73 @@ Note: Exactly the pre-registered arithmetic (+31.1R: HYPE +18.6, ZEC +12.5); bet
 
 (Holdout trials so far: 0. Dev trials: 51 = 35 distinct candidates; 25 on dev v2.)
 Harness note (unchanged from 6 Dec, not fixed; agents do not edit tests): `test_entry_extension.py::test_the_planned_reward_check_is_the_live_one_at_the_lines_the_build_cites` still fails (201 passed, 1 skipped, 1 failed); the cited live line moved. Tonight's run uses no entry option.
+
+## 2026-12-08 Nightly loop: owner exit study and entry ideas, on dev v2 (`ceb1939b66e6`, config `70c8b0e23495`)
+Owner-confirmed one-off (Sofien, 7 and 8 Dec), pre-registered and pushed before any run
+(`PREREG_exit_study_2026-12-08.md`, commit `c708bef` on `claude/research-loop-2026-12-08`). Dev v2
+rebuilt from the public archive (the build printed `ceb1939b66e6`); companions rebuilt
+(`0482c9fc6b34`, `6f09cac1c2ff`). Owner ideas from the app: none (export: 0), so no idea links or
+outcomes. Harness extended for the study in its own commit (`343323e`: `tp3_cap_r`,
+`filters.max_stop_pct`, scoped `filters.trend_4h`, `limit_entry`), unit-tested; every stored dev v2
+result reproduced exactly before the runs. N = 11: ten slots used (b answered by an existing row,
+nine new candidates), slot 11 left unused. Item d) is a descriptive report
+(`results/excursion_dev_v2.md`); the c) splits were read from it before any run.
+
+## 2026-12-08 tp3-cap-3r (bd187b0b5db8)
+Hypothesis: see candidates/tp3-cap-3r.json (TP3 at the nearer of its level and 3R, never before TP2)
+Dev: -0.012 R per trade [-0.027, +0.003], periods better 0/2, passed no; trades 791->791, losers fixed 0, winners broken 40 (-18.0R)
+Holdout: not run (did not pass dev)
+Note: Banking TP3 earlier helps no loser (none of them reach TP2) and cuts winners whose TP3 level was further; worse in both years and both families. Keep TP3 at its level.
+
+## 2026-12-08 stop-be-after-tp2 (7304a45b2eae), owner item b: not re-run
+Already on the leaderboard on dev v2 under the current config (2026-12-05, `results/97327b8e1609_dev.json`): -0.007 R per trade [-0.020, +0.005], -5.9R, year 1 -5.4R, year 2 -0.4R, failed dev. Same hash on the same set: re-running adds a trial and cannot change it. It is not a stop-after-TP1 variant (the stop moves only once TP2 filled), but it is this rule exactly (break-even = entry plus the round-trip fee).
+
+## 2026-12-08 legs-15-35-35-15 (a80ece5352f7)
+Hypothesis: see candidates/legs-15-35-35-15.json (15 points from TP2 to TP3)
+Dev: +0.011 R per trade [+0.001, +0.020], periods better 2/2, passed no; trades 791->791, winners broken 41 (-11.4R)
+Holdout: not run (did not pass dev)
+Note: Small and steady (+3.3 / +5.0R, both families); the leg split alone moves little because losers never reach TP2.
+
+## 2026-12-08 legs-15-40-20-25 (ace11bb74c3f)
+Hypothesis: see candidates/legs-15-40-20-25.json (10 points from TP2 to the runner)
+Dev: +0.048 R per trade [+0.009, +0.086], periods better 2/2, passed no; trades 791->611, losers fixed 116 (+118.8R), winners broken 201 (-97.4R)
+Holdout: not run (did not pass dev)
+Note: Just under the bar, and the gain is not the split: the live 1:1 planned-reward check (an unpriced runner counts zero) refuses 180 trades under this ladder, and those trades lost 36.4R; on the 611 trades still taken the split changes about +1R. A lead for a planned-reward filter, to be pre-registered on its own, not for a bigger runner.
+
+## 2026-12-08 legs-10-40-30-20 (12afe2e45067)
+Hypothesis: see candidates/legs-10-40-30-20.json (weight from TP1/TP2 to TP3 and the runner)
+Dev: +0.018 R per trade [+0.001, +0.035], periods better 2/2, passed no; trades 791->767 (24 refused by the planned-reward check, +4.5R), 242 winners improved (+32.8R), 136 losers worse (-12.7R)
+Holdout: not run (did not pass dev)
+Note: The only split whose gain comes from the legs themselves (+9.5R on the taken trades), but far from the bar; year 1 only +1.6R.
+
+## 2026-12-08 skip-stop-over-3pct (debb462680a1)
+Hypothesis: see candidates/skip-stop-over-3pct.json (skip stops more than 3% from the entry)
+Dev: +0.005 R per trade [-0.038, +0.048], periods better 2/2, passed no; trades 791->602, losers skipped 118 (+113.5R), winners skipped 71 (-109.3R)
+Holdout: not run (did not pass dev)
+Note: On dev v2 the 189 far-stop trades are about break-even (-4.2R), unlike the 3-year screen where they lost 356R; D-line gains +6.8R, Nested loses -2.7R. The screen finding does not carry over to the trade set the live entry rules produce (v2 already requires a D-line stop of at least 1.5%, and the 1:1 check). Avoid.
+
+## 2026-12-08 legs-tp1-33 (762ce8bb3c45)
+Hypothesis: see candidates/legs-tp1-33.json (TP1 33%, TP2/TP3/runner 50:20:15 of the rest)
+Dev: +0.029 R per trade [-0.005, +0.063], periods better 2/2, passed no; trades 791->664 (127 refused by the planned-reward check), losers fixed 201 (+128.1R), winners broken 272 (-106.0R)
+Holdout: not run (did not pass dev)
+Note: The refused trades account for +40.1R; on the 664 trades taken the bigger TP1 costs about -17R. A bigger TP1 share does not help by itself.
+
+## 2026-12-08 legs-tp1-50 (1afdef9cfaf5)
+Hypothesis: see candidates/legs-tp1-50.json (TP1 50%, TP2/TP3/runner 50:20:15 of the rest)
+Dev: +0.005 R per trade [-0.050, +0.060], periods better 1/2, passed no; trades 791->511 (280 refused by the planned-reward check), losers fixed 260 (+236.3R), winners broken 275 (-233.9R)
+Holdout: not run (did not pass dev)
+Note: Same pattern, stronger: the refusals give +32.5R, the 50% TP1 costs about -28R on the trades taken; year 2 -4.3R. Avoid.
+
+## 2026-12-08 trend-4h-n30-n1h-dline (09639b83dcb3)
+Hypothesis: see candidates/trend-4h-n30-n1h-dline.json (4h trend on Nested 30m, 1h and D-line)
+Dev: -0.010 R per trade [-0.065, +0.044], periods better 1/2, passed no; trades 791->598, losers skipped 121 (+124.0R), winners skipped 72 (-132.3R)
+Holdout: not run (did not pass dev)
+Note: Costs D-line -19.2R (63 counter-trend D-line trades were good), helps Nested +10.8R; year 2 -12.8R. Counter-trend trades are not worse on this set (as `losers_dev_v2.md` showed). Avoid for D-line; Nested alone would be a different, post-hoc candidate.
+
+## 2026-12-08 nested-limit-signal-close (dcc72ca1ef14)
+Hypothesis: see candidates/nested-limit-signal-close.json (Nested limit at the signal close until the signal expires, maker fee)
+Dev: +0.022 R per trade [+0.008, +0.036], periods better 2/2, passed no; trades 791->783 (5 never filled, 3 failed the live checks after the rebuild), 399 losers lose less (+19.0R), winners broken 6 (-12.0R), 241 winners improved (+10.7R)
+Holdout: not run (did not pass dev)
+Note: The cleanest result tonight: interval above zero, better in both years and on every coin and Nested timeframe, max drawdown 37.5R -> 30.5R; it is about the fee and slippage saving and stays below the bar. 642 of 647 Nested trades fill (most dip through the signal close); the 8 trades not taken include 6 winners (-12.0R), the expected adverse selection of a limit. It assumes every touch-through fills (no queue); a demo check of real limit fills would be the next step, not a rule change.
+
+(Holdout trials so far: 0. Dev trials: 60 = 44 distinct candidates; 34 on dev v2.)

@@ -28,8 +28,8 @@ LIMIT = {"price": "signal_close", "until": "signal_expiry", "families": ["nested
 
 
 def test_every_candidate_on_the_leaderboard_keeps_its_hash_and_carries_no_new_key():
-    rows = store.read_leaderboard(os.path.join(LAB, "leaderboard.csv"))[:57]  # every row before 8 Dec
-    assert len(rows) == 56 or len(rows) == 57
+    rows = store.read_leaderboard(os.path.join(LAB, "leaderboard.csv"))[:56]  # every row before 8 Dec
+    assert len(rows) == 56
     for row in rows:
         c = schema.load_candidate(os.path.join(LAB, "candidates", f"{row['candidate_id']}.json"))
         assert schema.candidate_hash(c) == row["candidate_hash"], row["candidate_id"]
