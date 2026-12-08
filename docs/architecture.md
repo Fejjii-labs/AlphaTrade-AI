@@ -1,8 +1,8 @@
 # AlphaTrade architecture
 
-AlphaTrade connects preparation, governed paper execution and review in a modular application. The web interface and Agent make the workflow understandable; application services preserve the facts and control actions.
+How AlphaTrade AI is put together: the path a trade takes, the safety layers, the services, the AI agent and the data model. The [README](../README.md) has the short version.
 
-**Source inspected:** main `8a18b35d`, November 30, 2026 (earlier sections were first written against `c5a46c99`, November 7). Current status separates implemented paths, supplied deployment observations and demonstrated behavior.
+The source code is private, so this page names components instead of linking to files. The bot trades a demo account only.
 
 ## At a glance
 
@@ -93,8 +93,6 @@ Arrows describe requests and dependencies, not a claim that every provider is cu
 
 render.yaml defines the FastAPI web service and one independent paper worker, both using the backend image. The worker runs `python -m app.workers.paper_worker`; it supervises Watcher and Telegram with independent authority and health state. It does not run inside a Next.js request. API and worker coordinate through PostgreSQL records, leases and fences. The Blueprint supplies connection settings for data services rather than provisioning their whole inventory.
 
-When `PAPER_EXIT_MONITOR_ENABLED` is true and the worker is not the disarmed staging process, that same worker also runs an internal-paper stop/target exit component. A disarmed worker does not attach it and does not open PostgreSQL or public candles, even if the flag is true. Live trades read the same public perpetual candles the live watcher uses for that evidence identity. Gapped, stale, or leading-gap candles are refused. A worker clock that disagrees with database `now()` refuses the cycle. A crossing 24 hours or older is a journaled backfill and does not move the breakers; a losing backfill alerts and arms the kill switch instead. A losing close younger than 24 hours whose bar is older than the paper loss cooldown or one candle does not move those breakers either; it arms the same kill switch (AT-ADR-128). The enabled flag defaults false, production refuses it, and the blueprint does not set it. Dry-run defaults true: removing `PAPER_EXIT_MONITOR_DRY_RUN` does not close trades. A live close requires that variable set to false. Arming also refuses when the worker cycle is longer than the smallest configured strategy timeframe; the after-loss cooldown no longer gates arming (AT-ADR-152). The same gates refuse the autonomous loops. The worker writes a heartbeat each cycle; `GET /health/paper-worker` reports a stale or missing worker or exit-monitor heartbeat and, when armed, sends one deduped Telegram page per gap. Repeated `degraded_repeat`, clock-skew, and arming-refusal conditions stay in structured logs and health JSON only. A refused arming is visible on `GET /health` and `GET /health/paper-worker`, and the exit-monitor thread has its own heartbeat. Kill-switch activations from every source page Telegram in the same redacted form. See paper exit monitor.
-
 Redis supports applicable security and caching functions; it is not the trade ledger. Qdrant serves knowledge indexing/search. The current Agent's default retrieval reads SQL chunks lexically; the Qdrant edge belongs to the knowledge service, not every conversational turn. No worker-to-LLM or worker-to-Qdrant dependency is asserted merely because provider settings exist in its template.
 
 ### Inside the paper worker
@@ -117,7 +115,7 @@ flowchart TB
 
 Each component has its own thread, health record and failure counter, and gets its own copy of the settings, so a Telegram failure cannot change Watcher authority. Dashed components attach only when their own flag is on. Intervals are defaults.
 
-BloFin account sync is a read path. Manual demo submission belongs to the API's owner-confirmed capability; strategy-driven governed demo continuation belongs to a separately armed worker path. Telegram notification receipt is independent of either execution venue. Hosting and operational detail.
+BloFin account sync is a read path. Manual demo submission belongs to the API's owner-confirmed capability; strategy-driven governed demo continuation belongs to a separately armed worker path. Telegram notification receipt is independent of either execution venue.
 
 ## Setup detection to authorization, execution and Journal
 
@@ -161,9 +159,7 @@ A **Candidate** is an opportunity with evidence, not an order. Eligibility can r
 
 The diagram combines supported entry paths while retaining their origins. In AutomatedPaperLoop, an explicitly armed worker continues an eligible confirmed setup through plan creation, exact authorization, deterministic execution and an internal fill. The worker can instead select the separately governed demo loop. Current SFP structural detection/research does **not** supply an authorized SFP execution plan; a detected SFP is not automatically tradable.
 
-The manual demo service is a different origin: a staging-only, default-off owner capability for BTCUSDT MARKET, one 100% target, existing cross/NET/1x posture and bounded confirmation. It creates no fictional setup or Candidate. Its exposure counts for risk, while its Journal provenance is excluded from strategy validation and learning attribution.
-
-Internal fills are simulation facts. Native demo order acknowledgment is insufficient: the venue path must read identity-linked fills and verify stop/target protection. Durable client identity, atomic reservations and fencing reduce duplicate/stale dispatch risks. Uncertain entry/cancellation POSTs are not blindly retried. Manual demo exit/PnL/funding reconciliation and repeat-entry release are incomplete; an OPEN Journal row or absent protection order cannot prove a close. Manual acceptance · Demo lifecycle.
+Internal fills are simulation facts. Native demo order acknowledgment is insufficient: the venue path must read identity-linked fills and verify stop/target protection. Durable client identity, atomic reservations and fencing reduce duplicate/stale dispatch risks. Uncertain entry/cancellation POSTs are not blindly retried. Manual demo exit/PnL/funding reconciliation and repeat-entry release are incomplete; an OPEN Journal row or absent protection order cannot prove a close.
 
 ### Source map for execution arrows
 
@@ -210,7 +206,7 @@ flowchart TD
 
 The `/agent/turns` composition root injects the canonical market reader and conversational responder, but no vector retriever. Default retrieval scans at most 200 scoped SQL chunks and returns five hits by default. An optional injected vector adapter exists; returned hits must be reloaded from scoped SQL before presentation. This is distinct from RagService, which embeds and indexes saved knowledge and supports vector search/legacy graph retrieval.
 
-The Agent reads exact recorded trade/assessment lineage for historical questions rather than substituting a current forming setup. It distinguishes planned targets, Journal projections, actual fills and verified protection. Current policy comparisons come from deterministic application policy, not a retrieved playbook. Analytics, Daily Review, learning-status reads and execution explanation can use deterministic replies rather than model prose. Missing facts remain explicit. Agent workflow · Retrieval.
+The Agent reads exact recorded trade/assessment lineage for historical questions rather than substituting a current forming setup. It distinguishes planned targets, Journal projections, actual fills and verified protection. Current policy comparisons come from deterministic application policy, not a retrieved playbook. Analytics, Daily Review, learning-status reads and execution explanation can use deterministic replies rather than model prose. Missing facts remain explicit.
 
 The conversational responder requests `GENERAL_AGENT_SYNTHESIS` through ModelRouter, whose Tier A default is `gpt-6.1-sol`. Base (`LLM_MODEL`) and Tier B default to `gpt-6-luna`; embedding default is `text-embedding-3-small`. These are configuration defaults, not observed deployed model identities. Local mock providers and hosted fail-closed providers have different policies. The earlier LangGraph `/chat/message` path remains a compatibility surface.
 
@@ -236,8 +232,6 @@ flowchart TD
   Journal --> Review["Automatic trade review"]
   Journal --> Tele["Telegram: opened / closed / daily summary"]
 ```
-
-Each strategy family has its own gates on top of the shared risk checks: Nested trades stage N2 and later only; D-line needs a stop at least 1.5% away and 2R to TP2; SFP runs as a reduced-size forward test that switches itself off. Which charts each family trades is a server setting (`GOVERNED_DEMO_*_TIMEFRAMES`), so a change is one setting plus enabling the matching strategies, with no deploy of new code.
 
 ## The Agent: chat, documents, memory and trading profile
 
@@ -291,7 +285,7 @@ flowchart LR
 - **Retention:**
   - Scan data is kept about 24 hours, unconverted setups 7 days, and audit logs 90 days (unless referenced).
   - Trades, the Journal, strategies, knowledge and memory are kept.
-- **Request budget:** Binance requests share a budget with room reserved for candle reads, so a busy cycle can't starve the data a decision needs.
+- **Request budget:** Market-data requests share a budget with room reserved for candle reads, so a busy cycle can't starve the data a decision needs.
 
 ## Persistent data and proposed learning
 
@@ -315,7 +309,7 @@ flowchart TD
 
 This is application memory: persisted conversations and scoped documents, strategy history, evidence, execution facts and Journal observations. It is not online model training. The learning branch describes implemented governed proposal/validation/promotion services, not a claim that every Journal event automatically produces a lesson or improves performance.
 
-StrategyPromotionService binds promotion to exact baseline/candidate evidence, paper validation and a human decision. Manual demo tests provide execution/risk facts but no strategy-learning lineage. Legacy JournalRagSyncService can index legacy Journal entries; it does not establish automatic embedding of every canonical trade or learning event. Governed learning detail.
+StrategyPromotionService binds promotion to exact baseline/candidate evidence, paper validation and a human decision. Manual demo tests provide execution/risk facts but no strategy-learning lineage. Legacy JournalRagSyncService can index legacy Journal entries; it does not establish automatic embedding of every canonical trade or learning event.
 
 ## Technology and deployment contracts
 
@@ -333,9 +327,8 @@ Manifest/lock versions identify the inspected repository, not running managed-se
 
 ## Engineering tradeoffs and limits
 
-- **Traceability over silent substitution:** source identity, receipt age, candle completion and setup lifetime are separate checks. Whole-source failover preserves venue provenance; replay is never a live quote. Market contracts.
+- **Traceability over silent substitution:** source identity, receipt age, candle completion and setup lifetime are separate checks. Whole-source failover preserves venue provenance; replay is never a live quote.
 - **SQL and vector consistency:** ingestion crosses two stores without a distributed transaction. Vector failure rolls back SQL ingestion; a later SQL commit failure can leave orphan vectors. Scoped SQL reloading prevents orphan hits from being presented as accessible documents.
 - **Independent worker authority:** leases/fencing and durable command identity protect shared execution. Worker/Telegram failure states remain separate; liveness alone does not establish every dependency or workflow is ready.
 - **Bounded venue support:** internal paper simulation simplifies execution. Native demo protocol tests are engineering evidence; venue compatibility, protection and outcomes need supervised acceptance. Real-money execution is permanently refused by paper safety.
 
-Current evidence · Security · Deployment · Reviewer presentation

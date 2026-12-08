@@ -8,7 +8,8 @@ Updated 8 December 2026.
 | --- | --- |
 | **Bot results** | The bot trades a **demo account only**. It is net positive so far, but the sample is small and does not prove an edge yet. |
 | **Real money** | The bot cannot trade real money. My real account is read through a separate read-only client, and the bot can never place an order there. |
-| **Research** | 35 rule ideas tested, 0 passed. The locked holdout data has never been opened, because no idea has earned it yet. |
+| **Research** | No rule idea has cleared the pre-set bar yet, so the bot's rules are unchanged. The locked final-exam data stays unopened until an idea earns it. |
+| **AI evals** | The agent, retrieval and guardrail evals are small, fixed regression suites that gate CI. They do not measure overall answer quality on real conversations yet. |
 | **Strategies** | Three families (Nested continuation, D-line, SFP) on 5 markets. Two fast Nested timeframes failed their unseen-data test and are being rebuilt. |
 | **AI agent** | Advice only: the model has no tools, and any action is a draft I confirm. Like any model, it can be wrong. |
 | **Demo app** | Each visitor gets a private sandbox with synthetic sample data for 24 hours. The agent chat is switched off there for security and cost reasons, and the research lab is view-only. |

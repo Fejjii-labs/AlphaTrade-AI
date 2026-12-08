@@ -3,96 +3,69 @@
 <p align="center">
 <img alt="Python" src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white">
 <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white">
-<img alt="Next.js" src="https://img.shields.io/badge/Next.js-000000?logo=nextdotjs&logoColor=white">
+<img alt="Next.js" src="https://img.shields.io/badge/Next.js-15-000000?logo=nextdotjs&logoColor=white">
+<img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white">
 <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white">
-<img alt="AI agents" src="https://img.shields.io/badge/AI%20agents-RAG%20%7C%20vision%20%7C%20memory-8B5CF6">
-<img alt="Agentic engineering" src="https://img.shields.io/badge/agentic-engineering-F97316">
-<img alt="Evals" src="https://img.shields.io/badge/evals-agent%20%7C%20RAG%20%7C%20guardrails-10B981">
-<img alt="Telegram" src="https://img.shields.io/badge/Telegram-co--pilot%20%7C%20real--time%20alerts-26A5E4?logo=telegram&logoColor=white">
-<img alt="Research: pre-registered, unseen data" src="https://img.shields.io/badge/research-pre--registered%20%7C%20unseen%20data-64748B">
+<img alt="Redis" src="https://img.shields.io/badge/Redis-DC382D?logo=redis&logoColor=white">
+<img alt="Qdrant" src="https://img.shields.io/badge/Qdrant-vector%20search-DC244C">
+<img alt="LLM engineering" src="https://img.shields.io/badge/LLM-agent%20%7C%20RAG%20%7C%20evals%20%7C%20guardrails-8B5CF6">
+<img alt="Docker" src="https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white">
+<img alt="GitHub Actions" src="https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?logo=githubactions&logoColor=white">
 </p>
 
-<p align="center"><b>An AI trading copilot I designed, built and run end to end, in one app: trading, journal, strategies, research and real-time tracking.<br>An autonomous bot trades my strategies on a demo account, my real trades are mirrored read-only, an AI agent learns how I trade,<br>a Telegram co-pilot answers me in plain words, and a nightly research lab tests every new rule idea before it can reach the bot.</b></p>
+<p align="center"><b>An AI trading copilot I designed, built and run end to end.<br>A production-style LLM system: a grounded agent, RAG, evals, guardrails and an autonomous bot, all behind strict safety gates.</b></p>
+
+<p align="center"><a href="https://alphatrade.sofienfejji.com/login"><b>👉 Try the live demo</b></a> &nbsp;·&nbsp; click <b>Try the demo</b> on the sign-in page. No account needed.</p>
 
 > [!NOTE]
 > This is the **public showcase** of AlphaTrade AI. The source code is private. **Code access is available on request** for interviews and technical reviews: reach out on LinkedIn.
 
-<p align="center"><a href="https://alphatrade.sofienfejji.com/login"><b>👉 Try the live demo</b></a> &nbsp;·&nbsp; click <b>Try the demo</b> on the sign-in page. No account needed.</p>
-
 ---
 
-## From gut feeling to a system
+## What it is
 
-I used to trade on gut feeling. Early wins, then the market took them back. The setups were not the problem. The problem was **no system**: no rules I followed, no journal, and hours in front of charts.
+I used to trade on gut feeling. AlphaTrade AI replaces that with a system: an autonomous bot trades my rule-based strategies on a **demo account**, my own real trades are mirrored **read-only** into the same journal, and an AI agent answers from my playbook and trade history. I follow and steer everything from Telegram.
 
-**AlphaTrade AI is that system.** Every trade has a reason, a plan, a stop and a review. Every strategy is tested before it trades.
+This page is about **how it is engineered**: the architecture, the AI layer, the way it is tested and reviewed, and how it runs.
 
 ![Dashboard: performance KPIs, P&L calendar, performance score and equity curve](screenshots/01-dashboard.png)
 <sub>Screenshots show synthetic sample data, not a real account.</sub>
 
-## What it changed
+| | What to look at |
+| --- | --- |
+| 🧠 **AI engineering** | A grounded agent with no tool access, RAG with verified citations, a tiered model router, versioned prompts, guardrails and evals that gate CI |
+| 🤝 **Engineering workflow** | Several AI coding agents work in parallel under written rules, with an adversarial review on every change and human merge decisions |
+| 🛡️ **Safety** | Real-money trading is refused in five independent layers. The AI can only draft; a human confirms |
+| ⚙️ **Operations** | Separate API and trading worker, health monitoring with paging, structured logs, metrics and runbooks |
 
-| | Before | With AlphaTrade AI |
-| --- | --- | --- |
-| ⏱️ **Screen time** | Hours a day watching charts | The bot watches **5 markets on several timeframes, 24/7**. I only react to Telegram messages |
-| 📲 **Staying informed** | Checking charts and the exchange all day | A Telegram message when a trade opens or closes, and **the moment a take-profit step fills or the stop moves**, with the P&L locked in and what is left |
-| 💬 **Asking questions** | Opening the app and digging through tabs | A **Telegram co-pilot**: I ask "how are my strategies doing this month?" or "tell me when SOL hits 145" in plain words, and it answers from my own data |
-| 🧭 **Discipline** | Rules bent in the moment | **Every rule checked on every trade.** A setup that fails a check is skipped, with the reason recorded |
-| 🛡️ **Risk** | Decided by feel | Fixed risk per trade, a daily loss lock, an account equity stop and a kill switch |
-| 📓 **Journaling** | Rarely, and only the good trades | **100% automatic**, bot and real money, with the exchange's own figures. 398 real-money trades imported since September, with no manual entry |
-| 🔍 **Learning from losses** | The same mistakes, again | A **weekly loss review**: every losing or break-even bot trade is analysed automatically and summarised in the app and on Telegram |
-| 💡 **Insight** | Guesswork | The journal showed that a few over-sized, high-leverage trades caused almost all my losses, while the rest of my trading was positive. Those trades are now **flagged automatically**, and the agent warns me before similar positions |
-| 🔬 **Strategy decisions** | Based on the last few trades | Tested on **44,000+ historical setups**. New ideas are **pre-registered** and judged on **data they never saw**. A **nightly AI research loop** looks for improvements, and nothing changes without my approval |
-
-**Results so far:** the bot is net positive on demo so far. That is a small sample. The bot trades real money only after the stats validate each strategy.
-
-## How it works
-
-```mermaid
-flowchart LR
-  W["👀 Watch<br/>5 markets, 24/7"] --> C{"✅ Check<br/>every rule and<br/>risk limit"}
-  C -->|a check fails| S["⏭️ Skip<br/>reason recorded"]
-  C -->|all pass| T["🧪 Demo trade<br/>entry + stop together"]
-  T --> X["🎯 Laddered exits<br/>TP1 · TP2 · TP3 · runner"]
-  X --> N["📲 Telegram<br/>every fill and stop move"]
-  N --> R["📓 Review<br/>journal + analytics"]
-```
-
-1. **Watch.** A separate trading worker scans 5 markets on several timeframes, 24/7, and confirms setups on closed candles. If the main market-data source blocks requests, it switches to a backup source on its own.
-2. **Check.** Every strategy rule and risk limit is checked. A failed check means a skip, with the reason recorded.
-3. **Trade.** On the demo account, the entry and the stop are placed together. Profits are taken in steps, with a trailing runner.
-4. **Mirror.** My real-money trades are read through a separate read-only client and journaled next to the bot's, kept apart.
-5. **Review.** Every trade gets an automatic review. Telegram keeps me informed. The AI agent answers from my own playbook and history.
-
-Diagrams: [system architecture](screenshots/06-system-architecture.png) · [trade workflow](screenshots/07-trade-workflow.png) · [AI agent answer flow](screenshots/08-agent-grounding.png) · full write-up in [docs/architecture.md](docs/architecture.md).
-
-<details>
-<summary><b>System overview</b></summary>
+## Architecture
 
 ```mermaid
 flowchart LR
   subgraph Client["Client"]
-    U(["Trader<br/>web + mobile browser"])
-    TG(["Telegram<br/>on the phone"])
+    U(["Web + mobile browser"])
+    TG(["Telegram"])
   end
-  subgraph Cloud["AlphaTrade AI"]
+  subgraph App["AlphaTrade AI"]
     WEB["Web app<br/>Next.js · Vercel"]
     API["API<br/>FastAPI · Render"]
-    BOT["Trading worker<br/>scanner · risk · orders · exits"]
-    AG["AI agent<br/>LLM router · RAG · vision · memory"]
+    AG["AI agent<br/>model router · RAG · memory · guardrails"]
+    BOT["Trading worker<br/>scanner · risk checks · orders · exits"]
   end
   subgraph Data["Data"]
-    PG[("PostgreSQL<br/>trades · journal · strategies")]
+    PG[("PostgreSQL<br/>ledger · journal · strategies · audit")]
     VDB[("Qdrant<br/>knowledge vectors")]
-    RD[("Redis<br/>rate limits · sessions")]
+    RD[("Redis<br/>rate limits · token denylist · cache")]
   end
-  subgraph Markets["Markets"]
-    MD["Binance / Bybit<br/>live market data"]
-    EX["BloFin demo<br/>bot orders · fills"]
-    LV["BloFin real account<br/>my trades · read-only"]
+  subgraph External["External"]
+    LLM["LLM + embedding providers"]
+    MD["Market data<br/>primary + backup source"]
+    EX["Exchange demo account<br/>bot orders"]
+    LV["Exchange real account<br/>read-only"]
   end
   U --> WEB --> API
   API --> AG
+  AG --> LLM
   AG --> VDB
   API --> PG
   API --> RD
@@ -100,173 +73,210 @@ flowchart LR
   BOT --> MD
   BOT --> EX
   BOT -->|read-only| LV
-  BOT --> TG
-  TG -->|"Take / Skip · questions<br/>alerts · instructions"| BOT
-  BOT -.->|co-pilot answers| AG
+  BOT <--> TG
+  BOT -.->|co-pilot questions| AG
 ```
 
-</details>
+- **Two processes, one image.** The API and the trading worker are deployed separately from the same Docker image. They never call each other: they coordinate through PostgreSQL records, leases and fencing, so only one worker can trade at a time and a restart cannot double-send an order.
+- **A supervised worker.** The worker runs each job (market scanner, exit manager, Telegram, account sync) in its own thread with its own health record and failure counter. A memory watchdog exits cleanly before the host kills the process.
+- **Deterministic core, AI at the edge.** Strategy detection, risk checks and order placement are plain, tested code. The language model explains, summarises and drafts. It never decides a trade.
+- **Everything is traceable.** Each trade links market data → setup → plan → risk decision → order → fills → review. Trade history is append-only, enforced in the database.
 
-## Features
-
-**🤖 Autonomous trading bot**
-- 46 strategy versions from three families: D-line breakouts, Nested trend continuation and SFP (swing failure).
-- The entry and the stop are placed together. Profits are taken in steps, with a trailing runner.
-- Take-profit orders **rest on the exchange**, so a quick wick fills them. A backup stop is held there too.
-- Strategies, markets, timeframes and settings change **in the app**, with no code and no redeploy.
-
-**✋ Real-money trades, mirrored read-only**
-- My hand trades are journaled automatically: entry, exit, size, fees, funding and P&L, straight from the exchange.
-- A **Demo / Bot / Real money** switch keeps each account's results apart.
-- Liquidations and full-margin losses are **flagged automatically** and shown separately in the stats.
-
-**🧠 An AI agent that learns how I trade**
-- Answers from **my own playbook, rules, notes and trade history** (RAG), with citations.
-- Reads **chart screenshots** and PDFs. Saved documents are categorised automatically.
-- **Memory:** up to 50 confirmed notes, read in every conversation. It warns me before I repeat a costly mistake.
-- **Trading profile:** learns from my Take / Skip ratings, my real trades and my reviews.
-- **Advice only:** the model has no tools. Any action is a draft that I confirm separately.
-
-**📓 Journal and analytics**
-- Every trade journaled with an **automatic post-trade review**.
-- A **weekly loss review** that explains what went wrong in each losing or break-even bot trade.
-- Dashboard KPIs, a P&L calendar (hover a day to see its trades), an equity curve and stats by strategy, market, timeframe and source.
-- Installable on the phone's home screen like an app.
-
-**💬 Telegram co-pilot**
-- **Plain-language chat** with the system: account size, recent trades and each strategy's last 30 days, answered from my own data.
-- **Market alerts** in a sentence: price levels, volume spikes, support and resistance. Notify only, they never trade.
-- **Watchlist and strategy control** from the chat ("watch SOL instead of TAO", "turn off Nested on XRP"), each with an **Undo** button.
-- **Trade instructions for the demo account** in plain words ("long ETH at 2,850, stop 2,790"), with optional conditions on volume, funding or open interest. Built behind switches and being turned on step by step. Real money stays refused.
-
-**📲 Telegram alerts**
-- Trade opened and closed, with $ P&L and R.
-- **Instant updates** when a take-profit step fills or the stop moves.
-- A daily summary, the weekly loss review and a monthly review with lessons.
-- One-tap **Take / Skip** ratings that feed the agent's trading profile.
-- Each message can be switched off. Safety alerts are always on.
-
-**👀 [Try the demo](https://alphatrade.sofienfejji.com/login)**
-- A **guest mode** gives each visitor their own sandbox with sample data. My real data is never shown.
-- The demo is for getting a feel for the app and its features. The **AI agent chat is switched off in the demo** for security and cost reasons; the screenshots below show it at work.
-
-## A closer look
-
-| | |
-| --- | --- |
-| ![Trades: every bot and hand trade with strategy, prices, fees and P&L](screenshots/02-trades.png) | ![Stats by strategy, market and source](screenshots/03-stats-by-strategy.png) |
-| **Trades:** every trade journaled automatically | **Stats:** by strategy, market, timeframe and source |
-| ![Agent memory: my rules and preferences](screenshots/04-agent-memory.png) | ![Telegram alerts with per-message switches](screenshots/05-telegram-alerts.png) |
-| **Agent memory:** my rules, read in every conversation | **Telegram:** real-time alerts, each one switchable |
-
-## Research lab in the app
-
-The research lab is part of the app, not a script on my laptop. It has three tabs.
-
-| | |
-| --- | --- |
-| 📊 **Day review** | Every setup the bot spotted that day, on interactive charts (15m, 30m, 1h, 4h). For each one: the trade the rules would have placed, the replayed result in R, or the reason it was skipped. I mark each one **Good call** or **Bot was wrong** |
-| 💡 **Ideas** | I describe a rule change in plain words. An AI drafts a precise, testable version, I confirm it, and the lab tests it that night |
-| ⚖️ **Results** | Every test, with charts of the same trade under the current rules and under the idea, the losing trades it saved, the winning trades it broke, and breakdowns by market, period and timeframe. An idea that passes gets an **"Ask to apply to the bot"** request. Nothing goes live without my approval |
-
-<sub>In the demo, the research lab is view-only and shows synthetic sample data.</sub>
-
-## How I test strategies
-
-- **Real code, real costs.** Backtests replay the bot's own strategy code, with fees and slippage, on 44,000+ historical setups (2023–2026). Settings are chosen on two years and judged on a blind year.
-- **Pre-registered.** The variants and the pass rule are written down before any result exists. Then they are judged on 2020–2023 data that no earlier choice saw.
-- **Failures count.** On 2 Dec 2026, two fast Nested timeframes failed the unseen-data test. They are being rebuilt from my own hand-marked charts, not tuned until they pass.
-- **Nightly AI research loop**, inspired by the "autoresearch" idea. Each night an AI agent proposes small rule changes. A fixed harness scores them on two years of trades. Only ideas that pass are confirmed once on locked, unseen 2020–2023 data. Every run is logged on a leaderboard, and nothing reaches the bot without my approval.
-- **First finding**, from a research harness for failed trades: exits were not the weak point. Most losing trades never reach the first target, so the work moved to entries.
-
-**Methods behind it, the same ones used to keep machine-learning research honest:**
-
-| | |
-| --- | --- |
-| 🤖 **Autonomous research agents** | AI agents run the experiments overnight, autoresearch-style, in a sandbox: offline, no keys, and no way to edit the test bench, the data or the pass rule |
-| 📝 **Pre-registration** | Each hypothesis and its pass rule are written down before any result exists |
-| 🔒 **Locked out-of-sample data** | 2020–2023 is held back. Each idea gets one try on it, and the runner refuses a second |
-| ⚖️ **Paired comparison** | Every idea is compared with the live rules trade by trade, with a 95% confidence interval, and must win in most periods, not just on average |
-| 💸 **Cost stress test** | Every result is checked at three slippage levels, with fees, so an edge that only exists without costs is rejected |
-| 🧾 **Tamper-evident leaderboard** | Every run is logged, pass or fail, with a fingerprint of the exact rules and data used, so failed ideas cannot quietly disappear |
-| 🔍 **Failure analysis** | Each idea reports which losing trades it saves and which winning trades it breaks |
-
-### The nightly research loop
-
-```mermaid
-flowchart LR
-  I["💡 Idea<br/>from me or the AI agent"] --> P["📝 Pre-registered<br/>hypothesis + pass rule<br/>written first"]
-  P --> H["🔬 Two-year test<br/>2023-11 to 2025-10<br/>after costs"]
-  H -->|fails| L["📋 Leaderboard<br/>every run logged"]
-  H -->|passes| U["🔒 Locked holdout<br/>2020-01 to 2023-10<br/>used once"]
-  U -->|fails| L
-  U -->|passes| M["✅ My approval"]
-  M --> D["🧪 Demo trading"]
-```
-
-**The pass rules are fixed in advance.**
-- **Two-year test:** after fees and 3 bps slippage, an idea must add at least **+0.05R per trade** and beat the live rules in **both** yearly periods.
-- **Locked holdout:** only for ideas that pass. It needs +0.05R per trade, the **whole 95% interval above zero**, and better results in **3 of 4** periods. Each idea gets one try.
-
-### Research results so far
-
-| Ideas tested | Runs | Passed | Locked holdout opened |
-| :---: | :---: | :---: | :---: |
-| **35** | **56** | **0** | **Never** |
-
-![Every idea tested so far: gain per trade vs the live rules with 95% intervals, none above the +0.05R pass line](docs/research/research-results.svg)
-<sub>Real results from the lab's leaderboard (development set, 3 bps slippage, latest run per idea), as of 7 Dec 2026.</sub>
-
-> [!TIP]
-> **Honest negatives: what failed, and what it taught me**
-> - **Break-even after the first target** made results worse, not better.
-> - **Runner variants** (different trails, time stops, bigger or smaller legs) and **five stop-after-TP1 variants** all failed.
-> - **Structure-based stops** were rarely usable: a usable swing existed at only 26 of 427 first-target fills.
-> - **New coins are tested before they trade.** When SOL and XRP joined the watchlist, the live strategies were backtested on three years of their history, with the bar set before the results were read. None earned "keep"; only Nested 1h is worth watching.
-> - **The lesson:** about 7 in 10 losing Nested trades never reach the first target. The exits are not the weak point, so the work moved to **entries**.
->
-> A rule I can't prove stays out of the bot. Rejecting ideas is the system working.
-
-## How it's built
-
-| | |
-| --- | --- |
-| **Agentic engineering** | Several AI coding agents (Claude Code, Cursor, Codex) work in parallel on separate branches. I own the product, the architecture and every merge decision |
-| **Reviews and tests** | Every change gets an adversarial AI review and CI gates: lint, type checks on safety modules, unit, integration and end-to-end tests. 10,000+ automated tests in total |
-| **AI evals** | Custom evals for answer quality, RAG retrieval (pass thresholds: recall@3 ≥ 0.80, MRR ≥ 0.70) and guardrails |
-| **Audits** | Independent code and safety audits. The latest, on 1 Dec 2026, found 0 critical issues, and the top items were fixed within a day |
-| **Safety** | **The bot can never trade real money.** That is refused in five independent layers. My real account is reached only through a separate client that can read, never trade. An account-level daily loss stop and a kill switch sit on top |
-| **Data protection** | Trade history is append-only, protected in the database itself. A migration guard fails CI if a schema change would drop data. Each demo visitor gets an isolated sandbox that is cleaned up automatically. Two-factor sign-in |
-| **Reliability** | 24/7 health monitoring with Telegram paging and automatic recovery. If the main market-data source blocks requests, the bot switches to a backup source on its own and shows which one it reads. Only one worker can trade at a time |
-| **Traceability** | Every trade is linked from market data to setup, plan, order, fills and review. Every AI system prompt is versioned and fingerprinted (SHA-256), so each answer can be traced to the exact instructions it got |
+More diagrams and detail: [docs/architecture.md](docs/architecture.md) · [system architecture](screenshots/06-system-architecture.png) · [trade workflow](screenshots/07-trade-workflow.png) · [agent answer flow](screenshots/08-agent-grounding.png)
 
 ## Tech stack
 
 | Layer | Technology |
 | --- | --- |
-| Web app | Next.js, React, TypeScript, Tailwind CSS, Recharts · Vercel |
-| Backend | Python 3.12, FastAPI, Pydantic, SQLAlchemy, Alembic, LangGraph · Render |
-| Data | PostgreSQL, Redis, Qdrant |
-| AI | Tiered LLMs and embeddings behind a model router · RAG · vision · memory |
-| Integrations | Binance and Bybit market data · BloFin (bot on demo, my real account read-only) · Telegram |
-| Quality | Pytest, Ruff, mypy, ESLint, Vitest, Playwright |
+| Web app | Next.js 15, React 19, TypeScript, Tailwind CSS, TanStack Query, Recharts, Lightweight Charts · installable as a PWA |
+| Backend | Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, LangGraph, structlog |
+| Data | PostgreSQL (system of record), Redis (rate limits, token denylist, cache), Qdrant (vector search) |
+| AI | Tiered LLMs and embeddings behind a model router · RAG · vision (chart screenshots, PDFs) · long-term memory |
+| Integrations | Two market-data sources with automatic failover · exchange API (demo trading, read-only real account) · Telegram Bot API |
+| Quality | Pytest, Ruff, mypy (strict on safety modules), ESLint, Vitest, Playwright |
+| Infrastructure | Docker, Render (API + worker), Vercel (web), GitHub Actions, Prometheus-format metrics |
 
-## What's next
+## AI engineering
 
-- **Better entries.** The research loop showed most losing trades never reach the first target, so entries come first.
-- **Telegram trade instructions on the demo account:** built, and being switched on step by step.
-- **Rebuild the fast Nested timeframes** from my hand-marked charts, then re-test them on unseen data.
-- **More demo evidence** for each strategy, and smarter runner exits, tested the same way before they go live.
-- **Real money for the bot**, only once the stats validate each strategy.
+### A grounded agent that cannot act
+
+```mermaid
+flowchart LR
+  Q(["Question<br/>+ optional chart or PDF"]) --> G1["Input guardrails<br/>injection · moderation"]
+  G1 --> R["Intent routing<br/>deterministic code"]
+  R --> F["Facts read by code<br/>trades · strategies · settings"]
+  R --> K["Retrieval<br/>playbook · notes · documents"]
+  R --> M["Memory + trading profile"]
+  F --> MR["Model router<br/>tier · fallback · prompt id + version + SHA-256"]
+  K --> MR
+  M --> MR
+  MR --> G2["Output guardrails<br/>policy · citations · redaction"]
+  G2 --> A(["Answer + evidence panel"])
+  A -.->|proposed change| D{"I confirm?"}
+  D -->|yes| S["Validated again, then saved"]
+  D -->|no| N["Nothing changes"]
+```
+
+- **No tools for the model.** Code decides what to read and hands the model a bounded set of facts. The model writes the answer. It cannot call an API, place an order or change a setting.
+- **Drafts, not actions.** Anything that would change data (a journal note, a memory note, a strategy edit) is a typed draft. Confirming it is a separate request that re-checks ownership, the exact content hash and the current state.
+- **Honest about missing data.** If a fact is not in the records, the answer says so instead of guessing. Each reply ships with an evidence panel showing what it was built from.
+- **Memory with consent.** The agent proposes notes about how I trade; only notes I confirm are kept and read in later conversations. A trading profile is computed in code from my ratings and real trades, with sample sizes shown.
+
+### RAG
+
+- My playbook, rules, notes and uploaded documents are chunked, embedded and indexed in Qdrant, with PostgreSQL as the source of truth.
+- Retrieval is **scoped per user**. Every hit is reloaded from PostgreSQL before it can be shown, so a stale or orphaned vector can never leak a document.
+- A relevance floor returns **nothing** rather than a weak match, and **cited passages are verified** against the retrieved set, so the model cannot cite a source it was not given.
+- Retrieved text and uploads are treated as **untrusted data**: scanned for injection, fenced off from the instructions, and never able to grant authority.
+
+### Model router
+
+- Each call declares a **purpose** (intent classification, narrative, lesson synthesis, general answer…). The router maps it to a **tier**: a stronger model for reasoning, a cheaper one for routine work.
+- A third tier is **never sent to a model**: risk, kill switch, permissions and execution decisions stay deterministic by design.
+- Timeouts fall back to the lower tier or to a facts-only reply, and the fallback is counted in metrics. In hosted environments a missing provider **fails closed** instead of silently using a mock.
+- Every call records telemetry: purpose, tier, model, estimated cost, fallback, and the prompt's fingerprint.
+
+### Prompt provenance
+
+Every system prompt lives in a versioned file with an id and a version number. At call time the registry records the id, the version and the **SHA-256 of the exact text sent**, so any answer can be traced back to the instructions that produced it, and a silent prompt edit is impossible.
+
+### Guardrails
+
+| Stage | What runs |
+| --- | --- |
+| Input | Prompt-injection detection and moderation |
+| Context | Retrieved snippets re-scanned and quoted as untrusted before they reach the model |
+| Output | Policy checks (no guarantees, no "all-in" language, no claim that a real order was placed, mock or stale data must be disclosed), citation verification, structured-output validation |
+| Fallback | An answer that fails validation is replaced by a deterministic, facts-only reply |
+| Logs | Secrets and tokens are redacted before anything is logged |
+
+### Evals in CI
+
+Three offline eval suites run as a CI job, and a failing threshold fails the build:
+
+| Suite | What it checks |
+| --- | --- |
+| **Agent** | Answer behaviour: risk context included, approval status stated, unsafe model output replaced by the safe fallback |
+| **RAG retrieval** | The real ingest → index → search pipeline on a corpus with deliberate look-alike documents. Gates: **recall@3 ≥ 0.80**, **MRR ≥ 0.70**, and 100% correct "no relevant source" answers |
+| **Guardrails** | Cases that must be rejected (guarantees, order instructions, hidden stale data) and cases that must pass |
+
+These suites are small and deterministic on purpose: they are regression gates that run without paid model calls. They do not claim to measure overall model quality.
+
+### AI beyond the chat
+
+- **Telegram co-pilot.** A second interface to the same system. Messages go through a **strict grammar first**; the language model is used only to understand free-form questions. Answers are read-only queries on my data, and anything that changes the bot comes with an Undo.
+- **Automatic reviews.** Every closed trade gets a review, with weekly and monthly summaries of what went wrong and why.
+- **A nightly research agent** proposes rule changes and scores them in a sandbox ([Research approach](#research-approach)).
+
+## Engineering workflow
+
+I build this with several AI coding agents (Claude Code, Cursor, Codex) working in parallel. I own the product, the architecture and every merge decision. What keeps that safe is process, written down in the repository and enforced by CI:
+
+```mermaid
+flowchart LR
+  I["Issue<br/>claimed by one agent"] --> P["Plan<br/>draft PR, approved before code"]
+  P --> B["Agent branch<br/>one concern per PR"]
+  B --> T["Focused tests<br/>while iterating"]
+  T --> F["Full gate<br/>on the final commit"]
+  F --> G{"Adversarial review<br/>verdict on the exact commit"}
+  G -->|conditions| B
+  G -->|go| C["CI gates"]
+  C --> M["My merge decision"]
+```
+
+- **Written rules for agents.** One instruction file for all agents: branch prefixes per agent, one agent per issue, one concern per pull request, no history rewrites, no pushing to `main`.
+- **Plan before code.** Any significant task starts as a plan document in a draft pull request. No code until it is reviewed and I approve.
+- **Adversarial review on every change.** A separate reviewer agent's job is to find what is wrong. Its verdict is tied to the exact commit: a new push means a new review, and open conditions block the merge.
+- **Single-owner hot files.** Database migrations, the exchange client, risk limits, CI and lockfiles change in one pull request at a time, with code owners.
+- **Human approval gates.** Production deploys, shared-database migrations, credentials, spending and anything near live trading need my explicit OK in my own words. Another agent's say-so never counts.
+- **Decisions on record.** Architecture decision records, dated plans, and independent code and security audits. The latest security audit (1 Dec 2026) found no critical or high issues.
+
+### CI gates
+
+| Job | What it enforces |
+| --- | --- |
+| **Backend** | Ruff lint and format, then tests selected from the changed files. Any schema change pulls in every migration test |
+| **Full backend** | mypy strict on the safety modules, the complete suite against PostgreSQL, and a guard that fails the run if tests were silently skipped |
+| **Deployment safety** | Config and deploy-script tests, plus self-checks of the smoke-test and activation scripts |
+| **Frontend** | ESLint, TypeScript, Vitest, a production build, and a check that the generated API client matches the backend's OpenAPI contract |
+| **AI evals** | The agent, RAG and guardrail suites above |
+| **Docker build** | The backend image builds |
+| **End-to-end** | Playwright smoke tests in a real browser |
+
+Together that is **10,000+ automated tests**. A migration guard fails CI if a schema change would drop or rewrite data without a written justification.
+
+## Security and safety
+
+**Trading safety**
+
+- **The bot cannot trade real money.** That is refused in five independent layers: at settings load (the process will not start), in the settings object, at credential release, in the exchange client, and before every single order. One misconfiguration cannot open a live path.
+- **The real account is read-only by construction.** A separate client can only send allowlisted read requests, and each cycle first asks the exchange what the key may do. A key that can trade or withdraw stops the cycle.
+- **Layered limits.** Per-trade checks, a daily account stop that arms a kill switch, and one position per market. A blocked trade is final: no later step can override it.
+- **Fail closed.** Stale or gapped market data, a clock that disagrees with the database, or an uncertain order state all lead to "skip and record", never to a guess.
+
+**Application security**
+
+- Sign-in with two-factor authentication, role-based access and tenant-scoped data access.
+- Token denylist and rate limiting in Redis, per-user upload quotas, file types detected from bytes rather than names.
+- Secrets only from the environment, never in code, logs or pull requests; logs are redacted.
+- Each demo visitor gets an **isolated sandbox** with synthetic data that is removed automatically after 24 hours. My real data is never shown.
+
+## Reliability and observability
+
+- **Health endpoints** for liveness, dependency readiness and the worker's heartbeat. A stale heartbeat pages me on Telegram, once per gap, not in a loop.
+- **Structured JSON logs** with request and trace ids bound in middleware.
+- **Prometheus-format metrics** for request rate, errors and duration, with low-cardinality labels, behind a scrape token.
+- **Model-call telemetry**: every LLM call is recorded with its purpose, model, estimated cost and prompt fingerprint, with a daily spend warning.
+- **Audit events** for security and workflow actions, queryable through the API.
+- **Market-data failover**: if the primary source blocks requests, the worker switches to the backup source on its own and shows which one it is reading. Requests share a budget so a busy cycle cannot starve the data a decision needs.
+- **Data retention** jobs keep scan data short-lived and keep trades, the journal and audit history.
+
+## Infrastructure and deployment
+
+| | |
+| --- | --- |
+| **Hosting** | API and worker as two Docker services on Render, defined in a blueprint file. Web app on Vercel. Custom domain |
+| **Database changes** | Alembic migrations run as a pre-deploy step, so a failed migration stops the release before new code starts |
+| **Configuration** | Safety-critical settings are pinned in the blueprint and can only change through a reviewed pull request. Operator flags live in the dashboard and survive redeploys |
+| **Feature switches** | Every risky capability ships default-off behind its own flag and is armed step by step |
+| **Runbooks** | Deploy, rollback, backup and restore runbooks, with a recorded restore drill and post-deploy smoke scripts |
+| **Config, not deploys** | Strategies, markets and timeframes change in the app, with no code change and no redeploy |
+
+## Product tour
+
+| | |
+| --- | --- |
+| ![Trades: every bot and hand trade with strategy, prices, fees and P&L](screenshots/02-trades.png) | ![Stats by strategy, market and source](screenshots/03-stats-by-strategy.png) |
+| **Journal:** every trade recorded automatically, bot and real account kept apart | **Analytics:** by strategy, market, timeframe and source |
+| ![Agent memory: my rules and preferences](screenshots/04-agent-memory.png) | ![Telegram alerts with per-message switches](screenshots/05-telegram-alerts.png) |
+| **Agent memory:** notes I confirmed, read in every conversation | **Telegram:** real-time updates, each one switchable |
+
+The [live demo](https://alphatrade.sofienfejji.com/login) gives each visitor a private sandbox with sample data. The AI agent chat is switched off there for security and cost reasons, and the research lab is view-only.
+
+## Research approach
+
+Strategy changes are treated like machine-learning experiments, so I cannot fool myself:
+
+- **Real code, real costs.** Backtests replay the bot's own strategy code with fees and slippage, on **44,000+ historical setups** across three years of market data ([report](docs/strategies/backtest_report_2026-11-26.md)).
+- **Written down first.** Each idea and its pass rule are fixed before any result exists.
+- **Recent data to develop, older data as the final exam.** Ideas are tested on the two most recent years, the market the bot actually trades in. A separate, older period is kept locked. An idea only gets to see it after it passes, and only once, so a lucky fit cannot slip through.
+- **A nightly research agent.** Each night an AI agent proposes small rule changes and a fixed harness scores them. The agent works offline, with no keys, and cannot edit the harness, the data or the pass rule. Every run is logged with a fingerprint of the exact rules and data, pass or fail.
+- **Nothing reaches the bot without my approval.** So far no idea has cleared the bar, so the bot's rules are unchanged. That is the process working.
+
+## Limits and what's next
+
+- The bot trades a **demo account only**. It is net positive so far, but the sample is small and does not prove an edge.
+- The evals are regression gates on small, fixed datasets. Broader quality measurement on real conversations is the next step for the AI layer.
+- Next: better entry rules through the research loop, Telegram trade instructions on the demo account (built, being switched on step by step), and more demo evidence before any real-money decision.
+
+More in [limitations and roadmap](docs/limitations_roadmap.md).
 
 ## Read more
 
 - [Architecture](docs/architecture.md)
-- [3-year backtest report](docs/strategies/backtest_report_2026-11-26.md) ([PDF](docs/strategies/backtest_report_2026-11-26.pdf))
-- [Strategy rules](docs/strategies/strategy_spec_v1.md) ([PDF](docs/strategies/strategy_spec_v1.pdf))
-- [SFP research](docs/strategies/sfp_research_round3.md)
 - [Limitations and roadmap](docs/limitations_roadmap.md)
+- Strategy research: [3-year backtest report](docs/strategies/backtest_report_2026-11-26.md) ([PDF](docs/strategies/backtest_report_2026-11-26.pdf)) · [strategy rules](docs/strategies/strategy_spec_v1.md) ([PDF](docs/strategies/strategy_spec_v1.pdf)) · [SFP research](docs/strategies/sfp_research_round3.md)
 
 ---
 
-<sub>Runs on a demo account. Not financial advice. © 2026 Sofien Fejji. All rights reserved. See <a href="LICENSE">LICENSE</a>.</sub>
+<sub>The bot trades a demo account. Not financial advice. © 2026 Sofien Fejji. All rights reserved. See <a href="LICENSE">LICENSE</a>.</sub>
