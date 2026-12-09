@@ -42,8 +42,11 @@ dev = [
     "pytest-timeout>=2.4.0",
     "types-defusedxml>=0.7.0.20260504",
     "pytest-socket>=0.7.0",
-    # Tracing tests use the OTel SDK's in-memory exporter (no network).
+    # Tracing tests use the OTel SDK's in-memory exporter (no network). The OTLP/HTTP
+    # exporter is here too so its transport tests (mocked, no socket) run in the full
+    # gate, which installs only this extra, instead of skipping.
     "opentelemetry-sdk>=1.27.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.27.0",
 ]
 # Optional Langfuse tracing over OTLP/HTTP (LANGFUSE_ENABLED=true). Off by default;
 # the app never imports these unless the flag is on. Install: `uv sync --extra tracing`.

@@ -38,7 +38,7 @@ The [paper worker supervisor](../backend/src/app/workers/paper_worker.py) mainta
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | empty | Project keys from the local Langfuse. Both are required when enabled; `repr=False`. |
 | `LANGFUSE_EXPORT_PROMPT_TEXT` | `false` | When false, spans carry prompt provenance where available. When true, redacted generation prompts and completions are eligible for export. Tool payloads, embedding text, voice audio, and voice transcripts are excluded. |
 
-Install the optional exporter with `uv sync --extra tracing`. The `dev` extra includes the OpenTelemetry SDK for in-memory tests. The production Docker image requires a build with the tracing extra to export spans. With the flag off, AlphaTrade skips tracer initialization and trace payload construction. With the flag on and the extra missing, the process logs `langfuse_tracing_unavailable` and runs untraced. LangGraph can import OpenTelemetry independently when it is installed.
+Install the optional exporter with `uv sync --extra tracing`. The `dev` extra includes the OpenTelemetry SDK and the OTLP/HTTP exporter, so the tracing tests (in-memory or mocked transport, no network) run in the full backend gate. The production Docker image requires a build with the tracing extra to export spans. With the flag off, AlphaTrade skips tracer initialization and trace payload construction. With the flag on and the extra missing, the process logs `langfuse_tracing_unavailable` and runs untraced. LangGraph can import OpenTelemetry independently when it is installed.
 
 ### Run it locally
 
