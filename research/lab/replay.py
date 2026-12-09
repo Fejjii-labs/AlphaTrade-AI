@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "backtests"))
 
 import numpy as np  # noqa: E402
 from bt3y_common import (  # noqa: E402
-    MAKER, MIN, TAKER, TF_MIN, TICK, Minutes, atr_series, ema, live_checks, load_funding, load_np,
+    MAKER, MIN, TAKER, TF_MIN, TICK, ZONE, Minutes, atr_series, ema, live_checks, load_funding, load_np,
     pivot_levels,
 )
 from bt3y_simulate import ladder_for  # noqa: E402
@@ -795,6 +795,51 @@ def signal_limit_fill(mk: Market, trade: dict) -> tuple[int, float] | str:
     return M.t0 + (a + k) * MIN, float(price)
 
 
+def placed_ladder(trade: dict, entry: float, tp1_r: float = NESTED_TP1_R, tp2: str = "first"):
+    """tp_place (PREREG_tp_placement_2026-12-09.md): the live ladder with the TPs placed elsewhere.
+
+    Nested: TP1 15% at ``tp1_r`` R from ``entry``; TP2 and TP3 are rebuilt from it exactly as live
+    (``ladder_for``: TP2 50% at the first stored level more than a tick beyond TP1, TP3 20% at the
+    next, TP2 70% without one, TP2 = TP1 + 1R when no level is left). ``tp2 = "second"`` drops the
+    nearest qualifying level (rounded to the tick) first, so TP2 sits at the second and TP3 at the
+    third; with fewer than two qualifying levels the ladder is built as live builds it.
+    D-line keeps its TP1 (halfway to the structure extreme). Its qualifying levels beyond TP1 are
+    the structure extreme (TP2) and the one higher-timeframe swing (TP3); with ``"second"`` a
+    three-target ladder becomes TP1 15% and TP2 70% at the former TP3 (the live fallback without a
+    TP3); a two-target ladder has fewer than two levels and is unchanged.
+    With ``tp1_r = 0.75`` and ``tp2 = "first"`` this is the stored ladder (tests pin it).
+    """
+    x, sign, stop = trade["x"], trade["sign"], trade["stop"]
+    if (entry - stop) * sign <= 0:
+        return "bad_geometry"
+    tick = TICK[trade["symbol"]]
+    if trade["family"] == "nested":
+        tp1 = entry + sign * tp1_r * (entry - stop) * sign
+        levels = [float(p) for p in x["levels"]]
+        if tp2 == "second":
+            near = sorted({round(p / tick) * tick for p in levels if (p - tp1) * sign > tick},
+                          key=lambda p: p * sign)
+            if len(near) >= 2:
+                levels = [p for p in levels if round(p / tick) * tick != near[0]]
+        return [(float(p), float(f)) for p, f in ladder_for(sign, entry, stop, tp1, levels, [], tick)]
+    base = [(float(p), float(f)) for p, f in trade["ladder"]]
+    if tp2 == "second" and len(base) == 3:
+        return [base[0], (base[2][0], round(base[1][1] + base[2][1], 10))]
+    return base
+
+
+def below_planned_reward_floor(sign: int, entry: float, stop: float, ladder, floor: float) -> bool:
+    """planned_reward_floor (PREREG_tp_placement_2026-12-09.md): the live 1:1 check with ``floor``.
+
+    The arithmetic of ``bt3y_common.live_checks`` (live ``planned_reward_risk``): size-weighted
+    target distance from the worst edge of the 10 bps entry zone, the unpriced runner counting
+    zero, against the risk from that edge. True when the reward is under ``floor`` times the risk.
+    """
+    adverse = entry * (1 + ZONE) if sign > 0 else entry * (1 - ZONE)
+    reward = sum((price - adverse) * sign * fraction for price, fraction in ladder)
+    return reward < floor * (adverse - stop) * sign
+
+
 def shift_tp1(ladder: list[tuple[float, float]], shift: float) -> list[tuple[float, float]]:
     """tp1_shift: move ``shift`` of the position from the TP2 leg to the TP1 leg (same prices).
 
@@ -880,6 +925,13 @@ def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float,
                 return skipped(rebuilt)
             if rebuilt != ladder:
                 ladder, changed_ladder = rebuilt, True
+        place = cand.get("tp_place")  # PREREG_tp_placement_2026-12-09.md
+        if place:
+            placed = placed_ladder(trade, entry, place["tp1_r"], place["tp2"])
+            if isinstance(placed, str):
+                return skipped(placed)
+            if placed != ladder:
+                ladder, changed_ladder = placed, True
     if needs_new_ladder and (not changed_ladder or live_checks(
             trade["sign"], entry, trade["stop"], ladder) is not None):
         return skipped("not_admitted")
@@ -899,6 +951,9 @@ def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float,
     if changed_ladder and cand["enforce_live_checks"] and live_checks(
             trade["sign"], entry, trade["stop"], ladder) is not None:
         return {"taken": False, "reason": "live_checks", "r": 0.0, "exit_ms": None, "hits": 0, "mfe_r": 0.0}
+    floor = cand.get("planned_reward_floor")  # PREREG_tp_placement_2026-12-09.md
+    if floor and below_planned_reward_floor(trade["sign"], entry, trade["stop"], ladder, floor):
+        return skipped("planned_reward_floor")
     mode, structure, runner = cand["stop"]["mode"], None, None
     if mode in ("structure", "runner"):
         if trade.get("family") not in cand["stop"]["families"]:
