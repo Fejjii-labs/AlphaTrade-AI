@@ -55,6 +55,8 @@ TP2_EXIT_BARS = 12  # tp2_time_exit: closed trigger candles after the TP1 candle
 # PREREG_entry_targets_2026-12-06.md (the entry extension); the live rules a rebuilt ladder follows
 NESTED_TP1_R = 0.75  # live: GOVERNED_DEMO_LADDER_TP1_R on staging, as build_trades.py
 DLINE_TP1_SHARE = 0.5  # live: DlineLiveParameters.tp1_distance_fraction (dline/live.py:84)
+# PREREG_exit_study_2026-12-08.md (owner-confirmed); the live Nested parameter a limit entry rests on
+NESTED_CONFIRMATION_WINDOW = 24  # NestedParameters.confirmation_window (staging, as signals.py)
 
 
 def minutes_from_arrays(t0: int, o, h, low, c) -> Minutes:
@@ -184,8 +186,15 @@ def skip_reason(trade: dict, cand: dict, mk: Market) -> str | None:
     if ("long" if trade["sign"] > 0 else "short") in skip.get("directions", []):
         return "skip_directions"
     f, ms, sign = cand["filters"], trade["signal_ms"], trade["sign"]
-    if f.get("trend_4h") and trend_4h(mk, ms) != sign:
+    tr = f.get("trend_4h")
+    if isinstance(tr, dict):  # PREREG_exit_study_2026-12-08.md: only the families and timeframes named
+        if (trade.get("family") in tr["families"] and trade.get("tf") in tr["timeframes"]
+                and trend_4h(mk, ms) != sign):
+            return "filter_trend_4h"
+    elif tr and trend_4h(mk, ms) != sign:
         return "filter_trend_4h"
+    if "max_stop_pct" in f and abs(trade["entry"] - trade["stop"]) * 100 > f["max_stop_pct"] * trade["entry"]:
+        return "filter_max_stop_pct"
     if "vol_pct" in f:
         pct = vol_percentile(mk, ms)
         if pct is None or not f["vol_pct"]["min"] <= pct <= f["vol_pct"]["max"]:
@@ -721,6 +730,71 @@ def retest_fill(mk: Market, trade: dict, bars: int) -> tuple[int, float] | None:
     return M.t0 + (a + k) * MIN, float(price)
 
 
+def cap_tp3(ladder: list[tuple[float, float]], trade: dict, cap_r: float) -> list[tuple[float, float]]:
+    """tp3_cap_r (PREREG_exit_study_2026-12-08.md): TP3 at the nearer of its level and ``cap_r`` R.
+
+    The cap price is ``entry + cap_r * risk`` rounded to the nearest tick. TP3 is never moved
+    before TP2: when TP2 already lies beyond the cap, TP3 goes to TP2's price (both fill
+    together). A ladder without a third target is returned unchanged.
+    """
+    if len(ladder) < 3:
+        return list(ladder)
+    sign, entry = trade["sign"], trade["entry"]
+    tick = TICK.get(trade["symbol"], 0.0)
+    cap = entry + sign * cap_r * (entry - trade["stop"]) * sign
+    if tick:
+        cap = round(round(cap / tick) * tick, 10)
+    (p1, f1), (p2, f2), (p3, f3), *rest = ladder
+    if (p3 - cap) * sign > 0:
+        p3 = cap if (cap - p2) * sign >= 0 else p2
+    return [(p1, f1), (p2, f2), (float(p3), f3), *rest]
+
+
+def signal_expiry_ms(mk: Market, trade: dict) -> int | None:
+    """The Nested detector's ``expires_at`` for this signal (ms), rebuilt from the trigger chart.
+
+    ``detector.py``: ``expiry = bars[impulse].interval_end + delta * confirmation_window``. The
+    impulse is the pivot candle whose high (long) / low (short) is the break level (entry detail
+    ``break``, ``highs[impulse]``); the confirmation candle is within ``confirmation_window``
+    candles of it. The newest such candle before the confirmation candle is used. None when no
+    candle matches (the trade is then not taken and counted).
+    """
+    b, tf, sign = mk.bars[trade["tf"]], trade["tf"], trade["sign"]
+    i = closed_idx(b, tf, trade["signal_ms"])  # the confirmation candle
+    level = float(trade["x"]["break"])
+    tol = TICK.get(trade["symbol"], 0.0) / 2 or 1e-12
+    ext = b["h"] if sign > 0 else b["l"]
+    for j in range(i - 1, max(i - NESTED_CONFIRMATION_WINDOW, -1), -1):
+        if abs(float(ext[j]) - level) <= tol:
+            return int(b["t"][j]) + (1 + NESTED_CONFIRMATION_WINDOW) * TF_MIN[tf] * MIN
+    return None
+
+
+def signal_limit_fill(mk: Market, trade: dict) -> tuple[int, float] | str:
+    """(fill ms, fill price) of a resting limit at the signal close, or why there is none (str).
+
+    PREREG_exit_study_2026-12-08.md. The limit sits at the confirmation candle's close (entry
+    detail ``close``, the detector's own ``entry``) from the market-entry time until the signal's
+    expiry (``signal_expiry_ms``). It fills in the first 1-minute bar that trades strictly through
+    it (low below a long limit, high above a short one), at the limit or at that minute's open
+    when the open is already through it.
+    """
+    until = signal_expiry_ms(mk, trade)
+    if until is None:
+        return "no_signal_window"
+    M, sign, limit = mk.M, trade["sign"], float(trade["x"]["close"])
+    a, b = M.index(trade["entry_ms"]), min(M.n, M.index(until))
+    if a >= b:
+        return "limit_not_filled"
+    hit = (M.l[a:b] < limit) if sign > 0 else (M.h[a:b] > limit)
+    k = int(hit.argmax())
+    if not hit[k]:
+        return "limit_not_filled"
+    o = float(M.o[a + k])
+    price = min(o, limit) if sign > 0 else max(o, limit)
+    return M.t0 + (a + k) * MIN, float(price)
+
+
 def shift_tp1(ladder: list[tuple[float, float]], shift: float) -> list[tuple[float, float]]:
     """tp1_shift: move ``shift`` of the position from the TP2 leg to the TP1 leg (same prices).
 
@@ -790,6 +864,16 @@ def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float,
             if isinstance(rebuilt, str):
                 return skipped(rebuilt)
             ladder, limit_entry, changed_ladder = rebuilt, True, True
+        lim = cand.get("limit_entry")  # PREREG_exit_study_2026-12-08.md
+        if lim and trade.get("family") in lim["families"]:
+            fill = signal_limit_fill(mk, trade)
+            if isinstance(fill, str):
+                return skipped(fill)
+            entry_ms, entry = fill
+            rebuilt = rebuilt_ladder(trade, entry, set_rules=set_rules)
+            if isinstance(rebuilt, str):
+                return skipped(rebuilt)
+            ladder, limit_entry, changed_ladder = rebuilt, True, True
         if cand.get("tp2_min_gap_r"):
             rebuilt = rebuilt_ladder(trade, entry, min_gap_r=cand["tp2_min_gap_r"])
             if isinstance(rebuilt, str):
@@ -805,6 +889,10 @@ def replay_trade(trade: dict, cand: dict, mk: Market, slip_bps: float,
         fr = adapt_fractions(st["fractions"], len(ladder))
         ladder = [(p, f) for (p, _), f in zip(ladder, fr, strict=True)]
         changed_ladder = True
+    if cand.get("tp3_cap_r"):  # PREREG_exit_study_2026-12-08.md
+        capped = cap_tp3(ladder, trade, cand["tp3_cap_r"])
+        if capped != ladder:
+            ladder, changed_ladder = capped, True
     if cand.get("tp1_shift"):  # PREREG_stop_after_tp1_2026-12-04 (V4)
         ladder = shift_tp1(ladder, cand["tp1_shift"])
         changed_ladder = True

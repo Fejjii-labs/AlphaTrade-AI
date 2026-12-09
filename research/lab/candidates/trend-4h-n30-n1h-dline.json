@@ -1,0 +1,5 @@
+{
+  "id": "trend-4h-n30-n1h-dline",
+  "hypothesis": "Owner exit study (g), 8 Dec 2026: on Nested 30m, Nested 1h and D-line 1h trade only with the 4h trend (long above, short below the EMA-50 of the 4h closes, the lab's reading; unknown skips), as Nested 15m already does live, so fewer entries pick the wrong direction.",
+  "filters": {"trend_4h": {"families": ["nested", "dline"], "timeframes": ["30m", "1h"]}}
+}

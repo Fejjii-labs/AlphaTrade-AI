@@ -1,0 +1,5 @@
+{
+  "id": "skip-stop-over-3pct",
+  "hypothesis": "Owner exit study (e), 8 Dec 2026: skip any signal whose stop is more than 3% of the entry price away (all strategies); far-stop trades lost before fees in every strategy on the 3-year screen, judged here on dev v2.",
+  "filters": {"max_stop_pct": 3}
+}
