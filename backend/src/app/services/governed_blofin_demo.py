@@ -3882,7 +3882,17 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             equity = self._get_provider().read_demo_equity()
         except Exception as exc:
             diagnostic = failure_diagnostics(exc, stage="balance")
-            logger.warning("demo_equity_sweep_failed reason=%s", diagnostic["reason_code"])
+            # Fixed labels and numeric codes only (failure_diagnostics never copies messages),
+            # so a venue outage can be told apart from a key or permission problem.
+            logger.warning(
+                "demo_equity_sweep_failed reason=%s stage=%s endpoint=%s http_status=%s "
+                "venue_error_code=%s",
+                diagnostic["reason_code"],
+                diagnostic.get("stage"),
+                diagnostic.get("endpoint_name"),
+                diagnostic.get("http_status"),
+                diagnostic.get("venue_error_code"),
+            )
             self._report_demo_equity_unreadable(session, str(diagnostic["reason_code"]))
             return
         if not valid_demo_equity(equity):
