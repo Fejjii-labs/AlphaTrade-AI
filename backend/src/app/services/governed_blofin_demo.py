@@ -61,6 +61,14 @@ from app.providers.exchange.governed_blofin import (
     demo_plan_leverage,
 )
 from app.providers.exchange.governed_blofin_exit import DemoPositionLineageError
+from app.providers.exchange.governed_blofin_limit import (
+    VenueLimit,
+    attached_stop_entry,
+    limit_inputs,
+    limit_price,
+    limit_sized_contracts,
+    venue_limit,
+)
 from app.providers.exchange.governed_blofin_trigger import trigger_client_order_id, venue_trigger
 from app.providers.exchange.mapping import to_blofin_inst_id
 from app.repositories.journal_trades import JournalTradeRepository
@@ -1131,6 +1139,28 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 trend = 0
         return None if trend_allows(trend, direction) else "nested_against_4h_trend"
 
+    def _nested_limit_signal(
+        self, policy: object, assembled: AssembledCanonicalEvidence
+    ) -> tuple[Decimal, datetime] | None:
+        """(signal close, signal expiry) a Nested limit entry rests on, or None for a market
+        entry: only with GOVERNED_DEMO_NESTED_LIMIT_ENTRY on and demo data mode on (one
+        entry per coin, so a resting order never blocks the other coins)."""
+
+        from app.schemas.nested_continuation import NestedContinuationSpec
+        from app.strategy_brain.detector import detect_nested
+
+        spec = getattr(policy, "authored_spec", None)
+        if (
+            getattr(self._settings, "governed_demo_nested_limit_entry", False) is not True
+            or not demo_data_mode_enabled(self._settings)
+            or not isinstance(spec, NestedContinuationSpec)
+        ):
+            return None
+        events = detect_nested(assembled.bundle.bars_15m, spec, evaluated_at=assembled.evaluated_at)
+        if not events or events[-1].state.value != "CONFIRMED" or events[-1].entry is None:
+            return None  # the plan terms refuse an unconfirmed setup
+        return events[-1].entry, events[-1].expires_at
+
     def _dline_refusal(self, policy: object) -> str | None:
         """D-line trades only under demo data mode with demo partial exits (its ladder).
 
@@ -1239,6 +1269,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         )
         if dline_refusal is not None:
             return dline_refusal
+        limit_signal = self._nested_limit_signal(policy, assembled)
         # Read structure with the same ATR floor, without changing the evidence
         # quote. Only the rounded executable demo book sets the final entry.
         terms = _plan_terms(
@@ -1251,6 +1282,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             eligibility_valid_until=eligibility_valid_until,
             eligibility_id=eligibility_id,
             accept_unprofiled_minimum=demo_v2 or active_profile is not None or sfp,
+            nested_signal_entry=limit_signal is not None,
             **(
                 {
                     "governed_demo_sfp": True,
@@ -1291,6 +1323,19 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             rounding=ROUND_FLOOR if is_long else ROUND_CEILING
         ) * snapshot.tick
         entry = snapshot.price
+        limit: VenueLimit | None = None
+        if limit_signal is not None:
+            # Nested limit entry: it rests at the signal price, whatever the book is now,
+            # but a book already at the stop has invalidated the setup.
+            signal_close, rest_until = limit_signal
+            if rest_until <= now:
+                return "nested_signal_expired"
+            if (is_long and not stop < entry) or (not is_long and not entry < stop):
+                return "demo_price_invalidates_setup"
+            limit = VenueLimit(
+                limit_price(signal_close, snapshot.tick, is_long=is_long), rest_until
+            )
+            entry = limit.price
         if (is_long and not stop < entry < target) or (not is_long and not target < entry < stop):
             return "demo_price_invalidates_setup"
         # Every ladder target on the venue tick, toward the entry.
@@ -1404,8 +1449,20 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 return "demo_risk_grade_blocked"
             sfp_stop_cap = equity * profile_grade_cap / 100
             notional_cap = snapshot.available * account_leverage
-            raw = demo_stop_sized_contracts(
-                snapshot, stop=stop, risk=sfp_stop_cap, allowance=allowance
+            raw = (
+                demo_stop_sized_contracts(
+                    snapshot, stop=stop, risk=sfp_stop_cap, allowance=allowance
+                )
+                if limit is None
+                else limit_sized_contracts(
+                    entry,
+                    stop=stop,
+                    risk=sfp_stop_cap,
+                    allowance=allowance,
+                    multiplier=snapshot.multiplier,
+                    lot=snapshot.lot,
+                    maximum=snapshot.maximum,
+                )
             )
         elif active_profile is None:
             # The claim also caps notional plus fee and slippage allowances at the
@@ -1523,8 +1580,13 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         if quantity < snapshot.minimum or quantity * snapshot.multiplier * entry < Decimal("5"):
             return "demo_size_below_minimum"
         try:
-            worst_entry = snapshot.book.worst_price(
-                quantity, lot=snapshot.lot, minimum=snapshot.minimum, maximum=snapshot.maximum
+            # A resting limit takes no book depth: it fills at its price (or better).
+            worst_entry = (
+                entry
+                if limit is not None
+                else snapshot.book.worst_price(
+                    quantity, lot=snapshot.lot, minimum=snapshot.minimum, maximum=snapshot.maximum
+                )
             )
         except ValueError:
             return "demo_quote_depth_insufficient"
@@ -1627,7 +1689,13 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 "basis_policy": {
                     "policy_id": "binance-blofin-demo",
                     "policy_version": "1",
-                    "evidence_price": terms.basis_policy.evidence_price.model_dump(),
+                    # A limit plan's own terms start at the signal close; the basis
+                    # check compares the BloFin book with the evidence quote itself.
+                    "evidence_price": (
+                        terms.basis_policy.evidence_price.model_dump()
+                        if limit is None or assembled.current_price is None
+                        else {"value": assembled.current_price.price, "unit": "USDT"}
+                    ),
                     "execution_price": {"value": entry, "unit": "USDT"},
                     "formula": "abs(execution_price-evidence_price)/evidence_price",
                     "timestamp": snapshot.observed_at,
@@ -1643,6 +1711,13 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                     grade=profile_grade,
                     grade_cap=profile_grade_cap,
                     family_risk=family_risk,
+                )
+                + (
+                    []
+                    if limit is None or limit_signal is None
+                    else limit_inputs(
+                        signal_close=limit_signal[0], price=limit.price, rest_until=limit.rest_until
+                    )
                 ),
             }
         )
@@ -2347,6 +2422,9 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 and venue_trigger(envelope.plan) is not None
             ):
                 return self._resting_trigger(session, command, envelope.plan)
+            limit = venue_limit(envelope.plan)
+            if limit is not None and evidence.status == "live" and not evidence.fills:
+                return self._resting_limit(session, command, envelope.plan, limit, evidence)
             projector = CanonicalPaperExecutionService(
                 session,
                 self._settings,
@@ -2407,6 +2485,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                     projection.version = int(projection.version) + 1
                 if evidence.status in {"canceled", "cancelled", "expired"}:
                     self._dispatcher(session).record_demo_terminal(command_id=command_id)
+                if limit is not None:
+                    self._note_limit_fill(session, command, envelope.plan, limit, evidence)
                 if not opened_before:
                     _queue_trade_telegram(
                         session,
@@ -2419,6 +2499,10 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 # Persist actual entry facts before separate bounded venue reads.
                 # No DB transaction/epoch lock spans the exit provider IO.
                 session.commit()
+                if limit is not None and evidence.status == "partially_filled":
+                    # Fail closed: keep what filled and cancel the rest now, so the stop
+                    # and targets are sized on a position that no longer grows.
+                    return self._resting_limit(session, command, envelope.plan, limit, evidence)
                 assumption = envelope.plan.risk_and_exits.margin_assumption_id
                 profile_fill = assumption == "verified-demo-read-leverage"
                 configured_fill = assumption == "configured-demo-leverage"
@@ -2584,8 +2668,101 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 reason = (
                     "demo_cancelled_after_fill" if evidence.fills else "demo_cancelled_unfilled"
                 )
+                if limit is not None and not evidence.fills:
+                    self._note_limit_unfilled(session, command, envelope.plan, limit)
             session.commit()
             return reason
+
+    def _resting_limit(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        limit: VenueLimit,
+        evidence: DemoOrderEvidence,
+    ) -> str:
+        """A Nested limit entry resting on BloFin, or partly filled.
+
+        It stays claimed while it rests: its risk stays reserved and its coin taken, like
+        any open entry. The bot cancels it at the signal's expiry, under any hold (the kill
+        switch, which an equity stop arms; the daily loss lock; a paused bot), with the flag
+        or demo data mode off, and at once after a partial fill (the filled part is kept).
+        The reason is stored before the cancel goes out. The next reconcile reads the order
+        back: ``canceled`` releases the reservation (or, partly filled, the exits are sized
+        on the filled part); a fill that came first is adopted like any entry.
+        """
+
+        from app.services.demo_limit_entry import CANCEL_REQUESTED, PLACED, record_once
+
+        reason = self._demo_ladder_hold(session, command)
+        if reason is None and (
+            getattr(self._settings, "governed_demo_nested_limit_entry", False) is not True
+            or not demo_data_mode_enabled(self._settings)
+        ):
+            reason = "limit_entry_disabled"
+        if reason is None and evidence.status == "partially_filled":
+            reason = "partial_fill"
+        if reason is None and self._clock.now() >= limit.rest_until:
+            reason = "expired"
+        if evidence.status == "live":
+            record_once(session, self._settings, command, plan, limit, PLACED)
+        if reason is not None:
+            record_once(
+                session, self._settings, command, plan, limit, CANCEL_REQUESTED, reason=reason
+            )
+        session.commit()
+        if reason is None:
+            return "demo_limit_resting"
+        try:
+            self._get_provider().cancel_limit_entry(plan=plan, evidence=evidence)
+        except Exception:
+            logger.warning("demo_limit_cancel_failed command_id=%s", command.id, exc_info=True)
+            return "demo_limit_cancel_unconfirmed"
+        logger.info("demo_limit_cancel command_id=%s reason=%s", command.id, reason)
+        return "demo_limit_cancel_requested"
+
+    def _note_limit_fill(
+        self,
+        session: Session,
+        command: ExecutionCommand,
+        plan: PlanRevision,
+        limit: VenueLimit,
+        evidence: DemoOrderEvidence,
+    ) -> None:
+        """The first fill seen of a limit entry: price, size, BloFin's fee, partial or not,
+        and whether it came after the signal expired (the bot was down at the expiry)."""
+
+        from app.services.demo_limit_entry import FILLED, record_once
+
+        filled = sum((fill.quantity for fill in evidence.fills), Decimal("0"))
+        average = sum((f.quantity * f.price for f in evidence.fills), Decimal("0")) / filled
+        record_once(
+            session,
+            self._settings,
+            command,
+            plan,
+            limit,
+            FILLED,
+            filled_contracts=str(filled),
+            average_price=str(average),
+            fees=str(sum((fill.fee for fill in evidence.fills), Decimal("0"))),
+            fee_currency=",".join(sorted({f.fee_currency or "" for f in evidence.fills})),
+            partial=str(filled < plan.quantity.value).lower(),
+            after_expiry=str(
+                min(f.occurred_at for f in evidence.fills) >= limit.rest_until
+            ).lower(),
+        )
+
+    def _note_limit_unfilled(
+        self, session: Session, command: ExecutionCommand, plan: PlanRevision, limit: VenueLimit
+    ) -> None:
+        """BloFin shows the limit entry cancelled with nothing filled: no trade."""
+
+        from app.services.demo_limit_entry import CANCEL_REQUESTED, UNFILLED, record_once, recorded
+
+        requested = recorded(session, command, CANCEL_REQUESTED)
+        reason = "cancelled_on_venue" if requested is None else str(requested.get("reason", ""))
+        record_once(session, self._settings, command, plan, limit, UNFILLED, reason=reason)
 
     def _resting_trigger(
         self,
@@ -2971,7 +3148,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         backup stop it stays as the trade's exchange-side stop."""
 
         if (
-            venue_trigger(plan) is None
+            not attached_stop_entry(plan)
             or not evidence.fills
             or not evidence.order_id
             or evidence.order_id in _TRIGGER_STOPS_RETIRED
@@ -3323,7 +3500,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         measured, so a partial close waits for the backup stop (and is refused if it is
         not on)."""
 
-        if not partials or venue_trigger(plan) is None:
+        if not partials or not attached_stop_entry(plan):
             return None
         if not backup_stop:
             return "attached_stop"

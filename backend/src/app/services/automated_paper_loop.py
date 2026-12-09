@@ -1897,6 +1897,7 @@ def _plan_terms(
     structure_ladder: bool = False,
     structure_ladder_tp1_r: Decimal = Decimal("1"),
     nested_ladder_targets: str = "measured_move",
+    nested_signal_entry: bool = False,
     side_aware_fill: bool = False,
     spread_haircut: Decimal = Decimal("0"),
     min_stop_atr_floor: Decimal = Decimal("0"),
@@ -1958,7 +1959,12 @@ def _plan_terms(
         events = detect_nested(assembled.bundle.bars_15m, spec, evaluated_at=assembled.evaluated_at)
         if not events or events[-1].state.value != "CONFIRMED":
             return "setup_not_confirmed"
-        entry = fill_quote
+        # A governed demo limit entry rests at the signal price (the confirmation close),
+        # so its stop distance and stepped targets are built from there, as in the lab.
+        signal_close = events[-1].entry if nested_signal_entry else None
+        if nested_signal_entry and signal_close is None:
+            return "setup_not_confirmed"
+        entry = fill_quote if signal_close is None else signal_close
         stop = events[-1].stop
         nested_target = events[-1].targets[0] if events[-1].targets else None
         nested_event = events[-1]

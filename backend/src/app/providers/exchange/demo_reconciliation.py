@@ -216,8 +216,16 @@ def reconcile_native(
             and order.get("instId") == plan.execution_instrument,
             "order_identity_mismatch",
         )
+    from app.providers.exchange.governed_blofin_limit import venue_limit
+
+    limit = venue_limit(plan)
     return _evidence_from_order(
-        client, plan=plan, client_order_id=client_order_id, order=order, clock=clock
+        client,
+        plan=plan,
+        client_order_id=client_order_id,
+        order=order,
+        clock=clock,
+        limit_price=None if limit is None else limit.price,
     )
 
 
@@ -279,24 +287,36 @@ def _evidence_from_order(
     order: dict[str, Any],
     clock: Callable[[], datetime],
     trigger: bool = False,
+    limit_price: Decimal | None = None,
 ) -> DemoOrderEvidence:
     expected_margin = demo_order_margin_mode(
         plan.risk_and_exits.margin_assumption_id, str(plan.margin_mode.value)
     )
-    sl_only = trigger and _sl_only(plan)
+    # A fired trigger or a Nested limit entry carries its stop on the order; BloFin rests
+    # it as its own TP/SL once filled, linked by sourceOrderId (no TP on a ladder entry).
+    by_source = trigger or limit_price is not None
+    sl_only = by_source and _sl_only(plan)
     with stage("order_parse", ORDER):
         order_id = identity(order.get("orderId"))
         # A fired trigger's attached TP/SL is found by its sourceOrderId only: the id in
-        # the order's attachAlgoOrders is NOT the resting TP/SL's tpslId (measured).
-        native_tpsl_id = identity(order["tpslId"]) if order.get("tpslId") and not trigger else None
+        # the order's attachAlgoOrders is NOT the resting TP/SL's tpslId (measured). A
+        # resting limit's is unmeasured, so it is linked the same way.
+        native_tpsl_id = (
+            identity(order["tpslId"]) if order.get("tpslId") and not by_source else None
+        )
         require(
             order.get("side") == ("buy" if plan.side is EntrySide.BUY else "sell")
             and number(order.get("size"), field="size", positive=True) == plan.quantity.value
             and order.get("positionSide") == "net"
             and order.get("marginMode") == expected_margin
-            and order.get("orderType") == "market",
+            and order.get("orderType") == ("market" if limit_price is None else "limit"),
             "order_plan_mismatch",
         )
+        if limit_price is not None:
+            require(
+                number(order.get("price"), field="price", positive=True) == limit_price,
+                "order_plan_mismatch",
+            )
         created = occurrence(order.get("createTime"), earliest=plan.valid_from, now=clock())
         filled = number(order.get("filledSize"), field="filledSize")
         require(0 <= filled <= plan.quantity.value, "order_filled_quantity_invalid")
@@ -396,8 +416,8 @@ def _evidence_from_order(
             client_link = p.get("clientOrderId") == client_order_id
             parent_link = p.get("orderId") == order_id
             tpsl_link = bool(native_tpsl_id) and p.get("tpslId") == native_tpsl_id
-            # A fired trigger's attached stop names the market order as its source.
-            source_link = trigger and p.get("sourceOrderId") == order_id
+            # A fired trigger's (or a limit entry's) attached stop names it as its source.
+            source_link = by_source and p.get("sourceOrderId") == order_id
             if not (
                 client_link
                 or parent_link
@@ -480,7 +500,7 @@ def _evidence_from_order(
         )
     except NativeEvidenceError as exc:
         diagnostics.append(diagnostic_for(exc, stage="protection_parse", endpoint=ORDER))
-    if trigger and native_tpsl_id is None and len(verified) == 1:
+    if by_source and native_tpsl_id is None and len(verified) == 1:
         native_tpsl_id = verified[0]  # the attached stop, linked by sourceOrderId
     return DemoOrderEvidence(
         order_id,

@@ -455,6 +455,11 @@ class Settings(BaseSettings):
     governed_demo_nested_htf_trend_timeframes: Annotated[list[str], NoDecode] = Field(
         default_factory=list
     )
+    # Nested enters with a resting BloFin limit at the signal price (the confirmation
+    # candle's close), cancelled at the signal's own expiry; unfilled means no trade
+    # (owner approval 9 Dec 2026, research loop 8 Dec item h; docs/blofin_limit_entries.md).
+    # Demo data mode only (one entry per coin); D-line, SFP and Telegram trades unchanged.
+    governed_demo_nested_limit_entry: bool = False
     # Stepped exits for Nested/SFP on the BloFin demo (strategy spec v1): families
     # listed here trade TP1 (~1R, 15%, then break-even) / TP2 50% at the structure
     # target / TP3 20% at the next structure / 15% runner. Off (empty) by default;
@@ -1133,6 +1138,7 @@ class Settings(BaseSettings):
         "governed_demo_ladder_backup_stop",
         "governed_demo_ladder_resting_targets",
         "governed_demo_ladder_allow_no_backup_stop",
+        "governed_demo_nested_limit_entry",
         mode="before",
     )
     @classmethod
