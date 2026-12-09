@@ -1,6 +1,6 @@
 {
   "source": "research/lab/leaderboard.csv",
-  "updated": "2026-12-08T22:07:39Z",
+  "updated": "2026-12-09T22:04:06Z",
   "passRule": {
     "primarySlippageBps": 3,
     "slippageBps": [
@@ -38,6 +38,62 @@
     "baselineVersion": 2
   },
   "runs": [
+    {
+      "key": "66:planned-reward-floor-150:dev",
+      "timestamp": "2026-12-09T22:04:06Z",
+      "title": "Planned reward floor 150",
+      "hypothesis": "Owner F2 (9 Dec): the same planned-reward floor at 1.5R instead of 1.0R (runner counted as zero, as the live 1:1 check), all families.",
+      "set": "dev",
+      "setVersion": 2,
+      "baselineVersion": 2,
+      "slippageBps": 3,
+      "trades": 791,
+      "tradesTaken": 300,
+      "rPerTradeBase": 0.00536,
+      "rPerTradeCandidate": 0.03387,
+      "diff": 0.02851,
+      "ciLow": -0.03961,
+      "ciHigh": 0.09662,
+      "losersFixed": 296,
+      "winnersBroken": 195,
+      "periodsBetter": 1,
+      "periodsTotal": 2,
+      "passed": false,
+      "fingerprint": "75d9659d",
+      "ideaIds": [],
+      "detail": {
+        "file": "ad12cb94cc0a_dev.json",
+        "trades": true
+      }
+    },
+    {
+      "key": "65:planned-reward-floor-125:dev",
+      "timestamp": "2026-12-09T22:04:05Z",
+      "title": "Planned reward floor 125",
+      "hypothesis": "Owner F1 (9 Dec): refuse a trade whose allocation-weighted planned reward (runner counted as zero, exactly as the live 1:1 check) is under 1.25R instead of 1.0R, all families. The 8 Dec leg splits showed the trades the 1:1 check refused were losers on balance.",
+      "set": "dev",
+      "setVersion": 2,
+      "baselineVersion": 2,
+      "slippageBps": 3,
+      "trades": 791,
+      "tradesTaken": 488,
+      "rPerTradeBase": 0.00536,
+      "rPerTradeCandidate": 0.04136,
+      "diff": 0.036,
+      "ciLow": -0.01519,
+      "ciHigh": 0.0872,
+      "losersFixed": 185,
+      "winnersBroken": 118,
+      "periodsBetter": 2,
+      "periodsTotal": 2,
+      "passed": false,
+      "fingerprint": "0d02cce8",
+      "ideaIds": [],
+      "detail": {
+        "file": "19a7cbc276e6_dev.json",
+        "trades": true
+      }
+    },
     {
       "key": "64:nested-limit-signal-close:dev",
       "timestamp": "2026-12-08T22:07:39Z",
