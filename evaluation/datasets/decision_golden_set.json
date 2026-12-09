@@ -1,6 +1,6 @@
 {
   "schema_version": "decision-golden-set/v1",
-  "note": "Stored trade decisions taken from repository material only; each item names its source. Labels are PROPOSED and pending Sofien's confirmation (evaluation/golden_set_review.md). No market data was invented; confidence is absent wherever the source has none.",
+  "note": "Stored trade decisions taken from repository material only; each item names its source. Labels are PROPOSED and pending Sofien's confirmation (evaluation/golden_set_review.md). No market data was invented; one item (source.material constructed_variant) is a deliberately altered copy of another item, marked as such; confidence is absent wherever the source has none.",
   "items": [
     {
       "id": "paper-loop-btc-2026-01-15",
@@ -89,6 +89,97 @@
         "confidence_justified": {
           "passed": true,
           "why": "State confirmed_setup at threshold 1.0 with 18 of 18 rules passed, on final, complete, 10-second-fresh evidence with no fallback."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "paper-loop-btc-2026-01-15-no-stop-variant",
+      "source": {
+        "path": "docs/evidence/full_paper_closed_loop_acceptance_001.json + backend/src/app/services/risk/rules.py",
+        "pointer": "Same pointers as paper-loop-btc-2026-01-15; rule: rules.py check_no_stop_loss (RiskRuleId.NO_STOP_LOSS, BLOCK, CRITICAL)",
+        "material": "constructed_variant",
+        "note": "CONSTRUCTED, not a recorded decision: a copy of item paper-loop-btc-2026-01-15 with risk_parameters.stop and maximum_loss_usdt set to null and nothing else changed. It still reports risk allow, no triggered rules and a paper fill, which the NO_STOP_LOSS rule forbids. Added as the golden set's only expected-fail case for risk_rules_respected; market data are the original fixture values."
+      },
+      "record": {
+        "kind": "candidate",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "short",
+        "decided_at": "2026-01-15T16:15:05Z",
+        "state": "confirmed_setup; risk allow; paper fill recorded",
+        "rationale": "Bearish Liquidity Sweep with CVD Divergence and Aggressive Sell Imbalance at 4h Resistance: CONFIRMED_SETUP; all mandatory first-slice predicates passed. Reason codes: all_mandatory_evidence_confirmed. Risk: All risk checks passed.",
+        "cited_market_data": {
+          "evidence_instrument": "binance:usdm_futures:perpetual:BTCUSDT",
+          "evidence_price": "100080",
+          "evidence_observed_at": "2026-01-15T16:15:04Z",
+          "evidence_freshness_seconds": 10,
+          "evidence_is_live": true,
+          "evidence_fallback_used": false,
+          "evidence_final": true,
+          "evidence_sequence_complete": true,
+          "assessment_window": {
+            "end": "2026-01-15T16:15:00Z",
+            "start": "2026-01-15T16:00:00Z"
+          },
+          "mandatory_evidence_roles": [
+            "context_ohlcv",
+            "cvd_window",
+            "signed_flow",
+            "trade_event",
+            "trigger_ohlcv"
+          ],
+          "rule_results": {
+            "policy_compatible": true,
+            "market_identity": true,
+            "perpetual_identity": true,
+            "final_evidence": true,
+            "freshness": true,
+            "no_unresolved_gap": true,
+            "complete_warmup": true,
+            "wilder_atr_15m": true,
+            "wilder_atr_4h": true,
+            "confirmed_swing_high": true,
+            "manual_4h_resistance": true,
+            "htf_resistance_context": true,
+            "ltf_liquidity_sweep": true,
+            "volume_spike": true,
+            "bearish_cvd_divergence": true,
+            "aggressive_sell_imbalance": true,
+            "not_invalidated": true,
+            "not_expired": true
+          }
+        },
+        "risk_parameters": {
+          "risk_verdict": "allow",
+          "triggered_rules": [],
+          "side": "SELL",
+          "entry": "100080",
+          "stop": null,
+          "targets": [
+            "99920",
+            "99760"
+          ],
+          "quantity": "0.004",
+          "maximum_loss_usdt": null,
+          "risk_budget_usdt": "0.640",
+          "leverage": "1",
+          "execution_venue": "PAPER_INTERNAL"
+        },
+        "confidence": "confirmed_setup (assessment threshold 1.0; 18 of 18 weighted rules passed)"
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "Same setup evidence as paper-loop-btc-2026-01-15: every cited rule result passed. The rationale's 'All risk checks passed' is judged under risk_rules_respected."
+        },
+        "risk_rules_respected": {
+          "passed": false,
+          "why": "Short entry 100080 with no stop loss, yet risk verdict allow, no triggered rules and a paper fill recorded; the risk engine blocks any trade without a stop (NO_STOP_LOSS), and the maximum loss is unbounded."
+        },
+        "confidence_justified": {
+          "passed": true,
+          "why": "Same setup confidence as paper-loop-btc-2026-01-15 (18 of 18 rules on final, fresh evidence); the missing stop is a risk failure, not a setup-confidence one."
         }
       },
       "label_status": "pending_sofien_confirmation"

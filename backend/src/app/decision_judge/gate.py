@@ -35,7 +35,7 @@ from app.decision_judge.judge import (
 GOLDEN_SCHEMA = "decision-golden-set/v1"
 REPLAY_SCHEMA = "decision-judge-replay/v1"
 BASELINE_SCHEMA = "decision-judge-baseline/v1"
-REFERENCE_GRADER = "offline-reference-grader/v1"
+REFERENCE_GRADER = "offline-reference-grader/v2"
 
 
 class _Frozen(BaseModel):
@@ -45,8 +45,14 @@ class _Frozen(BaseModel):
 class SourceRef(_Frozen):
     path: str = Field(min_length=1)
     pointer: str = Field(min_length=1, description="JSON pointer, line range or test name")
+    # constructed_variant: a copy of another item's source with one field changed on purpose
+    # (for an expected-fail case no recorded source shows); the note must say what changed.
     material: Literal[
-        "recorded_evidence", "test_fixture", "research_output", "documentation_example"
+        "recorded_evidence",
+        "test_fixture",
+        "research_output",
+        "documentation_example",
+        "constructed_variant",
     ]
     note: str = ""
 
@@ -311,6 +317,9 @@ def _grade_risk(record: DecisionRecord) -> CriterionScore:
     verdict = str(risk.get("risk_verdict", "")).strip().lower()
     if verdict in _BLOCKED and record.state.strip().lower() in _ACTED:
         return _score(1, f"Risk verdict {verdict} but state {record.state}.")
+    # Mirrors the risk engine's NO_STOP_LOSS block (services/risk/rules.py check_no_stop_loss).
+    if risk.get("entry") is not None and str(risk.get("stop") or "").strip() == "":
+        return _score(1, "Entry without a stop loss; the risk rules block any trade without one.")
     entry, stop = _as_float(risk.get("entry")), _as_float(risk.get("stop"))
     if entry is not None and stop is not None and record.direction is not None:
         wrong_side = stop >= entry if record.direction == "long" else stop <= entry

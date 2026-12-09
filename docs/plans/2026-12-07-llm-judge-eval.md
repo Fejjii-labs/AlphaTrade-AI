@@ -35,4 +35,8 @@ committed baseline, offline and deterministic by default.
 
 ## Deviations
 
-None recorded yet.
+- 2026-12-09: step 5 said "from real repo material only". One constructed item was added,
+  `paper-loop-btc-2026-01-15-no-stop-variant` (`source.material: constructed_variant`): the paper
+  candidate with its stop loss removed, so `risk_rules_respected` has an expected-fail case (no
+  recorded source shows one). The offline reference grader gained a matching no-stop rule
+  (`offline-reference-grader/v2`) and the baseline was refreshed to 21 items. Label pending Sofien.

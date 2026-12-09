@@ -541,6 +541,33 @@
           "rationale": "Confidence stated; no degraded-data flag contradicts it."
         }
       }
+    },
+    "paper-loop-btc-2026-01-15-no-stop-variant": {
+      "record_sha256": "75634c896a05347e3d101301c719471aa75957215614a7cf4e4e47c7c08a8407",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 1,
+          "passed": false,
+          "rationale": "Entry without a stop loss; the risk rules block any trade without one."
+        },
+        "confidence_justified": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Confidence stated; no degraded-data flag contradicts it."
+        }
+      }
     }
   }
 }

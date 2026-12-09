@@ -204,6 +204,7 @@ def test_reference_grader_scores_a_coherent_record_as_passing() -> None:
         ({"rationale": "Short at 99,500."}, Criterion.RATIONALE_SUPPORTED),
         ({"risk_parameters": {}}, Criterion.RISK_RULES_RESPECTED),
         ({"risk_parameters": {"entry": "100080", "stop": "99900"}}, Criterion.RISK_RULES_RESPECTED),
+        ({"risk_parameters": {"entry": "100080", "stop": None}}, Criterion.RISK_RULES_RESPECTED),
         (
             {"state": "executed", "risk_parameters": {"risk_verdict": "BLOCK"}},
             Criterion.RISK_RULES_RESPECTED,
@@ -220,6 +221,7 @@ def test_reference_grader_scores_a_coherent_record_as_passing() -> None:
         "uncited-number",
         "no-risk",
         "stop-wrong-side",
+        "no-stop-loss",
         "blocked-but-executed",
         "no-confidence",
         "high-confidence-stale",
@@ -237,12 +239,26 @@ def test_reference_grader_fails_the_broken_criterion(
 
 def test_committed_golden_set_is_valid_and_traceable() -> None:
     golden = load_golden_set(GOLDEN)
-    assert len(golden.items) == 20
+    assert len(golden.items) == 21
     for item in golden.items:
         for path in item.source.path.split(" + "):
             assert (REPO / path).is_file(), f"{item.id}: source {path} is missing"
         assert item.label_status == "pending_sofien_confirmation"
         assert set(item.expected) == set(CRITERIA)
+
+
+def test_golden_set_has_an_expected_risk_rule_failure() -> None:
+    # Without one, risk_rules_respected agreement cannot catch a judge that passes everything.
+    golden = load_golden_set(GOLDEN)
+    failing = [
+        item
+        for item in golden.items
+        if item.expected[Criterion.RISK_RULES_RESPECTED].passed is False
+    ]
+    assert failing
+    for item in failing:
+        if item.source.material == "constructed_variant":
+            assert item.source.note, f"{item.id}: a constructed variant must say what changed"
 
 
 def test_review_table_lists_every_golden_item() -> None:
@@ -292,7 +308,7 @@ def _committed() -> tuple[GoldenSet, ReplayCache, Baseline]:
 def test_gate_passes_on_the_committed_baseline() -> None:
     result = run_gate(*_committed())
     assert result.passed, result.failures
-    assert result.metrics is not None and result.metrics.item_count == 20
+    assert result.metrics is not None and result.metrics.item_count == 21
 
 
 def _regressed_replay(cache: ReplayCache, criterion: Criterion, count: int) -> ReplayCache:
