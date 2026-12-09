@@ -42,11 +42,19 @@ Install the optional exporter with `uv sync --extra tracing`. The `dev` extra in
 
 ### Run it locally
 
-1. `cp deploy/langfuse/.env.example deploy/langfuse/.env` and replace every `CHANGEME` (for example `openssl rand -hex 32`).
+1. `cp deploy/langfuse/.env.example deploy/langfuse/.env` and replace **every** `CHANGEME` before the first start (see "Secrets before first start" below).
 2. `make langfuse-up` (wraps `docker compose -f deploy/langfuse/docker-compose.langfuse.yml --env-file deploy/langfuse/.env up -d`). The stack is Langfuse web + worker, Postgres, ClickHouse, Redis and MinIO in its own compose project; only `127.0.0.1:3100` (UI/API) and `127.0.0.1:9190` (MinIO media) are published.
 3. Open `http://localhost:3100`, create a user, organization, project and API keys (or preset them with the `LANGFUSE_INIT_*` variables).
 4. In the backend `.env`: `LANGFUSE_ENABLED=true`, `LANGFUSE_HOST=http://localhost:3100`, `LANGFUSE_PUBLIC_KEY=...`, `LANGFUSE_SECRET_KEY=...`; then `cd backend && uv sync --extra dev --extra tracing` and start the API.
 5. `make langfuse-down` stops it; the named volumes keep the data.
+
+#### Secrets before first start
+
+Every `CHANGEME` value in `deploy/langfuse/.env` must be replaced before the first `make langfuse-up`. The compose file's built-in fallbacks are public upstream sample values and must not be relied on.
+
+- `SALT`, `ENCRYPTION_KEY` and `NEXTAUTH_SECRET`: generate each one separately with `openssl rand -hex 32`. `ENCRYPTION_KEY` must be exactly 64 hex characters. If it is left as `CHANGEME`, `http://localhost:3100` answers HTTP 500.
+- `LANGFUSE_PG_PASSWORD`, `CLICKHOUSE_PASSWORD`, `MINIO_ROOT_PASSWORD` and `REDIS_AUTH`: set them before the first `make langfuse-up`. The named volumes (`langfuse_postgres_data`, `langfuse_clickhouse_data`, `langfuse_minio_data`, `langfuse_redis_data`) keep the values they were initialized with. Postgres, for example, ignores a changed password on an existing volume. To change them later, run `make langfuse-down`, delete the `langfuse_*` volumes (this wipes local traces), and start again.
+- `deploy/langfuse/.env` is gitignored. Never commit it or reuse its values elsewhere.
 
 The compose file uses the Langfuse 4 web and worker images. End-to-end ingestion and rendering in the Langfuse UI are not established. [Upstream Docker Compose](https://github.com/langfuse/langfuse/blob/main/docker-compose.yml)
 

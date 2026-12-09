@@ -5,6 +5,8 @@
 # This project can run alongside ../../docker-compose.yml.
 #
 #   cp deploy/langfuse/.env.example deploy/langfuse/.env   # then replace every CHANGEME
+#   # (before the first start: SALT/ENCRYPTION_KEY/NEXTAUTH_SECRET via
+#   #  `openssl rand -hex 32`; DB passwords are kept by the volumes after first init)
 #   docker compose -f deploy/langfuse/docker-compose.langfuse.yml \
 #     --env-file deploy/langfuse/.env up -d
 #   open http://localhost:3100                             # Langfuse UI
