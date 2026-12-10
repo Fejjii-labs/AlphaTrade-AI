@@ -1,0 +1,5 @@
+{
+  "id": "planned-reward-floor-125",
+  "hypothesis": "Owner F1 (9 Dec): refuse a trade whose allocation-weighted planned reward (runner counted as zero, exactly as the live 1:1 check) is under 1.25R instead of 1.0R, all families. The 8 Dec leg splits showed the trades the 1:1 check refused were losers on balance.",
+  "planned_reward_floor": 1.25
+}

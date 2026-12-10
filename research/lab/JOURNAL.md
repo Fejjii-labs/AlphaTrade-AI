@@ -448,3 +448,56 @@ Holdout: not run (did not pass dev)
 Note: The cleanest result tonight: interval above zero, better in both years and on every coin and Nested timeframe, max drawdown 37.5R -> 30.5R; it is about the fee and slippage saving and stays below the bar. 642 of 647 Nested trades fill (most dip through the signal close); the 8 trades not taken include 6 winners (-12.0R), the expected adverse selection of a limit. It assumes every touch-through fills (no queue); a demo check of real limit fills would be the next step, not a rule change.
 
 (Holdout trials so far: 0. Dev trials: 60 = 44 distinct candidates; 34 on dev v2.)
+
+## 2026-12-09 Nightly loop: owner TP placement, planned-reward floor and re-entry, on dev v2 (`ceb1939b66e6`, config `70c8b0e23495`)
+Owner-confirmed one-off (chat, 9 Dec, as relayed by the nightly brief), pre-registered and pushed before any run
+(`PREREG_tp_placement_2026-12-09.md`, commit `67efc0d` on `claude/research-loop-2026-12-09`). Dev v2
+rebuilt from the public archive (the build printed `ceb1939b66e6`); companions rebuilt (`0482c9fc6b34`,
+`6f09cac1c2ff`). Owner ideas from the app: none (export: 0), so no idea links or outcomes. Harness
+extended in its own commit (`44bc5d1`: `tp_place`, `planned_reward_floor`), unit-tested; all 65
+earlier hashes unchanged and every stored dev v2 result reproduced exactly before the runs. N = 9:
+seven owner items (six candidates + R1, not runnable), slots 8 and 9 left unused (reasons in the
+pre-registration). P1/P2 name SFP too; the sets hold no SFP trades, so only the Nested half is tested.
+
+## 2026-12-09 planned-reward-floor-125 (0d02cce897d1), owner F1
+Hypothesis: see candidates/planned-reward-floor-125.json (refuse trades whose live-style planned reward is under 1.25R)
+Dev: +0.036 R per trade [-0.015, +0.087], periods better 2/2, passed no; trades 791->488, losers skipped 185 (+189.0R), winners skipped 118 (-160.5R)
+Holdout: not run (did not pass dev)
+Note: The best result tonight and better in both years (+12.5 / +16.0R), max drawdown 37.5R -> 25.6R, but +28.5R is under the bar and it drops 38% of trades. All Nested (D-line plans are far above 1.25R); the gain is ZEC +17.2R and HYPE +7.4R, BTC -1.0R and ETH +5.8R. Confirms the 8 Dec lead without passing.
+
+## 2026-12-09 planned-reward-floor-150 (75d9659d6168), owner F2
+Hypothesis: see candidates/planned-reward-floor-150.json (the same floor at 1.5R)
+Dev: +0.029 R per trade [-0.040, +0.097], periods better 1/2, passed no; trades 791->300, losers skipped 296 (+303.2R), winners skipped 195 (-280.6R)
+Holdout: not run (did not pass dev)
+Note: Removes 62% of trades; year 2 -3.2R. Too strict: it cuts winners almost as fast as losers. Avoid.
+
+## 2026-12-09 tp1-1r-rebuild (0c48069ebebb), owner P1
+Hypothesis: see candidates/tp1-1r-rebuild.json (Nested TP1 1.0R, TP2/TP3 rebuilt as live, refused signals admitted when the new plan passes 1:1)
+Dev: -0.003 R per trade [-0.043, +0.038] over 1,221 slots, periods better 1/2, passed no; trades 791->941 (430 admitted: 247 taken, 183 blocked; 97 set trades displaced)
+Holdout: not run (did not pass dev)
+Note: Set slots +17.4R (+0.022 each), admitted slots -20.6R. The further TP1 helps the trades the bot takes today, but live would then also take refused signals it lifts over 1:1, and those lose. Max drawdown 37.5R -> 62.8R. BTC -5.7R, ETH -7.1R.
+
+## 2026-12-09 tp1-15r-rebuild (be49baed9c0c), owner P2
+Hypothesis: see candidates/tp1-15r-rebuild.json (the same with TP1 at 1.5R)
+Dev: -0.011 R per trade [-0.053, +0.031] over 1,870 slots, periods better 0/2, passed no; trades 791->1113 (1,079 admitted: 513 taken; 191 set trades displaced)
+Holdout: not run (did not pass dev)
+Note: Set slots +22.4R, admitted -43.4R; at 1.5R almost every refused signal passes 1:1, so the check stops filtering. BTC +2.5R, ETH -17.1R. Avoid.
+
+## 2026-12-09 tp2-second-level (ad4d61a23d39), owner P3
+Hypothesis: see candidates/tp2-second-level.json (TP2 at the second qualifying level, TP3 the next, all families, refused signals admitted when they pass)
+Dev: -0.013 R per trade [-0.055, +0.029] over 1,154 slots, periods better 1/2, passed no; trades 791->924 (363 admitted: 201 taken; 68 set trades displaced)
+Holdout: not run (did not pass dev)
+Note: Set slots +19.3R (D-line +8.5R), admitted -33.8R; year 2 -17.2R. BTC -3.6R, ETH -14.6R.
+
+## 2026-12-09 tp1-1r-tp2-second (c95968432e20), owner P4
+Hypothesis: see candidates/tp1-1r-tp2-second.json (P1 and P3 together)
+Dev: -0.006 R per trade [-0.051, +0.038] over 1,467 slots, periods better 0/2, passed no; trades 791->1017 (676 admitted: 351 taken; 125 set trades displaced)
+Holdout: not run (did not pass dev)
+Note: Set slots +23.5R, the largest set-side gain tonight; admitted -32.8R. BTC +5.0R, ETH -18.8R.
+Pattern across P1-P4: placing targets further out is worth about +17 to +24R on the trades the bot takes today (+0.02 to +0.03R each, includes displaced trades), but it also lifts losing signals over the live 1:1 check. A placement rule that keeps today's 1:1 check on the first-level plan would be a new candidate, found after tonight's results, so it must be pre-registered on another night.
+
+## 2026-12-09 R1 re-entry while only the runner is left: not run
+Needs a set built without one-position-per-coin for runner-only trades (a set version 3: owner decision); none built or registered. Count from existing files (read-only rebuild of the v2 loop, which reproduced 791 trades and 454 blocked signals): 63 of the 454 blocked dev signals arrived while the blocking trade had only its runner left (all Nested: 15m 34, 30m 18, 1h 11; BTC 9, ETH 14, TAO 26, ZEC 12, HYPE 2), first order only. Not in `idea_outcomes.json`: it came from chat and has no app idea id (the file takes only app UUIDs).
+
+(Holdout trials so far: 0. Dev trials: 66 = 50 distinct candidates; 40 on dev v2.)
+Harness note (unchanged from 6 Dec, not fixed; agents do not edit tests): `test_entry_extension.py::test_the_planned_reward_check_is_the_live_one_at_the_lines_the_build_cites` still fails (219 passed, 1 failed with LAB_DATA set); the cited live line moved (now `governed_blofin_demo.py:1695`).

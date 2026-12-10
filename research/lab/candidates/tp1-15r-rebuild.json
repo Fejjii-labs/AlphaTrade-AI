@@ -1,0 +1,8 @@
+{
+  "id": "tp1-15r-rebuild",
+  "hypothesis": "Owner P2 (9 Dec): as P1 with the Nested TP1 at 1.5R; TP2/TP3 rebuilt from it as live, D-line unchanged, live legs and stop, new ladder through the live 1:1 check (refused signals it lifts to 1R are taken).",
+  "tp_place": {
+    "tp1_r": 1.5
+  },
+  "admit_refused": true
+}

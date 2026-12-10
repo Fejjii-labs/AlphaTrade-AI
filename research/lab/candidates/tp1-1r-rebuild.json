@@ -1,0 +1,8 @@
+{
+  "id": "tp1-1r-rebuild",
+  "hypothesis": "Owner P1 (9 Dec): Nested TP1 at 1.0R instead of 0.75R, TP2 and TP3 rebuilt from the new TP1 exactly as live (first level beyond TP1, then the next), D-line unchanged, live legs 15/50/20/15 and stop; the new ladder goes through the live 1:1 check, so refused signals it lifts to 1R are taken. Should stop TP1 sitting so close that winners give up upside, without changing which losers stop out.",
+  "tp_place": {
+    "tp1_r": 1.0
+  },
+  "admit_refused": true
+}
