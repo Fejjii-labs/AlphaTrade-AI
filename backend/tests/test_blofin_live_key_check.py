@@ -215,3 +215,62 @@ def test_unbound_key_is_refused_by_default_and_accepted_with_the_opt_in() -> Non
     assert accepted == []
     # Read+Trade is still refused with the opt-in on.
     assert opted._key_refusal(_KeyClient({"readOnly": 0, "ips": []})) == "key_not_read_only"
+
+
+def _ms(when: datetime) -> str:
+    return str(int(when.timestamp() * 1000))
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"expireTime": _ms(NOW)}, NOW),
+        ({"expireTime": int(_ms(NOW))}, NOW),
+        ([{"expireTime": _ms(NOW)}], NOW),
+        ({"expireTime": "0"}, None),
+        ({"expireTime": ""}, None),
+        ({"expireTime": "soon"}, None),
+        ({"expireTime": True}, None),
+        ({}, None),
+        (None, None),
+    ],
+)
+def test_key_expiry_is_parsed_strictly(payload: Any, expected: datetime | None) -> None:
+    from app.services.blofin_live_key_check import key_expires_at
+
+    assert key_expires_at(payload) == expected
+
+
+def _expiring_cycle(
+    expires: datetime,
+) -> tuple[BloFinLiveJournalCycle, list[str], dict[str, datetime]]:
+    clock = {"now": NOW}
+    warned: list[str] = []
+    cycle = BloFinLiveJournalCycle(
+        _settings(),
+        clock=lambda: clock["now"],
+        session_factory=_Session,
+        alert=lambda *_a: pytest.fail("an accepted key must not page a refusal"),
+        expiry_alert=lambda _s, exp, now: warned.append(now.date().isoformat()),
+    )
+    return cycle, warned, clock
+
+
+def test_key_expiring_within_seven_days_warns_once_a_day() -> None:
+    payload = {"readOnly": 1, "ips": ["1.1.1.1"], "expireTime": _ms(NOW + timedelta(days=5))}
+    cycle, warned, clock = _expiring_cycle(NOW + timedelta(days=5))
+    assert cycle._key_refusal(_KeyClient(payload)) is None
+    clock["now"] = NOW + timedelta(hours=3)
+    assert cycle._key_refusal(_KeyClient(payload)) is None
+    assert warned == ["2026-12-01"]
+    clock["now"] = NOW + timedelta(days=1)
+    assert cycle._key_refusal(_KeyClient(payload)) is None
+    assert warned == ["2026-12-01", "2026-12-02"]
+
+
+def test_key_far_from_expiry_or_without_expiry_does_not_warn() -> None:
+    for expire in (_ms(NOW + timedelta(days=30)), "0"):
+        cycle, warned, _ = _expiring_cycle(NOW)
+        payload = {"readOnly": 1, "ips": ["1.1.1.1"], "expireTime": expire}
+        assert cycle._key_refusal(_KeyClient(payload)) is None
+        assert warned == []
