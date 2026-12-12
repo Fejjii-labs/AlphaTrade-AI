@@ -26,6 +26,7 @@ from app.agent_voice.contracts import (
 from app.agent_voice.grounding import read_grounding
 from app.agent_voice.live_config import LiveLimits
 from app.agent_voice.protocol import (
+    INSTRUCTIONS,
     TOOL_NAME,
     auto_responses_off,
     checked_audio,
@@ -44,6 +45,13 @@ from app.interactive_agent.contracts import (
     speech_limitations,
 )
 from app.interactive_agent.turn_runtime import run_interactive
+from app.observability.tracing import (
+    generation_usage,
+    mark_error,
+    start_voice_generation,
+    traced_async,
+    tracing_enabled,
+)
 from app.providers.base import ProviderHealth, ProviderStatus
 from app.providers.factory import resolve_providers
 from app.providers.llm import (
@@ -184,6 +192,7 @@ class RealtimeSession:
         )
         self.ready = False
         self.response_active = False
+        self.response_spans: dict[str, Any] = {}
         self.response_grounded = False
         self.audio_item: str | None = None
         self.audio_bytes = 0
@@ -346,6 +355,13 @@ class RealtimeSession:
             await self.send({"type": "session.ready", "session_id": str(self.ledger.id)})
         elif kind == "response.created":
             response_id = str(event["response"]["id"])
+            if tracing_enabled() and response_id not in self.response_spans:
+                self.response_spans[response_id] = start_voice_generation(
+                    "llm realtime_voice",
+                    self.ledger.limits.voice_model,
+                    instructions=INSTRUCTIONS,
+                    prompt_id="voice_realtime_instructions",
+                )
             self.response_active = True
             self.response_finished.clear()
             if self.backend_responses:
@@ -361,10 +377,26 @@ class RealtimeSession:
                 self._context_limit()
                 await self._limit_auto_responses()
         elif kind == "response.done":
-            await asyncio.to_thread(self.ledger.response_done, event["response"])
+            response = event["response"]
+            receipt = await asyncio.to_thread(self.ledger.response_done, response)
             self.response_active = False
-            status = str(event["response"].get("status", "unknown"))
-            self.response_statuses[str(event["response"]["id"])] = status
+            status = str(response.get("status", "unknown"))
+            response_id = str(response["id"])
+            self.response_statuses[response_id] = status
+            span = self.response_spans.pop(response_id, None)
+            if span is not None:
+                if receipt is not None:
+                    incoming, outgoing, cost = receipt
+                    generation_usage(
+                        span,
+                        input_tokens=incoming,
+                        output_tokens=outgoing,
+                        cost=cost,
+                        resolved_model=self.ledger.limits.voice_model,
+                    )
+                if status != "completed":
+                    mark_error(span, code="realtime_response_incomplete")
+                span.end()
             self.response_finished.set()
             if status == "cancelled":
                 await self.send({"type": "response.interrupted"})
@@ -437,6 +469,7 @@ class RealtimeSession:
             }
         )
 
+    @traced_async("tool voice_delegate", "tool")
     async def _delegate(self, call_id: str, request: VoiceToolInput, response_id: str) -> None:
         # SDK documents arguments.done on cancellation/incompletion too. Such a
         # partial utterance must never become an automatically saved Agent record.
@@ -497,6 +530,10 @@ class RealtimeSession:
 
     async def stop(self) -> None:
         self.closed = True
+        for span in self.response_spans.values():
+            mark_error(span, code="realtime_response_unfinished")
+            span.end()
+        self.response_spans.clear()
         if self.tool_task and not self.tool_task.done():
             self.tool_task.cancel()
             await asyncio.gather(self.tool_task, return_exceptions=True)

@@ -14,8 +14,24 @@ from functools import lru_cache
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+
+def _invalid_langfuse_setting(field: str, message: str) -> ValidationError:
+    # Model validators otherwise attach the complete settings input, including credentials.
+    return ValidationError.from_exception_data(
+        "Settings",
+        [
+            {
+                "type": "value_error",
+                "loc": (field,),
+                "input": None,
+                "ctx": {"error": ValueError(message)},
+            }
+        ],
+        hide_input=True,
+    )
 
 
 class Environment(StrEnum):
@@ -927,12 +943,20 @@ class Settings(BaseSettings):
     market_monitor_api_in_process_live: bool = False
 
     # --- Observability ---
-    langsmith_api_key: str = ""
+    # LANGSMITH_API_KEY was retired (never wired); a leftover env var is ignored.
     observability_strict_mode: bool = False
     trace_id_header: str = "X-Trace-ID"
     # AT-016 RED metrics — disabled by default; scrape token required outside local.
     metrics_enabled: bool = False
     metrics_scrape_token: str = ""
+    # LLM tracing to a self-hosted Langfuse over OTLP/HTTP (app/observability/tracing.py).
+    # Off by default; needs `uv sync --extra tracing`. Langfuse Cloud hosts are refused.
+    langfuse_enabled: bool = False
+    langfuse_host: str = "http://localhost:3100"
+    langfuse_public_key: str = Field(default="", repr=False)
+    langfuse_secret_key: str = Field(default="", repr=False)
+    # False (safer default): export prompt id/version/SHA-256 only, no prompt or output text.
+    langfuse_export_prompt_text: bool = False
 
     # --- Authentication ---
     jwt_secret: str = Field(
@@ -1437,6 +1461,45 @@ class Settings(BaseSettings):
             raise ValueError(
                 "metrics_enabled=true outside local requires metrics_scrape_token "
                 "(METRICS_SCRAPE_TOKEN). Unrestricted public scrape is not allowed."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_langfuse_tracing(self) -> Settings:
+        """Tracing exports only to a self-hosted Langfuse with both project keys set."""
+        if not self.langfuse_enabled:
+            return self
+        from urllib.parse import urlsplit
+
+        host_url = self.langfuse_host.strip()
+        invalid_host = "LANGFUSE_HOST must be an HTTP(S) origin such as http://localhost:3100."
+        try:
+            url = urlsplit(host_url)
+            host = (url.hostname or "").lower().rstrip(".")
+            port = url.port
+        except ValueError:
+            raise _invalid_langfuse_setting("langfuse_host", invalid_host) from None
+        if (
+            not host
+            or "%" in host
+            or any(character.isspace() or ord(character) < 32 for character in host_url)
+            or url.scheme not in {"http", "https"}
+            or url.username is not None
+            or url.password is not None
+            or url.path not in {"", "/"}
+            or url.query
+            or url.fragment
+            or port == 0
+        ):
+            raise _invalid_langfuse_setting("langfuse_host", invalid_host)
+        if host == "langfuse.com" or host.endswith(".langfuse.com"):
+            raise _invalid_langfuse_setting(
+                "langfuse_host", "LANGFUSE_HOST must be a self-hosted Langfuse."
+            )
+        if not self.langfuse_public_key.strip() or not self.langfuse_secret_key.strip():
+            raise _invalid_langfuse_setting(
+                "langfuse_enabled",
+                "langfuse_enabled=true requires LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY.",
             )
         return self
 

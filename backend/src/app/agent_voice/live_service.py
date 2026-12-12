@@ -15,10 +15,18 @@ from pydantic import ConfigDict, Field, TypeAdapter
 from app.agent_voice.config import VoiceUnavailableError
 from app.agent_voice.contracts import VoiceAudio, VoiceEnd, VoiceStart
 from app.agent_voice.live_accounting import LiveLedger
-from app.agent_voice.live_protocol import context_parts, session_start
+from app.agent_voice.live_protocol import INSTRUCTIONS, context_parts, session_start
 from app.agent_voice.protocol import checked_audio
 from app.agent_voice.service import shared_turn
 from app.interactive_agent.contracts import AgentTurnRequest, speech_limitations
+from app.observability.tracing import (
+    generation_usage,
+    mark_error,
+    set_span_attributes,
+    start_voice_generation,
+    traced_async,
+    tracing_enabled,
+)
 from app.schemas.common import StrictModel
 
 _LIVE_CLIENT_EVENT = TypeAdapter(ClientEventParam)
@@ -59,6 +67,7 @@ class LiveSession:
             send,
             turn,
         )
+        self.trace_generation: Any = None
         self.ready = False
         self.closing = False
         self.close_requested = False
@@ -84,6 +93,13 @@ class LiveSession:
         self.diagnostics: dict[str, Any] = {}
 
     async def start_session(self) -> None:
+        if tracing_enabled():
+            self.trace_generation = start_voice_generation(
+                "llm live_voice",
+                self.ledger.limits.voice_model,
+                instructions=INSTRUCTIONS,
+                prompt_id="voice_live_instructions",
+            )
         await self._provider_send(
             session_start(await asyncio.wait_for(asyncio.to_thread(self.ledger.history), timeout=2))
         )
@@ -272,7 +288,17 @@ class LiveSession:
         elif kind == "session.usage.updated":
             await asyncio.to_thread(self.ledger.usage, event)
         elif kind == "session.closed":
-            await asyncio.to_thread(self.ledger.usage, event, final=True)
+            seconds = await asyncio.to_thread(self.ledger.usage, event, final=True)
+            if self.trace_generation is not None and seconds is not None:
+                generation_usage(
+                    self.trace_generation,
+                    cost=seconds * self.ledger.limits.live.usd_per_second,
+                    resolved_model=self.ledger.limits.voice_model,
+                )
+                set_span_attributes(
+                    self.trace_generation,
+                    {"langfuse.observation.metadata.billed_seconds": float(seconds)},
+                )
             self.closing = True
             self.finalized.set()
         elif kind in {
@@ -293,6 +319,7 @@ class LiveSession:
             self.diagnostics.setdefault("provider_event", kind)
             raise VoiceUnavailableError("live_provider_error")
 
+    @traced_async("tool voice_delegate", "tool")
     async def _delegate(
         self, identifier: str, offset: int, revision: int, previous: asyncio.Task[None] | None
     ) -> None:
@@ -389,6 +416,11 @@ class LiveSession:
 
     async def stop(self, failure: dict[str, Any] | None = None) -> None:
         self.closing = True
+        if self.trace_generation is not None:
+            if not self.finalized.is_set():
+                mark_error(self.trace_generation, code="live_receipt_missing")
+            self.trace_generation.end()
+            self.trace_generation = None
         for task in self.tasks:
             if not task.done():
                 task.cancel()

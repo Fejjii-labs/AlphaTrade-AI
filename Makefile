@@ -1,4 +1,6 @@
-.PHONY: ci ci-full ci-evidence
+.PHONY: ci ci-full ci-evidence langfuse-up langfuse-down test-tracing
+
+LANGFUSE_COMPOSE = docker compose -f deploy/langfuse/docker-compose.langfuse.yml --env-file deploy/langfuse/.env
 
 ci:
 	bash scripts/ci-local.sh
@@ -8,3 +10,15 @@ ci-full:
 
 ci-evidence:
 	bash scripts/ci-evidence.sh
+
+# Optional self-hosted Langfuse for local LLM tracing (docs/observability.md).
+# Needs deploy/langfuse/.env (copy deploy/langfuse/.env.example, replace CHANGEME).
+langfuse-up:
+	$(LANGFUSE_COMPOSE) up -d
+
+langfuse-down:
+	$(LANGFUSE_COMPOSE) down
+
+# Tracing unit tests: in-memory exporter, no network.
+test-tracing:
+	cd backend && uv run --extra dev --extra tracing pytest tests/test_langfuse_tracing.py

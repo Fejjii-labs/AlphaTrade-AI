@@ -2886,6 +2886,9 @@ def run_watcher_paper_process(*, once: bool = False) -> str:
 
     settings = load_worker_process_settings(WorkerBootRole.WATCHER_PAPER)
     configure_logging(log_level=settings.log_level, json_logs=settings.log_json)
+    from app.observability.tracing import configure_tracing
+
+    configure_tracing(settings)
     assert_execution_capable_composition_root(settings)
     if settings_are_disarmed_paper_worker(settings):
         logger.warning(

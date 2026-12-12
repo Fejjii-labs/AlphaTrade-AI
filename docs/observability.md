@@ -23,7 +23,64 @@ Structlog supports `LOG_JSON=true` and `LOG_LEVEL=INFO`. Request middleware bind
 
 The [paper worker supervisor](../backend/src/app/workers/paper_worker.py) maintains separate Watcher/Telegram heartbeats, errors, restart/cycle counts and authority-drift checks. Process/memory diagnostics are recorded by the relevant runtime modules. A healthy process can still report stale evidence, no setup or a refused action; those meanings should remain distinct.
 
-`METRICS_ENABLED=false` is the default. Outside local, the metrics route requires a configured scrape token. HTTP RED metrics use method/route/status-class labels, not user IDs, symbols, prompts or raw query strings. LangSmith configuration fields exist; a key does not establish wired tracing. Complete distributed OpenTelemetry/APM acceptance is not established here.
+`METRICS_ENABLED=false` is the default. Outside local, the metrics route requires a configured scrape token. HTTP RED metrics use method/route/status-class labels, not user IDs, symbols, prompts or raw query strings. The LangSmith settings (`LANGSMITH_API_KEY`) were never wired and have been removed; a leftover environment variable is ignored. LLM tracing is the optional, self-hosted Langfuse integration below. Complete distributed OpenTelemetry/APM acceptance is not established here.
+
+## LLM tracing (self-hosted Langfuse, optional)
+
+[`app/observability/tracing.py`](../backend/src/app/observability/tracing.py) can export OpenTelemetry spans for agent turns, model calls and tool calls to a **self-hosted** Langfuse over OTLP/HTTP (`<LANGFUSE_HOST>/api/public/otel/v1/traces`, HTTP Basic auth with the project public/secret key). It is off by default. Use a host you operate. Settings rejects `langfuse.com` and its subdomains, and the exporter ignores environment HTTP proxies and refuses redirects.
+
+### Flags
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `LANGFUSE_ENABLED` | `false` | Install the tracer at process start (API, workers, Telegram activation). |
+| `LANGFUSE_HOST` | `http://localhost:3100` | Base URL of the self-hosted Langfuse web service. |
+| `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | empty | Project keys from the local Langfuse. Both are required when enabled; `repr=False`. |
+| `LANGFUSE_EXPORT_PROMPT_TEXT` | `false` | When false, spans carry prompt provenance where available. When true, redacted generation prompts and completions are eligible for export. Tool payloads, embedding text, voice audio, and voice transcripts are excluded. |
+
+Install the optional exporter with `uv sync --extra tracing`. The `dev` extra includes the OpenTelemetry SDK for in-memory tests. The production Docker image requires a build with the tracing extra to export spans. With the flag off, AlphaTrade skips tracer initialization and trace payload construction. With the flag on and the extra missing, the process logs `langfuse_tracing_unavailable` and runs untraced. LangGraph can import OpenTelemetry independently when it is installed.
+
+### Run it locally
+
+1. `cp deploy/langfuse/.env.example deploy/langfuse/.env` and replace every `CHANGEME` (for example `openssl rand -hex 32`).
+2. `make langfuse-up` (wraps `docker compose -f deploy/langfuse/docker-compose.langfuse.yml --env-file deploy/langfuse/.env up -d`). The stack is Langfuse web + worker, Postgres, ClickHouse, Redis and MinIO in its own compose project; only `127.0.0.1:3100` (UI/API) and `127.0.0.1:9190` (MinIO media) are published.
+3. Open `http://localhost:3100`, create a user, organization, project and API keys (or preset them with the `LANGFUSE_INIT_*` variables).
+4. In the backend `.env`: `LANGFUSE_ENABLED=true`, `LANGFUSE_HOST=http://localhost:3100`, `LANGFUSE_PUBLIC_KEY=...`, `LANGFUSE_SECRET_KEY=...`; then `cd backend && uv sync --extra dev --extra tracing` and start the API.
+5. `make langfuse-down` stops it; the named volumes keep the data.
+
+The compose file uses the Langfuse 4 web and worker images. End-to-end ingestion and rendering in the Langfuse UI are not established. [Upstream Docker Compose](https://github.com/langfuse/langfuse/blob/main/docker-compose.yml)
+
+### What is captured
+
+| Span | Parent | Attributes |
+| --- | --- | --- |
+| `agent.turn` (`agent`) | — | intent, message class, safety verdict, risk level of the LangGraph turn. |
+| `agent.node.<name>` | `agent.turn` | Node name; error status if the node raises. |
+| `model_task <purpose>` (`chain`) | current span or new trace | Purpose, prompt id/version, selected tier/model, resolved model, attempt count, `fallback_used`, `unavailable`, failure category, total tokens, total cost and cost source, total latency. |
+| `llm <purpose>` (`generation`) | `model_task` | One per provider attempt, timed from the `ModelCallAttempt` record. Includes provider, requested/resolved model, input/output/cached/reasoning tokens, estimated cost from existing usage telemetry, latency, tier, fallback policy and outcome, failure category, prompt id/version and `system_prompt_sha256`. Failed attempts carry `error.type` and level `ERROR`. If an exception was raised, its type is recorded as an event. |
+| `tool <name>` (`tool`) | current span | Tool name, success, `used_fallback`, latency, and level `ERROR` on failure. |
+
+Interactive, Telegram, and capture paths add spans around their turn or capture entry points. Model calls for replies, memory, document suggestions, capture, research drafts, routed narrative, and trade-instruction fallback use `ModelRouter`. A model task starts its own trace when there is no agent span. The candidate alert gateway builds deterministic alerts.
+
+Provider probes, the legacy direct narrative path, and OpenAI embeddings have their own spans. Voice session spans have child observations for Realtime responses, GPT Live sessions, and reasoning delegation. Realtime records usage from provider receipts. GPT Live records billed seconds and estimated cost from the final receipt.
+
+### What is redacted
+
+Every span is scrubbed in a wrapping exporter immediately before export, whatever set the attribute:
+
+- The structlog redaction patterns from `app/guardrails/redaction.py` (API keys, bearer/basic tokens, passwords, passphrases, connection strings, PEM keys, emails, phone numbers, Telegram bot tokens), applied to every string attribute, event attribute and status message.
+- Attribute keys that look like credentials (the same key test the logs use) are replaced by `***REDACTED***`.
+- Private account data: keys and `key=value`/`"key": value` text for account ids, sub-accounts, UIDs, wallet ids, balances, equity, available, margin, PnL, position size and notional; plus any standalone 9-20 digit integer (exchange UIDs).
+- User, organization and account UUIDs are not put on spans. Strings are capped at 4,000 characters.
+
+### Limits
+
+- Redaction is pattern-based. A secret or account value written in free text with no recognisable key or format can still pass when prompt text export is on; keep `LANGFUSE_EXPORT_PROMPT_TEXT=false` outside local debugging.
+- The 9-20 digit rule also masks long integers such as millisecond timestamps in exported text.
+- Voice latency is the observation duration. Realtime timing starts when the provider emits `response.created`. GPT Live usage is session-wide. Individual SDK retries within an attempt share that attempt's span.
+- Spans export in a background batch; a hard process kill can drop the last batch. Export failures are logged by the OpenTelemetry SDK and never fail a request.
+- Agent node spans rely on LangGraph carrying context into its executor; the unit test confirms this for the synchronous `invoke` path only.
+- Attribute names and JSON usage and cost fields follow the Langfuse v4 mapping. [Langfuse OpenTelemetry mapping](https://langfuse.com/integrations/native/opentelemetry)
 
 ## Follow a bounded event
 

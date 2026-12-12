@@ -277,6 +277,9 @@ def evaluate(
         raise EvaluationBlockedError("existing_run_receipt_requires_review_no_automatic_retry")
     if not database_url.startswith(("postgresql://", "postgresql+psycopg://")):
         raise EvaluationBlockedError("durable_isolated_postgresql_required")
+    from app.observability.tracing import configure_tracing
+
+    configure_tracing(settings)
     report: dict[str, Any] = {
         "format": "agent-provider-quality/v1",
         "run_id": str(run_id),

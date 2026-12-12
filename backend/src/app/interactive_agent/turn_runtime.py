@@ -36,6 +36,7 @@ from app.interactive_agent.fact_budget import bound_facts
 from app.interactive_agent.parsing import extract_symbol
 from app.interactive_agent.service import InteractiveAgentService
 from app.interactive_agent.vector_adapter import AgentVectorAdapter, DetachedUsage
+from app.observability.tracing import traced
 from app.providers.embeddings import EmbeddingsProvider
 from app.providers.llm import LLMProvider
 from app.services.turn_coordinator import (
@@ -104,6 +105,7 @@ def store_capture_receipt(session: Session, result: AgentTurnResult) -> None:
     assistant.payload = {**assistant.payload, PAYLOAD_KEY: detail}
 
 
+@traced("agent.capture", "chain")
 def capture_in_phases(
     sessions: Callable[[], Session],
     settings: Settings,
@@ -208,6 +210,7 @@ def attach_turn_inputs(
     return prepared
 
 
+@traced("agent.interactive.turn", "agent")
 def run_interactive(
     coordinator: TurnCoordinator,
     settings: Settings,

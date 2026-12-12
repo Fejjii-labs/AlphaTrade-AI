@@ -258,6 +258,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     assert_execution_capable_composition_root(settings)
     install_persistence_firewall()
     configure_logging(log_level=settings.log_level, json_logs=settings.log_json)
+    from app.observability.tracing import configure_tracing
+
+    configure_tracing(settings)
 
     docs_enabled = settings.environment == Environment.LOCAL
     app = FastAPI(
