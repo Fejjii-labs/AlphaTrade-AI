@@ -1,0 +1,6 @@
+{
+  "id": "limit-quiet-hours-22-06",
+  "hypothesis": "Nested enters with the resting limit at the signal close and no signal is taken from 22:00 to 06:59 UTC, the quiet stretch between the US close and the London open, whose trades lost in both dev years (-26.5R on 291 trades) while the rest of the day carries the profit; the limit keeps its fee saving on the trades that remain.",
+  "limit_entry": {"price": "signal_close", "until": "signal_expiry", "families": ["nested"]},
+  "filters": {"hours_utc": {"deny": [22, 23, 0, 1, 2, 3, 4, 5, 6]}}
+}
