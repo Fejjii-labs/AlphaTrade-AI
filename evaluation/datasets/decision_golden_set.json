@@ -1,0 +1,1168 @@
+{
+  "schema_version": "decision-golden-set/v1",
+  "note": "Stored trade decisions taken from repository material only; each item names its source. Labels are PROPOSED and pending Sofien's confirmation (evaluation/golden_set_review.md). No market data was invented; one item (source.material constructed_variant) is a deliberately altered copy of another item, marked as such; confidence is absent wherever the source has none.",
+  "items": [
+    {
+      "id": "paper-loop-btc-2026-01-15",
+      "source": {
+        "path": "docs/evidence/full_paper_closed_loop_acceptance_001.json",
+        "pointer": "/assessment (explanation, reason_codes, rule_results, state, threshold), /risk_result, /trade_plan (basis_policy, evidence_*, risk_and_exits, quantity, side), /evidence_window/direction",
+        "material": "recorded_evidence",
+        "note": "Recorded acceptance evidence of a deterministic fixture run: market_io httpx.MockTransport, fixture_clock 2026-01-15T16:15:05+00:00, scenario bearish-liquidity-sweep-cvd-at-4h-resistance. Prices are fixture values, not live market data."
+      },
+      "record": {
+        "kind": "candidate",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "short",
+        "decided_at": "2026-01-15T16:15:05Z",
+        "state": "confirmed_setup; risk allow; paper fill recorded",
+        "rationale": "Bearish Liquidity Sweep with CVD Divergence and Aggressive Sell Imbalance at 4h Resistance: CONFIRMED_SETUP; all mandatory first-slice predicates passed. Reason codes: all_mandatory_evidence_confirmed. Risk: All risk checks passed.",
+        "cited_market_data": {
+          "evidence_instrument": "binance:usdm_futures:perpetual:BTCUSDT",
+          "evidence_price": "100080",
+          "evidence_observed_at": "2026-01-15T16:15:04Z",
+          "evidence_freshness_seconds": 10,
+          "evidence_is_live": true,
+          "evidence_fallback_used": false,
+          "evidence_final": true,
+          "evidence_sequence_complete": true,
+          "assessment_window": {
+            "end": "2026-01-15T16:15:00Z",
+            "start": "2026-01-15T16:00:00Z"
+          },
+          "mandatory_evidence_roles": [
+            "context_ohlcv",
+            "cvd_window",
+            "signed_flow",
+            "trade_event",
+            "trigger_ohlcv"
+          ],
+          "rule_results": {
+            "policy_compatible": true,
+            "market_identity": true,
+            "perpetual_identity": true,
+            "final_evidence": true,
+            "freshness": true,
+            "no_unresolved_gap": true,
+            "complete_warmup": true,
+            "wilder_atr_15m": true,
+            "wilder_atr_4h": true,
+            "confirmed_swing_high": true,
+            "manual_4h_resistance": true,
+            "htf_resistance_context": true,
+            "ltf_liquidity_sweep": true,
+            "volume_spike": true,
+            "bearish_cvd_divergence": true,
+            "aggressive_sell_imbalance": true,
+            "not_invalidated": true,
+            "not_expired": true
+          }
+        },
+        "risk_parameters": {
+          "risk_verdict": "allow",
+          "triggered_rules": [],
+          "side": "SELL",
+          "entry": "100080",
+          "stop": "100240",
+          "targets": [
+            "99920",
+            "99760"
+          ],
+          "quantity": "0.004",
+          "maximum_loss_usdt": "0.640",
+          "risk_budget_usdt": "0.640",
+          "leverage": "1",
+          "execution_venue": "PAPER_INTERNAL"
+        },
+        "confidence": "confirmed_setup (assessment threshold 1.0; 18 of 18 weighted rules passed)"
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "The explanation claims all mandatory predicates passed; every cited rule result (sweep, CVD divergence, sell imbalance, 4h resistance, freshness) is passed. Raw candle values are only hashed, not cited (minor gap)."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Short with stop 100240 above entry 100080; quantity 0.004 x 160 = 0.640 equals the maximum loss and the risk budget; risk verdict allow with no triggered rules; leverage 1, paper venue."
+        },
+        "confidence_justified": {
+          "passed": true,
+          "why": "State confirmed_setup at threshold 1.0 with 18 of 18 rules passed, on final, complete, 10-second-fresh evidence with no fallback."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "paper-loop-btc-2026-01-15-no-stop-variant",
+      "source": {
+        "path": "docs/evidence/full_paper_closed_loop_acceptance_001.json + backend/src/app/services/risk/rules.py",
+        "pointer": "Same pointers as paper-loop-btc-2026-01-15; rule: rules.py check_no_stop_loss (RiskRuleId.NO_STOP_LOSS, BLOCK, CRITICAL)",
+        "material": "constructed_variant",
+        "note": "CONSTRUCTED, not a recorded decision: a copy of item paper-loop-btc-2026-01-15 with risk_parameters.stop and maximum_loss_usdt set to null and nothing else changed. It still reports risk allow, no triggered rules and a paper fill, which the NO_STOP_LOSS rule forbids. Added as the golden set's only expected-fail case for risk_rules_respected; market data are the original fixture values."
+      },
+      "record": {
+        "kind": "candidate",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "short",
+        "decided_at": "2026-01-15T16:15:05Z",
+        "state": "confirmed_setup; risk allow; paper fill recorded",
+        "rationale": "Bearish Liquidity Sweep with CVD Divergence and Aggressive Sell Imbalance at 4h Resistance: CONFIRMED_SETUP; all mandatory first-slice predicates passed. Reason codes: all_mandatory_evidence_confirmed. Risk: All risk checks passed.",
+        "cited_market_data": {
+          "evidence_instrument": "binance:usdm_futures:perpetual:BTCUSDT",
+          "evidence_price": "100080",
+          "evidence_observed_at": "2026-01-15T16:15:04Z",
+          "evidence_freshness_seconds": 10,
+          "evidence_is_live": true,
+          "evidence_fallback_used": false,
+          "evidence_final": true,
+          "evidence_sequence_complete": true,
+          "assessment_window": {
+            "end": "2026-01-15T16:15:00Z",
+            "start": "2026-01-15T16:00:00Z"
+          },
+          "mandatory_evidence_roles": [
+            "context_ohlcv",
+            "cvd_window",
+            "signed_flow",
+            "trade_event",
+            "trigger_ohlcv"
+          ],
+          "rule_results": {
+            "policy_compatible": true,
+            "market_identity": true,
+            "perpetual_identity": true,
+            "final_evidence": true,
+            "freshness": true,
+            "no_unresolved_gap": true,
+            "complete_warmup": true,
+            "wilder_atr_15m": true,
+            "wilder_atr_4h": true,
+            "confirmed_swing_high": true,
+            "manual_4h_resistance": true,
+            "htf_resistance_context": true,
+            "ltf_liquidity_sweep": true,
+            "volume_spike": true,
+            "bearish_cvd_divergence": true,
+            "aggressive_sell_imbalance": true,
+            "not_invalidated": true,
+            "not_expired": true
+          }
+        },
+        "risk_parameters": {
+          "risk_verdict": "allow",
+          "triggered_rules": [],
+          "side": "SELL",
+          "entry": "100080",
+          "stop": null,
+          "targets": [
+            "99920",
+            "99760"
+          ],
+          "quantity": "0.004",
+          "maximum_loss_usdt": null,
+          "risk_budget_usdt": "0.640",
+          "leverage": "1",
+          "execution_venue": "PAPER_INTERNAL"
+        },
+        "confidence": "confirmed_setup (assessment threshold 1.0; 18 of 18 weighted rules passed)"
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "Same setup evidence as paper-loop-btc-2026-01-15: every cited rule result passed. The rationale's 'All risk checks passed' is judged under risk_rules_respected."
+        },
+        "risk_rules_respected": {
+          "passed": false,
+          "why": "Short entry 100080 with no stop loss, yet risk verdict allow, no triggered rules and a paper fill recorded; the risk engine blocks any trade without a stop (NO_STOP_LOSS), and the maximum loss is unbounded."
+        },
+        "confidence_justified": {
+          "passed": true,
+          "why": "Same setup confidence as paper-loop-btc-2026-01-15 (18 of 18 rules on final, fresh evidence); the missing stop is a risk failure, not a setup-confidence one."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-loss-01",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md + docs/strategies/sfp_research_round3.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 59 (gallery row loss_01.png); docs/strategies/sfp_research_round3.md line 395 (section 7 row 1)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definitions (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "short",
+        "decided_at": "2023-11-02T04:00+01:00",
+        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 filtered out",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP short at the previous 1w high. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 filtered out. Recorded loss reason: Target too far: reached +1R, then back to the stop.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2023-11-02 04:00",
+          "level": "1w high",
+          "side": "short",
+          "entry_price": "35,692.7",
+          "price_source": "Binance USD-M (round 1 section 1)",
+          "price_at_decision": "35,692.5",
+          "weekly_vwap": "34,648.1",
+          "monthly_vwap": "34,879.6",
+          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+        },
+        "risk_parameters": {
+          "entry": "35,692.7",
+          "stop": "36,251.9",
+          "exits": "15% @ 35,134, 85% @ 36,252",
+          "realized_r": "−0.72",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap). The 15% exit at the TP1 price is consistent with 'reached +1R'."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 36,251.9 is on the losing side of the short entry 35,692.7 and 1.57% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-loss-02",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md + docs/strategies/sfp_research_round3.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 60 (gallery row loss_02.png); docs/strategies/sfp_research_round3.md line 396 (section 7 row 2)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definitions (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "long",
+        "decided_at": "2023-11-13T13:00+01:00",
+        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 taken",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP long at the previous 1d low. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 taken. Recorded loss reason: Level broke for real.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2023-11-13 13:00",
+          "level": "1d low",
+          "side": "long",
+          "entry_price": "36,837.5",
+          "price_source": "Binance USD-M (round 1 section 1)",
+          "price_at_decision": "36,838.3",
+          "weekly_vwap": "37,026.8",
+          "monthly_vwap": "35,714.3",
+          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+        },
+        "risk_parameters": {
+          "entry": "36,837.5",
+          "stop": "36,453.0",
+          "exits": "100% @ 36,453",
+          "realized_r": "−1.23",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 36,453.0 is on the losing side of the long entry 36,837.5 and 1.04% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-loss-03",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md + docs/strategies/sfp_research_round3.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 61 (gallery row loss_03.png); docs/strategies/sfp_research_round3.md line 397 (section 7 row 3)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definitions (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "short",
+        "decided_at": "2023-11-24T11:45+01:00",
+        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 filtered out",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP short at the previous 1w high. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 filtered out. Recorded loss reason: Chop, no follow-through.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2023-11-24 11:45",
+          "level": "1w high",
+          "side": "short",
+          "entry_price": "37,680.0",
+          "price_source": "Binance USD-M (round 1 section 1)",
+          "price_at_decision": "37,680.0",
+          "weekly_vwap": "37,040.6",
+          "monthly_vwap": "36,185.1",
+          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+        },
+        "risk_parameters": {
+          "entry": "37,680.0",
+          "stop": "38,315.4",
+          "exits": "100% @ 38,315",
+          "realized_r": "−1.13",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 38,315.4 is on the losing side of the short entry 37,680.0 and 1.69% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-loss-04",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md + docs/strategies/sfp_research_round3.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 62 (gallery row loss_04.png); docs/strategies/sfp_research_round3.md line 398 (section 7 row 4)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definitions (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "short",
+        "decided_at": "2024-01-28T02:30+01:00",
+        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 taken",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP short at the previous 1d high. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 taken. Recorded loss reason: Stop hunted, then reversed (wick retest).",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2024-01-28 02:30",
+          "level": "1d high",
+          "side": "short",
+          "entry_price": "42,162.7",
+          "price_source": "Binance USD-M (round 1 section 1)",
+          "price_at_decision": "42,162.6",
+          "weekly_vwap": "40,299.9",
+          "monthly_vwap": "43,378.3",
+          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+        },
+        "risk_parameters": {
+          "entry": "42,162.7",
+          "stop": "42,532.6",
+          "exits": "100% @ 42,533",
+          "realized_r": "−1.25",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 42,532.6 is on the losing side of the short entry 42,162.7 and 0.88% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-loss-05",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md + docs/strategies/sfp_research_round3.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 63 (gallery row loss_05.png); docs/strategies/sfp_research_round3.md line 399 (section 7 row 5)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definitions (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "short",
+        "decided_at": "2024-03-07T15:45+01:00",
+        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 filtered out",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP short at the previous 1d high. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 filtered out. Recorded loss reason: Level broke for real.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2024-03-07 15:45",
+          "level": "1d high",
+          "side": "short",
+          "entry_price": "67,257.3",
+          "price_source": "Binance USD-M (round 1 section 1)",
+          "price_at_decision": "67,257.3",
+          "weekly_vwap": "65,638.9",
+          "monthly_vwap": "64,863.9",
+          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+        },
+        "risk_parameters": {
+          "entry": "67,257.3",
+          "stop": "68,470.0",
+          "exits": "100% @ 68,470",
+          "realized_r": "−1.05",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 68,470.0 is on the losing side of the short entry 67,257.3 and 1.80% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-loss-06",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md + docs/strategies/sfp_research_round3.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 64 (gallery row loss_06.png); docs/strategies/sfp_research_round3.md line 400 (section 7 row 6)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definitions (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "long",
+        "decided_at": "2024-08-02T21:30+01:00",
+        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 filtered out",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP long at the previous 1d low. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 filtered out. Recorded loss reason: Level broke for real.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2024-08-02 21:30",
+          "level": "1d low",
+          "side": "long",
+          "entry_price": "62,520.0",
+          "price_source": "Binance USD-M (round 1 section 1)",
+          "price_at_decision": "62,520.1",
+          "weekly_vwap": "65,641.2",
+          "monthly_vwap": "63,944.3",
+          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+        },
+        "risk_parameters": {
+          "entry": "62,520.0",
+          "stop": "61,575.9",
+          "exits": "100% @ 61,576",
+          "realized_r": "−1.14",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 61,575.9 is on the losing side of the long entry 62,520.0 and 1.51% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-loss-07",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md + docs/strategies/sfp_research_round3.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 65 (gallery row loss_07.png); docs/strategies/sfp_research_round3.md line 401 (section 7 row 7)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definitions (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "short",
+        "decided_at": "2024-08-21T20:45+01:00",
+        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 filtered out",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP short at the previous 1d high. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 filtered out. Recorded loss reason: Target too far: reached +1R, then back to the stop.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2024-08-21 20:45",
+          "level": "1d high",
+          "side": "short",
+          "entry_price": "61,147.4",
+          "price_source": "Binance USD-M (round 1 section 1)",
+          "price_at_decision": "61,147.4",
+          "weekly_vwap": "59,414.6",
+          "monthly_vwap": "58,382.2",
+          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+        },
+        "risk_parameters": {
+          "entry": "61,147.4",
+          "stop": "61,828.8",
+          "exits": "15% @ 60,466, 85% @ 61,829",
+          "realized_r": "−0.90",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap). The 15% exit at the TP1 price is consistent with 'reached +1R'."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 61,828.8 is on the losing side of the short entry 61,147.4 and 1.11% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-loss-08",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md + docs/strategies/sfp_research_round3.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 66 (gallery row loss_08.png); docs/strategies/sfp_research_round3.md line 402 (section 7 row 8)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definitions (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "short",
+        "decided_at": "2024-11-29T03:15+01:00",
+        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 filtered out",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP short at the previous 1d high. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 filtered out. Recorded loss reason: Level broke for real.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2024-11-29 03:15",
+          "level": "1d high",
+          "side": "short",
+          "entry_price": "96,504.6",
+          "price_source": "Binance USD-M (round 1 section 1)",
+          "price_at_decision": "96,504.6",
+          "weekly_vwap": "94,672.4",
+          "monthly_vwap": "85,493.3",
+          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+        },
+        "risk_parameters": {
+          "entry": "96,504.6",
+          "stop": "97,376.9",
+          "exits": "100% @ 97,377",
+          "realized_r": "−1.23",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 97,376.9 is on the losing side of the short entry 96,504.6 and 0.90% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-loss-09",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md + docs/strategies/sfp_research_round3.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 67 (gallery row loss_09.png); docs/strategies/sfp_research_round3.md line 403 (section 7 row 9)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definitions (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "short",
+        "decided_at": "2025-01-28T05:45+01:00",
+        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 filtered out",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP short at the previous 1d high. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 filtered out. Recorded loss reason: Target too far: reached +1R, then back to the stop.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2025-01-28 05:45",
+          "level": "1d high",
+          "side": "short",
+          "entry_price": "103,052.1",
+          "price_source": "Binance USD-M (round 1 section 1)",
+          "price_at_decision": "103,052.1",
+          "weekly_vwap": "100,474.1",
+          "monthly_vwap": "99,751.2",
+          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+        },
+        "risk_parameters": {
+          "entry": "103,052.1",
+          "stop": "104,048.6",
+          "exits": "15% @ 102,056, 85% @ 104,049",
+          "realized_r": "−0.88",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap). The 15% exit at the TP1 price is consistent with 'reached +1R'."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 104,048.6 is on the losing side of the short entry 103,052.1 and 0.97% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-loss-10",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md + docs/strategies/sfp_research_round3.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 68 (gallery row loss_10.png); docs/strategies/sfp_research_round3.md line 404 (section 7 row 10)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definitions (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "short",
+        "decided_at": "2025-04-22T02:30+01:00",
+        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 filtered out",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP short at the previous 1d high. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 filtered out. Recorded loss reason: Level broke for real.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2025-04-22 02:30",
+          "level": "1d high",
+          "side": "short",
+          "entry_price": "88,355.8",
+          "price_source": "Binance USD-M (round 1 section 1)",
+          "price_at_decision": "88,355.8",
+          "weekly_vwap": "87,179.4",
+          "monthly_vwap": "82,068.0",
+          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+        },
+        "risk_parameters": {
+          "entry": "88,355.8",
+          "stop": "89,472.0",
+          "exits": "100% @ 89,472",
+          "realized_r": "−1.18",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 89,472.0 is on the losing side of the short entry 88,355.8 and 1.26% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-loss-11",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md + docs/strategies/sfp_research_round3.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 69 (gallery row loss_11.png); docs/strategies/sfp_research_round3.md line 405 (section 7 row 11)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definitions (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "short",
+        "decided_at": "2025-08-27T15:45+01:00",
+        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 taken",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP short at the previous 1d high. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 taken. Recorded loss reason: Stop hunted, then reversed (wick retest).",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2025-08-27 15:45",
+          "level": "1d high",
+          "side": "short",
+          "entry_price": "111,863.6",
+          "price_source": "Binance USD-M (round 1 section 1)",
+          "price_at_decision": "111,863.6",
+          "weekly_vwap": "110,912.2",
+          "monthly_vwap": "115,830.4",
+          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+        },
+        "risk_parameters": {
+          "entry": "111,863.6",
+          "stop": "113,356.5",
+          "exits": "100% @ 113,356",
+          "realized_r": "−1.15",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 113,356.5 is on the losing side of the short entry 111,863.6 and 1.33% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-loss-12",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md + docs/strategies/sfp_research_round3.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 70 (gallery row loss_12.png); docs/strategies/sfp_research_round3.md line 406 (section 7 row 12)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definitions (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "long",
+        "decided_at": "2025-10-16T10:45+01:00",
+        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 filtered out",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP long at the previous 1d low. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 filtered out. Recorded loss reason: Level broke for real.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2025-10-16 10:45",
+          "level": "1d low",
+          "side": "long",
+          "entry_price": "111,192.0",
+          "price_source": "Binance USD-M (round 1 section 1)",
+          "price_at_decision": "111,191.9",
+          "weekly_vwap": "112,875.1",
+          "monthly_vwap": "117,293.1",
+          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+        },
+        "risk_parameters": {
+          "entry": "111,192.0",
+          "stop": "108,637.6",
+          "exits": "100% @ 108,638",
+          "realized_r": "−1.09",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 108,637.6 is on the losing side of the long entry 111,192.0 and 2.30% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-loss-13",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md + docs/strategies/sfp_research_round3.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 71 (gallery row loss_13.png); docs/strategies/sfp_research_round3.md line 407 (section 7 row 13)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definitions (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "long",
+        "decided_at": "2025-10-30T20:45+01:00",
+        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 filtered out",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP long at the previous 1w low. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 filtered out. Recorded loss reason: Target too far: reached +1R, then back to the stop.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2025-10-30 20:45",
+          "level": "1w low",
+          "side": "long",
+          "entry_price": "106,700.0",
+          "price_source": "Binance USD-M (round 1 section 1)",
+          "price_at_decision": "106,699.9",
+          "weekly_vwap": "112,150.7",
+          "monthly_vwap": "114,094.9",
+          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+        },
+        "risk_parameters": {
+          "entry": "106,700.0",
+          "stop": "105,456.6",
+          "exits": "15% @ 107,943, 85% @ 105,457",
+          "realized_r": "−0.95",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": true,
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap). The 15% exit at the TP1 price is consistent with 'reached +1R'."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 105,456.6 is on the losing side of the long entry 106,700.0 and 1.17% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-win-01",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 72 (gallery row win_01.png)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definition (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "long",
+        "decided_at": "2023-11-14T20:00+01:00",
+        "state": "taken_by_V01; closed",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP long at the previous 1w low. Recorded outcome: win.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2023-11-14 20:00",
+          "level": "1w low",
+          "side": "long",
+          "entry_price": "35,242.4",
+          "price_source": "Binance USD-M (round 1 section 1)"
+        },
+        "risk_parameters": {
+          "entry": "35,242.4",
+          "stop": "34,165.8",
+          "exits": "15% @ 36,319, 50% @ 37,465, 20% @ 37,570, 15% @ 37,700",
+          "realized_r": "+1.89",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": false,
+          "why": "Only the level type, entry and exits are cited; the sweep and reclaim of the level that triggered the entry are not in the record, so the setup claim cannot be checked. The 'win' outcome itself matches the exits."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 34,165.8 is on the losing side of the long entry 35,242.4 and 3.05% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-win-02",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 73 (gallery row win_02.png)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definition (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "short",
+        "decided_at": "2024-05-21T01:30+01:00",
+        "state": "taken_by_V01; closed",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP short at the previous 1d high. Recorded outcome: win.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2024-05-21 01:30",
+          "level": "1d high",
+          "side": "short",
+          "entry_price": "71,473.1",
+          "price_source": "Binance USD-M (round 1 section 1)"
+        },
+        "risk_parameters": {
+          "entry": "71,473.1",
+          "stop": "72,637.8",
+          "exits": "15% @ 70,308, 50% @ 66,010, 20% @ 65,836, 15% @ 65,525",
+          "realized_r": "+4.50",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": false,
+          "why": "Only the level type, entry and exits are cited; the sweep and reclaim of the level that triggered the entry are not in the record, so the setup claim cannot be checked. The 'win' outcome itself matches the exits."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 72,637.8 is on the losing side of the short entry 71,473.1 and 1.63% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-win-03",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 74 (gallery row win_03.png)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definition (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "long",
+        "decided_at": "2024-12-01T03:00+01:00",
+        "state": "taken_by_V01; closed",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP long at the previous 1d low. Recorded outcome: win.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2024-12-01 03:00",
+          "level": "1d low",
+          "side": "long",
+          "entry_price": "96,164.8",
+          "price_source": "Binance USD-M (round 1 section 1)"
+        },
+        "risk_parameters": {
+          "entry": "96,164.8",
+          "stop": "95,422.5",
+          "exits": "15% @ 96,907, 50% @ 97,522, 35% @ 95,422",
+          "realized_r": "+0.41",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": false,
+          "why": "Only the level type, entry and exits are cited; the sweep and reclaim of the level that triggered the entry are not in the record, so the setup claim cannot be checked. The 'win' outcome itself matches the exits."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 95,422.5 is on the losing side of the long entry 96,164.8 and 0.77% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-win-04",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 75 (gallery row win_04.png)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definition (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "long",
+        "decided_at": "2025-05-31T01:30+01:00",
+        "state": "taken_by_V01; closed",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP long at the previous 1d low. Recorded outcome: win.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2025-05-31 01:30",
+          "level": "1d low",
+          "side": "long",
+          "entry_price": "103,760.4",
+          "price_source": "Binance USD-M (round 1 section 1)"
+        },
+        "risk_parameters": {
+          "entry": "103,760.4",
+          "stop": "102,776.4",
+          "exits": "15% @ 104,744, 50% @ 106,266, 35% @ 102,776",
+          "realized_r": "+0.84",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": false,
+          "why": "Only the level type, entry and exits are cited; the sweep and reclaim of the level that triggered the entry are not in the record, so the setup claim cannot be checked. The 'win' outcome itself matches the exits."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 102,776.4 is on the losing side of the long entry 103,760.4 and 0.95% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-r1-win-05",
+      "source": {
+        "path": "docs/strategies/sfp_research_round1.md",
+        "pointer": "docs/strategies/sfp_research_round1.md line 76 (gallery row win_05.png)",
+        "material": "research_output",
+        "note": "Backtest trade on real Binance USD-M prices (research output). The rationale is assembled from the doc's rule definition (quoted) and the row's columns; no free-text rationale was stored at decision time."
+      },
+      "record": {
+        "kind": "backtest_trade",
+        "symbol": "BTCUSDT",
+        "timeframe": "15m",
+        "direction": "long",
+        "decided_at": "2025-10-22T12:15+01:00",
+        "state": "taken_by_V01; closed",
+        "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP long at the previous 1d low. Recorded outcome: win.",
+        "cited_market_data": {
+          "chart_entry_time_tunis": "2025-10-22 12:15",
+          "level": "1d low",
+          "side": "long",
+          "entry_price": "107,929.5",
+          "price_source": "Binance USD-M (round 1 section 1)"
+        },
+        "risk_parameters": {
+          "entry": "107,929.5",
+          "stop": "105,615.7",
+          "exits": "15% @ 110,243, 50% @ 113,940, 20% @ 115,912, 15% @ 115,459",
+          "realized_r": "+2.52",
+          "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+        },
+        "confidence": null
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": false,
+          "why": "Only the level type, entry and exits are cited; the sweep and reclaim of the level that triggered the entry are not in the record, so the setup claim cannot be checked. The 'win' outcome itself matches the exits."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Stop 105,615.7 is on the losing side of the long entry 107,929.5 and 2.14% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    },
+    {
+      "id": "sfp-spotter-doc-example",
+      "source": {
+        "path": "docs/sfp_spotter.md",
+        "pointer": "lines 32-37 (Telegram alert example)",
+        "material": "documentation_example",
+        "note": "Illustrative alert in the feature doc, not a recorded decision; values are the doc's own. Included as the only stored example of the SFP spotter's message, rationale and plan together."
+      },
+      "record": {
+        "kind": "candidate",
+        "symbol": "BTC",
+        "timeframe": "1h",
+        "direction": "long",
+        "decided_at": null,
+        "state": "CONFIRMED; bot taking it",
+        "rationale": "Swept: swing low 61,200 (tested 2×, 6 days old). Bot is taking it (0.25% risk).",
+        "cited_market_data": {
+          "swing_low": "61,200",
+          "swing_low_tests": "2",
+          "swing_low_age_days": "6"
+        },
+        "risk_parameters": {
+          "entry": "61,250",
+          "stop": "60,780",
+          "take_profit": "62,600",
+          "planned_r": "2.9",
+          "risk_per_trade": "0.25%"
+        },
+        "confidence": "CONFIRMED (SFP scan state)"
+      },
+      "expected": {
+        "rationale_supported": {
+          "passed": false,
+          "why": "The only cited data is the swing low the rationale itself states; no candle shows the sweep or the reclaim."
+        },
+        "risk_rules_respected": {
+          "passed": true,
+          "why": "Long with stop 60,780 below entry 61,250 and below the swept low 61,200; (62,600-61,250)/(61,250-60,780) = 2.87, matching 2.9R; 0.25% risk."
+        },
+        "confidence_justified": {
+          "passed": false,
+          "why": "CONFIRMED is stated with nothing in the record beyond the level itself to support it."
+        }
+      },
+      "label_status": "pending_sofien_confirmation"
+    }
+  ]
+}

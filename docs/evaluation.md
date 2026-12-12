@@ -54,6 +54,47 @@ uv run python ../evaluation/evaluate_guardrails.py
 
 These commands are a reference, not test results from this documentation task. Dataset completeness and actual model/provider evaluation need separate evidence.
 
+## Decision-record judge
+
+`backend/src/app/decision_judge/` grades one stored trade decision record against a three-part rubric and gates regressions locally. It reads records; it never changes a record, a plan or a trade.
+
+**Judge.** `judge.py` sends one record (`DecisionRecord`: kind, symbol, timeframe, direction, state, the stored rationale, the cited market data, the risk parameters and verdict, the confidence) to the judge model with the versioned prompt `backend/prompts/decision_record_judge.txt`. The model returns, per criterion, a score from 1 to 5, pass/fail and a short rationale (`JudgeOutput`, strict JSON schema). The criteria are:
+
+- `rationale_supported`: the cited market data supports the stored rationale.
+- `risk_rules_respected`: the risk rules were respected.
+- `confidence_justified`: the confidence is justified.
+
+A criterion passes exactly when its score is 3 or higher, and a reply that breaks this is rejected. The overall score is the mean of the three criterion scores and is computed in code. The call goes through `ModelRouter`. Both of its tiers resolve to `Settings.judge_model` (`JUDGE_MODEL`, default `gpt-6.1-sol`), and the router is built fail-closed, so a provider failure returns no verdict. Each attempt records `prompt_id`, `prompt_version` and `system_prompt_sha256`. The live CLI runs without a database session, so those attempts are not persisted to `ModelCallAttempt` rows. The same values are written into the replay entry's provenance.
+
+**Golden set.** `evaluation/datasets/decision_golden_set.json` holds 21 decisions. Twenty are taken from repository material and one is a constructed variant. Each item names its source path and line or pointer:
+
+- 1 recorded closed-loop paper candidate: `docs/evidence/full_paper_closed_loop_acceptance_001.json`. It is a deterministic fixture run, so its prices are fixture values.
+- 13 BTC SFP backtest losses (Binance USD-M prices). They come from `docs/strategies/sfp_research_round1.md` and are joined with the VWAP filter verdicts from `docs/strategies/sfp_research_round3.md`.
+- 5 BTC SFP backtest wins from round 1.
+- 1 illustrative alert from `docs/sfp_spotter.md`.
+- 1 constructed variant (`source.material: constructed_variant`): the paper candidate above with its stop loss removed and nothing else changed. It still reports risk allow and a paper fill, which the risk engine's `NO_STOP_LOSS` rule forbids. It is not a recorded decision.
+
+No market data was invented. The repository holds no confidence value for any SFP trade, so those records carry none. Their rationale text is assembled from the docs' quoted rule definitions and the trade's own columns.
+
+**Labels.** Each item has a proposed expected pass/fail per criterion with a reason, marked `label_status: pending_sofien_confirmation`. `evaluation/golden_set_review.md` lists them in one table. To confirm or correct an item, edit it in the JSON: set `expected.<criterion>.passed` and `why`, and set `label_status` to `confirmed` or `corrected`. Then run `make eval-judge-baseline` and commit both files. Known limit: no repository record shows a risk violation. The only expected-fail item for `risk_rules_respected` is the constructed no-stop variant.
+
+**Gate.** `evaluation/evaluate_decision_judge.py` runs in replay mode by default (`make eval-judge`, and a step of `scripts/ci-local.sh`). It reads the recorded verdicts in `evaluation/datasets/decision_judge_replay.json`, with no provider and no network. It then computes the mean overall score and each criterion's agreement with the labels, and exits 1 in these cases:
+
+- a metric drops below `evaluation/baselines/decision_judge_baseline.json` by more than that file's tolerance (0.25 on the mean, 0.10 on agreement);
+- the golden-set size changes;
+- a replay entry is missing or stale.
+
+Each entry is bound to the SHA-256 of its record and, for model verdicts, to the current prompt version and hash. Editing a record or bumping the prompt therefore fails the gate until the verdicts are recorded again.
+
+**What the committed replay holds.** No live judge call has been made. The committed verdicts come from the offline reference grader (`gate.reference_verdict`, provenance `reference`). It applies crude deterministic rules, not a model. Since the no-stop item was added, it also flags an entry without a stop loss (mirroring `NO_STOP_LOSS`; producer `offline-reference-grader/v2`). Its agreement with the proposed labels is 0.71 / 1.00 / 0.95 over 21 items, which says nothing about the judge model's quality. To record real verdicts, the operator runs the following from `backend/`. This mode is billed and is never run by tests or the gate; it needs a real provider and `OPENAI_API_KEY`, and it refuses the mock provider:
+
+```sh
+DECISION_JUDGE_LIVE=1 uv run python ../evaluation/evaluate_decision_judge.py --live --max-items 20 --record
+uv run python ../evaluation/evaluate_decision_judge.py --update-baseline
+```
+
+`--reference --record` regenerates the reference verdicts offline. The hosted workflow is unchanged and does not run this gate.
+
 ## Product acceptance and statistical limits
 
 For a canonical paper loop, verify source/strategy identity, fresh admissible evidence, genuine confirmed assessment, Candidate, risk/plan authorization, actual paper fill and Journal/learning linkage. For Telegram, verify transport receipt; for BloFin demo, separately verify venue fill/protection and restart/ambiguous-dispatch behavior.

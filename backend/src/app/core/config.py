@@ -844,6 +844,8 @@ class Settings(BaseSettings):
     llm_daily_spend_warning_usd: Decimal = Field(default=Decimal("50.00"), ge=Decimal("0"))
     model_router_policy_version: str = "model-router/v1"
     model_router_fail_closed: bool = False
+    # Offline decision-record judge (app.decision_judge); only the opt-in live eval calls it.
+    judge_model: str = Field(default="gpt-6.1-sol", min_length=1, max_length=80)
     embeddings_model: str = "text-embedding-3-small"
     # None = auto (384 mock; OpenAI model native size when key configured).
     embeddings_dimensions: int | None = Field(default=None, ge=1)

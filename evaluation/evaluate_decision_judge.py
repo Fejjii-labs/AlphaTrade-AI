@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Decision-record judge evaluation and regression gate.
+
+Default (replay): offline and deterministic. Reads recorded verdicts from the replay cache,
+compares the overall mean score and per-criterion label agreement with the committed baseline,
+and exits 1 on a regression or a stale/missing replay entry. No provider, no network.
+
+--reference: grade with the offline reference grader (rules, not a model). No network.
+--live: call the real judge model (Settings.judge_model). Opt-in only: needs --live AND
+        DECISION_JUDGE_LIVE=1 in the environment, a configured non-mock provider, and
+        --max-items. Billed. Never run by tests or by the local CI gate.
+--record: write the verdicts of --reference/--live into the replay cache.
+--update-baseline: rewrite the baseline from the current replay metrics (a deliberate change).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "backend" / "src"))
+
+from app.decision_judge.gate import (  # noqa: E402
+    GoldenSet,
+    ReplayCache,
+    Tolerance,
+    baseline_from,
+    compute_metrics,
+    load_baseline,
+    load_golden_set,
+    load_replay,
+    reference_verdict,
+    replay_entry,
+    replay_verdicts,
+    run_gate,
+    write_json,
+)
+from app.decision_judge.judge import JudgeVerdict  # noqa: E402
+
+DATASETS = REPO_ROOT / "evaluation" / "datasets"
+GOLDEN = DATASETS / "decision_golden_set.json"
+REPLAY = DATASETS / "decision_judge_replay.json"
+BASELINE = REPO_ROOT / "evaluation" / "baselines" / "decision_judge_baseline.json"
+LIVE_ENV = "DECISION_JUDGE_LIVE"
+DEFAULT_TOLERANCE = Tolerance(overall_mean=0.25, agreement=0.10)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--golden", type=Path, default=GOLDEN)
+    parser.add_argument("--replay", type=Path, default=REPLAY)
+    parser.add_argument("--baseline", type=Path, default=BASELINE)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--reference", action="store_true", help="Offline reference grader.")
+    source.add_argument("--live", action="store_true", help="Real judge model (billed).")
+    parser.add_argument("--max-items", type=int, help="Required with --live: item cap.")
+    parser.add_argument("--record", action="store_true", help="Write verdicts to the replay.")
+    parser.add_argument("--update-baseline", action="store_true")
+    return parser
+
+
+def _grade(golden: GoldenSet, args: argparse.Namespace) -> dict[str, JudgeVerdict]:
+    items = golden.items
+    if args.reference:
+        return {item.id: reference_verdict(item.record) for item in items}
+    if os.environ.get(LIVE_ENV) != "1" or not args.max_items or args.max_items < 1:
+        raise SystemExit(f"--live needs {LIVE_ENV}=1 and --max-items N (N >= 1).")
+    from app.core.config import Settings
+    from app.decision_judge.judge import DecisionJudge
+    from app.providers.factory import resolve_providers
+    from app.providers.llm import MockLLMProvider
+
+    settings = Settings()
+    llm = resolve_providers(settings).llm
+    if isinstance(llm, MockLLMProvider):
+        raise SystemExit("--live refuses the mock LLM provider; configure a real provider.")
+    judge = DecisionJudge(llm, settings)
+    selected = items[: args.max_items]
+    print(f"Live judge: {len(selected)} item(s) with model {settings.judge_model}.")
+    return {
+        item.id: judge.judge(item.record, correlation_id=f"judge:{item.id}") for item in selected
+    }
+
+
+def _record(golden: GoldenSet, path: Path, verdicts: dict[str, JudgeVerdict]) -> None:
+    existing = load_replay(path).entries if path.exists() else {}
+    entries = dict(existing)
+    for item in golden.items:
+        if item.id in verdicts:
+            entries[item.id] = replay_entry(item, verdicts[item.id])
+    note = (
+        "Recorded judge verdicts. provenance.producer 'reference' = offline reference grader "
+        "(rules, not a model); 'model' = a live judge call with its prompt version and SHA-256."
+    )
+    write_json(
+        path, ReplayCache(schema_version="decision-judge-replay/v1", note=note, entries=entries)
+    )
+    print(f"Recorded {len(verdicts)} verdict(s) to {path}.")
+
+
+def _print_verdicts(verdicts: dict[str, JudgeVerdict]) -> None:
+    for item_id, verdict in verdicts.items():
+        status = "PASS" if verdict.overall_passed else "FAIL"
+        print(f"{status} {item_id}: overall {verdict.overall_score:.2f}")
+
+
+def main() -> int:
+    args = _parser().parse_args()
+    golden = load_golden_set(args.golden)
+    if args.reference or args.live:
+        verdicts = _grade(golden, args)
+        _print_verdicts(verdicts)
+        if args.record:
+            _record(golden, args.replay, verdicts)
+        return 0
+    if args.update_baseline:
+        metrics = compute_metrics(golden, replay_verdicts(golden, load_replay(args.replay)))
+        tolerance = (
+            load_baseline(args.baseline).tolerance if args.baseline.exists() else DEFAULT_TOLERANCE
+        )
+        note = "Replay-mode metrics; refresh only on purpose (labels confirmed, prompt bumped)."
+        write_json(args.baseline, baseline_from(metrics, tolerance, note))
+        print(f"Baseline written to {args.baseline}.")
+    result = run_gate(golden, load_replay(args.replay), load_baseline(args.baseline))
+    if result.metrics is not None:
+        print(json.dumps(result.metrics.model_dump(mode="json"), indent=2))
+    for failure in result.failures:
+        print(f"FAIL {failure}")
+    print(f"\nDecision judge gate (replay): {'PASS' if result.passed else 'FAIL'}")
+    return 0 if result.passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

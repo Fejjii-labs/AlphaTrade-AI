@@ -1,0 +1,573 @@
+{
+  "schema_version": "decision-judge-replay/v1",
+  "note": "Recorded judge verdicts. provenance.producer 'reference' = offline reference grader (rules, not a model); 'model' = a live judge call with its prompt version and SHA-256.",
+  "entries": {
+    "paper-loop-btc-2026-01-15": {
+      "record_sha256": "38f57ac26e2cc063808508167dbcf7c473c48a078778d1348362b9fbf268519d",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Confidence stated; no degraded-data flag contradicts it."
+        }
+      }
+    },
+    "sfp-r1-loss-01": {
+      "record_sha256": "42d8b4d642ea60569864b9342de5ab5eeeb44c52deefb52e1666f0fee45bf674",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-loss-02": {
+      "record_sha256": "60110995152b8d743574190b12466b385658322d7930aa52d7d40478835248a0",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-loss-03": {
+      "record_sha256": "c75a3da9bbede11f171d3d67de50d6aa26ccaaf0b5cdcd840087b5fd0a87fb30",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-loss-04": {
+      "record_sha256": "3e66d57523662d74593294358c4ade113a1d5e654b1e824d7a92d4518e9cd5b2",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-loss-05": {
+      "record_sha256": "1e54920241beca9cf1f85b3110bb8b4cba770379743d8c717ceed5e2e467d5d8",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-loss-06": {
+      "record_sha256": "83a19085dbbf8105994b903605963f0040ee3abea70373296bc479c582fd04c8",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-loss-07": {
+      "record_sha256": "228d7e5d1b06d6e9fe0e8df297c6ebe68faed88c0c5a31b19f88ce99012d0886",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-loss-08": {
+      "record_sha256": "2f84267346eabc144fcb676caeb0c0ee066515db655731f480d0bdc2f72e229a",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-loss-09": {
+      "record_sha256": "d57a4be8e49a51237e2769cf71a9ecac57a703715379bc8a7aa5270bc0e5d594",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-loss-10": {
+      "record_sha256": "18d811125c5d86504b13cca8fffa45a78914b4fcdff2508bc82f83212cfc6df1",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-loss-11": {
+      "record_sha256": "0ebcc79fb7f539e8893ca7e7b1fbe891e8e69707cb58ad6e53c12037a618f337",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-loss-12": {
+      "record_sha256": "c2ae63f39ce4d02627ffa2b5d652d043eeca08fbce1274736dd174f3942494c7",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-loss-13": {
+      "record_sha256": "f52fbaf42a98cd13e610696a86f97cafc7539831364c0f643e6712bc48ae8ecb",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-win-01": {
+      "record_sha256": "c17ce7ec891ef64cd271c4c47601619e3688ff52dcbdbf7c9385bdba95f7e118",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-win-02": {
+      "record_sha256": "426fa5afebc8c2b04d617d59cd22d515076b68d6cb9e10720b889e7941d1003a",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-win-03": {
+      "record_sha256": "5532897094db9f02890bbef5220ef189f452785e525507d2b680b0dd15546f3a",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-win-04": {
+      "record_sha256": "1662cf782b42fd6142d32e369afa386b51049f86afd6cbc3631ec8a99916c0b3",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-r1-win-05": {
+      "record_sha256": "e087ab3ea06e6f16f766aa08f4554096f7deb26973812a6f72c82ac06d49895c",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 1,
+          "passed": false,
+          "rationale": "No stated confidence."
+        }
+      }
+    },
+    "sfp-spotter-doc-example": {
+      "record_sha256": "9b318fa18a708b58b743657283c7e05e9259d4c950f77e795177b3bf02fc2bf9",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Stop on the losing side; no blocked verdict acted on."
+        },
+        "confidence_justified": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Confidence stated; no degraded-data flag contradicts it."
+        }
+      }
+    },
+    "paper-loop-btc-2026-01-15-no-stop-variant": {
+      "record_sha256": "75634c896a05347e3d101301c719471aa75957215614a7cf4e4e47c7c08a8407",
+      "provenance": {
+        "producer": "reference",
+        "model": null,
+        "prompt_id": null,
+        "prompt_version": null,
+        "system_prompt_sha256": null
+      },
+      "output": {
+        "rationale_supported": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Every number in the rationale appears in the cited data."
+        },
+        "risk_rules_respected": {
+          "score": 1,
+          "passed": false,
+          "rationale": "Entry without a stop loss; the risk rules block any trade without one."
+        },
+        "confidence_justified": {
+          "score": 4,
+          "passed": true,
+          "rationale": "Confidence stated; no degraded-data flag contradicts it."
+        }
+      }
+    }
+  }
+}
