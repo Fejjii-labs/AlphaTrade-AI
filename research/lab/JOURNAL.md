@@ -501,3 +501,26 @@ Needs a set built without one-position-per-coin for runner-only trades (a set ve
 
 (Holdout trials so far: 0. Dev trials: 66 = 50 distinct candidates; 40 on dev v2.)
 Harness note (unchanged from 6 Dec, not fixed; agents do not edit tests): `test_entry_extension.py::test_the_planned_reward_check_is_the_live_one_at_the_lines_the_build_cites` still fails (219 passed, 1 failed with LAB_DATA set); the cited live line moved (now `governed_blofin_demo.py:1695`).
+
+## 2026-12-12 Nightly loop: setup filters on top of the Nested limit entry, on dev v2 (`ceb1939b66e6`, config `70c8b0e23495`)
+Pre-registered and pushed before any run (`PREREG_setups_on_limit_2026-12-12.md`, commit `d322edb` on
+`claude/research-loop-2026-12-12`). Dev v2 rebuilt from the public archive (the build printed
+`ceb1939b66e6`); companions rebuilt (`0482c9fc6b34`, `6f09cac1c2ff`). Owner ideas from the app: none
+(export: 0), so no idea links or outcomes. No harness change. N = 3: two candidates, slot 3 left
+unused (reasons in the pre-registration). The baseline breakdown again showed no filterable group
+losing the ~40R a skip needs alone, so both candidates pair a setup filter with the 8 Dec Nested
+limit entry, now being built for the demo (`9b16526`, flag off).
+
+## 2026-12-12 limit-skip-zec-hype (b752ab954d01)
+Hypothesis: see candidates/limit-skip-zec-hype.json (Nested resting limit at the signal close + no trades on ZEC or HYPE)
+Dev: +0.056 R per trade [-0.001, +0.114], periods better 2/2, passed yes; trades 791->514, +44.4R (year 1 +23.4, year 2 +21.0), max drawdown 37.5R -> 19.4R; BTC +4.2R, ETH +6.7R, TAO +2.4R (limit only), ZEC +12.5R, HYPE +18.6R (skipped)
+Holdout: +0.061 R per trade [+0.012, +0.110], periods better 4/4 (2020 +36.1R, 2021 +0.6R, 2022 +3.2R, 2023-01..10 +20.0R), passed yes; trades 980->638, net -173.4R -> -113.5R, max drawdown 174.2R -> 119.0R; BTC +7.9R, ETH +9.0R, ZEC +42.9R (skipped). Holdout data rebuilt tonight in a new folder (set `481647ac3bc4`, entry detail `86271704a271`, refused `9471904bc3e1`, counts and fingerprints only).
+Note: First candidate to pass both bars. It is a lead for the demo, not proof: 1 holdout trial so far, about 0.03 false passes expected by luck; the combination was chosen after seeing both parts on dev. Two limits: (1) on the holdout the baseline loses 0.177R per trade and the candidate still loses 0.116R per trade, so it improves a losing strategy, it does not make it profitable in 2020-2023; (2) 72% of the holdout gain is skipping ZEC (ZEC also lost there), and 2021 and 2022 gained almost nothing. The limit part repeated on BTC and ETH (+0.024 to +0.030R per trade, from fees). HYPE has no holdout trades, so its skip is untested out of sample.
+
+## 2026-12-12 limit-quiet-hours-22-06 (2e6c3977d927)
+Hypothesis: see candidates/limit-quiet-hours-22-06.json (Nested resting limit + no signals 22:00-06:59 UTC)
+Dev: +0.044 R per trade [-0.017, +0.104], periods better 2/2, passed no; trades 791->494, +34.6R (year 1 +23.5, year 2 +11.1), max drawdown 37.5R -> 16.0R; BTC -2.0R, ETH +12.2R
+Holdout: not run (did not pass dev)
+Note: Close to the estimate (+36R) and under the bar. The window was read from the dev hour table, so even a pass would have been weak. Costs BTC and TAO; no reason to try other windows (that would be a sweep).
+
+(Holdout trials so far: 1, passed 1. Dev trials: 68 = 52 distinct candidates; 42 on dev v2.)
