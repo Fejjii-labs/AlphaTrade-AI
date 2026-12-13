@@ -124,11 +124,12 @@ it("formats sync age and state", () => {
 
 it("clears the list when the authenticated user changes", async () => {
   const { rerender } = render(<JournalPage />);
-  await screen.findByText("ETHUSDT");
+  // Phone cards and the desktop table both render the trade.
+  await screen.findAllByText("ETHUSDT");
   identity = { ...identity, user: { id: "reader-2" } };
   vi.mocked(api.journal.listTrades).mockResolvedValue({ items: [], total: 0, limit: 200, offset: 0 });
   rerender(<JournalPage />);
-  await screen.findByText("No trades yet.");
+  await screen.findAllByText("No trades yet.");
   expect(screen.queryByText("ETHUSDT")).not.toBeInTheDocument();
 });
 
@@ -248,7 +249,8 @@ it("shows only the read-only live mirror, with a Real money badge, for the real-
     return { items, total: items.length, limit: 200, offset: 0 };
   });
   render(<JournalPage />);
-  const table = await screen.findByTestId("journal-trades-table");
+  await screen.findByTestId("journal-trades-table");
+  const table = screen.getByTestId("data-table");
   expect(within(table).getByText("BTCUSDT")).toBeInTheDocument();
   expect(within(table).getByTestId("real-money-badge")).toHaveTextContent("Real money");
   expect(screen.queryByText("LEAKUSDT")).not.toBeInTheDocument();

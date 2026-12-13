@@ -48,7 +48,14 @@ def test_only_a_governed_demo_plan_can_be_released(plan) -> None:
     epochs.lock_epoch.assert_not_called()
 
 
-def test_a_governed_plan_passes_the_policy_check() -> None:
+def test_a_governed_plan_passes_the_policy_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Since trigger plans (#662) the check maps the plan to see whether it is a BloFin
+    # trigger; this stand-in plan is a plain market plan.
+    import app.providers.exchange.governed_blofin_trigger as trigger
+    import app.services.mappers.trade_plan_mapper as mapper
+
+    monkeypatch.setattr(mapper, "trade_plan_revision_to_schema", lambda _plan: object())
+    monkeypatch.setattr(trigger, "venue_trigger", lambda _semantic: None)
     plan = SimpleNamespace(
         execution_policy_version="governed-blofin-demo/v1",
         valid_until=NOW - VENUE_ABSENCE_MARGIN - timedelta(hours=1),

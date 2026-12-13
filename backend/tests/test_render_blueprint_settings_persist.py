@@ -31,7 +31,8 @@ WORKER = "alphatrade-paper-worker-staging"
 _CORS = (
     "https://alpha-trade-ai-eight.vercel.app,"
     "https://alpha-trade-ai-alphatrade-ai.vercel.app,"
-    "https://alpha-trade-ai-git-main-alphatrade-ai.vercel.app"
+    "https://alpha-trade-ai-git-main-alphatrade-ai.vercel.app,"
+    "https://alphatrade.sofienfejji.com"
 )
 
 # Pins on both services, with the exact value a sync re-applies.

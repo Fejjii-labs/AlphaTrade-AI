@@ -4910,6 +4910,19 @@ export interface JournalDashboardSummary {
   expectancy: string | null;
 }
 
+/** One closed trade on a calendar day (the day's hover list). */
+export interface JournalDashboardDayTrade {
+  trade_id: string;
+  coin: string;
+  direction: string;
+  strategy?: string | null;
+  timeframe: string;
+  result: string;
+  net_pnl?: string | null;
+  r_multiple?: string | null;
+  exit_reason?: string | null;
+}
+
 export interface JournalDashboardDay {
   date: string;
   net_pnl: string | null;
@@ -4920,6 +4933,8 @@ export interface JournalDashboardDay {
   /** Trades that day whose P&L is pending from BloFin. */
   pnl_pending_count?: number;
   win_rate: number | null;
+  /** The day's closed trades, oldest first (capped at 20). */
+  trades?: JournalDashboardDayTrade[];
 }
 
 export interface JournalDashboardCurvePoint {

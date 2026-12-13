@@ -157,7 +157,9 @@ def require_linear_usdt_symbol(symbol: str) -> tuple[str, str]:
     token = symbol.strip().upper()
     if not token.isalnum():
         raise WrongInstrumentError("Perpetual symbols must be alphanumeric.")
-    if not token.endswith("USDT") or len(token) < 7:
+    # Two-letter bases such as OPUSDT are real perpetuals; the base check below
+    # is the length rule.
+    if not token.endswith("USDT"):
         raise WrongInstrumentError(
             "USD-M perpetual evidence requires a linear USDT-margined symbol."
         )

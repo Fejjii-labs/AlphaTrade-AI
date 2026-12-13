@@ -14,6 +14,14 @@ export const metadata: Metadata = {
   title: "AlphaTrade AI",
   description: "Human-in-the-loop paper trading copilot",
   manifest: "/manifest.json",
+  // Installable app (PWA): home-screen icons for Android/desktop (manifest) and iOS.
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",

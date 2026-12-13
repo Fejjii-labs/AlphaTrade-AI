@@ -1040,3 +1040,33 @@ def test_calendar_endpoint_shows_pending_blofin_rows_on_their_close_day(
     assert [(d["date"], d["net_pnl"], d["pnl_pending_count"]) for d in body["days"]] == [
         ("2026-11-19", None, 1)
     ]
+
+
+def test_each_day_lists_its_trades_oldest_first_with_coin_strategy_pnl_and_r() -> None:
+    from dataclasses import replace
+
+    from app.services.journal_performance_dashboard_service import bucket_days
+
+    tz = ZoneInfo("UTC")
+    first = replace(
+        _row("20", datetime(2026, 12, 3, 9, tzinfo=UTC), result=TradeResult.WIN),
+        symbol="ETHUSDT",
+        planned_risk_amount=Decimal("10"),
+        strategy_label="Nested ETHUSDT long 30m",
+        exit_reason="take_profit",
+    )
+    second = replace(
+        _row("-5", datetime(2026, 12, 3, 15, tzinfo=UTC), result=TradeResult.LOSS),
+        symbol="SOL-USDT",
+        timeframe="15m",
+    )
+    named = replace(_row("1", datetime(2026, 12, 4, 1, tzinfo=UTC)), strategy_label=None)
+    days = bucket_days([second, first, named], tz, {named.id: "D-line"})
+    assert [d.date.isoformat() for d in days] == ["2026-12-03", "2026-12-04"]
+    trades = days[0].trades
+    assert [t.coin for t in trades] == ["ETH", "SOL"]
+    assert trades[0].strategy == "Nested" and trades[0].r_multiple == Decimal("2.00")
+    assert trades[0].net_pnl == Decimal("20") and trades[0].result == "win"
+    assert trades[1].strategy is None and trades[1].r_multiple is None
+    assert trades[1].timeframe == "15m"
+    assert days[1].trades[0].strategy == "D-line"

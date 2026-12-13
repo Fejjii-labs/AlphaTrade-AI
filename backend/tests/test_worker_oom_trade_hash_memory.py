@@ -206,7 +206,9 @@ def test_build_monitor_closes_the_source_when_construction_fails(
     def failing_build(_settings: Settings, *, source: object) -> object:
         raise ValueError("bad backoff settings")
 
-    monkeypatch.setattr(adapters_factory, "resolve_perpetual_evidence_source", lambda _s: source)
+    monkeypatch.setattr(
+        adapters_factory, "resolve_perpetual_evidence_source", lambda _s, **_kw: source
+    )
     monkeypatch.setattr(monitor_factory, "build_perpetual_market_monitor", failing_build)
     with pytest.raises(ValueError, match="bad backoff settings"):
         watcher_activation._build_monitor(Settings())
@@ -232,7 +234,9 @@ def test_build_monitor_keeps_the_source_open_on_success(
     closed: list[str] = []
     source = type("S", (), {"close": lambda self: closed.append("source")})()
     built = object()
-    monkeypatch.setattr(adapters_factory, "resolve_perpetual_evidence_source", lambda _s: source)
+    monkeypatch.setattr(
+        adapters_factory, "resolve_perpetual_evidence_source", lambda _s, **_kw: source
+    )
     monkeypatch.setattr(
         monitor_factory, "build_perpetual_market_monitor", lambda _s, *, source: built
     )

@@ -7,6 +7,7 @@ never reported as zero. No field here is estimated, fetched, or sampled.
 
 from __future__ import annotations
 
+import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -70,6 +71,20 @@ class JournalDashboardSummary(StrictModel):
     expectancy: Decimal | None = None
 
 
+class JournalDashboardDayTrade(StrictModel):
+    """One closed trade on a calendar day, for the day's hover list."""
+
+    trade_id: uuid.UUID
+    coin: str
+    direction: str
+    strategy: str | None = None
+    timeframe: str
+    result: str
+    net_pnl: Decimal | None = None
+    r_multiple: Decimal | None = None
+    exit_reason: str | None = None
+
+
 class JournalDashboardDay(StrictModel):
     """One local calendar day with at least one closed trade."""
 
@@ -81,6 +96,7 @@ class JournalDashboardDay(StrictModel):
     breakeven: int
     win_rate: float | None = None
     pnl_pending_count: int = 0  # trades that day whose P&L is pending from BloFin
+    trades: list[JournalDashboardDayTrade] = Field(default_factory=list)  # oldest first, capped
 
 
 class JournalDashboardCurvePoint(StrictModel):

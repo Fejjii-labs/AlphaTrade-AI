@@ -168,6 +168,7 @@ def _attach_conversation(
 
     from datetime import UTC, datetime
 
+    from app.telegram_conversation.account_facts import account_facts_source
     from app.telegram_conversation.brain import ConversationBrain, router_completer
     from app.telegram_conversation.intents import default_registry
     from app.telegram_conversation.registry import ConversationFeatures
@@ -189,6 +190,7 @@ def _attach_conversation(
         clock=lambda: datetime.now(UTC),
         positions=_open_trades_source(session_factory, organization_id, settings),
         hold_reason=hold if callable(hold) else None,
+        account=account_facts_source(session_factory, organization_id, settings),
     )
     inbound.attach_conversation(
         ConversationRouter(

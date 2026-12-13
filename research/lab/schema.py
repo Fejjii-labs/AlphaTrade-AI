@@ -13,7 +13,12 @@ SCHEMA_VERSION = 1
 TOP = {"schema", "id", "hypothesis", "tp", "legs", "stop", "filters", "skip", "enforce_live_checks",
        "tp1_shift",
        # PREREG_entry_targets_2026-12-06.md (the entry extension; each is absent unless used)
-       "tp2_min_gap_r", "admit_refused", "entry", "planned_reward"}
+       "tp2_min_gap_r", "admit_refused", "entry", "planned_reward",
+       # owner-confirmed exit study of 2026-12-08 (PREREG_exit_study_2026-12-08.md); absent unless used
+       "tp3_cap_r", "limit_entry",
+       # owner-confirmed TP placement and planned-reward floor of 2026-12-09
+       # (PREREG_tp_placement_2026-12-09.md); absent unless used
+       "tp_place", "planned_reward_floor"}
 ENTRY_BEYOND = {"skip", "retest"}  # what happens to a trade that closed too far past its break level
 PLANNED_REWARD_REFERENCES = {"next_level"}
 TP_MODES = {"baseline", "fixed_r", "swing"}
@@ -24,7 +29,11 @@ STOP_MODES = {"baseline", "none", "be_after_tp1", "minus_half_r_after_tp1", "be_
 STRUCTURE_LEVELS = {"swing", "range", "step"}  # see replay.structure_stop
 STRUCTURE_TFS = {"trade", "x4"}  # the trigger timeframe, or the chart 4x up
 LEVEL_TFS = {"trade", "1h", "4h"}
-FILTER_KEYS = {"trend_4h", "vol_pct", "hours_utc", "min_opposing_level_r"}
+FILTER_KEYS = {"trend_4h", "vol_pct", "hours_utc", "min_opposing_level_r",
+               "max_stop_pct"}  # PREREG_exit_study_2026-12-08.md
+TRADE_TFS = {"15m", "30m", "1h"}
+LIMIT_PRICES = {"signal_close"}  # limit_entry.price: the close of the confirmation candle
+LIMIT_UNTIL = {"signal_expiry"}  # limit_entry.until: the detector's own expires_at
 SKIP_KEYS = {"symbols", "families", "timeframes", "directions", "stages"}
 FAMILIES = {"nested", "dline", "live"}
 HASH_EXCLUDED = {"id", "hypothesis"}  # the hash covers behaviour only
@@ -216,7 +225,18 @@ def normalize(raw: dict) -> dict:
     filters = dict(raw.get("filters") or {})
     _keys(filters, FILTER_KEYS, "filters")
     out_f: dict = {}
-    if filters.get("trend_4h"):
+    tr = filters.get("trend_4h")
+    if isinstance(tr, dict):  # PREREG_exit_study_2026-12-08.md: only for these families and timeframes
+        _keys(tr, {"families", "timeframes"}, "filters.trend_4h")
+        fams, tfs = tr.get("families"), tr.get("timeframes")
+        if not isinstance(fams, list) or not fams or not set(fams) <= FAMILIES:
+            raise CandidateError(f"filters.trend_4h.families must be a non-empty list within {sorted(FAMILIES)}")
+        if not isinstance(tfs, list) or not tfs or not set(tfs) <= TRADE_TFS:
+            raise CandidateError(f"filters.trend_4h.timeframes must be a non-empty list within {sorted(TRADE_TFS)}")
+        out_f["trend_4h"] = {"families": sorted(set(fams)), "timeframes": sorted(set(tfs))}
+    elif tr is not None and not isinstance(tr, bool):
+        raise CandidateError("filters.trend_4h must be true, false or {families, timeframes}")
+    elif tr:
         out_f["trend_4h"] = True
     if filters.get("vol_pct") is not None:
         v = filters["vol_pct"]
@@ -242,6 +262,9 @@ def normalize(raw: dict) -> dict:
             raise CandidateError(f"min_opposing_level_r.tf must be one of {sorted(LEVEL_TFS)}")
         out_f["min_opposing_level_r"] = {"tf": o.get("tf", "trade"),
                                          "min_r": _num(o.get("min_r"), "min_r", 0.1, 20)}
+
+    if filters.get("max_stop_pct") is not None:  # PREREG_exit_study_2026-12-08.md
+        out_f["max_stop_pct"] = _num(filters["max_stop_pct"], "filters.max_stop_pct", 0.1, 50)
 
     skip = dict(raw.get("skip") or {})
     _keys(skip, SKIP_KEYS, "skip")
@@ -269,7 +292,93 @@ def normalize(raw: dict) -> dict:
             raise CandidateError("tp1_shift needs the baseline ladder (no tp, legs or stop.fractions)")
         out["tp1_shift"] = _num(raw["tp1_shift"], "tp1_shift", 0.01, 0.5)
     _entry_extension(raw, out)
+    _exit_study(raw, out)
+    _tp_placement(raw, out)
     return out
+
+
+def _exit_study(raw: dict, out: dict) -> None:
+    """PREREG_exit_study_2026-12-08.md (owner-confirmed one-off of 8 Dec 2026).
+
+    ``tp3_cap_r``: on the trade's own ladder, TP3 sits at the nearer of its chart level and this
+    many R from the entry, never before TP2 (when TP2 is already beyond the cap, TP3 fills with
+    TP2 at TP2's price). Trades without a TP3 are unchanged. ``limit_entry``:
+    ``{"price": "signal_close", "until": "signal_expiry", "families": ["nested"]}``: for the
+    trades of these families, a resting limit at the close of the confirmation candle (the
+    detector's own entry) replaces the market entry. It rests from the market-entry time until
+    the detector's ``expires_at`` (the impulse candle's close plus ``confirmation_window`` = 24
+    trigger candles) and fills only in a minute that trades strictly through it; no fill = no
+    trade. The maker fee and no slippage apply to the entry; the ladder is rebuilt from the fill
+    (``replay.rebuilt_ladder``). Both need the trade's own ladder, do not combine with each other
+    or with the entry-extension options, and are in the normalized candidate only when used, so
+    every earlier candidate hash is unchanged.
+    """
+    used = [k for k in ("tp3_cap_r", "limit_entry") if raw.get(k) is not None]
+    if not used:
+        return
+    if len(used) > 1 or any(k in out for k in ("tp2_min_gap_r", "entry", "planned_reward")):
+        raise CandidateError(f"{used} do not combine with each other or with an entry-extension option")
+    if (out["tp"]["mode"] != "baseline" or out["legs"] is not None or "tp1_shift" in out
+            or out["stop"].get("fractions") is not None):
+        raise CandidateError(f"{used[0]} needs the baseline ladder (no tp, legs, tp1_shift or stop.fractions)")
+    if used[0] == "tp3_cap_r":
+        out["tp3_cap_r"] = _num(raw["tp3_cap_r"], "tp3_cap_r", 0.5, 20)
+        return
+    lim = raw["limit_entry"]
+    _keys(lim, {"price", "until", "families"}, "limit_entry")
+    if lim.get("price") not in LIMIT_PRICES:
+        raise CandidateError(f"limit_entry.price must be one of {sorted(LIMIT_PRICES)}")
+    if lim.get("until") not in LIMIT_UNTIL:
+        raise CandidateError(f"limit_entry.until must be one of {sorted(LIMIT_UNTIL)}")
+    fams = lim.get("families")
+    if fams != ["nested"]:
+        raise CandidateError('limit_entry.families must be ["nested"] (the expiry is the Nested detector\'s)')
+    out["limit_entry"] = {"price": lim["price"], "until": lim["until"], "families": ["nested"]}
+
+
+TP2_LEVELS = {"first", "second"}  # tp_place.tp2: the nearest qualifying level beyond TP1, or the one after
+
+
+def _tp_placement(raw: dict, out: dict) -> None:
+    """PREREG_tp_placement_2026-12-09.md (owner-confirmed one-off of 9 Dec 2026).
+
+    ``tp_place``: ``{"tp1_r": 1.0, "tp2": "first" | "second"}``. ``tp1_r`` puts the Nested TP1 at
+    that many R from the entry (live 0.75R) and rebuilds TP2 and TP3 from it as live does (first
+    level beyond TP1, then the next); D-line keeps its TP1. ``tp2 = "second"`` (every family)
+    skips the nearest qualifying level beyond TP1: TP2 sits at the second, TP3 at the third; with
+    fewer than two levels the live ladder stands. Leg sizes and the stop are unchanged. With
+    ``"admit_refused": true`` the new ladder goes through the live 1:1 check as live would: a
+    signal that check refused (the registered companion set) is taken when its new ladder passes.
+    ``planned_reward_floor``: refuse a trade whose planned reward (the live 1:1 check's arithmetic,
+    the runner counted as zero) is under this many R instead of 1R. Both need the trade's own
+    ladder, do not combine with each other, the entry extension or the 8 Dec options, and are in
+    the normalized candidate only when used, so every earlier candidate hash is unchanged.
+    """
+    used = [k for k in ("tp_place", "planned_reward_floor") if raw.get(k) is not None]
+    if not used:
+        return
+    others = ("tp2_min_gap_r", "entry", "planned_reward", "tp3_cap_r", "limit_entry")
+    if len(used) > 1 or any(k in out for k in others):
+        raise CandidateError(f"{used} do not combine with each other, the entry extension or the 8 Dec options")
+    if (out["tp"]["mode"] != "baseline" or out["legs"] is not None or "tp1_shift" in out
+            or out["stop"].get("fractions") is not None):
+        raise CandidateError(f"{used[0]} needs the baseline ladder (no tp, legs, tp1_shift or stop.fractions)")
+    if used[0] == "planned_reward_floor":
+        if raw.get("admit_refused"):
+            raise CandidateError("admit_refused does not combine with planned_reward_floor")
+        out["planned_reward_floor"] = _num(raw["planned_reward_floor"], "planned_reward_floor", 1.0, 5.0)
+        return
+    place = raw["tp_place"]
+    _keys(place, {"tp1_r", "tp2"}, "tp_place")
+    tp1_r = _num(place.get("tp1_r", 0.75), "tp_place.tp1_r", 0.25, 3.0)
+    tp2 = place.get("tp2", "first")
+    if tp2 not in TP2_LEVELS:
+        raise CandidateError(f"tp_place.tp2 must be one of {sorted(TP2_LEVELS)}")
+    if tp1_r == 0.75 and tp2 == "first":
+        raise CandidateError("tp_place must change something (tp1_r other than 0.75 or tp2 = second)")
+    out["tp_place"] = {"tp1_r": tp1_r, "tp2": tp2}
+    if raw.get("admit_refused"):
+        out["admit_refused"] = True
 
 
 def _entry_extension(raw: dict, out: dict) -> None:
@@ -294,8 +403,9 @@ def _entry_extension(raw: dict, out: dict) -> None:
     admit = raw.get("admit_refused", False)
     if not isinstance(admit, bool):
         raise CandidateError("admit_refused must be true or false")
-    if admit and used != ["tp2_min_gap_r"]:
-        raise CandidateError("admit_refused is only valid with tp2_min_gap_r (planned_reward always admits)")
+    if admit and used != ["tp2_min_gap_r"] and (used or raw.get("tp_place") is None):
+        raise CandidateError("admit_refused is only valid with tp2_min_gap_r or tp_place "
+                             "(planned_reward always admits)")
     if not used:
         return
     if len(used) > 1:
@@ -334,7 +444,7 @@ def _entry_extension(raw: dict, out: dict) -> None:
 
 def needs_entry_detail(cand: dict) -> bool:
     """True when the candidate reads the per-trade entry detail (the registered side file)."""
-    return any(k in cand for k in ("tp2_min_gap_r", "entry", "planned_reward"))
+    return any(k in cand for k in ("tp2_min_gap_r", "entry", "planned_reward", "limit_entry", "tp_place"))
 
 
 def admits_refused(cand: dict) -> bool:

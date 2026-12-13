@@ -115,7 +115,10 @@ def test_the_binance_reader_asks_for_the_historical_time_range(
     import app.market_contracts.adapters.http as http
 
     monkeypatch.setattr(http, "ReadOnlyHttpGetClient", FakeClient)
-    settings: Any = SimpleNamespace(market_data_futures_base_url="https://example.invalid")
+    from app.core.config import Settings
+
+    # The reader now goes through the shared Binance pool, which reads the weight settings.
+    settings: Any = Settings(market_data_futures_base_url="https://example.invalid")
     end = START + timedelta(hours=1)
     candles = day_review.binance_candle_reader(settings)("BTCUSDT", "15m", START, end)
     assert len(candles) == 4 and candles[0].interval_start == START
@@ -128,7 +131,7 @@ def test_the_binance_reader_asks_for_the_historical_time_range(
                 "interval": "15m",
                 "startTime": int(START.timestamp() * 1000),
                 "endTime": int(end.timestamp() * 1000) - 1,
-                "limit": 1500,
+                "limit": 6,  # only the 4 missing candles plus 2 (Binance weight is by limit)
             },
         )
     ]

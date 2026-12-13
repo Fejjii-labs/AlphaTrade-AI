@@ -68,6 +68,7 @@ from decimal import Decimal
 from typing import Final, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -81,6 +82,7 @@ from app.schemas.common import JournalDashboardScope, JournalTradeSource
 from app.schemas.journal_performance_dashboard import (
     JournalDashboardCurvePoint,
     JournalDashboardDay,
+    JournalDashboardDayTrade,
     JournalDashboardFilters,
     JournalDashboardRisk,
     JournalDashboardScore,
@@ -198,6 +200,7 @@ class JournalPerformanceDashboardService:
             if session is None:
                 raise ValueError("session or trades repository required")
             trades = JournalTradeRepository(session)
+        self._session = session
         self._trades = trades
         self._max_rows = settings.journal_stats_max_rows
         self._default_tz = settings.journal_dashboard_default_timezone
@@ -252,7 +255,53 @@ class JournalPerformanceDashboardService:
             truncated=truncated,
             max_rows=self._max_rows,
             open_trades_excluded=open_trades,
+            strategy_names=self._strategy_names(organization_id, rows),
         )
+
+    def _strategy_names(
+        self, organization_id: uuid.UUID, rows: list[JournalTradeStatsRow]
+    ) -> dict[uuid.UUID, str]:
+        """Trade id -> strategy family (Nested, D-line, SFP) from its strategy version or
+        strategy, for the calendar's day list. Best-effort: empty without a session."""
+
+        if self._session is None:
+            return {}
+        from app.db.models import UserStrategy, UserStrategyVersion
+        from app.services.display_names import family_label
+
+        versions = {r.strategy_version_id for r in rows if r.strategy_version_id} - {None}
+        strategies = {r.user_strategy_id for r in rows if r.user_strategy_id} - {None}
+        by_version: dict[uuid.UUID, str] = {}
+        by_strategy: dict[uuid.UUID, str] = {}
+        try:
+            if versions:
+                for version_id, setup in self._session.execute(
+                    select(UserStrategyVersion.id, UserStrategy.setup_type)
+                    .join(UserStrategy, UserStrategy.id == UserStrategyVersion.strategy_id)
+                    .where(
+                        UserStrategy.organization_id == organization_id,
+                        UserStrategyVersion.id.in_(versions),
+                    )
+                ):
+                    by_version[version_id] = family_label(setup)
+            if strategies:
+                for strategy_id, setup in self._session.execute(
+                    select(UserStrategy.id, UserStrategy.setup_type).where(
+                        UserStrategy.organization_id == organization_id,
+                        UserStrategy.id.in_(strategies),
+                    )
+                ):
+                    by_strategy[strategy_id] = family_label(setup)
+        except Exception:
+            return {}
+        names: dict[uuid.UUID, str] = {}
+        for row in rows:
+            name = (row.strategy_version_id and by_version.get(row.strategy_version_id)) or (
+                row.user_strategy_id and by_strategy.get(row.user_strategy_id)
+            )
+            if name:
+                names[row.id] = name
+        return names
 
 
 # --------------------------------------------------------------------------- #
@@ -309,7 +358,44 @@ def summarize(rows: list[JournalTradeStatsRow]) -> JournalDashboardSummary:
     )
 
 
-def bucket_days(rows: list[JournalTradeStatsRow], tz: ZoneInfo) -> list[JournalDashboardDay]:
+DAY_TRADES_MAX = 20
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_LABEL_FAMILIES = {"d-line": "D-line", "nested": "Nested", "sfp": "SFP"}
+
+
+def _day_trade(
+    row: JournalTradeStatsRow, strategy_names: Mapping[uuid.UUID, str]
+) -> JournalDashboardDayTrade:
+    """A closed trade as the calendar's hover list shows it (recorded values only)."""
+
+    words = (row.strategy_label or "").replace("·", " ").split()
+    strategy = strategy_names.get(row.id) or (
+        _LABEL_FAMILIES.get(words[0].lower()) if words else None
+    )
+    risk = row.planned_risk_amount
+    r_multiple = (
+        (row.net_pnl / risk).quantize(Decimal("0.01"))
+        if row.net_pnl is not None and risk is not None and risk > 0
+        else None
+    )
+    return JournalDashboardDayTrade(
+        trade_id=row.id,
+        coin=row.symbol.split("-")[0].split("/")[0].removesuffix("USDT"),
+        direction=getattr(row.direction, "value", str(row.direction)),
+        strategy=strategy,
+        timeframe=row.timeframe,
+        result=getattr(row.result, "value", str(row.result)),
+        net_pnl=row.net_pnl,
+        r_multiple=r_multiple,
+        exit_reason=row.exit_reason,
+    )
+
+
+def bucket_days(
+    rows: list[JournalTradeStatsRow],
+    tz: ZoneInfo,
+    strategy_names: Mapping[uuid.UUID, str] | None = None,
+) -> list[JournalDashboardDay]:
     grouped: dict[date, list[JournalTradeStatsRow]] = defaultdict(list)
     for row in rows:
         if row.effective_time is not None:
@@ -328,6 +414,12 @@ def bucket_days(rows: list[JournalTradeStatsRow], tz: ZoneInfo) -> list[JournalD
                 breakeven=t.breakeven,
                 win_rate=t.win_rate,
                 pnl_pending_count=t.trade_count - t.pnl_sample_count,
+                trades=[
+                    _day_trade(row, strategy_names or {})
+                    for row in sorted(day_rows, key=lambda r: r.effective_time or _EPOCH)[
+                        :DAY_TRADES_MAX
+                    ]
+                ],
             )
         )
     return days
@@ -540,6 +632,7 @@ def build_dashboard(
     max_rows: int,
     open_trades_excluded: int = 0,
     now: datetime | None = None,
+    strategy_names: Mapping[uuid.UUID, str] | None = None,
 ) -> JournalPerformanceDashboardResponse:
     rows = countable_rows(rows)
     summary = summarize(rows)
@@ -549,7 +642,7 @@ def build_dashboard(
         summary.pnl_trade_coverage = (
             f"{summary.pnl_sample_count} of {summary.trade_count} trades verified"
         )
-    days = bucket_days(rows, tz)
+    days = bucket_days(rows, tz, strategy_names)
     risk = risk_metrics(rows, days, summary.net_pnl)
     confidence = _confidence(len(rows))
     warnings: list[str] = []
