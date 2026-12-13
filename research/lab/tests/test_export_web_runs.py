@@ -29,7 +29,12 @@ def lab(tmp_path):
 
 
 def _rows(lab):
-    return store.read_leaderboard(str(lab / "leaderboard.csv"))
+    """Dev rows only: the fixture copies dev results, and locked (holdout) rows never get a file."""
+    return [r for r in store.read_leaderboard(str(lab / "leaderboard.csv")) if r["set"] == "dev"]
+
+
+def _dev_runs(lab):
+    return [r for r in export_web.runs(str(lab)) if r["set"] == "dev"]
 
 
 def _side(r, kind="stop"):
@@ -59,7 +64,7 @@ def test_every_stored_dev_run_gets_a_breakdown_file_without_trade_lists(lab):
     stored = set(os.listdir(lab / "results"))
     want = {next(n for n in export_web.result_names(r) if n in stored) for r in rows}
     assert sorted(files) == sorted(want)  # one file per stored run: a re-run under a new config keeps both
-    for run in export_web.runs(str(lab)):
+    for run in _dev_runs(lab):
         assert run["detail"]["trades"] is False and run["detail"]["file"] in files
         payload = json.loads(files[run["detail"]["file"]])
         assert payload["lists"] is None and payload["fingerprint"] == run["fingerprint"]
@@ -89,7 +94,7 @@ def test_a_matching_detail_file_adds_the_trade_lists(lab):
                            "fills": [[1_700_003_600, 1.0, 99.0, "stop"]], "exitTime": 1_700_003_600}
     assert lists["worsened"][0]["cand"] == {"taken": False, "r": 0, "reason": "trend_4h"}
     assert "candles" not in json.dumps(payload) and "signal_ms" not in json.dumps(payload)
-    by_file = {r["detail"]["file"]: r["detail"]["trades"] for r in export_web.runs(str(lab))}
+    by_file = {r["detail"]["file"]: r["detail"]["trades"] for r in _dev_runs(lab)}
     assert by_file[name] is True and sum(by_file.values()) == 1
 
 
@@ -115,8 +120,10 @@ def test_holdout_rows_never_get_a_file_even_when_a_result_exists(lab):
     _append(lab, row)
     files = export_web.run_files(str(lab))
     assert not any("holdout" in name for name in files)
-    holdout = [r for r in export_web.runs(str(lab)) if r["set"] == "holdout"]
+    fingerprint = row["candidate_hash"][:8]
+    holdout = [r for r in export_web.runs(str(lab)) if r["set"] == "holdout" and r["fingerprint"] == fingerprint]
     assert len(holdout) == 1 and holdout[0]["detail"] is None
+    assert all(r["detail"] is None for r in export_web.runs(str(lab)) if r["set"] == "holdout")
 
 
 def test_an_older_run_of_a_rerun_candidate_gets_no_file(lab):
@@ -172,7 +179,7 @@ def test_an_unreadable_or_malformed_detail_file_is_skipped_with_a_warning(lab, c
     assert json.loads(files[good])["lists"]["improvedTotal"] == 3
     err = capsys.readouterr().err
     assert f"{bad[:-5]}_detail.json skipped" in err and f"{partial[:-5]}_detail.json skipped" in err
-    by_file = {r["detail"]["file"]: r["detail"]["trades"] for r in export_web.runs(str(lab))}
+    by_file = {r["detail"]["file"]: r["detail"]["trades"] for r in _dev_runs(lab)}
     assert (by_file[bad], by_file[partial], by_file[good]) == (False, False, True)
 
 
