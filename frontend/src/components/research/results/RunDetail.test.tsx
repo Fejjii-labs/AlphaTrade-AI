@@ -280,7 +280,7 @@ describe("Results: one trade, two versions", () => {
     open();
     const panel = await openTrade(/BTC long/);
     const control = within(panel).getByRole("radiogroup", { name: "Trade chart timeframe" });
-    expect(within(control).getAllByRole("radio").map((b) => b.textContent)).toEqual(["15m", "30m", "1h", "4h"]);
+    expect(within(control).getAllByRole("radio").map((b) => b.textContent)).toEqual(["5m", "15m", "30m", "1h", "4h", "1D"]);
     fireEvent.click(within(control).getByRole("radio", { name: "4h" }));
     await waitFor(() => expect(candles).toHaveBeenCalledTimes(2));
     expect(candles.mock.calls[1]![1]).toBe("4h");

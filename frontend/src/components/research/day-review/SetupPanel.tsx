@@ -26,6 +26,7 @@ import {
   setupWindow,
   skipReasonText,
   snapTime,
+  TIMEFRAMES,
 } from "@/lib/research-day-review";
 import { ideaFromSetupHref } from "@/lib/research-ideas";
 import { cn } from "@/lib/utils";
@@ -258,7 +259,7 @@ function PanelBody({
   onFeedbackSaved: (key: string, feedback: DayReviewFeedback | null) => void;
 }) {
   const [timeframe, setTimeframe] = useState<ChartTimeframe>(
-    (["15m", "30m", "1h", "4h"] as const).find((tf) => tf === setup.timeframe) ?? "15m",
+    TIMEFRAMES.find((tf) => tf === setup.timeframe) ?? "15m",
   );
   const window = useMemo(() => setupWindow(setup, timeframe), [setup, timeframe]);
   const { data, loading, error, reload, loadMore } = usePagedCandles(setup.symbol, timeframe, window);

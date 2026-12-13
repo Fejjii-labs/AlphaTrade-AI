@@ -183,7 +183,7 @@ export function sortTrades(trades: readonly RunTrade[], sort: TradeSort): RunTra
 // ---------------------------------------------------------------- chart window
 
 export const CHART_TIMEFRAMES: readonly ChartTimeframe[] = ["15m", "30m", "1h", "4h"];
-const TF_SECONDS: Record<ChartTimeframe, number> = { "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400 };
+const TF_SECONDS: Record<ChartTimeframe, number> = { "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400 };
 /** The candle route refuses more than 500 candles; stay under it. */
 export const MAX_WINDOW_CANDLES = 480;
 const BEFORE = 40;

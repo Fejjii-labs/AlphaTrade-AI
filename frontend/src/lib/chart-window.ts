@@ -1,12 +1,14 @@
 import type { ChartTimeframe, DayReviewCandle } from "@/lib/api/research-day-review";
 
 /** Chart timeframes the candles route serves, shortest first, and the route's per-request cap. */
-export const CHART_TIMEFRAMES: readonly ChartTimeframe[] = ["15m", "30m", "1h", "4h"];
+export const CHART_TIMEFRAMES: readonly ChartTimeframe[] = ["5m", "15m", "30m", "1h", "4h", "1d"];
 export const TF_MS: Record<ChartTimeframe, number> = {
+  "5m": 300_000,
   "15m": 900_000,
   "30m": 1_800_000,
   "1h": 3_600_000,
   "4h": 14_400_000,
+  "1d": 86_400_000,
 };
 export const MAX_CANDLES = 500;
 /** Candles of the chosen timeframe kept before a trade, at least. */
@@ -59,8 +61,8 @@ export function lastClosedMs(nowMs: number, tf: ChartTimeframe): number {
  *
  * Starts at the earlier of the pattern start and the entry, minus about one trade duration (at
  * least 30 candles); ends at the exit (now while open) plus about one trade duration (at least
- * the "what if" candles), never later than now. When the window holds more than 500 candles it
- * is cut from the left, keeping the trade and what follows it.
+ * the "what if" candles), never later than now. When that holds more than 500 candles the padding
+ * shrinks to fit, so the trade stays in view.
  */
 export function tradeWindow(input: TradeWindowInput, timeframe: ChartTimeframe): ChartWindow & { clipped: boolean } {
   const step = TF_MS[timeframe];
@@ -71,11 +73,23 @@ export function tradeWindow(input: TradeWindowInput, timeframe: ChartTimeframe):
   const first = Math.min(input.patternStartMs ?? input.entryMs, input.entryMs);
   const before = Math.max(duration, MIN_BEFORE_CANDLES * step);
   const after = open ? 0 : Math.max(duration, input.afterCandles * tradeMinutes * 60_000);
-  const start = Math.floor((first - before) / step) * step;
-  const end = Math.min(Math.ceil((endOfTrade + after) / step) * step, lastClosedMs(input.nowMs, timeframe));
-  const cut = end - MAX_CANDLES * step;
-  const clipped = start < cut;
-  return { start: new Date(clipped ? cut : start).toISOString(), end: new Date(end).toISOString(), clipped };
+  // Over the cap: shrink the padding first (the trade itself always stays in view); only a trade
+  // longer than the cap on its own is cut, from the left.
+  const budget = MAX_CANDLES * step;
+  const span = Math.max(endOfTrade - first, 0);
+  let padBefore = before;
+  let padAfter = after;
+  let clipped = false;
+  if (span + before + after > budget) {
+    clipped = true;
+    const room = Math.max(budget - span, 0);
+    padBefore = Math.min(before, room / 2);
+    padAfter = Math.min(after, room - padBefore);
+  }
+  const end = Math.min(Math.ceil((endOfTrade + padAfter) / step) * step, lastClosedMs(input.nowMs, timeframe));
+  let start = Math.floor((first - padBefore) / step) * step;
+  if (end - start > budget) start = end - budget;
+  return { start: new Date(start).toISOString(), end: new Date(end).toISOString(), clipped };
 }
 
 /**

@@ -31,6 +31,19 @@ function setup() {
 }
 
 describe("usePagedCandles", () => {
+  it("drops the old candles when the timeframe changes, so a new view never shows them", async () => {
+    const { result, rerender } = renderHook(({ tf }: { tf: "1h" | "1d" }) => usePagedCandles("BTCUSDT", tf, WINDOW, () => clock), {
+      initialProps: { tf: "1h" },
+    });
+    await waitFor(() => expect(result.current.data).toHaveLength(24));
+    let release: () => void = () => {};
+    spy.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve(reply(bars(t0, 5))); }));
+    rerender({ tf: "1d" });
+    await waitFor(() => expect(result.current.data).toBeNull());
+    await act(async () => release());
+    await waitFor(() => expect(result.current.data).toHaveLength(5));
+  });
+
   it("loads the first window, then prepends an older page without dropping what is loaded", async () => {
     const { result } = setup();
     await waitFor(() => expect(result.current.data).toHaveLength(24));

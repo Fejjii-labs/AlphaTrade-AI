@@ -39,6 +39,9 @@ export function usePagedCandles(
   const load = useCallback(async () => {
     const mine = ++generation.current;
     busy.current = false;
+    // A new coin, timeframe or window starts over: never draw the old candles under the new key.
+    state.current = { candles: [], done: { left: false, right: false } };
+    setCandles(null);
     setLoading(true);
     setLoadingMore(false);
     setError(null);

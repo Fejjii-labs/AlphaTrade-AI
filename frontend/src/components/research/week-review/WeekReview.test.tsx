@@ -161,9 +161,23 @@ describe("WeekReview", () => {
     const whatIf = within(panel).getByTestId("what-if");
     expect(whatIf).toHaveTextContent("Worst move against it");
     expect(whatIf).toHaveTextContent("would have survived until price reached TP1");
-    // Another timeframe re-reads the candles.
-    fireEvent.click(within(panel).getByText("1h"));
-    await waitFor(() => expect(candles.mock.calls.some((c: unknown[]) => c[1] === "1h")).toBe(true));
+    const control = within(panel).getByRole("radiogroup", { name: "Trade chart timeframe" });
+    expect(within(control).getAllByRole("radio").map((b) => b.textContent)).toEqual(["5m", "15m", "30m", "1h", "4h", "1D"]);
+    // Another timeframe re-reads the candles, and the entry, stop and take-profit lines stay.
+    for (const tf of ["1h", "5m", "1d"]) {
+      fireEvent.click(within(control).getByRole("radio", { name: tf === "1d" ? "1D" : tf }));
+      await waitFor(() => expect(candles.mock.calls.some((c: unknown[]) => c[1] === tf)).toBe(true));
+      expect(await within(panel).findByTestId("candle-chart")).toHaveAttribute("data-price-lines", "Entry|Stop|TP1|TP2");
+    }
+    // Every read stays inside the route's 500-candle cap.
+    for (const [, tf, start, end] of candles.mock.calls as [string, string, string, string][]) {
+      const step = { "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400 }[tf]!;
+      expect((Date.parse(end) - Date.parse(start)) / 1000 / step).toBeLessThanOrEqual(500);
+    }
+    // The entry and exit markers are on the candle of the chosen timeframe.
+    await waitFor(() => expect(chartCalls.markers.at(-1)).toHaveLength(2));
+    const day = chartCalls.markers.at(-1) as { time: number }[];
+    expect(day[0].time).toBe(Date.parse("2026-12-08T00:00:00Z") / 1000);
   });
 
   it("moves between weeks and toggles hand-placed trades", async () => {

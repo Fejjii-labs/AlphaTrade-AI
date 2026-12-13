@@ -22,7 +22,7 @@ function columns(title: string, coin: boolean): Array<DataTableColumn<WeekGroup>
     { id: "name", header: title, cell: (g) => (coin ? coinName(g.name) : g.name) },
     { id: "trades", header: "Trades", numeric: true, cell: (g) => g.trades },
     { id: "wl", header: "Won / lost", numeric: true, cell: (g) => `${g.wins} / ${g.losses}` },
-    { id: "r", header: "Total", numeric: true, cell: (g) => <span className={cn(g.total_r > 0 && "text-success", g.total_r < 0 && "text-badge-danger")}>{formatR(g.total_r)}</span> },
+    { id: "r", header: "Total", numeric: true, cell: (g) => <span className={cn("whitespace-nowrap", g.total_r > 0 && "text-success", g.total_r < 0 && "text-badge-danger")}>{formatR(g.total_r)}</span> },
     { id: "pnl", header: "Net P&L", numeric: true, cell: (g) => formatPnl(g.net_pnl) },
   ];
 }

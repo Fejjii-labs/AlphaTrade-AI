@@ -43,7 +43,7 @@ const COLUMNS = (onOpen: (key: string) => void): Array<DataTableColumn<WeekTrade
       </span>
     ),
   },
-  { id: "r", header: "Result", numeric: true, cell: (t) => <span className={tone(t.r)}>{t.status === "open" ? "Open" : formatR(t.r)}</span> },
+  { id: "r", header: "Result", numeric: true, cell: (t) => <span className={cn("whitespace-nowrap", tone(t.r))}>{t.status === "open" ? "Open" : formatR(t.r)}</span> },
   { id: "pnl", header: "Net P&L", numeric: true, cell: (t) => <span className={tone(t.net_pnl == null ? null : Number(t.net_pnl))}>{formatPnl(t.net_pnl)}</span> },
   {
     id: "chart",

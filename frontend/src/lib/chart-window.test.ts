@@ -48,7 +48,25 @@ describe("tradeWindow", () => {
     const w = tradeWindow({ ...base, exitMs: T + 400 * H, nowMs: T + 2000 * H }, "15m");
     expect((Date.parse(w.end) - Date.parse(w.start)) / TF_MS["15m"]).toBeLessThanOrEqual(MAX_CANDLES);
     expect(w.clipped).toBe(true);
-    expect(Date.parse(w.end)).toBeGreaterThan(T + 400 * H);
+    expect(Date.parse(w.end)).toBeGreaterThanOrEqual(T + 400 * H);
+  });
+
+  it("shrinks the padding, not the trade, when the window would pass the cap", () => {
+    const w = tradeWindow({ ...base, exitMs: T + 20 * H, nowMs: T + 400 * H }, "5m");
+    expect(w.clipped).toBe(true);
+    expect((Date.parse(w.end) - Date.parse(w.start)) / TF_MS["5m"]).toBeLessThanOrEqual(MAX_CANDLES);
+    expect(Date.parse(w.start)).toBeLessThan(T);
+    expect(Date.parse(w.end)).toBeGreaterThan(T + 20 * H);
+  });
+
+  it("is tight on 5m (hours around the trade) and spans weeks to months on 1D", () => {
+    const five = tradeWindow({ ...base, exitMs: T + H, afterCandles: 12 }, "5m");
+    // 1 h trade: 30 five-minute candles before (2.5 h), 12 x 30m = 6 h after.
+    expect(Date.parse(five.start)).toBe(T - 30 * TF_MS["5m"]);
+    expect(Date.parse(five.end)).toBe(T + H + 6 * H);
+    const day = tradeWindow({ ...base, exitMs: T + 2 * 24 * H, tradeTimeframe: "4h", nowMs: T + 400 * 24 * H }, "1d");
+    expect((Date.parse(day.end) - Date.parse(day.start)) / TF_MS["1d"]).toBeGreaterThan(30);
+    expect(day.clipped).toBe(false);
   });
 });
 
@@ -60,9 +78,11 @@ describe("initialTradeWindow", () => {
   });
 
   it("maps a timeframe the chart does not offer to the next longer one", () => {
-    expect(defaultChartTimeframe("5m")).toBe("15m");
+    expect(defaultChartTimeframe("5m")).toBe("5m");
+    expect(defaultChartTimeframe("3m")).toBe("5m");
     expect(defaultChartTimeframe("2h")).toBe("4h");
-    expect(defaultChartTimeframe("1d")).toBe("4h");
+    expect(defaultChartTimeframe("1d")).toBe("1d");
+    expect(defaultChartTimeframe("1w")).toBe("15m");
     expect(defaultChartTimeframe("x")).toBe("15m");
   });
 
@@ -81,6 +101,17 @@ describe("initialTradeWindow", () => {
     expect(w.timeframe).toBe("15m");
     expect(w.note).toMatch(/More history/);
     expect((Date.parse(w.end) - Date.parse(w.start)) / TF_MS["15m"]).toBeLessThanOrEqual(MAX_CANDLES);
+  });
+});
+
+describe("nextPage on the new timeframes", () => {
+  it("pages 5m and 1D by 500 candles and stops at the last closed one", () => {
+    const five = nextPage({ startMs: T, endMs: T + 10 * TF_MS["5m"] }, "left", "5m", NOW)!;
+    expect(Date.parse(five.end) - Date.parse(five.start)).toBe(MAX_CANDLES * TF_MS["5m"]);
+    const day = nextPage({ startMs: T - 300 * 24 * H, endMs: T - 100 * 24 * H }, "right", "1d", NOW)!;
+    expect(Date.parse(day.end) - Date.parse(day.start)).toBeLessThanOrEqual(MAX_CANDLES * TF_MS["1d"]);
+    expect(Date.parse(day.end)).toBe(lastClosedMs(NOW, "1d")); // today's open daily candle is not asked for
+    expect(nextPage({ startMs: T, endMs: lastClosedMs(NOW, "1d") }, "right", "1d", NOW)).toBeNull();
   });
 });
 
