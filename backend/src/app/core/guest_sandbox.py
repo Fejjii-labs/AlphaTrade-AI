@@ -175,6 +175,7 @@ GUEST_ALLOWED_PREFIXES: tuple[str, ...] = (
     "/manual-levels",
     "/positions",
     "/research/day-review",
+    "/research/week-review",
     "/research/ideas",
 )
 
