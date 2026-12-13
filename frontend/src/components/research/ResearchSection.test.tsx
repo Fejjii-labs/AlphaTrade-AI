@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ResearchPage from "@/app/(app)/research/page";
 import { researchDayReviewApi } from "@/lib/api/research-day-review";
 import { researchIdeasApi } from "@/lib/api/research-ideas";
+import { researchWeekReviewApi } from "@/lib/api/research-week-review";
 import { RESEARCH_LAB } from "@/lib/research-lab";
 
 import { IDEAS_INTRO, researchTab } from "./ResearchSection";
@@ -17,7 +18,7 @@ vi.mock("lightweight-charts", () => ({
     addSeries: () => ({ setData: () => undefined, applyOptions: () => undefined, createPriceLine: () => ({}), removePriceLine: () => undefined }),
     applyOptions: () => undefined,
     subscribeClick: () => undefined,
-    timeScale: () => ({ fitContent: () => undefined }),
+    timeScale: () => ({ fitContent: () => undefined, getVisibleRange: () => null, setVisibleRange: () => undefined, subscribeVisibleLogicalRangeChange: () => undefined }),
     remove: () => undefined,
   }),
   createSeriesMarkers: () => ({ setMarkers: () => undefined }),
@@ -42,13 +43,14 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("Research section", () => {
-  it("has three tabs and opens on Day review", async () => {
+  it("has four tabs and opens on Day review", async () => {
     search.value = "";
     render(<ResearchPage />);
     const nav = screen.getByRole("navigation", { name: "Research" });
     const links = [...nav.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href")]);
     expect(links).toEqual([
       ["Day review", "/research?tab=day"],
+      ["Week review", "/research?tab=week"],
       ["Ideas", "/research?tab=ideas"],
       ["Results", "/research?tab=results"],
     ]);
@@ -72,6 +74,25 @@ describe("Research section", () => {
     expect(screen.queryByTestId("day-review")).not.toBeInTheDocument();
   });
 
+  it("opens the Week review tab, and the Ideas form takes the week's conclusions as its text", async () => {
+    vi.spyOn(researchWeekReviewApi, "get").mockResolvedValue({
+      available: false, sample: false, week_start: "2026-12-07", week_end: "2026-12-13", include_hand: false, computed_at: null,
+      candle_source: null, after_exit_candles: 0, sim_version: null, trades: [], summary: null, candle_limit_skipped: 0,
+      truncated: false, note: { text: "", updated_at: null },
+    });
+    search.value = "tab=week";
+    const { unmount } = render(<ResearchPage />);
+    expect(screen.getByRole("heading", { level: 1, name: "Week review" })).toBeInTheDocument();
+    expect(await screen.findByTestId("week-review")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Week review" })).toHaveAttribute("aria-current", "page");
+    unmount();
+    vi.spyOn(researchIdeasApi, "list").mockResolvedValue({ sample: false, nightly_limit: 5, watchlist: ["BTCUSDT"], ideas: [] });
+    search.value = "tab=ideas&new=1&text=Week+of+7+Dec%3A+Stops+too+tight";
+    render(<ResearchPage />);
+    await screen.findByTestId("idea-form");
+    expect(screen.getByLabelText("What should change?")).toHaveValue("Week of 7 Dec: Stops too tight");
+  });
+
   it("keeps the Research lab page under Results and highlights a run opened from Ideas", () => {
     const run = RESEARCH_LAB.runs[0]!;
     search.value = `tab=results&run=${encodeURIComponent(run.key)}`;
@@ -86,5 +107,6 @@ describe("Research section", () => {
     expect(researchTab("nope")).toBe("day");
     expect(researchTab(null)).toBe("day");
     expect(researchTab("results")).toBe("results");
+    expect(researchTab("week")).toBe("week");
   });
 });

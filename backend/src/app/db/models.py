@@ -117,6 +117,7 @@ from app.db.research_ideas import (  # noqa: F401
     ResearchIdeaDraftRequestRow,
     ResearchIdeaRow,
 )
+from app.db.research_week_review import ResearchWeekNoteRow  # noqa: F401
 from app.db.risk_policy import (  # noqa: F401
     RiskPolicyBreakerInterval,
     RiskPolicyBreakerReset,

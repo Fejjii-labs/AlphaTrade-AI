@@ -78,11 +78,6 @@ function seriesColors() {
 }
 
 /**
- * Candlestick chart (TradingView Lightweight Charts, Apache-2.0) in theme colours, sized to its
- * container. Markers and labelled price lines are redrawn when props change; a theme switch
- * recolours the chart. The library loads in the browser only.
- */
-/**
  * Decimals for the price scale, crosshair and price-line labels: 2 for coins priced at $10 or
  * more, six significant figures for cheaper ones (the default of 2 shows XRP 1.69587 as 1.70).
  */
@@ -93,6 +88,26 @@ export function pricePrecision(candles: readonly Pick<DayReviewCandle, "low">[])
   return Math.min(8, 5 - Math.floor(Math.log10(low)));
 }
 
+/**
+ * Candlestick chart (TradingView Lightweight Charts, Apache-2.0) in theme colours, sized to its
+ * container. Markers and labelled price lines are redrawn when props change; a theme switch
+ * recolours the chart. The library loads in the browser only.
+ */
+/** Bars from an edge of the loaded candles at which the reader counts as "at the edge". */
+export const EDGE_BARS = 10;
+const EDGE_DEBOUNCE_MS = 200;
+
+/**
+ * Which edge of ``length`` loaded candles the visible logical range has reached, if any.
+ * Both edges (everything visible) count as the left one first.
+ */
+export function reachedEdge(range: { from: number; to: number }, length: number): "left" | "right" | null {
+  if (length === 0) return null;
+  if (range.from < EDGE_BARS) return "left";
+  if (range.to > length - 1 - EDGE_BARS) return "right";
+  return null;
+}
+
 export function CandleChart({
   candles,
   markers = NO_MARKERS,
@@ -100,6 +115,9 @@ export function CandleChart({
   height = 280,
   fitPriceLines = false,
   onMarkerClick,
+  onNeedMore,
+  onVisibleRange,
+  viewKey,
   ariaLabel,
   className,
 }: {
@@ -110,6 +128,13 @@ export function CandleChart({
   /** Keep every price line inside the price scale (default: the scale fits the candles only). */
   fitPriceLines?: boolean;
   onMarkerClick?: (id: string) => void;
+  /** The reader panned or zoomed to an edge of the loaded candles: load the next page. Only
+   * fires after the reader moved the chart (never for the first fit), debounced. */
+  onNeedMore?: (edge: "left" | "right") => void;
+  /** The time range on screen (epoch seconds), after each pan, zoom or data change. */
+  onVisibleRange?: (fromSec: number, toSec: number) => void;
+  /** Same key: new candles keep the view (prepending older ones does not jump). New key: fit. */
+  viewKey?: string;
   ariaLabel: string;
   className?: string;
 }) {
@@ -121,6 +146,15 @@ export function CandleChart({
   const fitRef = useRef(fitPriceLines);
   fitRef.current = fitPriceLines;
   const [ready, setReady] = useState(false);
+  const needMoreRef = useRef(onNeedMore);
+  const visibleRef = useRef(onVisibleRange);
+  const candlesRef = useRef(candles);
+  const movedRef = useRef(false);
+  const lastKeyRef = useRef<string | undefined>(undefined);
+  const hadDataRef = useRef(false);
+  needMoreRef.current = onNeedMore;
+  visibleRef.current = onVisibleRange;
+  candlesRef.current = candles;
   clickRef.current = onMarkerClick;
   markersRef.current = markers;
   linesRef.current = priceLines;
@@ -156,6 +190,20 @@ export function CandleChart({
       if (hit) handler(hit.id);
     });
     handles.current = { chart, series, markers: plugin, lines: [] };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const markMoved = () => {
+      movedRef.current = true;
+    };
+    for (const name of ["pointerdown", "wheel", "touchstart", "keydown"]) node.addEventListener(name, markMoved, { passive: true });
+    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      const shown = chart.timeScale().getVisibleRange();
+      if (shown) visibleRef.current?.(Number(shown.from), Number(shown.to));
+      if (!range || !movedRef.current || !needMoreRef.current) return;
+      const edge = reachedEdge(range, candlesRef.current.length);
+      if (!edge) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => needMoreRef.current?.(edge), EDGE_DEBOUNCE_MS);
+    });
     const observer = new MutationObserver(() => {
       chart.applyOptions(themeOptions());
       series.applyOptions(seriesColors());
@@ -164,6 +212,8 @@ export function CandleChart({
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
     setReady(true);
     return () => {
+      clearTimeout(timer);
+      for (const name of ["pointerdown", "wheel", "touchstart", "keydown"]) node.removeEventListener(name, markMoved);
       observer.disconnect();
       chart.remove();
       handles.current = null;
@@ -202,11 +252,26 @@ export function CandleChart({
     if (!ready || !h) return;
     const precision = pricePrecision(candles);
     h.series.applyOptions({ priceFormat: { type: "price", precision, minMove: 10 ** -precision } });
+    const scale = h.chart.timeScale();
+    // Same series and view key: keep the reader's place by time, so older candles added on the
+    // left do not shift the view. A new key (coin, timeframe, trade) fits the whole window.
+    const keep = hadDataRef.current && lastKeyRef.current === viewKey ? scale.getVisibleRange() : null;
     h.series.setData(
       candles.map((c) => ({ time: c.time as UTCTimestamp, open: c.open, high: c.high, low: c.low, close: c.close })),
     );
-    h.chart.timeScale().fitContent();
-  }, [ready, candles]);
+    if (keep) {
+      try {
+        scale.setVisibleRange(keep);
+      } catch {
+        scale.fitContent();
+      }
+    } else {
+      movedRef.current = false;
+      scale.fitContent();
+    }
+    lastKeyRef.current = viewKey;
+    hadDataRef.current = candles.length > 0;
+  }, [ready, candles, viewKey]);
 
   useEffect(() => {
     if (ready) drawOverlays();

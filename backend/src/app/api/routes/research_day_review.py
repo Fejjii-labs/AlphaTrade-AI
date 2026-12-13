@@ -39,7 +39,7 @@ from app.services.day_review_sample import sample_candles, sample_review
 router = APIRouter(prefix="/research/day-review", tags=["research"])
 
 MAX_CANDLES = 500
-_MINUTES = {"15m": 15, "30m": 30, "1h": 60, "4h": 240}
+_MINUTES = {"5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240, "1d": 1440}
 _SYMBOL = r"^[A-Z0-9]{2,30}$"
 _KEY = r"^[0-9a-f]{32}$"
 
