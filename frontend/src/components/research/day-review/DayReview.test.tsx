@@ -30,7 +30,12 @@ vi.mock("lightweight-charts", () => {
         addSeries: () => series,
         applyOptions: vi.fn(),
         subscribeClick: vi.fn(),
-        timeScale: () => ({ fitContent: vi.fn() }),
+        timeScale: () => ({
+          fitContent: vi.fn(),
+          getVisibleRange: vi.fn(() => null),
+          setVisibleRange: vi.fn(),
+          subscribeVisibleLogicalRangeChange: vi.fn(),
+        }),
         remove: () => {
           chartCalls.removed += 1;
         },

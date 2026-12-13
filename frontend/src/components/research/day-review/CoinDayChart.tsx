@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 
 import { CandleChart, type ChartMarker } from "./CandleChart";
 
-export const TIMEFRAME_OPTIONS = TIMEFRAMES.map((value) => ({ value, label: value }));
+export const TIMEFRAME_OPTIONS = TIMEFRAMES.map((value) => ({ value, label: value === "1d" ? "1D" : value }));
 
 const DOT: Record<DayReviewSetup["outcome"], string> = {
   traded: "bg-success",
