@@ -462,3 +462,82 @@ def test_sample_is_deterministic_and_synthetic() -> None:
     assert all(s["sim"] is None for s in one["setups"] if s["outcome"] == "never_confirmed")
     gates = {g["gate"]: g["refused"] for g in one["what_if"]}
     assert all(gates[g] >= 1 for g in gates)
+
+
+def test_candles_allow_5m_and_1d_and_refuse_other_intervals(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, datetime, datetime]] = []
+
+    def reader(_settings: Settings) -> Any:
+        def read(symbol: str, interval: str, start: datetime, end: datetime) -> list[Candle]:
+            calls.append((interval, start, end))
+            return []
+
+        return read
+
+    monkeypatch.setattr(routes, "binance_candle_reader", reader)
+    owner = env.login("owner@test.example")
+
+    def get(timeframe: str, start: str, end: str) -> int:
+        params = {"symbol": "BTCUSDT", "timeframe": timeframe, "start": start, "end": end}
+        return env.client.get(
+            "/research/day-review/candles", params=params, headers=owner
+        ).status_code
+
+    # 5m: up to 500 candles (41 h 40 min); one more candle is refused.
+    assert get("5m", "2026-11-20T00:00:00Z", "2026-11-21T12:00:00Z") == 200
+    assert get("5m", "2026-11-20T00:00:00Z", "2026-11-21T17:40:00Z") == 200
+    assert get("5m", "2026-11-20T00:00:00Z", "2026-11-21T17:45:00Z") == 422
+    # 1d: up to 500 daily candles, read from the same client.
+    assert get("1d", "2025-08-01T00:00:00Z", "2026-11-20T00:00:00Z") == 200
+    assert get("1d", "2024-01-01T00:00:00Z", "2026-11-20T00:00:00Z") == 422
+    assert [c[0] for c in calls] == ["5m", "5m", "1d"]
+    # Anything else (2h, 1w, junk) stays refused at the allowlist.
+    for other in ("2h", "1w", "1m", "3d", "1"):
+        assert get(other, "2026-11-20T00:00:00Z", "2026-11-21T00:00:00Z") == 422, other
+    assert len(calls) == 3
+
+
+def test_guest_sample_candles_cover_5m_and_1d() -> None:
+    from app.services.day_review_sample import sample_candles
+
+    start = datetime(2026, 11, 20, tzinfo=UTC)
+    five = sample_candles("BTCUSDT", "5m", start, start + timedelta(hours=2))
+    assert len(five) == 24 and five[1].interval_start - five[0].interval_start == timedelta(
+        minutes=5
+    )
+    daily = sample_candles("BTCUSDT", "1d", start, start + timedelta(days=5))
+    assert len(daily) == 5 and all(c.interval_start.hour == 0 for c in daily)
+    assert daily[0].open == five[0].open  # the day opens where its first 5-minute candle did
+    assert sample_candles("BTCUSDT", "2h", start, start + timedelta(days=1)) == []
+
+
+def test_the_binance_reader_reads_daily_candles_in_one_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import day_review
+
+    asked: list[dict[str, Any]] = []
+
+    class FakeClient:
+        def __init__(self, **_kw: Any) -> None:
+            pass
+
+        def get_json(self, _path: str, params: dict[str, Any]) -> list[list[Any]]:
+            asked.append(params)
+            day = 86_400_000
+            first = int(params["startTime"])
+            return [[first + i * day, "1", "2", "0.5", "1.5"] for i in range(3)]
+
+        def close(self) -> None:
+            pass
+
+    import app.market_contracts.adapters.http as http
+
+    monkeypatch.setattr(http, "ReadOnlyHttpGetClient", FakeClient)
+    reader = day_review.binance_candle_reader(Settings(**_BASE))
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    got = reader("BTCUSDT", "1d", start, start + timedelta(days=3))
+    assert [c.interval_start for c in got] == [start + timedelta(days=i) for i in range(3)]
+    assert asked[0]["interval"] == "1d" and asked[0]["limit"] <= 500

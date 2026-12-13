@@ -162,6 +162,7 @@ KEEP_TABLES: dict[str, str] = {
     "two_factor_used_pending_tokens": "2FA single-use sign-in tokens",
     "sfp_spotter_decisions": "owner Take/Skip labels on SFP setups (research data)",
     "research_setup_feedback": "owner Good call / Bot was wrong labels (research data)",
+    "research_week_notes": "owner's written week conclusions (research data, kept for good)",
     "research_ideas": "owner rule-change ideas for the nightly lab (research data)",
     "research_idea_draft_requests": "daily cap log of model drafts for owner ideas",
     "research_idea_apply_requests": "owner requests to apply a passed idea (research data)",

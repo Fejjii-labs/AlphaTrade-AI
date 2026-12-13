@@ -4,7 +4,7 @@ import { apiFetch } from "./client";
 export type DayReviewOutcome = "traded" | "turned_down" | "never_confirmed";
 export type DayReviewFamily = "nested" | "sfp" | "d_line";
 export type DayReviewVerdict = "good_call" | "bot_wrong";
-export type ChartTimeframe = "15m" | "30m" | "1h" | "4h";
+export type ChartTimeframe = "5m" | "15m" | "30m" | "1h" | "4h" | "1d";
 
 export type DayReviewLadder = {
   ladder_families: string[];

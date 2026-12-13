@@ -6,23 +6,28 @@ import type {
   DayReviewSetup,
 } from "@/lib/api/research-day-review";
 
-export const TIMEFRAMES: readonly ChartTimeframe[] = ["15m", "30m", "1h", "4h"];
-const TF_SECONDS: Record<ChartTimeframe, number> = { "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400 };
+export const TIMEFRAMES: readonly ChartTimeframe[] = ["5m", "15m", "30m", "1h", "4h", "1d"];
+const TF_SECONDS: Record<ChartTimeframe, number> = { "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400 };
 const DAY_MS = 86_400_000;
 // Days of context before / after on each chart timeframe (always under the API's 500 candles).
+// 5m: a day and a bit (about 460 candles); 1D: two months of context.
 const PAD_DAYS: Record<ChartTimeframe, [number, number]> = {
+  "5m": [0.3, 0.3],
   "15m": [1, 1],
   "30m": [3, 1],
   "1h": [6, 2],
   "4h": [30, 5],
+  "1d": [60, 5],
 };
 
 // Setup charts are tighter: the pattern and the trade, not the whole week.
 const SETUP_PAD_DAYS: Record<ChartTimeframe, [number, number]> = {
+  "5m": [0.25, 0.75],
   "15m": [0.5, 1],
   "30m": [1, 1.5],
   "1h": [2, 3],
   "4h": [10, 10],
+  "1d": [60, 10],
 };
 
 export const OUTCOME_LABEL: Record<DayReviewOutcome, string> = {
