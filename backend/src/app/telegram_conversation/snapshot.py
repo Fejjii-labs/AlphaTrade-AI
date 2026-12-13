@@ -27,6 +27,19 @@ HoldSource = Callable[[], str | None]
 AccountSource = Callable[[], dict[str, Any]]
 
 
+def _trade_line(trade: dict[str, Any]) -> str:
+    line = f"{trade['coin']} {trade['side']}, entry {trade['entry']}, stop {trade['stop']}"
+    pnl = trade.get("unrealized_pnl_usd")
+    if pnl is not None:
+        sign, amount = ("-", pnl[1:]) if pnl.startswith("-") else ("+", pnl.lstrip("+"))
+        line += f", P&L {sign}${amount}"
+        if trade.get("r_so_far") is not None:
+            line += f", {trade['r_so_far']}R"
+    elif trade.get("unavailable"):
+        line += f" (P&L not available: {trade['unavailable']})"
+    return line
+
+
 @dataclass(slots=True)
 class Snapshot:
     data: dict[str, Any] = field(default_factory=dict)
@@ -41,12 +54,7 @@ class Snapshot:
         if armed:
             lines.append("Armed: " + "; ".join(str(item["text"]) for item in armed))
         if trades:
-            lines.append(
-                "Open trades: "
-                + "; ".join(
-                    f"{t['coin']} {t['side']}, entry {t['entry']}, stop {t['stop']}" for t in trades
-                )
-            )
+            lines.append("Open trades: " + "; ".join(_trade_line(t) for t in trades))
         if not armed and not trades:
             lines.append("Nothing armed and no open trades.")
         account = self.data.get("account") or {}
