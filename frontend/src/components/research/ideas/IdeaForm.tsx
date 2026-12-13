@@ -23,7 +23,7 @@ export function IdeaForm({
   prefill: IdeaPrefill | null;
   onCreated: (idea: Idea) => void;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(prefill?.text ?? "");
   const [family, setFamily] = useState<IdeaFamily>(prefill?.family ?? "all");
   const [coins, setCoins] = useState<string[]>(prefill?.coins ?? []);
   const [timeframe, setTimeframe] = useState<IdeaTimeframe | null>(prefill?.timeframe ?? null);

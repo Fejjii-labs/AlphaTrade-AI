@@ -64610,6 +64610,778 @@
         "title": "WatchlistItemUpdate",
         "type": "object"
       },
+      "WeekAfterExit": {
+        "properties": {
+          "best_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Best price after the exit, in R from the entry",
+            "title": "Best R"
+          },
+          "candles": {
+            "description": "Trigger candles available after the exit (at most N)",
+            "title": "Candles",
+            "type": "integer"
+          },
+          "complete": {
+            "description": "All N candles exist yet",
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "worst_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Worst price after the exit, in R from the entry",
+            "title": "Worst R"
+          }
+        },
+        "required": [
+          "candles",
+          "complete",
+          "best_r",
+          "worst_r"
+        ],
+        "title": "WeekAfterExit",
+        "type": "object"
+      },
+      "WeekFill": {
+        "properties": {
+          "kind": {
+            "description": "tp1 | tp2 | tp3 | stop | runner_stop | exit",
+            "title": "Kind",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          },
+          "time": {
+            "format": "date-time",
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "time",
+          "price"
+        ],
+        "title": "WeekFill",
+        "type": "object"
+      },
+      "WeekGroup": {
+        "properties": {
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "net_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "total_r": {
+            "title": "Total R",
+            "type": "number"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "trades",
+          "wins",
+          "losses",
+          "open",
+          "total_r",
+          "net_pnl",
+          "name"
+        ],
+        "title": "WeekGroup",
+        "type": "object"
+      },
+      "WeekNote": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "WeekNote",
+        "type": "object"
+      },
+      "WeekNoteWrite": {
+        "properties": {
+          "text": {
+            "maxLength": 4000,
+            "title": "Text",
+            "type": "string"
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week_start",
+          "text"
+        ],
+        "title": "WeekNoteWrite",
+        "type": "object"
+      },
+      "WeekReviewResponse": {
+        "description": "One UTC week. ``available`` is false for an organization that is not the bot's;\n``sample`` is true for a guest demo sandbox (synthetic data, never real).",
+        "properties": {
+          "after_exit_candles": {
+            "description": "N: trigger candles read after each exit",
+            "title": "After Exit Candles",
+            "type": "integer"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "candle_limit_skipped": {
+            "default": 0,
+            "description": "Trades left without candle numbers (too many candles this week)",
+            "title": "Candle Limit Skipped",
+            "type": "integer"
+          },
+          "candle_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candle Source"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "include_hand": {
+            "title": "Include Hand",
+            "type": "boolean"
+          },
+          "note": {
+            "$ref": "#/components/schemas/WeekNote"
+          },
+          "sample": {
+            "title": "Sample",
+            "type": "boolean"
+          },
+          "sim_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sim Version"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WeekSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/WeekTrade"
+            },
+            "title": "Trades",
+            "type": "array"
+          },
+          "truncated": {
+            "default": false,
+            "description": "More trades than the page reads",
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "week_end": {
+            "format": "date",
+            "title": "Week End",
+            "type": "string"
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "sample",
+          "week_start",
+          "week_end",
+          "include_hand",
+          "computed_at",
+          "candle_source",
+          "after_exit_candles",
+          "sim_version",
+          "trades",
+          "summary",
+          "note"
+        ],
+        "title": "WeekReviewResponse",
+        "type": "object"
+      },
+      "WeekSummary": {
+        "properties": {
+          "analysed": {
+            "title": "Analysed",
+            "type": "integer"
+          },
+          "avg_mae_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Mae R"
+          },
+          "avg_mfe_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Mfe R"
+          },
+          "by_coin": {
+            "items": {
+              "$ref": "#/components/schemas/WeekGroup"
+            },
+            "title": "By Coin",
+            "type": "array"
+          },
+          "by_strategy": {
+            "items": {
+              "$ref": "#/components/schemas/WeekGroup"
+            },
+            "title": "By Strategy",
+            "type": "array"
+          },
+          "losers_analysed": {
+            "title": "Losers Analysed",
+            "type": "integer"
+          },
+          "losers_in_profit_then_reversed": {
+            "title": "Losers In Profit Then Reversed",
+            "type": "integer"
+          },
+          "losers_never_in_profit": {
+            "title": "Losers Never In Profit",
+            "type": "integer"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "net_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "total_r": {
+            "title": "Total R",
+            "type": "number"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "trades",
+          "wins",
+          "losses",
+          "open",
+          "total_r",
+          "net_pnl",
+          "analysed",
+          "avg_mfe_r",
+          "avg_mae_r",
+          "losers_analysed",
+          "losers_never_in_profit",
+          "losers_in_profit_then_reversed",
+          "by_strategy",
+          "by_coin"
+        ],
+        "title": "WeekSummary",
+        "type": "object"
+      },
+      "WeekTarget": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "price"
+        ],
+        "title": "WeekTarget",
+        "type": "object"
+      },
+      "WeekTrade": {
+        "properties": {
+          "direction": {
+            "enum": [
+              "long",
+              "short"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "entry_price": {
+            "title": "Entry Price",
+            "type": "string"
+          },
+          "entry_time": {
+            "format": "date-time",
+            "title": "Entry Time",
+            "type": "string"
+          },
+          "exit_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Price"
+          },
+          "exit_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Reason"
+          },
+          "exit_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Time"
+          },
+          "fills": {
+            "items": {
+              "$ref": "#/components/schemas/WeekFill"
+            },
+            "title": "Fills",
+            "type": "array"
+          },
+          "key": {
+            "description": "Stable key for the page; never shown",
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "bot",
+              "hand"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "net_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
+          },
+          "r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Result in R: net P&L over planned risk, else price move",
+            "title": "R"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "closed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/WeekTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "what_if": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WeekWhatIf"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "symbol",
+          "direction",
+          "strategy",
+          "timeframe",
+          "status",
+          "entry_time",
+          "entry_price",
+          "stop",
+          "targets",
+          "exit_time",
+          "exit_price",
+          "exit_reason",
+          "r",
+          "net_pnl",
+          "fills",
+          "what_if"
+        ],
+        "title": "WeekTrade",
+        "type": "object"
+      },
+      "WeekWhatIf": {
+        "properties": {
+          "after_exit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WeekAfterExit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mae_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Worst move against it before TP1 or the exit, in R (<= 0)",
+            "title": "Mae R"
+          },
+          "mfe_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Best move in favour, in R",
+            "title": "Mfe R"
+          },
+          "ran_further_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Winners: how much further price ran after the final exit, in R",
+            "title": "Ran Further R"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/WeekWhatIfTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "wider_stop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WeekWiderStop"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "WeekWhatIf",
+        "type": "object"
+      },
+      "WeekWhatIfTarget": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          },
+          "r": {
+            "description": "Distance of the target from the entry, in R",
+            "title": "R",
+            "type": "number"
+          },
+          "reached": {
+            "enum": [
+              "during",
+              "after_exit",
+              "not_reached"
+            ],
+            "title": "Reached",
+            "type": "string"
+          },
+          "reached_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reached At"
+          }
+        },
+        "required": [
+          "label",
+          "price",
+          "r",
+          "reached"
+        ],
+        "title": "WeekWhatIfTarget",
+        "type": "object"
+      },
+      "WeekWiderStop": {
+        "properties": {
+          "status": {
+            "enum": [
+              "found",
+              "closed_before_stop",
+              "no_target",
+              "tp1_reached_before_exit",
+              "tp1_not_reached"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Price"
+          },
+          "stop_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop R"
+          },
+          "tp1_r_at_planned_stop": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tp1 R At Planned Stop"
+          },
+          "tp1_r_at_wider_stop": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tp1 R At Wider Stop"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "WeekWiderStop",
+        "type": "object"
+      },
       "WorkerComponentObservation": {
         "additionalProperties": false,
         "description": "One Watcher or Telegram process row.\n\n``available`` is true only when ``health_state`` is ``RUNNING``. A stored\nrow with a missing, future, or stale heartbeat is not running.",
@@ -84571,6 +85343,121 @@
           }
         ],
         "summary": "Withdraw an idea before the nightly export has handed it to the lab",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/week-review": {
+      "get": {
+        "operationId": "get_week_review_research_week_review_get",
+        "parameters": [
+          {
+            "description": "Any day of the UTC week (Monday to Sunday); default this week",
+            "in": "query",
+            "name": "week_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any day of the UTC week (Monday to Sunday); default this week",
+              "title": "Week Start"
+            }
+          },
+          {
+            "description": "Also list hand-placed demo trades",
+            "in": "query",
+            "name": "include_hand",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also list hand-placed demo trades",
+              "title": "Include Hand",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeekReviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Week review: every demo trade of one UTC week and where each could have been better",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/week-review/note": {
+      "put": {
+        "operationId": "put_week_note_research_week_review_note_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WeekNoteWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeekNote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save the owner's conclusions for one week (kept for good; there is no delete)",
         "tags": [
           "research"
         ]
