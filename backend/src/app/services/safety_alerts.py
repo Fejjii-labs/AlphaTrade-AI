@@ -116,6 +116,7 @@ _COOLDOWN_SECONDS = {
     "blofin_live_key_refused": 6 * 3600,  # paged once per refusal reason, then every 6 h
     "database_storage_high": 6 * 3600,
     "worker_component_failing": 1800,
+    "worker_component_recovered": 1,  # sent only after a delivered failing page
     "account_equity_stop_sweep_stale": 900,
     "account_equity_stop_sweep_missing": 900,
     "account_equity_stop_sweep_failed": 900,
@@ -155,6 +156,7 @@ TELEGRAM_SAFETY_DEFAULT_CODES: frozenset[str] = frozenset(
         "blofin_live_window_skipped",
         "database_storage_high",
         "worker_component_failing",
+        "worker_component_recovered",
         # The owner's Take/Skip rating on a confirmed SFP setup (the bot trades it on demo).
         "sfp_spotter_setup",
         # Stepped-exit take-profit fill or stop move on a bot demo trade

@@ -193,6 +193,8 @@ class _Component:
         # Clock time of the first failure in the current streak; None while healthy.
         self.failing_since: datetime | None = None
         self.outage_paged = False
+        # A failure page went out for this run of failures: send "back to normal" when it ends.
+        self.failure_paged = False
         self.cycles_completed = 0
         self.kill_switch_active = False
         self.thread: threading.Thread | None = None
@@ -234,6 +236,8 @@ class PaperWorkerSupervisor:
         watcher_idle_wait: Callable[[float, threading.Event], bool] | None = None,
         on_failing: Callable[[str, int, str], object] | None = None,
         telegram_page_after_seconds: float = 600.0,
+        on_recovered: Callable[[str, timedelta], object] | None = None,
+        database_page_after_seconds: float = 300.0,
     ) -> None:
         # Telegram intake polls a remote API, so blips are normal: it pages after
         # failing this long, not after 5 cycles. Components that protect trades
@@ -242,6 +246,8 @@ class PaperWorkerSupervisor:
         # Called (component, consecutive failures, safe error) at each escalation
         # streak, so a worker that is alive but failing pages someone (audit M-9).
         self._on_failing = on_failing
+        self._on_recovered = on_recovered
+        self._database_page_after = timedelta(seconds=database_page_after_seconds)
         self._poll_seconds = poll_seconds
         self._health_log_interval_seconds = health_log_interval_seconds
         self._monotonic = monotonic if monotonic is not None else time.monotonic
@@ -739,12 +745,16 @@ class PaperWorkerSupervisor:
             if component.failing_since is None:
                 component.failing_since = now
             failing_for = now - component.failing_since
-            duration_paged = component.name == "telegram"
-            page_now = (
-                duration_paged
-                and not component.outage_paged
-                and failing_for >= self._telegram_page_after
+            # The database being unreachable (a provider restart or maintenance) is paged
+            # by how long it lasts, not by cycles: a 2-3 minute blip pages nobody.
+            database_down = is_database_unavailable(exc)
+            duration_paged = component.name == "telegram" or database_down
+            page_after = (
+                self._telegram_page_after
+                if component.name == "telegram"
+                else (self._database_page_after)
             )
+            page_now = duration_paged and not component.outage_paged and failing_for >= page_after
             if page_now:
                 component.outage_paged = True
         logger.error(
@@ -777,7 +787,9 @@ class PaperWorkerSupervisor:
             )
             if self._on_failing is not None:
                 try:
-                    self._on_failing(component.name, streak, message)
+                    if self._on_failing(component.name, streak, message) is not False:
+                        with component.lock:
+                            component.failure_paged = True
                 except Exception:
                     logger.warning("paper_worker_failing_alert_failed", component=component.name)
 
@@ -808,18 +820,34 @@ class PaperWorkerSupervisor:
                 except Exception:
                     logger.warning("paper_worker_failing_alert_failed", component=component.name)
         with component.lock:
+            recovered_after = (
+                now - component.failing_since
+                if component.failure_paged and component.failing_since is not None
+                else None
+            )
             component.status = outcome.status
             component.last_heartbeat_at = now
             component.last_error = outcome.error[:120]
             component.consecutive_failures = 0
             component.failing_since = None
             component.outage_paged = False
+            component.failure_paged = False
             component.kill_switch_active = outcome.kill_switch_active
             component.cycles_completed += 1
             if outcome.record_scan:
                 component.last_scan_at = now
             if outcome.delivered > 0:
                 component.last_delivery_at = now
+        if recovered_after is not None and self._on_recovered is not None:
+            logger.info(
+                "paper_worker_component_recovered",
+                component=component.name,
+                failed_seconds=int(recovered_after.total_seconds()),
+            )
+            try:
+                self._on_recovered(component.name, recovered_after)
+            except Exception:
+                logger.warning("paper_worker_recovered_alert_failed", component=component.name)
 
     def _mark_stopped(self, component: _Component) -> None:
         with component.lock:
@@ -1354,6 +1382,9 @@ def _build_armed_supervisor(
         telegram_page_after_seconds=(
             watcher_settings.paper_worker_telegram_failure_page_minutes * 60.0
         ),
+        on_recovered=lambda name, failed_for: page_component_recovered(
+            watcher_settings, name, failed_for
+        ),
     )
 
     # Audit M-4: the scan loop must see the stop on SIGTERM. ``stops`` also grows
@@ -1367,6 +1398,41 @@ def _build_armed_supervisor(
 
 
 WORKER_COMPONENT_FAILING = "worker_component_failing"
+WORKER_COMPONENT_RECOVERED = "worker_component_recovered"
+_COMPONENT_WORDS = {"watcher": "scanning and trade management", "telegram": "Telegram handling"}
+
+
+def is_database_unavailable(exc: BaseException) -> bool:
+    """The database could not be reached or refused work (provider restart, maintenance,
+    a dropped connection): SQLAlchemy / psycopg operational errors, not bugs in our queries."""
+
+    from psycopg import OperationalError as PGOperationalError
+    from sqlalchemy.exc import OperationalError as SAOperationalError
+
+    return isinstance(exc, (SAOperationalError, PGOperationalError))
+
+
+def page_component_recovered(settings: Settings, component: str, failed_for: timedelta) -> bool:
+    """One Telegram line when a part that was paged as failing works again."""
+
+    from app.services.paper_exit_monitor import ExitMonitorAlert
+    from app.services.safety_alerts import deliver_safety_alert
+
+    what = _COMPONENT_WORDS.get(component, component)
+    minutes = max(1, round(failed_for.total_seconds() / 60))
+    return deliver_safety_alert(
+        settings,
+        ExitMonitorAlert(
+            code=WORKER_COMPONENT_RECOVERED,
+            severity="info",
+            message=(
+                f"\u2705 Back to normal: the bot's {what} works again "
+                f"(it was failing for about {minutes} min)."
+            ),
+            fields={"dedup_key": f"{WORKER_COMPONENT_RECOVERED}:{component}"},
+            telegram_verbatim=True,
+        ),
+    )
 
 
 def page_component_failing(settings: Settings, component: str, streak: int, error: str) -> bool:
@@ -1375,10 +1441,13 @@ def page_component_failing(settings: Settings, component: str, streak: int, erro
     from app.services.paper_exit_monitor import ExitMonitorAlert
     from app.services.safety_alerts import deliver_safety_alert
 
-    what = {"watcher": "scanning and trade management", "telegram": "Telegram handling"}.get(
-        component, component
-    )
-    if component == "telegram":
+    what = _COMPONENT_WORDS.get(component, component)
+    if error.startswith("OperationalError"):
+        headline = (
+            f"\u26a0\ufe0f The bot can't reach its database: its {what} has failed for "
+            f"over 5 minutes ({streak} cycles in a row)."
+        )
+    elif component == "telegram":
         minutes = settings.paper_worker_telegram_failure_page_minutes
         headline = (
             f"\u26a0\ufe0f The bot's {what} has been failing for at least {minutes:g} minutes "

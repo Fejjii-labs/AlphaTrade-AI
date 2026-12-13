@@ -124,6 +124,9 @@ class WatcherScheduledScanRow(Base):
             "organization_id",
             "scan_scope",
         ),
+        # Retention keeps a lineage while a scheduled scan points at it (NOT EXISTS by
+        # lineage_id); without this index that check timed out every night.
+        Index("ix_watcher_scheduled_scans_lineage_id", "lineage_id"),
     )
 
     scheduled_scan_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)

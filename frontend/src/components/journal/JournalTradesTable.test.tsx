@@ -136,14 +136,63 @@ describe("liquidation badge", () => {
         onOpen={vi.fn()}
       />,
     );
-    const badges = screen.getAllByTestId("liquidated-badge");
+    const table = within(screen.getByTestId("data-table"));
+    const badges = table.getAllByTestId("liquidated-badge");
     expect(badges).toHaveLength(1);
     expect(badges[0]).toHaveTextContent("Liquidated");
     expect(badges[0].closest("tr")).toHaveTextContent("BEATUSDT");
-    const lost = screen.getAllByTestId("full-margin-loss-badge");
+    const lost = table.getAllByTestId("full-margin-loss-badge");
     expect(lost).toHaveLength(1);
     expect(lost[0]).toHaveTextContent("Lost full margin");
     expect(lost[0].closest("tr")).toHaveTextContent("HBARUSDT");
     expect(lost[0].closest("tr")).not.toContainElement(badges[0]);
+  });
+});
+
+describe("JournalTradesTable phone cards", () => {
+  afterEach(cleanup);
+
+  it("shows one card per trade with coin, side, strategy, P&L, result, date and fees", () => {
+    render(<JournalTradesTable trades={trades} onOpen={() => {}} />);
+    const cards = within(screen.getByTestId("trade-cards"));
+    const win = within(cards.getByTestId("trade-card-t-win"));
+    expect(win.getByText("BTCUSDT")).toBeInTheDocument();
+    expect(win.getByText("Long")).toBeInTheDocument();
+    expect(win.getByText("Nested · Bot")).toBeInTheDocument();
+    expect(win.getByText("+12.50")).toHaveClass("text-positive");
+    expect(win.getByText("Win")).toBeInTheDocument();
+    expect(win.getByText("Fees 0.12")).toBeInTheDocument();
+    const loss = within(cards.getByTestId("trade-card-t-loss"));
+    expect(loss.getByText("−3.25")).toHaveClass("text-negative");
+    expect(loss.getByText("Mine", { exact: false })).toBeInTheDocument();
+    expect(within(cards.getByTestId("trade-card-t-open")).getByText("Open")).toBeInTheDocument();
+    expect(cards.getByTestId("trade-card-t-open")).toHaveTextContent("No strategy");
+    expectNoIdentifiers();
+  });
+
+  it("drops the coin and side repeated in a generated strategy name", () => {
+    const bot = { ...base, id: "t-bot", strategy_label: "Nested BTCUSDT short 15m 49ae657c4173" };
+    render(<JournalTradesTable trades={[bot]} onOpen={() => {}} />);
+    expect(within(screen.getByTestId("trade-card-t-bot")).getByText("Nested · 15m · Bot")).toBeInTheDocument();
+  });
+
+  it("opens the journal page from the whole card and remembers before navigation", () => {
+    const onOpen = vi.fn();
+    render(<JournalTradesTable trades={trades} onOpen={onOpen} />);
+    const card = screen.getByTestId("trade-card-t-loss");
+    expect(card).toHaveAttribute("href", "/journal?trade_id=t-loss");
+    fireEvent.click(card);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts cards on phones and the table from md up", () => {
+    render(<JournalTradesTable trades={trades} onOpen={() => {}} />);
+    expect(screen.getByTestId("trade-cards").parentElement).toHaveClass("md:hidden");
+    expect(screen.getByTestId("data-table").parentElement!.parentElement).toHaveClass("hidden", "md:block");
+  });
+
+  it("says when there are no trades", () => {
+    render(<JournalTradesTable trades={[]} onOpen={() => {}} />);
+    expect(screen.getAllByText("No trades yet.")).toHaveLength(2);
   });
 });

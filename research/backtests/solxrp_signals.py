@@ -1,7 +1,9 @@
 """SOL/XRP backtest, step 1: raw signals from the bot's own detectors (research only).
 
-Wraps the existing study scripts without editing them: adds the SOLUSDT/XRPUSDT tick sizes
-to the studies' tick table, then runs them. Run with the backend virtualenv, PYTHONPATH=src.
+Wraps the existing study scripts without editing them: adds the SOLUSDT/XRPUSDT tick sizes (and,
+since 8 Dec, the tick sizes of the candidate coins BNB, DOGE, LINK, AVAX, ADA, SUI and the
+second batch LTC, DOT, NEAR, APT, ARB, OP, INJ, BCH) to the
+studies' tick table, then runs them. Run with the backend virtualenv, PYTHONPATH=src.
 
     python solxrp_signals.py nested <klines> <klines1m> <out.json> SYMBOL 15m,30m,1h
     SFP_MIN_SWEEP=0.003 python solxrp_signals.py sfp <klines> <klines1m> <out.json> SYMBOL 1h
@@ -23,6 +25,16 @@ sys.path.insert(0, HERE)
 import dline_retest_study as drs  # noqa: E402
 
 drs.TICK.update({"SOLUSDT": Decimal("0.01"), "XRPUSDT": Decimal("0.0001")})
+# Binance USD-M price ticks of the 8 Dec candidate coins (new_coins_backtest_2026-12-08.md).
+drs.TICK.update({"BNBUSDT": Decimal("0.01"), "DOGEUSDT": Decimal("0.00001"),
+                 "LINKUSDT": Decimal("0.001"), "AVAXUSDT": Decimal("0.001"),
+                 "ADAUSDT": Decimal("0.0001"), "SUIUSDT": Decimal("0.0001")})
+# Second batch (coins_batch2_2026-12-08.md); current Binance ticks (DOT and APT were coarser
+# before mid-2026 / Sep 2024, the finer current tick is used for the whole window).
+drs.TICK.update({"LTCUSDT": Decimal("0.01"), "DOTUSDT": Decimal("0.0001"),
+                 "NEARUSDT": Decimal("0.001"), "APTUSDT": Decimal("0.0001"),
+                 "ARBUSDT": Decimal("0.0001"), "OPUSDT": Decimal("0.0001"),
+                 "INJUSDT": Decimal("0.001"), "BCHUSDT": Decimal("0.01")})
 
 
 def dline(csv_dir: str, out: str, symbol: str, tfs: str) -> None:

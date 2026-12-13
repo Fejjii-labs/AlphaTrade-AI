@@ -1,0 +1,5 @@
+{
+  "id": "legs-15-35-35-15",
+  "hypothesis": "Owner exit study (c1), 8 Dec 2026: legs 15/35/35 with a 15% runner (15 points moved from TP2 to TP3); on dev v2, 84% of trades that reach the TP2 level go on to the TP3 level before the stop (37% vs 31%), so a bigger TP3 leg should bank more on winners at little cost to losers, none of which reached TP2.",
+  "legs": [0.15, 0.35, 0.35]
+}

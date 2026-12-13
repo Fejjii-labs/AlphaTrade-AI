@@ -31,6 +31,7 @@ from app.schemas.trade_plan import EntrySide, TradePlanRevision
 
 if TYPE_CHECKING:
     from app.providers.exchange.governed_blofin_exit import VerifiedDemoExit
+    from app.providers.exchange.governed_blofin_limit import VenueLimit
     from app.providers.exchange.governed_blofin_partial_exits import BloFinDemoReduceOnlyVenue
     from app.providers.exchange.governed_blofin_trigger import TriggerStatus, VenueTrigger
 
@@ -330,6 +331,14 @@ def demo_account_rows(data: Any) -> list[dict[str, Any]]:
     """A complete account read (positions, pending orders); raises when it cannot prove absence."""
 
     return _account_rows(data)
+
+
+def _check_basis(plan: TradePlanRevision, snapshot: DemoVenueSnapshot) -> None:
+    evidence = plan.basis_policy.evidence_price.value
+    if abs(snapshot.price - evidence) / evidence * Decimal("10000") > (
+        plan.basis_policy.tolerance_bps
+    ):
+        raise ValueError("Demo cross-venue basis moved beyond the authorized bound.")
 
 
 def _positive(value: Any) -> Decimal:
@@ -786,6 +795,18 @@ class GovernedBloFinDemoProvider:
                 ladder=ladder,
                 send_deadline=send_deadline,
             )
+        from app.providers.exchange.governed_blofin_limit import venue_limit
+
+        limit = venue_limit(plan)
+        if limit is not None:
+            return self._submit_limit(
+                plan,
+                limit,
+                snapshot=snapshot,
+                client_order_id=client_order_id,
+                before_post=before_post,
+                ladder=ladder,
+            )
         worst_price = snapshot.book.worst_price(
             plan.quantity.value,
             lot=snapshot.lot,
@@ -807,13 +828,7 @@ class GovernedBloFinDemoProvider:
             > plan.slippage_policy.maximum_bps
         ):
             raise ValueError("Demo execution quote moved beyond the authorized slippage bound.")
-        if (
-            abs(snapshot.price - plan.basis_policy.evidence_price.value)
-            / plan.basis_policy.evidence_price.value
-            * Decimal("10000")
-            > plan.basis_policy.tolerance_bps
-        ):
-            raise ValueError("Demo cross-venue basis moved beyond the authorized bound.")
+        _check_basis(plan, snapshot)
         if exits.margin_assumption_version == "2":
             from app.services.demo_risk_v2 import demo_v2_venue_refusal
 
@@ -857,6 +872,16 @@ class GovernedBloFinDemoProvider:
             if plan.schema_version == "ManualDemoTradePlanV1":
                 validate_manual_demo(plan, snapshot, now=now)
 
+        return self._post_entry(body, client_order_id, verify_deadline, before_post)
+
+    def _post_entry(
+        self,
+        body: dict[str, str],
+        client_order_id: str,
+        verify_deadline: Callable[[], None],
+        before_post: Callable[[], None],
+    ) -> str:
+        """The one ``/trade/order`` POST of an entry; returns BloFin's orderId."""
         verify_deadline()
         before_post()
         # Check after the safety callback and transport throttle, immediately before native send.
@@ -874,6 +899,72 @@ class GovernedBloFinDemoProvider:
         if not order_id or row.get("clientOrderId", client_order_id) != client_order_id:
             raise ValueError("Ambiguous demo submit identity.")
         return order_id
+
+    def _submit_limit(
+        self,
+        plan: TradePlanRevision,
+        limit: VenueLimit,
+        *,
+        snapshot: DemoVenueSnapshot,
+        client_order_id: str,
+        before_post: Callable[[], None],
+        ladder: bool,
+    ) -> str:
+        """One plain ``limit`` POST at the plan's signal price, resting on BloFin until the
+        signal expires (the bot cancels it then), with the plan's stop attached (and its
+        single target when the bot runs no ladder), so a fill is never unprotected, even
+        while the worker is down. A ladder's targets stay bot-managed; the attached stop
+        protects the fill until the bot's backup stop rests (as for a fired trigger).
+
+        Plain, not post-only: the lab fills a limit the market already trades through at
+        the open (``research/lab/replay.py`` ``signal_limit_fill``); post-only would refuse
+        exactly those orders. Such a fill pays the taker fee, which the journal records.
+        """
+        exits = plan.risk_and_exits
+        is_long = plan.side is EntrySide.BUY
+        stop = exits.stop.value
+        if (
+            limit.price != plan.basis_policy.execution_price.value
+            or not plan.entry_zone.lower <= limit.price <= plan.entry_zone.upper
+        ):
+            raise ValueError("Demo limit price differs from the plan.")
+        if (is_long and not snapshot.price > stop) or (not is_long and not snapshot.price < stop):
+            raise ValueError("Demo price already reached the stop; limit entry refused.")
+        if self._clock() >= limit.rest_until:
+            raise ValueError("Demo limit entry window already ended.")
+        _check_basis(plan, snapshot)
+        if exits.margin_assumption_version == "2":
+            from app.services.demo_risk_v2 import demo_v2_venue_refusal
+
+            adverse = plan.entry_zone.upper if is_long else plan.entry_zone.lower
+            refusal = demo_v2_venue_refusal(plan, replace(snapshot, price=limit.price), adverse)
+            if refusal is not None:
+                raise ValueError(refusal)
+        body = {
+            "instId": plan.execution_instrument,
+            "marginMode": demo_order_margin_mode(
+                exits.margin_assumption_id, str(plan.margin_mode.value)
+            ),
+            "positionSide": "net",
+            "side": "buy" if is_long else "sell",
+            "orderType": "limit",
+            "price": str(limit.price),
+            "size": str(plan.quantity.value),
+            "clientOrderId": client_order_id,
+            "slTriggerPrice": str(stop),
+            "slOrderPrice": "-1",
+        }
+        if not ladder:
+            body.update({"tpTriggerPrice": str(exits.targets[0].price.value), "tpOrderPrice": "-1"})
+
+        def verify_deadline() -> None:
+            now = self._clock()
+            if now >= plan.valid_until:
+                raise ValueError("Demo plan expired during dispatch preflight.")
+            if not 0 <= (now - snapshot.observed_at).total_seconds() < 10:
+                raise ValueError("Demo quote stale or future dated.")
+
+        return self._post_entry(body, client_order_id, verify_deadline, before_post)
 
     def _submit_trigger(
         self,
@@ -1098,6 +1189,26 @@ class GovernedBloFinDemoProvider:
         expected = self._expected_native_uid
         if expected is not None and self._account.native_account_uid != expected:
             raise ValueError("Demo account identity changed before a partial-exit close.")
+
+    def cancel_limit_entry(self, *, plan: TradePlanRevision, evidence: DemoOrderEvidence) -> None:
+        """Cancel our resting Nested limit entry, or its unfilled rest after a partial fill.
+
+        The answer proves nothing: the next reconcile reads the order back by our client id
+        (``canceled``, or ``filled`` when it filled first) and only that read decides."""
+        from app.providers.exchange.governed_blofin_limit import venue_limit
+
+        if venue_limit(plan) is None or not is_allowlisted_demo_host(self._client.base_url):
+            raise ValueError("Only a BloFin demo limit entry can be cancelled here.")
+        if evidence.status not in {"live", "partially_filled"} or not evidence.order_id:
+            raise ValueError("Verified resting limit entry required for cancellation.")
+        self.verify_permissions()
+        with suppress(ExchangeRequestError):
+            self._client.request(
+                "POST",
+                "/api/v1/trade/cancel-order",
+                signed=True,
+                body={"instId": plan.execution_instrument, "orderId": evidence.order_id},
+            )
 
     def cancel_entry(self, *, plan: TradePlanRevision, evidence: DemoOrderEvidence) -> None:
         """Cancel only an identity-verified live entry, never its protective TPSL."""

@@ -480,3 +480,39 @@ def test_a_clock_behind_the_baseline_day_is_not_a_missing_baseline(world) -> Non
     assert _report(session, org, account, behind) is True  # third failure in a row
     (alert,) = _queued(session)
     assert "baseline is not set" not in alert.message
+
+
+def test_a_failed_demo_equity_read_logs_the_venue_code_without_the_message(
+    world, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    from app.providers.exchange.errors import ExchangeRequestError, VenueErrorDetails
+    from app.services import governed_blofin_demo
+    from app.services.governed_blofin_demo import GovernedBloFinDemoLoop
+
+    session, org, user, account = world
+    _accounting(session, org, account)
+    monkeypatch.setattr(governed_blofin_demo, "demo_posture_refusal", lambda _settings: None)
+    monkeypatch.setattr(governed_blofin_demo, "report_demo_equity_unreadable", lambda *a, **k: None)
+
+    def rejected() -> None:
+        raise ExchangeRequestError(
+            "BloFin error 152001: secret-ish venue text",
+            details=VenueErrorDetails(
+                venue_error_code="152001",
+                venue_error_message="secret-ish venue text",
+                http_status=200,
+                endpoint_name="GET /api/v1/account/balance",
+            ),
+        )
+
+    stub = _sweeper(org, user, account, SimpleNamespace(read_demo_equity=rejected), [])
+    with caplog.at_level(logging.WARNING, logger=governed_blofin_demo.__name__):
+        GovernedBloFinDemoLoop.sweep_demo_equity(stub, session)  # type: ignore[arg-type]
+    line = next(
+        r.getMessage() for r in caplog.records if "demo_equity_sweep_failed" in r.getMessage()
+    )
+    assert "reason=venue_request_rejected" in line
+    assert "http_status=200" in line and "venue_error_code=152001" in line
+    assert "secret-ish" not in line

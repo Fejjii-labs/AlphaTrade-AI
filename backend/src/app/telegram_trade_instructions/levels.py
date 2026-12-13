@@ -9,6 +9,11 @@ TP2 50% at the first level beyond TP1, TP3 20% at the next (70% at TP2 when
 there is none), 15% runner. No level beyond TP1: TP2 = TP1 + 1R, the bot's
 standard ladder, reported as ``standard``.
 
+Levels too close for the 1:1 rule (owner decision, 7 Dec 2026, option b): when the
+targets' allocation-weighted reward is below 1R, the nearest level is skipped and
+the ladder is rebuilt from the next ones, until it reaches 1R or no level is left
+(then the standard ladder). The 1:1 rule itself is unchanged.
+
 Candles are the demo venue's public 15m candles (one REST read, cached per coin
 for ``ttl_seconds``) so the levels are those of the market the order fills on.
 """
@@ -46,6 +51,18 @@ class StructureLadder:
     runner_fraction: Decimal
     runner_lookback_bars: int
     source: str  # "structure" | "standard"
+
+
+def weighted_reward_r(
+    targets: list[tuple[Decimal, Decimal]], *, entry: Decimal, stop: Decimal
+) -> Decimal:
+    """Allocation-weighted reward in R, as the 1:1 entry rule measures it (the runner
+    counts for nothing)."""
+
+    risk = abs(entry - stop)
+    if risk <= 0:
+        return Decimal(0)
+    return sum((abs(price - entry) * fraction for price, fraction in targets), Decimal(0)) / risk
 
 
 class StructureLevels:
@@ -119,20 +136,29 @@ class StructureLevels:
         levels = htf_swing_levels(cast(Any, bars), is_long=is_long)
         sign = Decimal(1) if is_long else Decimal(-1)
         tp1 = entry + sign * tp1_r * abs(entry - stop)
-        beyond = [level for level in levels if (level - tp1) * sign > 0]
-        legs = first_level_ladder_legs(
-            is_long=is_long,
-            entry=entry,
-            stop=stop,
-            # The measured move is a Nested input; here only chart levels count.
-            measured_move=entry,
-            htf_levels=beyond,
-            tp1_r=tp1_r,
-            runner_lookback_bars=runner_lookback_bars,
+        beyond = sorted(
+            (level for level in levels if (level - tp1) * sign > 0),
+            key=lambda level: (level - entry) * sign,
         )
-        if isinstance(legs, str):
-            return None
-        targets, runner = legs
+        while True:
+            legs = first_level_ladder_legs(
+                is_long=is_long,
+                entry=entry,
+                stop=stop,
+                # The measured move is a Nested input; here only chart levels count.
+                measured_move=entry,
+                htf_levels=beyond,
+                tp1_r=tp1_r,
+                runner_lookback_bars=runner_lookback_bars,
+            )
+            if isinstance(legs, str):
+                return None
+            targets, runner = legs
+            if not beyond or weighted_reward_r(
+                [(price, fraction) for price, fraction, _f in targets], entry=entry, stop=stop
+            ) >= Decimal(1):
+                break
+            beyond = beyond[1:]  # the nearest level is too close: use the next ones
         return StructureLadder(
             targets=tuple((price, fraction) for price, fraction, _formula in targets),
             runner_fraction=Decimal(str(runner["remaining_quantity_fraction"])),

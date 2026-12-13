@@ -91,7 +91,10 @@ _REFUSAL_WORDS = {
     "demo_fees_exceed_risk_limit": "the stop is too close for fees",
     "demo_margin_exceeds_available": "not enough demo margin",
     "demo_size_below_minimum": "the size is below BloFin's minimum",
-    "planned_reward_risk_below_minimum": "the targets give less than 1:1 reward to risk",
+    "planned_reward_risk_below_minimum": (
+        "the targets are too close for this stop (on average they must be at least as far "
+        "as the stop). Give farther targets or a closer stop"
+    ),
     "entry_deadline": "the entry took too long after the trigger, so it was stopped",
     "demo_price_invalidates_setup": "the price is already beyond the stop",
     "demo_quote_stale": "the demo price is stale",

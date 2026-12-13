@@ -113,6 +113,8 @@ export function AccountTabs({
     <div className="flex flex-wrap items-center gap-2" data-testid="account-tabs">
       <SegmentedControl
         aria-label="Account"
+        // Full width with equal segments on phones, like the Trades/Stats tabs below it.
+        className="w-full sm:w-auto [&>button]:flex-1 sm:[&>button]:flex-none"
         value={(value ?? "") as AccountView}
         onChange={onChange}
         options={options.map((option) => ({
