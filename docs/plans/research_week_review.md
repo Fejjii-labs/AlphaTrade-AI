@@ -80,3 +80,14 @@ rules.
 - One open migration PR exists (#601). Whichever merges second re-points its `down_revision`.
 - Computation runs in the request (cached), not in the worker: it is a read of a few windows, and
   nothing computed is stored.
+
+## Additions from the owner (13 Dec, after the plan)
+- **Whole-trade chart window**: starts about one trade duration (at least 30 candles) before the
+  entry, ends about one duration (at least the N look-ahead candles) after the exit or now; default
+  timeframe is the trade's own, or the smallest that fits 500 candles (with a "more history" note).
+  When a window passes the cap the padding shrinks, never the trade.
+- **Scroll to load more** in the shared `CandleChart` (`onNeedMore`, `viewKey`): the next 500
+  older / newer candles are read at the edges, debounced, one at a time, stopping at the last
+  closed candle. Day review's setup panel uses it too.
+- **5m and 1D** chart timeframes on the shared controls and the candles route (Binance `5m`,
+  `1d`, same client and 500-candle cap).
