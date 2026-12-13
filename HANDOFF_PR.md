@@ -57,3 +57,15 @@ uv lock --check --offline
 - Starting the Langfuse stack and rendering a trace in its UI are not established. Docker Compose was unavailable on this host. The first end-to-end check should use the separate local stack with tracing enabled and mock providers.
 - Pattern redaction can miss unlabeled arbitrary private text. Leave prompt text export off unless performing controlled local debugging. SDK-internal retries share an attempt span, and GPT Live receipts report session-wide duration and cost.
 - Before requesting merge review, the coordinator should run the full backend gate on the review head, check the local Langfuse UI, and submit the head for Griller review.
+
+### Update 2026-12-09 (Claude Code)
+
+Done:
+- **Langfuse secrets before first start** (`docs/observability.md` "Secrets before first start", `deploy/langfuse/.env.example` header, compose header comment): every `CHANGEME` must be replaced before the first `make langfuse-up`. `SALT`, `ENCRYPTION_KEY` (exactly 64 hex chars) and `NEXTAUTH_SECRET` each come from `openssl rand -hex 32`. A `CHANGEME` `ENCRYPTION_KEY` makes `http://localhost:3100` answer HTTP 500. `LANGFUSE_PG_PASSWORD`, `CLICKHOUSE_PASSWORD`, `MINIO_ROOT_PASSWORD` and `REDIS_AUTH` must be set before the first start, because the named `langfuse_*` volumes keep their initial values. Changing them later means `make langfuse-down` and deleting those volumes, which wipes local traces.
+- **Merged `origin/main`** into the branch (no conflicts) and ran the full backend gate on the merged head. Results are in the "Update 2026-12-13" section below.
+
+Still open:
+- **Langfuse UI trace check:** start the local stack, enable tracing with mock providers, and confirm a trace renders at `http://localhost:3100`. Not established; this host has no Docker.
+- **Griller review** on the final head SHA.
+- **Merge OK** from Sofien.
+- `HANDOFF.md` / `CHANGELOG_SESSION.md` (70-handoff) were not regenerated in this run, and the Notion Agent Reports entry was not filed (no Notion access).
