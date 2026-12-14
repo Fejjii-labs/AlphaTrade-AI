@@ -9,7 +9,9 @@ import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import replace
+from inspect import iscoroutinefunction
 from pathlib import Path
+from types import CoroutineType
 from typing import Any
 
 import pytest
@@ -25,6 +27,7 @@ from opentelemetry.trace import StatusCode
 
 from app.core.config import Settings
 from app.core.errors import ServiceUnavailableError
+from app.guardrails.redaction import _sub_credential_kv
 from app.observability import tracing
 from app.providers.llm import (
     LLMCompletionRequest,
@@ -182,6 +185,37 @@ def test_disabled_flag_produces_no_spans() -> None:
 
     assert result.content
     assert memory.get_finished_spans() == ()
+
+
+@pytest.mark.asyncio
+async def test_disabled_decorators_bypass_tracing_with_large_payload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tracing.shutdown_tracing()
+
+    def unexpected(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("Disabled tracing must not enter a span or process its payload")
+
+    for helper in ("trace_span", "_otel_attributes", "scrub_attributes", "scrub_text"):
+        monkeypatch.setattr(tracing, helper, unexpected)
+    payload = {"note": "Saved BTC risk rule. " * 50_000}
+
+    def sync_turn(note: dict[str, str]) -> dict[str, str]:
+        return note
+
+    async def async_turn(note: dict[str, str]) -> dict[str, str]:
+        return note
+
+    assert tracing.traced("sync.turn")(sync_turn)(payload) is payload
+    wrapped = tracing.traced_async("async.turn", "tool")(async_turn)
+    assert iscoroutinefunction(wrapped)
+    call = wrapped(payload)
+    try:
+        assert isinstance(call, CoroutineType)
+        assert call.cr_code is async_turn.__code__
+        assert await call is payload
+    finally:
+        call.close()
 
 
 def test_disabled_tracing_never_imports_opentelemetry() -> None:
@@ -585,6 +619,32 @@ def test_scrub_text_handles_spaced_keys_and_escaped_quotes() -> None:
     assert "second" not in scrubbed
 
 
+def test_export_caps_large_text_before_parsing_or_redaction(
+    text_exporter: InMemorySpanExporter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limit = tracing._MAX_TEXT
+    note = "Saved BTC risk rule. " * limit
+    parse = json.loads
+
+    def bounded_redact(text: str) -> str:
+        assert len(text) <= limit
+        return _sub_credential_kv(text)
+
+    def bounded_parse(text: str, **kwargs: Any) -> Any:
+        assert len(text) <= limit
+        return parse(text, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tracing, "_sub_credential_kv", bounded_redact)
+        patch.setattr(json, "loads", bounded_parse)
+        with tracing.trace_span("large.note") as span:
+            tracing.set_span_io(span, input_value={"account": [note]}, output_value=note)
+
+    (exported,) = text_exporter.get_finished_spans()
+    assert exported.attributes["langfuse.observation.input"] == "[text exceeds export limit]"
+    assert exported.attributes["langfuse.observation.output"] == "[text exceeds export limit]"
+
+
 def test_scrub_attributes_masks_keys_and_keeps_token_counts() -> None:
     scrubbed = tracing.scrub_attributes(
         {
@@ -639,6 +699,7 @@ def test_export_redacts_unlabeled_credentials(exporter: InMemorySpanExporter, va
     plain = f"See ({value})."
     binary = b"\xff " + plain.encode()
     with tracing.trace_span("test.e5", attributes={"plain": plain, "binary": binary}) as span:
+        assert span is not None
         assert span.attributes["plain"] == plain
     (exported,) = exporter.get_finished_spans()
     assert exported.attributes["plain"] == "See (***REDACTED***)."

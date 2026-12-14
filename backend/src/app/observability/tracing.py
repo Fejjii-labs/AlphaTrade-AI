@@ -31,6 +31,7 @@ from datetime import datetime
 from decimal import Decimal
 from enum import Enum
 from functools import wraps
+from inspect import markcoroutinefunction
 from typing import TYPE_CHECKING, Any, Protocol
 
 import structlog
@@ -52,6 +53,7 @@ logger = structlog.get_logger(__name__)
 OTLP_TRACES_PATH = "/api/public/otel/v1/traces"
 _TRACER_NAME = "alphatrade.llm"
 _MAX_TEXT = 4000
+_TRUNCATED_TEXT = "[text exceeds export limit]"
 _EXPORT_TIMEOUT_SECONDS = 5.0
 _METADATA = "langfuse.observation.metadata."
 _PROMPT_SHA_ATTRIBUTE = _METADATA + "system_prompt_sha256"
@@ -274,12 +276,16 @@ def traced_async[**P, T](
     def decorate(
         function: Callable[P, Coroutine[Any, Any, T]],
     ) -> Callable[P, Coroutine[Any, Any, T]]:
-        @wraps(function)
-        async def run(*args: P.args, **kwargs: P.kwargs) -> T:
-            if _state is None:
-                return await function(*args, **kwargs)
+        async def run_traced(*args: P.args, **kwargs: P.kwargs) -> T:
             with trace_span(name, observation_type=observation_type):
                 return await function(*args, **kwargs)
+
+        @markcoroutinefunction
+        @wraps(function)
+        def run(*args: P.args, **kwargs: P.kwargs) -> Coroutine[Any, Any, T]:
+            if _state is None:
+                return function(*args, **kwargs)
+            return run_traced(*args, **kwargs)
 
         return run
 
@@ -445,6 +451,8 @@ def generation_usage(
     resolved_model: str | None = None,
     fallback_used: bool = False,
 ) -> None:
+    if span is None:
+        return
     set_span_attributes(
         span,
         {
@@ -538,6 +546,9 @@ def _redact_jwt(match: re.Match[str]) -> str:
 
 def scrub_text(value: str) -> str:
     """Redact credentials and private account data from exported span text."""
+    if len(value) > _MAX_TEXT:
+        # A partial credential or private value at the cut could evade redaction.
+        return _TRUNCATED_TEXT
     text = _JWT.sub(_redact_jwt, _sub_credential_kv(value))
     for pattern in _TRACE_CREDENTIAL_PATTERNS:
         text = pattern.sub(_REDACTED, text)
@@ -553,9 +564,7 @@ def scrub_text(value: str) -> str:
     if parts:
         text = "".join([*parts, text[last:]])
     text = _UUID.sub(_REDACTED, _LONG_ID.sub(_REDACTED, text))
-    if len(text) > _MAX_TEXT:
-        return text[:_MAX_TEXT] + "...[truncated]"
-    return text
+    return _TRUNCATED_TEXT if len(text) > _MAX_TEXT else text
 
 
 def _private_key(key: str, value: Any) -> bool:
@@ -587,6 +596,8 @@ def _scrub_structure(value: Any, *, depth: int = 0, prompt_sha: str | None = Non
         }
     if isinstance(value, list | tuple):
         return [_scrub_structure(item, depth=depth + 1, prompt_sha=prompt_sha) for item in value]
+    if isinstance(value, str | bytes) and len(value) > _MAX_TEXT:
+        return _TRUNCATED_TEXT
     if isinstance(value, bytes):
         value = value.decode("utf-8", errors="replace")
     if isinstance(value, str):
@@ -616,7 +627,7 @@ def scrub_attributes(attributes: Mapping[str, Any]) -> dict[str, Any]:
             else _scrub_structure(value, prompt_sha=prompt_sha)
         )
         if isinstance(safe, str) and len(safe) > _MAX_TEXT:
-            safe = "[text exceeds export limit]"
+            safe = _TRUNCATED_TEXT
         cleaned[scrub_text(key)] = tuple(safe) if isinstance(safe, list) else safe
     return cleaned
 
