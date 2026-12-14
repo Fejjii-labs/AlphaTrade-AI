@@ -22,3 +22,10 @@ It is stored on `ModelCallAttempt.system_prompt_sha256` (with `prompt_id` / `pro
 System prompts live in `backend/prompts/*.txt` with a `# prompt-id:` / `# version:` / `---` header
 (`app/core/prompt_registry.py`); bump `# version` whenever the body or a fragment composed into it
 changes, and pass the record's `id`/`version` on `ModelTaskRequest`.
+
+## Fresh-start purge
+
+`backend/scripts/fresh_start_purge.py` classifies every table as PURGE, KEEP, CARRY or SANITIZE
+(see "Fresh-start purge (staging reset)" in `AGENTS.md`); classify any new table there or
+`tests/test_fresh_start_purge_migration_classification.py` fails. Never run the script against a
+real database; tests use `purge_transaction` on a disposable Postgres.
