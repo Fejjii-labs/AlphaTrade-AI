@@ -645,6 +645,96 @@ OUTBOUND_QUEUE_TABLES: tuple[str, ...] = (
 )
 
 
+# ---------------------------------------------------------------- soft references
+
+
+# Ids of PURGE rows held by kept rows WITHOUT a foreign key. After the purge they point
+# at nothing. Each is kept on purpose (owner decision 2026-11-22: audit, research and chat
+# survive); readers must treat a missing target as "erased". ``count_sql`` counts kept
+# rows holding such an id (reported in dry-run); JSON paths are documented only.
+@dataclass(frozen=True)
+class SoftReference:
+    table: str
+    location: str
+    target: str
+    note: str
+    count_sql: str | None = None
+
+
+SOFT_REFERENCES: tuple[SoftReference, ...] = (
+    SoftReference(
+        "sfp_spotter_decisions",
+        "setup_id",
+        "strategy_brain_setups",
+        "owner Take/Skip research labels",
+        "SELECT count(*) FROM sfp_spotter_decisions",
+    ),
+    SoftReference(
+        "sfp_spotter_decisions",
+        "candidate_id",
+        "canonical_candidates",
+        "owner Take/Skip research labels",
+        "SELECT count(*) FROM sfp_spotter_decisions WHERE candidate_id IS NOT NULL",
+    ),
+    SoftReference(
+        "audit_logs",
+        "resource_id / trace_id (by resource_type)",
+        "journal_trades, positions, execution_commands, risk_reservations, ...",
+        "audit trail of old trades",
+        "SELECT count(*) FROM audit_logs WHERE resource_type IN ('journal_trade', 'position', "
+        "'manual_demo_test', 'experiment_execution', 'setup_lifetime_pin', "
+        "'paper_validation_alert', 'blofin_demo_sync_snapshot', 'risk_reservation', "
+        "'lesson_candidate')",
+    ),
+    SoftReference(
+        "telegram_security_action_nonces",
+        "resource_id",
+        "canonical_candidates",
+        "Telegram replay protection",
+        "SELECT count(*) FROM telegram_security_action_nonces WHERE resource_type = 'candidate'",
+    ),
+    SoftReference(
+        "telegram_security_authorization_intents",
+        "resource_id",
+        "canonical_candidates",
+        "Telegram authorization history",
+        "SELECT count(*) FROM telegram_security_authorization_intents",
+    ),
+    SoftReference(
+        "experiment_samples",
+        "source_record_id, proof.ownership_command_id",
+        "execution_commands",
+        "experiment evidence",
+        "SELECT count(*) FROM experiment_samples",
+    ),
+    SoftReference("agent_saved_entries", "sources.trade_id (JSON)", "journal_trades", "user notes"),
+    SoftReference(
+        "conversation_messages",
+        "payload.interactive_agent / payload.paper_execution ids (JSON)",
+        "journal_trades, execution_commands, trade_plan_revisions, canonical_candidates",
+        "agent chat",
+    ),
+    SoftReference(
+        "strategy_conversation_proposals",
+        "context_refs governed_learning / governed_validation_001 ids (JSON)",
+        "journal_trades, journal_trade_observations, paper_validation_runs",
+        "strategy rule drafts",
+    ),
+    SoftReference(
+        "strategy_lifecycle_events",
+        "evidence_snapshot.paper_validation_run_id (JSON)",
+        "paper_validation_runs",
+        "strategy approval history",
+    ),
+    SoftReference(
+        "telegram_activation_send_ledger",
+        "idempotency_key (natural key of outbox rows)",
+        "telegram_security_outbox",
+        "a re-created alert with the same key is treated as already sent (suppressed)",
+    ),
+)
+
+
 # ---------------------------------------------------------------- carry (part 1)
 
 
@@ -814,6 +904,13 @@ def purge_transaction(
             + " ".join(f"[{label}]={n}" for label, n in liveness.items())
             + (_OVERRIDE_PROCESSES if options.allow_running_processes else "")
         )
+        for ref in SOFT_REFERENCES:
+            held = _scalar(conn, ref.count_sql) if ref.count_sql and ref.table in live else None
+            out(
+                f"soft reference kept: {ref.table}.{ref.location} -> {ref.target}"
+                + ("" if held is None else f" rows={held}")
+                + f"  # {ref.note}"
+            )
         if "account_risk_accounting_states" in live:
             loss, baseline, locked = conn.execute(text(CARRY_REPORT_SQL)).one()
             out(

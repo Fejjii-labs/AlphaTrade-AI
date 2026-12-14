@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.db.models import (
     AccountRiskAccountingState,
     AccountSafetyEpoch,
+    AuditLog,
     BloFinDemoSyncSnapshot,
     BotRiskSettings,
     DailyRiskState,
@@ -33,11 +34,12 @@ from app.db.models import (
 )
 from app.db.risk_policy import RiskPolicyBreakerInterval, RiskPolicyBreakerState
 from app.db.runtime_status import ControlledRuntimeStatusRow
+from app.db.sfp_spotter import SfpSpotterDecisionRow
 from app.db.telegram_paper_agent import TelegramPaperNotificationRow
 from app.db.telegram_security import TelegramOutboxRow
 from app.db.telegram_trade_instructions import TelegramTradeInstructionRow
 from app.persistence.telegram_postgres import PostgresTelegramSecurityStore
-from app.schemas.common import PositionStatus, TradeDirection
+from app.schemas.common import AuditEventType, PositionStatus, TradeDirection
 from app.services.demo_risk_v2 import demo_v2_claim_refusal
 from app.services.risk_policy.equity_stop import evaluate_equity_stop
 from tests.support.postgres_persistence import phase7_plan_session_factory, requires_postgres
@@ -542,3 +544,143 @@ def test_an_armed_venue_trigger_refuses(world: World) -> None:
     refused, _ = world.purge()
     assert refused.code == 2
     assert refused.guards["resting_venue_orders"]["telegram_trade_instructions"] == 1
+
+
+# ---------------------------------------------------------------- part 3: references
+
+_FK_COLUMNS_SQL = """
+SELECT c.relname, p.relname,
+  array(SELECT a.attname FROM unnest(k.conkey) WITH ORDINALITY u(n, i)
+        JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.n ORDER BY u.i),
+  array(SELECT a.attname FROM unnest(k.confkey) WITH ORDINALITY u(n, i)
+        JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.n ORDER BY u.i)
+FROM pg_constraint k
+JOIN pg_class c ON c.oid = k.conrelid
+JOIN pg_class p ON p.oid = k.confrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE k.contype = 'f' AND n.nspname = 'public'
+"""
+
+
+def _seed_representative_rows(world: World) -> tuple[UUID, UUID]:
+    """A trade-shaped graph across PURGE, KEEP and CARRY tables. Returns the ids of the
+    purged position and setup that kept rows refer to without a foreign key."""
+
+    now = datetime.now(UTC)
+    position_id, setup_id = uuid4(), uuid4()
+    _ledger(world, actual_daily_loss=Decimal("5"), demo_loss_utc_date=_today())
+    with world.factory() as session:
+        session.add(
+            Position(
+                id=position_id,
+                organization_id=world.org,
+                user_id=world.user,
+                symbol="ETH-USDT",
+                direction=TradeDirection.LONG,
+                size=Decimal("1"),
+                entry_price=Decimal("3000"),
+                leverage=Decimal("1"),
+                status=PositionStatus.CLOSED,
+                opened_at=now - timedelta(hours=2),
+                closed_at=now - timedelta(hours=1),
+            )
+        )
+        session.add(
+            DailyRiskState(
+                organization_id=world.org,
+                user_id=world.user,
+                day=_today(),
+                realized_pnl=Decimal("3"),
+            )
+        )
+        session.add(
+            AuditLog(
+                organization_id=world.org,
+                user_id=world.user,
+                actor="worker",
+                action=AuditEventType.PAPER_ORDER_CREATED,
+                resource_type="position",
+                resource_id=str(position_id),
+                event_at=now,
+            )
+        )
+        session.add(
+            SfpSpotterDecisionRow(
+                organization_id=world.org,
+                setup_id=setup_id,
+                symbol="ETH-USDT",
+                direction="long",
+                timeframe="15m",
+                entry_price=Decimal("3000"),
+                stop_price=Decimal("2950"),
+                target_price=Decimal("3100"),
+                confirmed_at=now,
+                alerted_at=now,
+            )
+        )
+        session.add(
+            TelegramTradeInstructionRow(
+                organization_id=world.org,
+                user_id=world.user,
+                bot_id="bot",
+                telegram_update_id=11,
+                received_at=now,
+                raw_text="list",
+                parser="grammar",
+                outcome="list",
+                state="answered",
+                latency_ms={},
+            )
+        )
+        session.commit()
+    return position_id, setup_id
+
+
+def test_no_kept_row_references_a_purged_id_except_documented_soft_references(
+    world: World,
+) -> None:
+    position_id, setup_id = _seed_representative_rows(world)
+    _, dry_lines = world.dry_run()
+    reported = [line for line in dry_lines if line.startswith("soft reference kept:")]
+    assert len(reported) == len(purge.SOFT_REFERENCES)
+
+    outcome, lines = world.purge()
+    assert outcome.code == 0, lines
+    with world.engine.connect() as conn:
+        orphans: list[str] = []
+        for child, parent, child_cols, parent_cols in conn.execute(text(_FK_COLUMNS_SQL)):
+            if purge.dispositions_of(child) == ["PURGE"]:
+                continue
+            match = " AND ".join(
+                f'p."{pc}" = c."{cc}"' for cc, pc in zip(child_cols, parent_cols, strict=True)
+            )
+            present = " AND ".join(f'c."{cc}" IS NOT NULL' for cc in child_cols)
+            found = conn.execute(
+                text(
+                    f'SELECT count(*) FROM "{child}" c WHERE {present} AND NOT EXISTS '
+                    f'(SELECT 1 FROM "{parent}" p WHERE {match})'
+                )
+            ).scalar_one()
+            if found:
+                orphans.append(f"{child} -> {parent}: {found}")
+        assert orphans == []
+
+        # Soft references survive by owner decision and now point at nothing.
+        assert conn.execute(text("SELECT count(*) FROM positions")).scalar_one() == 0
+        dangling = {
+            ("audit_logs", "resource_id"): conn.execute(
+                text("SELECT count(*) FROM audit_logs WHERE resource_id = :id"),
+                {"id": str(position_id)},
+            ).scalar_one(),
+            ("sfp_spotter_decisions", "setup_id"): conn.execute(
+                text("SELECT count(*) FROM sfp_spotter_decisions WHERE setup_id = :id"),
+                {"id": setup_id},
+            ).scalar_one(),
+        }
+    assert dangling == {("audit_logs", "resource_id"): 1, ("sfp_spotter_decisions", "setup_id"): 1}
+    documented = {(ref.table, ref.location.split(" ")[0]) for ref in purge.SOFT_REFERENCES}
+    assert set(dangling) <= documented
+    # Kept and carried tables are intact; purged ones are empty.
+    assert world.count("account_risk_accounting_states") == 1
+    assert world.count("telegram_trade_instructions") == 0
+    assert world.count("daily_risk_states") == 0
