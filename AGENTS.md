@@ -33,8 +33,10 @@ Agent turns, model and embedding calls, and tool calls emit OpenTelemetry spans 
 self-hosted Langfuse only when `LANGFUSE_ENABLED=true` (default off; see
 `docs/observability.md`). Route every new model call through `ModelRouter` so it is
 traced and costed. Never put secrets, user/org/account ids or balances on span
-attributes; prompt and completion text export stays behind
-`LANGFUSE_EXPORT_PROMPT_TEXT` (default `false`). Install with
+attributes. Prompt and completion text export requires `ENVIRONMENT=local` and
+`LANGFUSE_EXPORT_PROMPT_TEXT=true` (default `false`). Use HTTPS for non-loopback
+collectors. Shutdown waits up to `LANGFUSE_SHUTDOWN_TIMEOUT_SECONDS` (default 3).
+Install with
 `uv sync --extra dev --extra tracing`; local Langfuse via `make langfuse-up`; tests via
 `make test-tracing` (in-memory exporter, no network). Never point `LANGFUSE_HOST` at
 Langfuse Cloud.

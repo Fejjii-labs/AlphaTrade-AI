@@ -46,6 +46,7 @@ from app.interactive_agent.contracts import (
 )
 from app.interactive_agent.turn_runtime import run_interactive
 from app.observability.tracing import (
+    end_span,
     generation_usage,
     mark_error,
     start_voice_generation,
@@ -396,7 +397,7 @@ class RealtimeSession:
                     )
                 if status != "completed":
                     mark_error(span, code="realtime_response_incomplete")
-                span.end()
+                end_span(span)
             self.response_finished.set()
             if status == "cancelled":
                 await self.send({"type": "response.interrupted"})
@@ -532,7 +533,7 @@ class RealtimeSession:
         self.closed = True
         for span in self.response_spans.values():
             mark_error(span, code="realtime_response_unfinished")
-            span.end()
+            end_span(span)
         self.response_spans.clear()
         if self.tool_task and not self.tool_task.done():
             self.tool_task.cancel()

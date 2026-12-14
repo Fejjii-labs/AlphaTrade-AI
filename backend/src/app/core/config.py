@@ -11,7 +11,9 @@ from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from functools import lru_cache
+from ipaddress import IPv6Address, ip_address
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import Field, ValidationError, field_validator, model_validator
@@ -955,8 +957,9 @@ class Settings(BaseSettings):
     langfuse_host: str = "http://localhost:3100"
     langfuse_public_key: str = Field(default="", repr=False)
     langfuse_secret_key: str = Field(default="", repr=False)
-    # False (safer default): export prompt id/version/SHA-256 only, no prompt or output text.
+    # Local-only opt-in to exporting redacted prompt and completion text.
     langfuse_export_prompt_text: bool = False
+    langfuse_shutdown_timeout_seconds: float = Field(default=3.0, gt=0, allow_inf_nan=False)
 
     # --- Authentication ---
     jwt_secret: str = Field(
@@ -1467,21 +1470,26 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _validate_langfuse_tracing(self) -> Settings:
         """Tracing exports only to a self-hosted Langfuse with both project keys set."""
+        if self.langfuse_export_prompt_text and self.environment != Environment.LOCAL:
+            raise _invalid_langfuse_setting(
+                "langfuse_export_prompt_text",
+                "LANGFUSE_EXPORT_PROMPT_TEXT requires ENVIRONMENT=local.",
+            )
         if not self.langfuse_enabled:
             return self
-        from urllib.parse import urlsplit
 
         host_url = self.langfuse_host.strip()
         invalid_host = "LANGFUSE_HOST must be an HTTP(S) origin such as http://localhost:3100."
         try:
             url = urlsplit(host_url)
-            host = (url.hostname or "").lower().rstrip(".")
+            host = url.hostname or ""
             port = url.port
         except ValueError:
             raise _invalid_langfuse_setting("langfuse_host", invalid_host) from None
         if (
             not host
-            or "%" in host
+            or not host.isascii()
+            or any(character in host for character in "%\\")
             or any(character.isspace() or ord(character) < 32 for character in host_url)
             or url.scheme not in {"http", "https"}
             or url.username is not None
@@ -1492,10 +1500,23 @@ class Settings(BaseSettings):
             or port == 0
         ):
             raise _invalid_langfuse_setting("langfuse_host", invalid_host)
-        if host == "langfuse.com" or host.endswith(".langfuse.com"):
+        normalized_host = host.removesuffix(".")
+        if normalized_host == "langfuse.com" or normalized_host.endswith(".langfuse.com"):
             raise _invalid_langfuse_setting(
                 "langfuse_host", "LANGFUSE_HOST must be a self-hosted Langfuse."
             )
+        if url.scheme == "http" and normalized_host != "localhost":
+            try:
+                address = ip_address(host)
+                loopback = address == IPv6Address("::1") or (
+                    address.version == 4 and address.is_loopback
+                )
+            except ValueError:
+                loopback = False
+            if not loopback:
+                raise _invalid_langfuse_setting(
+                    "langfuse_host", "LANGFUSE_HOST requires HTTPS outside loopback."
+                )
         if not self.langfuse_public_key.strip() or not self.langfuse_secret_key.strip():
             raise _invalid_langfuse_setting(
                 "langfuse_enabled",

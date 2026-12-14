@@ -5,16 +5,19 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
+import structlog
 
 pytest.importorskip("opentelemetry.sdk.trace")
 
-from opentelemetry.sdk.trace import ReadableSpan
+from opentelemetry.sdk.trace import ReadableSpan, Span, Tracer
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
@@ -235,23 +238,26 @@ def test_otlp_exporter_targets_self_hosted_langfuse() -> None:
         exporter.shutdown()
 
 
-def test_otlp_transport_sends_scrubbed_protobuf_without_following_redirects(
+@pytest.mark.parametrize("status_code", [302, 400])
+def test_otlp_transport_sends_scrubbed_protobuf_and_blanks_error_bodies(
     monkeypatch: pytest.MonkeyPatch,
+    status_code: int,
 ) -> None:
     pytest.importorskip("opentelemetry.exporter.otlp.proto.http.trace_exporter")
     from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
     from requests import PreparedRequest, Response, Session
 
     observed: list[PreparedRequest] = []
+    response = Response()
+    response.status_code = status_code
+    response.headers["Location"] = "https://cloud.langfuse.com"
+    response._content = b"server response containing sensitive details"
+    response.reason = "server reason containing sensitive details"
 
     def send(_session: Session, request: PreparedRequest, **kwargs: Any) -> Response:
         assert kwargs["allow_redirects"] is False
         assert not _session.trust_env
         observed.append(request)
-        response = Response()
-        response.status_code = 302
-        response.headers["Location"] = "https://cloud.langfuse.com"
-        response._content = b"server response containing sensitive details"
         return response
 
     monkeypatch.setattr(Session, "send", send)
@@ -267,6 +273,8 @@ def test_otlp_transport_sends_scrubbed_protobuf_without_following_redirects(
         tracing.shutdown_tracing()
 
     (request,) = observed
+    assert response.content == b""
+    assert response.reason == "OTLP request rejected"
     assert request.url == "http://localhost:3100/api/public/otel/v1/traces"
     assert request.headers["x-langfuse-ingestion-version"] == "4"
     assert isinstance(request.body, bytes)
@@ -274,6 +282,54 @@ def test_otlp_transport_sends_scrubbed_protobuf_without_following_redirects(
     assert b"REDACTED" in request.body
     envelope = ExportTraceServiceRequest.FromString(request.body)
     assert envelope.resource_spans[0].scope_spans[0].spans[0].name == "agent.turn"
+
+
+@pytest.mark.parametrize("explicit_shutdown", [False, True], ids=["atexit", "explicit"])
+def test_langfuse_shutdown_is_bounded_with_unreachable_collector(explicit_shutdown: bool) -> None:
+    pytest.importorskip("opentelemetry.exporter.otlp.proto.http.trace_exporter")
+    code = """
+import socket
+import sys
+import time
+from app.core.config import Settings
+from app.observability.tracing import configure_tracing, shutdown_tracing, trace_span
+
+# The socket accepts TCP connections into its backlog but never answers HTTP.
+listener = socket.socket()
+listener.bind(("127.0.0.1", 0))
+listener.listen()
+port = listener.getsockname()[1]
+assert configure_tracing(Settings(
+    langfuse_enabled=True,
+    langfuse_host=f"http://127.0.0.1:{port}",
+    langfuse_public_key="test-public",
+    langfuse_secret_key="test-secret",
+    langfuse_shutdown_timeout_seconds=0.2,
+))
+with trace_span("pending") as span:
+    assert span is not None
+print(f"shutdown-start={time.monotonic()}", flush=True)
+if sys.argv[1] == "True":
+    shutdown_tracing()
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", code, str(explicit_shutdown)],
+        cwd=BACKEND,
+        env={"PYTHONPATH": str(BACKEND / "src"), "PATH": ""},
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    finished = time.monotonic()
+    assert completed.returncode == 0, completed.stderr
+    assert "langfuse_shutdown_timeout" in completed.stdout
+    (started,) = [
+        line.removeprefix("shutdown-start=")
+        for line in completed.stdout.splitlines()
+        if line.startswith("shutdown-start=")
+    ]
+    assert finished - float(started) < 1.5
 
 
 # (b) enabled: agent > LLM / tool span tree with model, tokens, latency, errors ---------
@@ -353,6 +409,67 @@ def test_exception_inside_span_is_recorded(exporter: InMemorySpanExporter) -> No
     (span,) = exporter.get_finished_spans()
     assert span.status.status_code is StatusCode.ERROR
     assert (span.attributes or {})["error.type"] == "RuntimeError"
+    assert "node exploded" not in _all_text((span,))
+    (event,) = span.events
+    assert event.attributes == {"exception.type": "RuntimeError"}
+
+
+def test_tracing_attribute_failure_after_tool_runs_preserves_result(
+    exporter: InMemorySpanExporter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = ToolRegistry()
+    output = ToolOutput(tool_name="echo_tool", success=True, result={"ok": 1})
+    calls = []
+
+    def execute(arguments: dict[str, Any]) -> ToolOutput:
+        calls.append(arguments)
+        return output
+
+    def fail_attributes(*_args: Any) -> None:
+        assert calls == [{"symbol": "BTCUSDT"}]
+        raise RuntimeError("private tracing failure")
+
+    registry.register(replace(_tool("echo_tool", output), execute=execute))
+    monkeypatch.setattr(Span, "set_attributes", fail_attributes)
+    with structlog.testing.capture_logs() as logs:
+        result = registry.execute("echo_tool", {"symbol": "BTCUSDT"})
+
+    assert calls == [{"symbol": "BTCUSDT"}]
+    assert result.success and result.result == output.result
+    assert any(
+        log["log_level"] == "warning" and log.get("operation") == "set_span_attributes"
+        for log in logs
+    )
+    assert "private tracing failure" not in str(logs)
+
+
+@pytest.mark.parametrize("operation", ["start", "end", "export"])
+def test_tracing_failures_preserve_original_exception(
+    exporter: InMemorySpanExporter, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    def fail(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("private tracing failure")
+
+    if operation == "start":
+        monkeypatch.setattr(Tracer, "start_span", fail)
+    elif operation == "end":
+        monkeypatch.setattr(Span, "end", fail)
+    else:
+        monkeypatch.setattr(exporter, "export", fail)
+    original = ValueError("original error")
+
+    with (
+        structlog.testing.capture_logs() as logs,
+        pytest.raises(ValueError) as failure,
+        tracing.trace_span("test.span"),
+    ):
+        raise original
+
+    assert failure.value is original
+    assert any(
+        log["event"] == "langfuse_tracing_failed" and log["log_level"] == "warning" for log in logs
+    )
+    assert "private tracing failure" not in str(logs)
 
 
 def test_agent_graph_turn_has_node_spans(
@@ -503,6 +620,7 @@ def test_private_nested_payload_is_removed_before_export(
             input_value={
                 "profile": profile_id,
                 "note": f"Position data: {json.dumps(tool_payload)}",
+                "binary": b"\xff sk-proj-fake_secret-with-suffix",
             },
             output_value='{"organization_id": "private-org", "answer": "safe"}',
         )
@@ -511,6 +629,7 @@ def test_private_nested_payload_is_removed_before_export(
     safe_input = json.loads(str(attrs["langfuse.observation.input"]))
     assert profile_id not in str(safe_input)
     assert private_position_id not in str(safe_input)
+    assert safe_input["binary"] == "\ufffd ***REDACTED***"
     assert json.loads(str(attrs["langfuse.observation.output"]))["answer"] == "safe"
     assert "private-org" not in str(attrs)
 
@@ -557,7 +676,7 @@ def test_voice_generation_is_child_and_has_safe_prompt_provenance(
         )
         assert parent is not None and generation is not None
         tracing.generation_usage(generation, input_tokens=4, output_tokens=2)
-        generation.end()
+        tracing.end_span(generation)
     spans = exporter.get_finished_spans()
     (turn,) = _by_name(spans, "agent.voice.")
     (generation_span,) = _by_name(spans, "llm realtime_voice")

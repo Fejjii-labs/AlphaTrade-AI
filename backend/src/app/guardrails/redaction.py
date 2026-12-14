@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -65,6 +67,12 @@ _PEM_PRIVATE_KEY = re.compile(
     r"(?:-----END [A-Z ]{0,40}PRIVATE KEY-----)?"
 )
 _AWS_ACCESS_KEY_ID = re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16,20}(?![A-Z0-9])")
+_AWS_SECRET_ACCESS_KEY = re.compile(r"(?<![\w+/])[A-Za-z0-9+/]{40}(?![\w+/])")
+_EXCHANGE_HEX_KEY = re.compile(r"(?<!\w)[A-Fa-f0-9]{32,}(?!\w)")
+_JWT = re.compile(
+    r"(?<![\w.-])([A-Za-z0-9_-]++)\.[A-Za-z0-9_-]++\.[A-Za-z0-9_-]++"
+    r"(?![\w-]|\.[A-Za-z0-9_-])"
+)
 # Counters such as ``fencing_token=5`` or ``has_secret=True`` are not credentials.
 _BARE_SCALAR = re.compile(r"(?:\d{1,12}|true|false|none|null)", re.IGNORECASE)
 # Only these explicit counter/flag keys may keep a bare scalar value; any other
@@ -125,7 +133,10 @@ def _redact_credential_kv(match: re.Match[str]) -> str:
 
 
 _PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"sk-(?:proj|ant)-[A-Za-z0-9_-]+", re.IGNORECASE), _REDACTED),
     (re.compile(r"sk-[a-zA-Z0-9]{20,}", re.IGNORECASE), _REDACTED),
+    (re.compile(r"\b(?:ghp_|gho_|github_pat_)[A-Za-z0-9_]{16,}"), _REDACTED),
+    (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{16,}"), _REDACTED),
     (re.compile(r"sk_(test|live)_[a-zA-Z0-9]{16,}", re.IGNORECASE), _REDACTED),
     (re.compile(r"whsec_[a-zA-Z0-9]{16,}", re.IGNORECASE), _REDACTED),
     (re.compile(r"pk_(test|live)_[a-zA-Z0-9]{16,}", re.IGNORECASE), _REDACTED),
@@ -227,6 +238,16 @@ def is_sensitive_key(key: object, raw: object) -> bool:
     return _is_sensitive_key(key, raw)
 
 
+def _redact_jwt(match: re.Match[str]) -> str:
+    # A JWT header decodes to a JSON object. Preserve ordinary dotted names and versions.
+    header = match[1]
+    try:
+        decoded = base64.urlsafe_b64decode(header + "=" * (-len(header) % 4))
+    except binascii.Error:
+        return match[0]
+    return _REDACTED if decoded.lstrip().startswith(b"{") else match[0]
+
+
 def redact_text(value: str) -> str:
     """Redact secrets and sensitive patterns from a string."""
     if not value:
@@ -236,6 +257,9 @@ def redact_text(value: str) -> str:
         redacted = pattern.sub(replacement, redacted)
     redacted = _PEM_PRIVATE_KEY.sub(_REDACTED, redacted)
     redacted = _AWS_ACCESS_KEY_ID.sub(_REDACTED, redacted)
+    redacted = _JWT.sub(_redact_jwt, redacted)
+    redacted = _AWS_SECRET_ACCESS_KEY.sub(_REDACTED, redacted)
+    redacted = _EXCHANGE_HEX_KEY.sub(_REDACTED, redacted)
     redacted = _PYDANTIC_INPUT_VALUE.sub(rf"\g<head>{_REDACTED}", redacted)
     redacted = _CLI_FLAG.sub(rf"\g<flag>\g<sep>{_REDACTED}", redacted)
     return _sub_credential_kv(redacted)
@@ -268,6 +292,10 @@ def redact_value(value: Any) -> Any:
     """Recursively redact strings inside mappings and sequences."""
     if isinstance(value, str):
         return redact_text(value)
+    if isinstance(value, bytes):
+        return redact_text(value.decode("utf-8", errors="surrogateescape")).encode(
+            "utf-8", errors="surrogateescape"
+        )
     if isinstance(value, Mapping):
         return redact_mapping(dict(value))
     if isinstance(value, list):

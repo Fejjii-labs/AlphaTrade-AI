@@ -34,9 +34,10 @@ The [paper worker supervisor](../backend/src/app/workers/paper_worker.py) mainta
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `LANGFUSE_ENABLED` | `false` | Install the tracer at process start (API, workers, Telegram activation). |
-| `LANGFUSE_HOST` | `http://localhost:3100` | Base URL of the self-hosted Langfuse web service. |
+| `LANGFUSE_HOST` | `http://localhost:3100` | Base URL of the self-hosted Langfuse web service. HTTP is restricted to loopback and all other hosts require HTTPS. URLs with userinfo are refused. |
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | empty | Project keys from the local Langfuse. Both are required when enabled; `repr=False`. |
-| `LANGFUSE_EXPORT_PROMPT_TEXT` | `false` | When false, spans carry prompt provenance where available. When true, redacted generation prompts and completions are eligible for export. Tool payloads, embedding text, voice audio, and voice transcripts are excluded. |
+| `LANGFUSE_EXPORT_PROMPT_TEXT` | `false` | Only `ENVIRONMENT=local` can opt in to exporting redacted prompts and completions. Spans carry prompt provenance by default. Tool payloads, embedding text, voice audio, and voice transcripts are excluded. |
+| `LANGFUSE_SHUTDOWN_TIMEOUT_SECONDS` | `3.0` | Maximum wait for the background exporter to flush on process exit. Pending spans can be dropped after the deadline. |
 
 Install the optional exporter with `uv sync --extra tracing`. The `dev` extra includes the OpenTelemetry SDK and the OTLP/HTTP exporter, so the tracing tests (in-memory or mocked transport, no network) run in the full backend gate. The production Docker image requires a build with the tracing extra to export spans. With the flag off, AlphaTrade skips tracer initialization and trace payload construction. With the flag on and the extra missing, the process logs `langfuse_tracing_unavailable` and runs untraced. LangGraph can import OpenTelemetry independently when it is installed.
 
@@ -86,7 +87,7 @@ Every span is scrubbed in a wrapping exporter immediately before export, whateve
 - Redaction is pattern-based. A secret or account value written in free text with no recognisable key or format can still pass when prompt text export is on; keep `LANGFUSE_EXPORT_PROMPT_TEXT=false` outside local debugging.
 - The 9-20 digit rule also masks long integers such as millisecond timestamps in exported text.
 - Voice latency is the observation duration. Realtime timing starts when the provider emits `response.created`. GPT Live usage is session-wide. Individual SDK retries within an attempt share that attempt's span.
-- Spans export in a background batch; a hard process kill can drop the last batch. Export failures are logged by the OpenTelemetry SDK and never fail a request.
+- Spans export in a background batch. Tracing failures log warnings and allow the wrapped operation to complete with its original result or exception.
 - Agent node spans rely on LangGraph carrying context into its executor; the unit test confirms this for the synchronous `invoke` path only.
 - Attribute names and JSON usage and cost fields follow the Langfuse v4 mapping. [Langfuse OpenTelemetry mapping](https://langfuse.com/integrations/native/opentelemetry)
 

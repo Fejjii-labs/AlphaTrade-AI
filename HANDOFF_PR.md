@@ -69,3 +69,30 @@ Still open:
 - **Griller review** on the final head SHA.
 - **Merge OK** from Sofien.
 - `HANDOFF.md` / `CHANGELOG_SESSION.md` (70-handoff) were not regenerated in this run, and the Notion Agent Reports entry was not filed (no Notion access).
+
+### Update 2026-12-14 (Codex, PR #682 Griller round 1)
+
+Fetched and merged `origin/main` at `32f3935045ae9f469cd1a6c36245bac321378e89`.
+The merge was conflict-free. Commit and verification are local.
+
+- E1. Span start, attribute conversion and writes, error marking, end, and export failures log warnings without changing application control flow. The tool regression injects a failure after execution and checks the tool ran once and returned its result. Voice generation uses the same guarded span end.
+- E2–E3. Plaintext OTLP is limited to `localhost`, `127.0.0.0/8`, and `::1`. All other collectors require HTTPS. Prompt and completion text export requires `ENVIRONMENT=local`. Tracing and text export default off.
+- E4. Explicit shutdown and process exit wait up to `LANGFUSE_SHUTDOWN_TIMEOUT_SECONDS` (default 3 seconds) for queued spans. Both paths were tested with a loopback collector that accepts connections and never replies.
+- E5–E6. Shared log and trace redaction covers the additional credential formats and bytes. Prompt SHA-256 provenance is retained. Tests verify that URL userinfo is refused, exception messages stay out of exported spans, and OTLP redirect and error response bodies are blanked.
+
+Validation ran from `backend/`:
+
+| Command | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| `uv run pytest tests/test_langfuse_tracing.py tests/test_guardrails.py tests/test_config.py tests/test_model_defaults_consistency.py` | 84 | 0 | 0 |
+| `PYTEST_ADDOPTS=-v uv run pytest tests -q -k "trac or langfuse or redact or config"` | 670 | 2 | 54 |
+| `TZ=UTC PYTEST_ADDOPTS=-v uv run pytest tests -q -k "trac or langfuse or redact or config"` | 672 | 0 | 54 |
+
+The two failures were UTC timestamp assertions in `test_equity_stop_carry_trace.py`.
+They reproduced on clean merged baseline `8b2ea836` (24 passed, 2 failed) and
+passed with `TZ=UTC uv run pytest tests/test_equity_stop_carry_trace.py` (26 passed).
+Ruff lint and format checks passed on all eight changed Python files. The staged
+diff passed `git diff --cached --check` and `gitleaks git --staged --redact --no-banner`.
+
+Pending for merge review are the full backend gate, the local Langfuse UI ingestion
+check, Griller's verdict on the final head, and Sofien's merge approval.

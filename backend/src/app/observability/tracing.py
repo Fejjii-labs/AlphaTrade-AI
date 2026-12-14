@@ -11,19 +11,20 @@ at the model task.
 
 Every span goes through :func:`scrub_attributes` just before export: the
 structlog redaction patterns plus private-account keys (account ids, balances,
-positions). Prompt and completion text is exported only with
+positions). In the local environment, prompt and completion text is exported only with
 ``LANGFUSE_EXPORT_PROMPT_TEXT=true``; by default a span carries the prompt id,
 version and system prompt SHA-256 instead.
 """
 
 from __future__ import annotations
 
+import atexit
 import base64
 import json
 import re
 import threading
 from collections.abc import Callable, Coroutine, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -52,6 +53,8 @@ _TRACER_NAME = "alphatrade.llm"
 _MAX_TEXT = 4000
 _EXPORT_TIMEOUT_SECONDS = 5.0
 _METADATA = "langfuse.observation.metadata."
+_PROMPT_SHA_ATTRIBUTE = _METADATA + "system_prompt_sha256"
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 # Private account data never leaves the process: exchange/account ids, balances,
 # equity, margin, PnL and position sizes. Matched on the last dotted key segment.
@@ -79,8 +82,10 @@ _LONG_ID = re.compile(r"(?<![\w.])\d{9,20}(?![\w.])")
 @dataclass(frozen=True)
 class _TracingState:
     tracer: Any
-    provider: Any
     export_text: bool
+    shutdown_requested: threading.Event
+    shutdown_worker: threading.Thread
+    shutdown_timeout_seconds: float
 
 
 class _TracingSettings(Protocol):
@@ -89,6 +94,7 @@ class _TracingSettings(Protocol):
     langfuse_public_key: str
     langfuse_secret_key: str
     langfuse_export_prompt_text: bool
+    langfuse_shutdown_timeout_seconds: float
 
     @property
     def environment(self) -> str: ...
@@ -96,6 +102,26 @@ class _TracingSettings(Protocol):
 
 _state: _TracingState | None = None
 _lock = threading.Lock()
+
+
+def _warn_tracing_failure(operation: str, exc: Exception) -> None:
+    # Exception messages and tracebacks can contain span data or headers.
+    with suppress(Exception):
+        logger.warning(
+            "langfuse_tracing_failed", operation=operation, error_type=type(exc).__name__
+        )
+
+
+def _best_effort[**P, T](function: Callable[P, T]) -> Callable[P, T | None]:
+    @wraps(function)
+    def run(*args: P.args, **kwargs: P.kwargs) -> T | None:
+        try:
+            return function(*args, **kwargs)
+        except Exception as exc:
+            _warn_tracing_failure(function.__name__, exc)
+            return None
+
+    return run
 
 
 def tracing_enabled() -> bool:
@@ -119,24 +145,53 @@ def configure_tracing(settings: _TracingSettings, *, exporter: Any | None = None
             from opentelemetry.sdk.trace import TracerProvider
             from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
 
-            if exporter is None:
-                processor: Any = BatchSpanProcessor(_scrubbing_exporter(_otlp_exporter(settings)))
-            else:
-                processor = SimpleSpanProcessor(_scrubbing_exporter(exporter))
+            provider = TracerProvider(
+                resource=Resource(
+                    {
+                        "service.name": "alphatrade-backend",
+                        "deployment.environment": str(settings.environment),
+                    }
+                ),
+                shutdown_on_exit=False,
+            )
+            processor = (
+                BatchSpanProcessor(_scrubbing_exporter(_otlp_exporter(settings)))
+                if exporter is None
+                else SimpleSpanProcessor(_scrubbing_exporter(exporter))
+            )
+            provider.add_span_processor(processor)
+            tracer = provider.get_tracer(_TRACER_NAME)
+            export_text = settings.langfuse_export_prompt_text and settings.environment == "local"
+            shutdown_requested = threading.Event()
+
+            def flush_and_shutdown() -> None:
+                shutdown_requested.wait()
+                try:
+                    # SDK shutdown drains the batch. Its force_flush timeout is not a hard bound.
+                    provider.shutdown()
+                except Exception as exc:
+                    _warn_tracing_failure("shutdown_tracing", exc)
+
+            # Start before atexit, when Python still allows new threads.
+            shutdown_worker = threading.Thread(
+                target=flush_and_shutdown, name="langfuse-shutdown", daemon=True
+            )
+            shutdown_worker.start()
+            _state = _TracingState(
+                tracer,
+                export_text,
+                shutdown_requested,
+                shutdown_worker,
+                settings.langfuse_shutdown_timeout_seconds,
+            )
+            atexit.register(shutdown_tracing)
         except ImportError:
             logger.warning("langfuse_tracing_unavailable", reason="tracing_extra_not_installed")
             return False
-        provider = TracerProvider(
-            resource=Resource(
-                {
-                    "service.name": "alphatrade-backend",
-                    "deployment.environment": str(settings.environment),
-                }
-            )
-        )
-        provider.add_span_processor(processor)
-        export_text = settings.langfuse_export_prompt_text
-        _state = _TracingState(provider.get_tracer(_TRACER_NAME), provider, export_text)
+        except Exception as exc:
+            _warn_tracing_failure("configure_tracing", exc)
+            return False
+
     logger.info("langfuse_tracing_enabled", export_prompt_text=export_text)
     return True
 
@@ -146,8 +201,13 @@ def shutdown_tracing() -> None:
     global _state
     with _lock:
         state, _state = _state, None
-    if state is not None:
-        state.provider.shutdown()
+        if state is None:
+            return
+        atexit.unregister(shutdown_tracing)
+    state.shutdown_requested.set()
+    state.shutdown_worker.join(state.shutdown_timeout_seconds)
+    if state.shutdown_worker.is_alive():
+        logger.warning("langfuse_shutdown_timeout", timeout_seconds=state.shutdown_timeout_seconds)
 
 
 def _otlp_exporter(settings: _TracingSettings) -> Any:
@@ -223,17 +283,31 @@ def trace_span(
     if state is None:
         yield None
         return
-    attrs = _otel_attributes({"langfuse.observation.type": observation_type, **(attributes or {})})
-    with state.tracer.start_as_current_span(
-        name, attributes=attrs, record_exception=False, set_status_on_exception=False
-    ) as span:
+    try:
+        attrs = _otel_attributes(
+            {"langfuse.observation.type": observation_type, **(attributes or {})}
+        )
+        scope = state.tracer.start_as_current_span(
+            name, attributes=attrs, record_exception=False, set_status_on_exception=False
+        )
+        span = scope.__enter__()
+    except Exception as exc:
+        _warn_tracing_failure("start_span", exc)
+        yield None
+        return
+    try:
+        yield span
+    except BaseException as exc:
+        mark_error(span, exc)
+        raise
+    finally:
         try:
-            yield span
-        except BaseException as exc:
-            mark_error(span, exc)
-            raise
+            scope.__exit__(None, None, None)
+        except Exception as exc:
+            _warn_tracing_failure("end_span", exc)
 
 
+@_best_effort
 def set_span_attributes(span: Any | None, attributes: Mapping[str, Any]) -> None:
     if span is not None:
         span.set_attributes(_otel_attributes(attributes))
@@ -248,6 +322,7 @@ def set_span_io(span: Any | None, *, input_value: Any = None, output_value: Any 
     set_span_attributes(span, io)
 
 
+@_best_effort
 def mark_error(
     span: Any | None, exc: BaseException | None = None, *, code: str = "operation_failed"
 ) -> None:
@@ -269,6 +344,7 @@ def mark_error(
         span.add_event("exception", {"exception.type": error_type})
 
 
+@_best_effort
 def record_model_attempt(
     attempt: ModelCallAttempt,
     *,
@@ -308,7 +384,7 @@ def record_model_attempt(
         _METADATA + "policy_version": attempt.policy_version,
         _METADATA + "prompt_id": attempt.prompt_id,
         _METADATA + "prompt_version": attempt.prompt_version,
-        _METADATA + "system_prompt_sha256": attempt.system_prompt_sha256,
+        _PROMPT_SHA_ATTRIBUTE: attempt.system_prompt_sha256,
     }
     if attempt.cost_source.value != "unavailable":
         attributes["langfuse.observation.cost_details"] = {"total": float(attempt.estimated_cost)}
@@ -325,16 +401,25 @@ def record_model_attempt(
             "system_prompt_sha256": attempt.system_prompt_sha256,
             "message_count": len(messages),
         }
+    start_time = _epoch_ns(attempt.started_at)
+    end_time = max(_epoch_ns(attempt.completed_at), start_time)
     span = state.tracer.start_span(
         f"llm {attempt.purpose.value}",
         attributes=_otel_attributes(attributes),
-        start_time=_epoch_ns(attempt.started_at),
+        start_time=start_time,
     )
     if not attempt.success or attempt.failure_category.value != "none":
         mark_error(span, error, code=attempt.failure_category.value)
-    span.end(end_time=max(_epoch_ns(attempt.completed_at), _epoch_ns(attempt.started_at)))
+    end_span(span, end_time=end_time)
 
 
+@_best_effort
+def end_span(span: Any | None, *, end_time: int | None = None) -> None:
+    if span is not None:
+        span.end(end_time=end_time)
+
+
+@_best_effort
 def generation_usage(
     span: Any,
     *,
@@ -367,6 +452,7 @@ def generation_usage(
     )
 
 
+@_best_effort
 def start_voice_generation(
     name: str, model: str, *, instructions: str, prompt_id: str
 ) -> Any | None:
@@ -385,7 +471,7 @@ def start_voice_generation(
             "gen_ai.request.model": model,
             _METADATA + "prompt_id": prompt.id,
             _METADATA + "prompt_version": prompt.version,
-            _METADATA + "system_prompt_sha256": prompt_sha256(instructions),
+            _PROMPT_SHA_ATTRIBUTE: prompt_sha256(instructions),
         },
     )
     set_span_io(span, input_value=instructions)
@@ -396,7 +482,7 @@ def _epoch_ns(moment: datetime) -> int:
     return int(moment.timestamp() * 1_000_000_000)
 
 
-def _otel_value(value: Any) -> Any:
+def _otel_value(value: Any, *, prompt_sha: str | None) -> Any:
     if value is None or isinstance(value, bool | int | float | str):
         return value
     if isinstance(value, Decimal):
@@ -404,12 +490,19 @@ def _otel_value(value: Any) -> Any:
     if isinstance(value, Enum):
         return str(value.value)
     if isinstance(value, Mapping | list | tuple):
-        return json.dumps(_scrub_structure(value), ensure_ascii=False)
+        return json.dumps(_scrub_structure(value, prompt_sha=prompt_sha), ensure_ascii=False)
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
     return str(value)
 
 
 def _otel_attributes(attributes: Mapping[str, Any]) -> dict[str, Any]:
-    return {k: v for k, raw in attributes.items() if (v := _otel_value(raw)) is not None}
+    prompt_sha = _prompt_sha(attributes)
+    return {
+        key: value
+        for key, raw in attributes.items()
+        if (value := _otel_value(raw, prompt_sha=prompt_sha)) is not None
+    }
 
 
 # --- Export-time redaction --------------------------------------------------------
@@ -444,7 +537,13 @@ def _private_key(key: str, value: Any) -> bool:
     )
 
 
-def _scrub_structure(value: Any, *, depth: int = 0) -> Any:
+def _prompt_sha(attributes: Mapping[str, Any]) -> str | None:
+    """Keep the router's explicit provenance digest despite generic hex redaction."""
+    digest = attributes.get(_PROMPT_SHA_ATTRIBUTE)
+    return digest if isinstance(digest, str) and _SHA256.fullmatch(digest) else None
+
+
+def _scrub_structure(value: Any, *, depth: int = 0, prompt_sha: str | None = None) -> Any:
     if depth > 20:
         return "[truncated]"
     if isinstance(value, Mapping):
@@ -452,20 +551,25 @@ def _scrub_structure(value: Any, *, depth: int = 0) -> Any:
             scrub_text(str(key)): (
                 _REDACTED
                 if _private_key(str(key), item)
-                else _scrub_structure(item, depth=depth + 1)
+                else _scrub_structure(item, depth=depth + 1, prompt_sha=prompt_sha)
             )
             for key, item in value.items()
         }
     if isinstance(value, list | tuple):
-        return [_scrub_structure(item, depth=depth + 1) for item in value]
+        return [_scrub_structure(item, depth=depth + 1, prompt_sha=prompt_sha) for item in value]
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", errors="replace")
     if isinstance(value, str):
+        if value == prompt_sha:
+            return value
         if value.lstrip().startswith(("{", "[")):
             try:
                 parsed = json.loads(value)
             except (ValueError, RecursionError):
                 pass
             else:
-                return json.dumps(_scrub_structure(parsed, depth=depth + 1), ensure_ascii=False)
+                cleaned = _scrub_structure(parsed, depth=depth + 1, prompt_sha=prompt_sha)
+                return json.dumps(cleaned, ensure_ascii=False)
         return scrub_text(value)
     if value is None or isinstance(value, bool | int | float):
         return value
@@ -474,8 +578,13 @@ def _scrub_structure(value: Any, *, depth: int = 0) -> Any:
 
 def scrub_attributes(attributes: Mapping[str, Any]) -> dict[str, Any]:
     cleaned = {}
+    prompt_sha = _prompt_sha(attributes)
     for key, value in attributes.items():
-        safe = _REDACTED if _private_key(key, value) else _scrub_structure(value)
+        safe = (
+            _REDACTED
+            if _private_key(key, value)
+            else _scrub_structure(value, prompt_sha=prompt_sha)
+        )
         if isinstance(safe, str) and len(safe) > _MAX_TEXT:
             safe = "[text exceeds export limit]"
         cleaned[scrub_text(key)] = tuple(safe) if isinstance(safe, list) else safe
@@ -516,13 +625,24 @@ def _scrubbing_exporter(inner: Any) -> Any:
 
     class ScrubbingSpanExporter(SpanExporter):
         def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
-            result: SpanExportResult = inner.export([scrubbed(span) for span in spans])
+            try:
+                result: SpanExportResult = inner.export([scrubbed(span) for span in spans])
+            except Exception as exc:
+                _warn_tracing_failure("export", exc)
+                return SpanExportResult.FAILURE
+            if result is SpanExportResult.FAILURE:
+                logger.warning("langfuse_export_failed")
             return result
 
+        @_best_effort
         def shutdown(self) -> None:
             inner.shutdown()
 
         def force_flush(self, timeout_millis: int = 30_000) -> bool:
-            return bool(inner.force_flush(timeout_millis))
+            try:
+                return bool(inner.force_flush(timeout_millis))
+            except Exception as exc:
+                _warn_tracing_failure("force_flush", exc)
+                return False
 
     return ScrubbingSpanExporter()

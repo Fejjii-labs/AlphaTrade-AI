@@ -20,6 +20,7 @@ from app.agent_voice.protocol import checked_audio
 from app.agent_voice.service import shared_turn
 from app.interactive_agent.contracts import AgentTurnRequest, speech_limitations
 from app.observability.tracing import (
+    end_span,
     generation_usage,
     mark_error,
     set_span_attributes,
@@ -419,7 +420,7 @@ class LiveSession:
         if self.trace_generation is not None:
             if not self.finalized.is_set():
                 mark_error(self.trace_generation, code="live_receipt_missing")
-            self.trace_generation.end()
+            end_span(self.trace_generation)
             self.trace_generation = None
         for task in self.tasks:
             if not task.done():
