@@ -106,7 +106,8 @@ Guards in `--full`:
 - **Decision judge gate.** After mypy, both targets run
   `evaluation/evaluate_decision_judge.py` in replay mode (also `make eval-judge`):
   offline, no provider call, fails on a regression against
-  `evaluation/baselines/decision_judge_baseline.json` or a stale replay entry.
+  `evaluation/baselines/decision_judge_baseline.json`, a stale replay entry, a pinned
+  risk-fail item dropped or relabelled, or malformed input.
   See [evaluation](evaluation.md#decision-record-judge).
 - **One run per database.** Each test's fixture truncates tables and ends other
   sessions on the database. A second run on the same `alphatrade_test` fails

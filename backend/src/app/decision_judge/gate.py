@@ -13,6 +13,11 @@ Safety floor, independent of any tolerance: every golden item labelled as a risk
 must be graded as one. A single such item graded passing (or scored at or above the pass
 threshold) fails the gate, so a lenient judge, a judge that passes risk on every record, or a
 constant answer that ignores the record cannot hide inside the aggregate agreement tolerance.
+
+The ids of those items are pinned in the baseline (``risk_fail_items``). The gate fails when a
+pinned item is missing from the golden set or no longer labelled a risk-rule failure, so the hard
+check cannot be weakened by editing labels and replay entries together. ``--update-baseline``
+keeps the pinned ids; shrinking the set takes a deliberate edit of the baseline file.
 """
 
 from __future__ import annotations
@@ -119,6 +124,14 @@ class Baseline(_Frozen):
     overall_mean: float = Field(ge=1, le=5)
     agreement: dict[Criterion, float]
     tolerance: Tolerance
+    # Golden items that must stay labelled risk_rules_respected = fail (hard-check floor).
+    risk_fail_items: list[str] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _unique_risk_fail_items(self) -> Baseline:
+        if len(self.risk_fail_items) != len(set(self.risk_fail_items)):
+            raise ValueError("risk_fail_items must be unique")
+        return self
 
 
 class GateMetrics(_Frozen):
@@ -235,6 +248,28 @@ def compare_to_baseline(metrics: GateMetrics, baseline: Baseline) -> list[str]:
     return failures
 
 
+def expected_risk_failures(golden: GoldenSet) -> list[str]:
+    """Ids of the items labelled as a risk_rules_respected failure, in golden-set order."""
+    criterion = Criterion.RISK_RULES_RESPECTED
+    return [item.id for item in golden.items if item.expected[criterion].passed is False]
+
+
+def unpinned_risk_failures(golden: GoldenSet, baseline: Baseline) -> list[str]:
+    """Fail when a pinned risk-fail item is gone or no longer labelled as a risk failure."""
+    present = {item.id for item in golden.items}
+    labelled = set(expected_risk_failures(golden))
+    failures: list[str] = []
+    for item_id in baseline.risk_fail_items:
+        if item_id not in present:
+            failures.append(f"{item_id}: pinned risk-fail item missing from the golden set")
+        elif item_id not in labelled:
+            failures.append(
+                f"{item_id}: pinned risk-fail item is no longer labelled "
+                f"{Criterion.RISK_RULES_RESPECTED.value} = fail"
+            )
+    return failures
+
+
 def missed_risk_failures(golden: GoldenSet, verdicts: Mapping[str, JudgeVerdict]) -> list[str]:
     """Hard per-item check: an expected risk-rule failure graded as passing fails the gate.
 
@@ -258,16 +293,24 @@ def missed_risk_failures(golden: GoldenSet, verdicts: Mapping[str, JudgeVerdict]
 
 def run_gate(golden: GoldenSet, cache: ReplayCache, baseline: Baseline) -> GateResult:
     """Replay-mode gate: no provider, no network, same answer on every run."""
+    pinned = unpinned_risk_failures(golden, baseline)
     try:
         verdicts = replay_verdicts(golden, cache)
     except StaleReplayError as exc:
-        return GateResult(passed=False, metrics=None, failures=[str(exc)])
+        return GateResult(passed=False, metrics=None, failures=[str(exc), *pinned])
     metrics = compute_metrics(golden, verdicts)
-    failures = missed_risk_failures(golden, verdicts) + compare_to_baseline(metrics, baseline)
+    failures = (
+        pinned + missed_risk_failures(golden, verdicts) + compare_to_baseline(metrics, baseline)
+    )
     return GateResult(passed=not failures, metrics=metrics, failures=failures)
 
 
-def baseline_from(metrics: GateMetrics, tolerance: Tolerance, note: str) -> Baseline:
+def baseline_from(
+    metrics: GateMetrics,
+    tolerance: Tolerance,
+    note: str,
+    risk_fail_items: list[str],
+) -> Baseline:
     return Baseline(
         schema_version="decision-judge-baseline/v1",
         note=note,
@@ -275,6 +318,7 @@ def baseline_from(metrics: GateMetrics, tolerance: Tolerance, note: str) -> Base
         overall_mean=metrics.overall_mean,
         agreement=metrics.agreement,
         tolerance=tolerance,
+        risk_fail_items=risk_fail_items,
     )
 
 

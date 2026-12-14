@@ -35,6 +35,10 @@ stale until the verdicts are recorded again and the baseline is refreshed on pur
 (`make eval-judge-baseline`). Labels marked `pending_sofien_confirmation` change only on
 Sofien's word. Any golden item labelled as a `risk_rules_respected` failure that is graded
 passing fails the gate outright (no tolerance); never loosen that check to make a run pass.
+The ids of those items are pinned in the baseline (`risk_fail_items`) and in
+`backend/tests/test_decision_judge.py`; dropping or relabelling one also fails the gate, and only
+Sofien's word removes one from the pin. The offline reference grader does not check
+`rationale_supported`; only a live run gives evidence on it.
 
 ## Agent Reports
 

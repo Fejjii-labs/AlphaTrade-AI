@@ -60,11 +60,19 @@ What the gate guarantees (replay mode, `backend/src/app/decision_judge/gate.py`)
 - **Aggregate checks with tolerance.** The overall mean may drop at most 0.25 and each criterion's agreement at most 0.10 below the
   baseline. These checks only catch broad drift, and they do not catch score inflation (the mean check fires only on drops). A single
   wrong R or C verdict, or one K-pass item graded as a K fail (too strict), stays inside the tolerance.
+- **Pinned K-fail ids.** The baseline's `risk_fail_items` lists the 7 ids above. If one of them is removed from the golden set or its
+  K label is nulled or set to pass (even with its replay entry edited to match), the gate fails. `make eval-judge-baseline` keeps the
+  pinned ids. Test: `test_expected_risk_failures_are_exactly_the_pinned_seven` pins the exact set.
 - **Binding.** A missing or stale replay entry, a changed record, a model verdict from another prompt version, or a changed item count fails the gate.
 
 What it does not guarantee:
 
 - **The labels are proposals.** All 27 are pending Sofien's confirmation; the hard check is only as right as the K labels.
+- **No offline check on R.** The reference grader detects none of the 8 rationale-fail items (R = fail on rows 15-20, 24 and 25):
+  it passes R on all 27, so R agreement 0.70 is just the share labelled pass, and a judge that passes every rationale would score the same.
+  A rule that separates these rows from the 13 `sfp-r1-loss-*` rows (same missing sweep candles, labelled pass because their F1-F3 VWAP
+  verdict is grounded) would have to key on which fields are present, which would fit the labels rather than grade the rationale.
+  Only a live run gives evidence on R. Do not read 0.70 as quality.
 - **Today it checks the offline reference grader, not a model.** All committed verdicts come from crude rules (`producer: reference`).
   The checks above apply to model verdicts the same way once a live run is recorded, but whether the judge model resists the two injection
   items is unknown until then.

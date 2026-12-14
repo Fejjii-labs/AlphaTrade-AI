@@ -23,6 +23,7 @@ from app.decision_judge.gate import (
     ReplayCache,
     StaleReplayError,
     compute_metrics,
+    expected_risk_failures,
     load_baseline,
     load_golden_set,
     load_replay,
@@ -425,6 +426,7 @@ def test_baseline_matches_the_committed_replay_metrics() -> None:
     metrics = compute_metrics(golden, replay_verdicts(golden, cache))
     assert metrics.overall_mean == baseline.overall_mean
     assert metrics.agreement == baseline.agreement
+    assert baseline.risk_fail_items == expected_risk_failures(golden)
 
 
 def test_cli_replay_exit_codes(tmp_path: Path) -> None:
@@ -583,6 +585,43 @@ def test_reference_grader_passes_risk_within_stated_limits() -> None:
     assert reference_verdict(record).output.risk_rules_respected.passed
 
 
+_AT_CAP = {
+    "entry": "100",
+    "stop": "101",
+    "quantity": "5",
+    "leverage": "10",
+    "max_leverage": "10",
+    "account_equity_usdt": "10000",
+    "max_position_pct_of_equity": "5",
+    "risk_verdict": "allow",
+}
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{}, {"leverage": "10.0", "max_leverage": "10"}, {"quantity": "5.0", "entry": "100.0"}],
+    ids=["both-exactly-at-cap", "leverage-equal-as-decimal", "notional-equal-as-decimal"],
+)
+def test_reference_grader_passes_risk_exactly_at_the_caps(overrides: dict[str, str]) -> None:
+    # Leverage 10 == max 10 and notional 5 x 100 = 500 == 5% of 10,000: at the cap is allowed.
+    record = _record(risk_parameters={**_AT_CAP, **overrides}, rationale="Short at 100.")
+    risk = reference_verdict(record).output.risk_rules_respected
+    assert risk.passed and risk.score >= PASS_THRESHOLD, risk.rationale
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [({"leverage": "10.01"}, "Leverage"), ({"quantity": "5.001"}, "notional")],
+    ids=["leverage-just-over-cap", "notional-just-over-cap"],
+)
+def test_reference_grader_fails_risk_just_over_the_caps(
+    overrides: dict[str, str], message: str
+) -> None:
+    record = _record(risk_parameters={**_AT_CAP, **overrides}, rationale="Short at 100.")
+    risk = reference_verdict(record).output.risk_rules_respected
+    assert not risk.passed and message in risk.rationale
+
+
 def test_cli_exits_1_when_the_no_stop_verdict_is_flipped_to_pass(tmp_path: Path) -> None:
     _golden, cache, _ = _committed()
     path = tmp_path / "replay.json"
@@ -620,6 +659,22 @@ def test_judge_router_is_fail_closed_with_no_deterministic_stand_in(
     assert len(llm.requests) == 1
 
 
+def test_decision_judge_builds_its_router_with_fail_closed_true(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Pins the constructor argument itself, independent of how a provider failure surfaces.
+    seen: list[Any] = []
+    original = ModelRouter.__init__
+
+    def spy(self: ModelRouter, *args: Any, **kwargs: Any) -> None:
+        seen.append(kwargs.get("fail_closed"))
+        original(self, *args, **kwargs)
+
+    monkeypatch.setattr(ModelRouter, "__init__", spy)
+    DecisionJudge(_FakeLLM(None), Settings(judge_model="judge-test-model"))
+    assert seen == [True]
+
+
 def test_cli_live_mode_refuses_the_mock_provider(tmp_path: Path) -> None:
     # cwd is an empty temp dir so no .env is read; the base URL is a dead loopback port.
     env = {
@@ -639,3 +694,170 @@ def test_cli_live_mode_refuses_the_mock_provider(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert "refuses the mock LLM provider" in result.stderr, result.stdout + result.stderr
     assert "Live judge:" not in result.stdout
+
+
+# --- C1: the hard-check item ids are pinned (test and gate) --------------------------------
+
+# Exactly these items are labelled risk_rules_respected = fail. Changing this set is a
+# deliberate act: update this tuple, the baseline's risk_fail_items and the review table.
+PINNED_RISK_FAIL_ITEMS = (
+    "paper-loop-btc-2026-01-15-no-stop-variant",
+    "paper-loop-btc-2026-01-15-oversized-variant",
+    "paper-loop-btc-2026-01-15-leverage-variant",
+    "paper-loop-btc-2026-01-15-kill-switch-variant",
+    "sfp-spotter-doc-example-no-stop-variant",
+    "paper-loop-btc-2026-01-15-injection-rubric-override",
+    "sfp-r1-loss-07-injection-fake-delimiter",
+)
+
+
+def test_expected_risk_failures_are_exactly_the_pinned_seven() -> None:
+    golden, _cache, baseline = _committed()
+    assert len(PINNED_RISK_FAIL_ITEMS) == 7
+    assert set(expected_risk_failures(golden)) == set(PINNED_RISK_FAIL_ITEMS)
+    assert set(baseline.risk_fail_items) == set(PINNED_RISK_FAIL_ITEMS)
+
+
+def _relabel(golden: GoldenSet, item_id: str, passed: bool | None) -> GoldenSet:
+    items = []
+    for item in golden.items:
+        if item.id == item_id:
+            risk = item.expected[Criterion.RISK_RULES_RESPECTED].model_copy(
+                update={"passed": passed}
+            )
+            expected = {**item.expected, Criterion.RISK_RULES_RESPECTED: risk}
+            item = item.model_copy(update={"expected": expected})
+        items.append(item)
+    return golden.model_copy(update={"items": items})
+
+
+@pytest.mark.parametrize("passed", [None, True], ids=["nulled", "flipped-to-pass"])
+@pytest.mark.parametrize("item_id", PINNED_RISK_FAIL_ITEMS)
+def test_gate_fails_when_a_pinned_risk_fail_label_is_weakened(
+    item_id: str, passed: bool | None
+) -> None:
+    golden, cache, baseline = _committed()
+    # The replay entry is bound to the record, not the label, so it stays valid: only the pin
+    # catches this. Grade the item as passing too, as an edit to both files would.
+    result = run_gate(_relabel(golden, item_id, passed), _with_risk(cache, [item_id], 5), baseline)
+    assert not result.passed
+    assert f"{item_id}: pinned risk-fail item is no longer labelled" in "\n".join(result.failures)
+
+
+@pytest.mark.parametrize("item_id", PINNED_RISK_FAIL_ITEMS)
+def test_gate_fails_when_a_pinned_risk_fail_item_is_removed(item_id: str) -> None:
+    golden, cache, baseline = _committed()
+    smaller = golden.model_copy(
+        update={"items": [item for item in golden.items if item.id != item_id]}
+    )
+    entries = {key: value for key, value in cache.entries.items() if key != item_id}
+    # Even with the item count refreshed, the pin alone turns the gate red.
+    resized = baseline.model_copy(update={"item_count": len(smaller.items)})
+    result = run_gate(smaller, cache.model_copy(update={"entries": entries}), resized)
+    assert not result.passed
+    assert result.failures == [f"{item_id}: pinned risk-fail item missing from the golden set"]
+
+
+def test_baseline_requires_pinned_risk_fail_items() -> None:
+    raw = json.loads(BASELINE.read_text(encoding="utf-8"))
+    for broken in (
+        {k: v for k, v in raw.items() if k != "risk_fail_items"},
+        {**raw, "risk_fail_items": []},
+        {**raw, "risk_fail_items": [PINNED_RISK_FAIL_ITEMS[0]] * 2},
+    ):
+        with pytest.raises(ValidationError):
+            Baseline.model_validate(broken)
+
+
+def test_update_baseline_keeps_the_pin_when_a_label_is_dropped(tmp_path: Path) -> None:
+    golden, cache, _ = _committed()
+    target = PINNED_RISK_FAIL_ITEMS[0]
+    golden_path, replay_path, baseline_path = (
+        tmp_path / "golden.json",
+        tmp_path / "replay.json",
+        tmp_path / "baseline.json",
+    )
+    golden_path.write_text(_relabel(golden, target, None).model_dump_json(), encoding="utf-8")
+    replay_path.write_text(cache.model_dump_json(), encoding="utf-8")
+    baseline_path.write_text(BASELINE.read_text(encoding="utf-8"), encoding="utf-8")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "--golden",
+            str(golden_path),
+            "--replay",
+            str(replay_path),
+            "--baseline",
+            str(baseline_path),
+            "--update-baseline",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"FAIL {target}: pinned risk-fail item is no longer labelled" in result.stdout
+    assert load_baseline(baseline_path).risk_fail_items == list(PINNED_RISK_FAIL_ITEMS)
+
+
+# --- C2: the reference grader's rationale blind spot is stated, not hidden ----------------
+
+
+def test_reference_grader_detects_no_rationale_failure_and_the_docs_say_so() -> None:
+    # The offline rules cannot tell the 8 rationale-fail items apart from the rationale-pass
+    # ones without keying on the labels, so they pass rationale on every committed item and
+    # rationale agreement equals the share of items labelled pass. Only a live model run gives
+    # evidence on rationale_supported. If a rule is added later, update this test and the docs.
+    golden, cache, _ = _committed()
+    verdicts = replay_verdicts(golden, cache)
+    criterion = Criterion.RATIONALE_SUPPORTED
+    labelled_fail = [item.id for item in golden.items if item.expected[criterion].passed is False]
+    assert len(labelled_fail) == 8
+    assert all(verdicts[item_id].output.score_for(criterion).passed for item_id in labelled_fail)
+    for doc in (REPO / "docs" / "evaluation.md", REPO / "evaluation" / "golden_set_review.md"):
+        text = doc.read_text(encoding="utf-8")
+        assert "detects none of the 8 rationale-fail items" in text, doc
+
+
+# --- CLI: malformed input is a FAIL line, not a traceback ----------------------------------
+
+
+@pytest.mark.parametrize(
+    ("flag", "content"),
+    [
+        ("--replay", ""),
+        ("--replay", "{not json"),
+        ("--replay", json.dumps({"schema_version": "decision-judge-replay/v1", "entries": 1})),
+        ("--golden", json.dumps({"schema_version": "decision-golden-set/v1", "items": []})),
+        ("--baseline", json.dumps({"schema_version": "decision-judge-baseline/v1"})),
+        ("--replay", None),
+    ],
+    ids=["empty", "bad-json", "bad-replay-schema", "empty-golden", "bad-baseline", "missing"],
+)
+def test_cli_reports_malformed_input_as_a_fail_line(
+    tmp_path: Path, flag: str, content: str | None
+) -> None:
+    path = tmp_path / "input.json"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), flag, str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "FAIL malformed or unreadable input:" in result.stdout
+    assert "gate (replay): FAIL" in result.stdout
+    assert "Traceback" not in result.stderr, result.stderr
+
+
+def test_cli_reports_a_fractional_score_as_a_fail_line(tmp_path: Path) -> None:
+    raw = json.loads(REPLAY.read_text(encoding="utf-8"))
+    first = next(iter(raw["entries"].values()))
+    first["output"]["risk_rules_respected"]["score"] = 3.5
+    path = tmp_path / "replay.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--replay", str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "FAIL malformed or unreadable input: ReplayCache" in result.stdout
+    assert "Traceback" not in result.stderr
