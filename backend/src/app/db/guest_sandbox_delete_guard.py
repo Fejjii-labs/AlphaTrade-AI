@@ -226,9 +226,12 @@ $guest$;
 """
 
 
-def _reassign_trigger_statements() -> tuple[str, ...]:
+def _reassign_trigger_statements(tables: frozenset[str] | None = None) -> tuple[str, ...]:
+    """Reassign triggers for every parent, or only for ``tables`` when given."""
     statements: list[str] = []
     for table, trigger in REASSIGN_TRIGGERS.items():
+        if tables is not None and table not in tables:
+            continue
         statements.append(f"DROP TRIGGER IF EXISTS {trigger} ON {table}")
         statements.append(
             f"CREATE TRIGGER {trigger} BEFORE UPDATE OF organization_id ON {table} "
@@ -237,10 +240,14 @@ def _reassign_trigger_statements() -> tuple[str, ...]:
     return tuple(statements)
 
 
-def install_statements(*, strict: bool = True) -> tuple[str, ...]:
+def install_statements(
+    *, strict: bool = True, reassign_tables: frozenset[str] | None = None
+) -> tuple[str, ...]:
     """Helper function, the flag trigger on organizations, then the guards.
 
     ``strict`` (the migration) fails when a guarded trigger function is missing.
+    ``reassign_tables`` (the ``create_all`` path only) limits the reassign triggers to the
+    parents that exist in a partial schema; the migration always installs both.
     """
     return (
         _HELPER_SQL.strip(),
@@ -251,7 +258,7 @@ def install_statements(*, strict: bool = True) -> tuple[str, ...]:
             f"FOR EACH ROW EXECUTE FUNCTION {FLAG_FUNCTION}()"
         ),
         _REASSIGN_FUNCTION_SQL.strip(),
-        *_reassign_trigger_statements(),
+        *_reassign_trigger_statements(reassign_tables),
         (_ADD_GUARDS_SQL if strict else _ADD_GUARDS_LENIENT_SQL).strip(),
     )
 
@@ -277,5 +284,8 @@ def install_guest_sandbox_delete_guard(connection: Connection) -> None:
         return
     if "is_guest_sandbox" not in {c["name"] for c in inspector.get_columns("organizations")}:
         return
-    for statement in install_statements(strict=False):
+    # A partial create_all (tests that build only some tables) may lack a reassign parent;
+    # a missing parent has no rows to move, so it needs no trigger.
+    present = frozenset(table for table in REASSIGN_TRIGGERS if inspector.has_table(table))
+    for statement in install_statements(strict=False, reassign_tables=present):
         connection.exec_driver_sql(statement)
