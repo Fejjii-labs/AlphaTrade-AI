@@ -14,6 +14,11 @@
     "sent_sha256": "985273c886a50a69a0719fbc8da1b16317da6436126cf45562ec2db0dd006850",
     "version": 1
   },
+  "decision_record_judge": {
+    "body_sha256": "163d5c5bad30d74c2c6f6d9d757b8fcc8436d290ac348f94e59c700d635b07ce",
+    "sent_sha256": "163d5c5bad30d74c2c6f6d9d757b8fcc8436d290ac348f94e59c700d635b07ce",
+    "version": 1
+  },
   "interactive_agent_system": {
     "body_sha256": "078a8cf4b6d77e19607e652e0c445dbf5db53b339d069852223771d9b11fdebf",
     "sent_sha256": "078a8cf4b6d77e19607e652e0c445dbf5db53b339d069852223771d9b11fdebf",

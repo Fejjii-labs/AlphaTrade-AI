@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import atexit
 import base64
+import binascii
 import json
 import re
 import threading
@@ -37,8 +38,8 @@ import structlog
 from app.guardrails.redaction import (
     _REDACTED,
     _bracket_end,
+    _is_sensitive_key,
     _sub_credential_kv,
-    is_sensitive_key,
     redact_text,
 )
 
@@ -77,6 +78,20 @@ _ACCOUNT_KV = re.compile(
 # decimals; digits inside hashes and UUIDs are not standalone.
 _UUID = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.IGNORECASE)
 _LONG_ID = re.compile(r"(?<![\w.])\d{9,20}(?![\w.])")
+
+# Unlabeled credentials can resemble hashes and identifiers. These patterns
+# apply only when producing an export copy of a span.
+_TRACE_CREDENTIAL_PATTERNS = (
+    re.compile(r"sk-(?:proj|ant)-[A-Za-z0-9_-]+", re.IGNORECASE),
+    re.compile(r"\b(?:ghp_|gho_|github_pat_)[A-Za-z0-9_]{16,}"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{16,}"),
+    re.compile(r"(?<![\w+/])[A-Za-z0-9+/]{40}(?![\w+/])"),
+    re.compile(r"(?<!\w)[A-Fa-f0-9]{32,}(?!\w)"),
+)
+_JWT = re.compile(
+    r"(?<![\w.-])([A-Za-z0-9_-]++)\.[A-Za-z0-9_-]++\.[A-Za-z0-9_-]++"
+    r"(?![\w-]|\.[A-Za-z0-9_-])"
+)
 
 
 @dataclass(frozen=True)
@@ -482,7 +497,15 @@ def _epoch_ns(moment: datetime) -> int:
     return int(moment.timestamp() * 1_000_000_000)
 
 
-def _otel_value(value: Any, *, prompt_sha: str | None) -> Any:
+def _json_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return dict(value)
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
+def _otel_value(value: Any) -> Any:
     if value is None or isinstance(value, bool | int | float | str):
         return value
     if isinstance(value, Decimal):
@@ -490,28 +513,35 @@ def _otel_value(value: Any, *, prompt_sha: str | None) -> Any:
     if isinstance(value, Enum):
         return str(value.value)
     if isinstance(value, Mapping | list | tuple):
-        return json.dumps(_scrub_structure(value, prompt_sha=prompt_sha), ensure_ascii=False)
-    if isinstance(value, bytes):
-        return value.decode("utf-8", errors="replace")
-    return str(value)
+        return json.dumps(value, default=_json_value, ensure_ascii=False)
+    return _json_value(value)
 
 
 def _otel_attributes(attributes: Mapping[str, Any]) -> dict[str, Any]:
-    prompt_sha = _prompt_sha(attributes)
     return {
-        key: value
-        for key, raw in attributes.items()
-        if (value := _otel_value(raw, prompt_sha=prompt_sha)) is not None
+        key: value for key, raw in attributes.items() if (value := _otel_value(raw)) is not None
     }
 
 
 # --- Export-time redaction --------------------------------------------------------
 
 
+def _redact_jwt(match: re.Match[str]) -> str:
+    # A JWT header decodes to a JSON object. Preserve ordinary dotted names and versions.
+    header = match[1]
+    try:
+        decoded = base64.urlsafe_b64decode(header + "=" * (-len(header) % 4))
+    except binascii.Error:
+        return match[0]
+    return _REDACTED if decoded.lstrip().startswith(b"{") else match[0]
+
+
 def scrub_text(value: str) -> str:
-    """Log redaction patterns plus account key/value pairs and long numeric ids."""
-    # Consume full quoted values before log patterns that also handle bare credentials.
-    text = redact_text(_sub_credential_kv(value), for_telemetry=True)
+    """Redact credentials and private account data from exported span text."""
+    text = _JWT.sub(_redact_jwt, _sub_credential_kv(value))
+    for pattern in _TRACE_CREDENTIAL_PATTERNS:
+        text = pattern.sub(_REDACTED, text)
+    text = redact_text(text)
     parts: list[str] = []
     last = 0
     for match in _ACCOUNT_KV.finditer(text):
@@ -531,7 +561,7 @@ def scrub_text(value: str) -> str:
 def _private_key(key: str, value: Any) -> bool:
     tail = key.rsplit(".", 2)[-2:]
     return (
-        is_sensitive_key(tail[-1], value)
+        _is_sensitive_key(tail[-1], value)
         or _ACCOUNT_KEY.fullmatch(tail[-1]) is not None
         or _ACCOUNT_KEY.fullmatch("_".join(tail)) is not None
     )

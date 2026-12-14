@@ -608,6 +608,43 @@ def test_scrub_attributes_masks_keys_and_keeps_token_counts() -> None:
     assert "pw@db" not in scrubbed["note"]
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "sk-proj-fake_secret-with-suffix",
+        "sk-ant-fake_secret-with-suffix",
+        ".".join(("eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJ0ZXN0In0", "fake_signature")),
+        "ghp_" + "fake" * 9,
+        "gho_" + "fake" * 9,
+        "github_pat_" + "fake_" * 12,
+        "xoxb-" + "12345-test-" * 3,
+        "F4x+Mock/0" * 4,
+        "aB12" * 8,
+        "aB12" * 16,
+    ],
+    ids=[
+        "openai",
+        "anthropic",
+        "jwt",
+        "ghp",
+        "gho",
+        "github-pat",
+        "slack",
+        "aws",
+        "hex32",
+        "hex64",
+    ],
+)
+def test_export_redacts_unlabeled_credentials(exporter: InMemorySpanExporter, value: str) -> None:
+    plain = f"See ({value})."
+    binary = b"\xff " + plain.encode()
+    with tracing.trace_span("test.e5", attributes={"plain": plain, "binary": binary}) as span:
+        assert span.attributes["plain"] == plain
+    (exported,) = exporter.get_finished_spans()
+    assert exported.attributes["plain"] == "See (***REDACTED***)."
+    assert exported.attributes["binary"] == "\ufffd See (***REDACTED***)."
+
+
 def test_private_nested_payload_is_removed_before_export(
     text_exporter: InMemorySpanExporter,
 ) -> None:

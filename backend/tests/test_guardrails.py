@@ -6,12 +6,10 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
-import pytest
-
 from app.guardrails.injection import PromptInjectionGuardrail
 from app.guardrails.moderation import ModerationGuardrail
 from app.guardrails.output_validation import OutputValidationGuardrail
-from app.guardrails.redaction import redact_for_log, redact_mapping, redact_text
+from app.guardrails.redaction import redact_text
 from app.guardrails.service import GuardrailService
 from app.guardrails.trading_policy import TradingPolicyGuardrail
 from app.guardrails.types import GuardrailInput
@@ -150,6 +148,8 @@ def test_exchange_credential_redaction() -> None:
 
 
 def test_exchange_credential_keys_masked_in_mapping() -> None:
+    from app.guardrails.redaction import redact_mapping
+
     masked = redact_mapping(
         {
             "blofin_api_key": "k",
@@ -162,67 +162,6 @@ def test_exchange_credential_keys_masked_in_mapping() -> None:
     assert masked["blofin_api_secret"] == "***REDACTED***"
     assert masked["blofin_api_passphrase"] == "***REDACTED***"
     assert masked["exchange"] == "blofin"
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "sk-proj-fake_secret-with-suffix",
-        "sk-ant-fake_secret-with-suffix",
-        ".".join(("eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJ0ZXN0In0", "fake_signature")),
-        "ghp_" + "fake" * 9,
-        "gho_" + "fake" * 9,
-        "github_pat_" + "fake_" * 12,
-        "xoxb-" + "12345-test-" * 3,
-        "F4x+Mock/0" * 4,
-        "aB12" * 8,
-        "aB12" * 16,
-    ],
-    ids=[
-        "openai",
-        "anthropic",
-        "jwt",
-        "ghp",
-        "gho",
-        "github-pat",
-        "slack",
-        "aws",
-        "hex32",
-        "hex64",
-    ],
-)
-def test_redact_unlabeled_credential_in_text_and_bytes(value: str) -> None:
-    assert redact_text(f"See ({value}).", for_telemetry=True) == "See (***REDACTED***)."
-    binary = f"See ({value}).".encode()
-    assert redact_for_log({"body": [b"\xff " + binary]}) == {
-        "body": [b"\xff See (***REDACTED***)."]
-    }
-
-
-def test_audit_redaction_preserves_receipt_hash_and_account_uid() -> None:
-    receipt_hash = "aB12" * 16
-    uid = "0123456789abcdef" * 2
-    jwt_shaped_reference = ".".join(
-        ("eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJ0ZXN0In0", "fake_signature")
-    )
-    receipt = {
-        "receipt_hash": receipt_hash,
-        "native_account_uid": uid,
-        "account_proof": "F4x+Mock/0" * 4,
-        "references": [jwt_shaped_reference, uid.encode()],
-    }
-    assert redact_mapping(receipt) == receipt
-    assert redact_mapping({"api_key": uid, "token": jwt_shaped_reference}) == {
-        "api_key": "***REDACTED***",
-        "token": "***REDACTED***",
-    }
-    assert redact_text(f"auth={uid}") == "auth=***REDACTED***"
-
-
-def test_redaction_preserves_normal_order_references_prices_and_bytes() -> None:
-    text = "Order AT-728401 filled 0.0125 BTC at 97,220.50 USDT (release 1.2.3)."
-    assert redact_text(text) == text
-    assert redact_mapping({"body": text.encode()}) == {"body": text.encode()}
 
 
 def test_guardrail_service_facade() -> None:

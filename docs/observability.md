@@ -79,6 +79,7 @@ Every span is scrubbed in a wrapping exporter immediately before export, whateve
 
 - The structlog redaction patterns from `app/guardrails/redaction.py` (API keys, bearer/basic tokens, passwords, passphrases, connection strings, PEM keys, emails, phone numbers, Telegram bot tokens), applied to every string attribute, event attribute and status message.
 - Attribute keys that look like credentials (the same key test the logs use) are replaced by `***REDACTED***`.
+- Trace-only patterns cover unlabeled OpenAI and Anthropic keys, GitHub and Slack tokens, JWTs, AWS secret-shaped strings, and long hex strings. The exporter preserves the explicit system prompt SHA-256 provenance attribute. These patterns run on export copies of spans.
 - Private account data: keys and `key=value`/`"key": value` text for account ids, sub-accounts, UIDs, wallet ids, balances, equity, available, margin, PnL, position size and notional; plus any standalone 9-20 digit integer (exchange UIDs).
 - User, organization and account UUIDs are not put on spans. Strings are capped at 4,000 characters.
 
