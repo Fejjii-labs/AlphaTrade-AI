@@ -96,3 +96,63 @@ diff passed `git diff --cached --check` and `gitleaks git --staged --redact --no
 
 Pending for merge review are the full backend gate, the local Langfuse UI ingestion
 check, Griller's verdict on the final head, and Sofien's merge approval.
+
+### Update 2026-12-14 (Codex, PR #682 full-backend regression)
+
+CI run `49196069889` on `eb0beee7` reported 307 failures and 158 errors.
+The E5 value-only hex pattern replaced receipt and plan hashes in metadata
+that `AuditService` persists. Manual demo history then compared the redacted
+receipt facts against the original integrity hash and rejected them. The same
+pattern replaced a long activity direction label before the API could cap it.
+
+Structured audit and business metadata now preserve unlabeled hex, JWT-shaped
+values, and strings shaped like AWS secret keys. Credential-like field names
+still trigger redaction. Log and trace output explicitly opt into E5
+value-only matching. The regression test covers a 64-hex receipt hash, a
+hexadecimal native account UID, and labeled credentials.
+
+Validation commands run from `backend/`:
+
+```bash
+TZ=UTC uv run --offline --no-sync pytest -v --tb=short \
+  tests/test_guardrails.py tests/test_langfuse_tracing.py tests/test_config.py \
+  tests/test_config_jwt.py tests/test_model_defaults_consistency.py \
+  tests/test_logging_exc_info.py tests/test_uvicorn_access_log_redaction.py
+
+fixture_url=postgresql+psycopg://alphatrade@127.0.0.1:55428/alphatrade_test
+TZ=UTC PGOPTIONS='-c timezone=UTC' AT028_POSTGRES_URL="$fixture_url" \
+  EXPERIMENT_TEST_POSTGRES_URL="$fixture_url" \
+  uv run --offline --no-sync pytest -vv -rs --tb=short \
+  tests/test_manual_demo_lifecycle_workflow.py tests/test_manual_demo_reconciliation.py \
+  tests/test_manual_blofin_demo.py tests/test_stale_demo_entry_reconciliation.py \
+  tests/test_blofin_presentation_evidence.py tests/test_experiment_native_identity.py \
+  tests/test_autonomous_activity.py::test_long_labels_are_capped
+
+uv run --offline --no-sync ruff check src/app/guardrails/redaction.py \
+  src/app/core/logging.py src/app/observability/tracing.py tests/test_guardrails.py
+uv run --offline --no-sync ruff format --check src/app/guardrails/redaction.py \
+  src/app/core/logging.py src/app/observability/tracing.py tests/test_guardrails.py
+```
+
+The redaction, tracing, configuration, and logging run passed all 284 tests.
+The PostgreSQL rerun used a disposable PostgreSQL 16.2 instance on loopback.
+On the initial run, the server inherited `Africa/Tunis`, which changed ISO
+timestamp offsets in fill hashes, and the experiment fixture URL was unset
+(171 passed, 16 failed, 5 skipped). The rerun set UTC for PostgreSQL sessions
+and configured both fixture URLs.
+
+The UTC PostgreSQL rerun passed all 192 tests. There were no failures or skips.
+
+| Test file or selection | Passed |
+| --- | ---: |
+| `test_manual_demo_lifecycle_workflow.py` | 42 |
+| `test_manual_demo_reconciliation.py` | 49 |
+| `test_manual_blofin_demo.py` | 62 |
+| `test_stale_demo_entry_reconciliation.py` | 23 |
+| `test_blofin_presentation_evidence.py` | 10 |
+| `test_experiment_native_identity.py` | 5 |
+| `test_autonomous_activity.py::test_long_labels_are_capped` | 1 |
+
+Ruff lint and format, the staged diff check, and Gitleaks passed. This is a
+local follow-up commit. The full backend gate and final-head review remain
+pending.

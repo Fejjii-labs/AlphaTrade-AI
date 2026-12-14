@@ -511,7 +511,7 @@ def _otel_attributes(attributes: Mapping[str, Any]) -> dict[str, Any]:
 def scrub_text(value: str) -> str:
     """Log redaction patterns plus account key/value pairs and long numeric ids."""
     # Consume full quoted values before log patterns that also handle bare credentials.
-    text = redact_text(_sub_credential_kv(value))
+    text = redact_text(_sub_credential_kv(value), for_telemetry=True)
     parts: list[str] = []
     last = 0
     for match in _ACCOUNT_KV.finditer(text):

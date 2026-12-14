@@ -24,15 +24,16 @@ class SecretRedactionFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.msg, str):
-            record.msg = redact_text(record.msg)
+            record.msg = redact_text(record.msg, for_telemetry=True)
         args = record.args
         if isinstance(args, tuple):
             record.args = tuple(
-                redact_text(item) if isinstance(item, str) else item for item in args
+                redact_text(item, for_telemetry=True) if isinstance(item, str) else item
+                for item in args
             )
         elif isinstance(args, dict):
             record.args = {
-                key: redact_text(value) if isinstance(value, str) else value
+                key: redact_text(value, for_telemetry=True) if isinstance(value, str) else value
                 for key, value in args.items()
             }
         return True
@@ -76,10 +77,10 @@ class RedactingFormatter(logging.Formatter):
     """Formatter that redacts the rendered line and any traceback."""
 
     def format(self, record: logging.LogRecord) -> str:
-        return redact_text(super().format(record))
+        return redact_text(super().format(record), for_telemetry=True)
 
     def formatException(self, ei: logging._SysExcInfoType) -> str:  # noqa: N802
-        return redact_text(super().formatException(ei))
+        return redact_text(super().formatException(ei), for_telemetry=True)
 
 
 _EXCEPTION_MESSAGE_CAP = 500
@@ -115,12 +116,14 @@ def _redact_sensitive(_logger: object, _name: str, event_dict: EventDict) -> Eve
     if error is not None:
         text = "".join(traceback.format_exception(type(error), error, error.__traceback__))
         event["exception_type"] = type(error).__qualname__
-        event["exception_message"] = redact_text(str(error))[:_EXCEPTION_MESSAGE_CAP]
+        event["exception_message"] = redact_text(str(error), for_telemetry=True)[
+            :_EXCEPTION_MESSAGE_CAP
+        ]
     elif exc_info is True:
         text = "exc_info=True logged outside an active exception"
     else:
         text = str(exc_info)
-    event["exception"] = _cap_traceback(redact_text(text))
+    event["exception"] = _cap_traceback(redact_text(text, for_telemetry=True))
     event.pop("exc_info", None)
     return event
 

@@ -248,8 +248,8 @@ def _redact_jwt(match: re.Match[str]) -> str:
     return _REDACTED if decoded.lstrip().startswith(b"{") else match[0]
 
 
-def redact_text(value: str) -> str:
-    """Redact secrets and sensitive patterns from a string."""
+def redact_text(value: str, *, for_telemetry: bool = False) -> str:
+    """Redact secrets, allowing ambiguous value-only matches in log and trace output."""
     if not value:
         return value
     redacted = value
@@ -257,9 +257,11 @@ def redact_text(value: str) -> str:
         redacted = pattern.sub(replacement, redacted)
     redacted = _PEM_PRIVATE_KEY.sub(_REDACTED, redacted)
     redacted = _AWS_ACCESS_KEY_ID.sub(_REDACTED, redacted)
-    redacted = _JWT.sub(_redact_jwt, redacted)
-    redacted = _AWS_SECRET_ACCESS_KEY.sub(_REDACTED, redacted)
-    redacted = _EXCHANGE_HEX_KEY.sub(_REDACTED, redacted)
+    # Audit metadata also carries hashes and identifiers used by business logic.
+    if for_telemetry:
+        redacted = _JWT.sub(_redact_jwt, redacted)
+        redacted = _AWS_SECRET_ACCESS_KEY.sub(_REDACTED, redacted)
+        redacted = _EXCHANGE_HEX_KEY.sub(_REDACTED, redacted)
     redacted = _PYDANTIC_INPUT_VALUE.sub(rf"\g<head>{_REDACTED}", redacted)
     redacted = _CLI_FLAG.sub(rf"\g<flag>\g<sep>{_REDACTED}", redacted)
     return _sub_credential_kv(redacted)
@@ -288,34 +290,35 @@ def _sub_credential_kv(text: str) -> str:
     return "".join(parts)
 
 
-def redact_value(value: Any) -> Any:
+def redact_value(value: Any, *, for_telemetry: bool = False) -> Any:
     """Recursively redact strings inside mappings and sequences."""
     if isinstance(value, str):
-        return redact_text(value)
+        return redact_text(value, for_telemetry=for_telemetry)
     if isinstance(value, bytes):
-        return redact_text(value.decode("utf-8", errors="surrogateescape")).encode(
+        text = value.decode("utf-8", errors="surrogateescape")
+        return redact_text(text, for_telemetry=for_telemetry).encode(
             "utf-8", errors="surrogateescape"
         )
     if isinstance(value, Mapping):
-        return redact_mapping(dict(value))
+        return redact_mapping(value, for_telemetry=for_telemetry)
     if isinstance(value, list):
-        return [redact_value(item) for item in value]
+        return [redact_value(item, for_telemetry=for_telemetry) for item in value]
     if isinstance(value, tuple):
-        return tuple(redact_value(item) for item in value)
+        return tuple(redact_value(item, for_telemetry=for_telemetry) for item in value)
     return value
 
 
-def redact_mapping(data: Mapping[str, Any]) -> dict[str, Any]:
+def redact_mapping(data: Mapping[str, Any], *, for_telemetry: bool = False) -> dict[str, Any]:
     """Redact mapping values and mask known sensitive keys."""
     result: dict[str, Any] = {}
     for key, raw in data.items():
         if raw and _is_sensitive_key(key, raw):
             result[key] = _REDACTED
         else:
-            result[key] = redact_value(raw)
+            result[key] = redact_value(raw, for_telemetry=for_telemetry)
     return result
 
 
 def redact_for_log(event_dict: dict[str, Any]) -> dict[str, Any]:
     """structlog-compatible processor for centralized log redaction."""
-    return redact_mapping(event_dict)
+    return redact_mapping(event_dict, for_telemetry=True)
