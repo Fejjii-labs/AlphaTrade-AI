@@ -427,6 +427,33 @@ def test_sofien_is_not_blocked_by_the_guest_gate(env: Env) -> None:
     )
 
 
+def test_the_guest_gate_runs_on_websockets_and_refuses_a_guest_token(env: Env) -> None:
+    """The app-wide gate also runs for WebSocket routes (it used to raise a TypeError there,
+    which broke every WebSocket). A guest token is refused before the route accepts; an
+    ordinary user passes the gate and reaches the route."""
+    from starlette.testclient import WebSocketDenialResponse
+
+    origin = {"origin": env.settings.cors_origins[0]}
+    with env.client.websocket_connect(
+        "/agent/voice/realtime", headers={**origin, **env.sofien_headers()}
+    ) as websocket:
+        websocket.send_json({"type": "session.start", "access_token": "x", "conversation_id": "x"})
+        assert websocket.receive_json()["type"] == "session.error"
+    guest = env.headers(env.start_guest())
+    with (
+        pytest.raises(WebSocketDenialResponse) as refused,
+        env.client.websocket_connect("/agent/voice/realtime", headers={**origin, **guest}),
+    ):
+        pass
+    assert refused.value.status_code == 403
+    assert refused.value.json()["error"]["code"] == "guest_sandbox_blocked"
+
+
+def test_the_guest_gate_keeps_the_http_bearer_security_scheme(env: Env) -> None:
+    schemes = env.app.openapi()["components"]["securitySchemes"]
+    assert schemes["HTTPBearer"] == {"type": "http", "scheme": "bearer"}
+
+
 def test_every_registered_route_has_a_reviewed_guest_decision(env: Env) -> None:
     """New routers are closed to guests until reviewed (allowed prefixes are a frozen list)."""
     from fastapi.routing import APIRoute

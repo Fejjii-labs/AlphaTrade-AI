@@ -7,6 +7,7 @@ import uuid
 from typing import Annotated, Any
 
 from fastapi import Depends, Request
+from fastapi.requests import HTTPConnection
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
@@ -27,11 +28,25 @@ from app.core.guest_sandbox import (
 from app.security.tenant import TenantContext
 from app.security.tokens import GUEST_CLAIM, decode_access_token
 
-_bearer = HTTPBearer(auto_error=False)
+
+class _ConnectionBearer(HTTPBearer):
+    """``HTTPBearer`` that also resolves on a WebSocket.
+
+    The gate is an app-wide dependency, so FastAPI runs it for WebSocket routes too. The stock
+    ``HTTPBearer.__call__`` takes a ``Request``, which FastAPI cannot supply in a WebSocket
+    scope, so every WebSocket route failed with a ``TypeError``. ``HTTPConnection`` covers both;
+    the parent only reads the ``Authorization`` header. The scheme name stays ``HTTPBearer``.
+    """
+
+    async def __call__(self, request: HTTPConnection) -> HTTPAuthorizationCredentials | None:
+        return await super().__call__(request)  # type: ignore[arg-type]
+
+
+_bearer = _ConnectionBearer(auto_error=False, scheme_name="HTTPBearer")
 
 
 def guest_sandbox_gate(
-    request: Request,
+    request: HTTPConnection,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
     settings: Settings = Depends(get_settings),
 ) -> None:
@@ -41,6 +56,8 @@ def guest_sandbox_gate(
     ``AuthService.resolve_tenant`` re-checks the marker against the organization row, so a
     guest token without the marker, or a marker on a non-guest org, is refused there. While
     ``guest_demo_agent_enabled`` is off, guest requests that would call a model are refused too.
+    Runs for HTTP and WebSocket routes; a guest token on any WebSocket is refused (fail closed:
+    the only WebSocket routes are paid voice sessions, which a guest may never open).
     """
     if credentials is None or credentials.scheme.lower() != "bearer":
         return
@@ -50,6 +67,8 @@ def guest_sandbox_gate(
         return  # The route's own tenant dependency answers an invalid token.
     if not payload.get(GUEST_CLAIM):
         return
+    if not isinstance(request, Request):  # a WebSocket
+        raise GuestSandboxBlockedError("route_not_available_in_demo")
     if guest_path_blocked(request.method, request.url.path):
         raise GuestSandboxBlockedError("route_not_available_in_demo")
     # Agent off: refused here, before any route dependency, quota check or model call.
