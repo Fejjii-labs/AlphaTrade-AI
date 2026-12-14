@@ -6,6 +6,7 @@ No network: the judge is exercised with an in-process fake provider, the gate in
 from __future__ import annotations
 
 import json
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -44,6 +45,7 @@ from app.decision_judge.judge import (
     judge_response_format,
     parse_judge_output,
 )
+from app.providers import llm as llm_providers
 from app.providers.base import ProviderHealth, ProviderKind, ProviderStatus
 from app.providers.llm import LLMCompletionRequest, LLMCompletionResult
 from app.schemas.model_routing import ModelFallbackPolicy
@@ -675,13 +677,24 @@ def test_decision_judge_builds_its_router_with_fail_closed_true(
     assert seen == [True]
 
 
-def test_cli_live_mode_refuses_the_mock_provider(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("mode", "key", "message"),
+    [
+        ("mock", "", "refuses the mock LLM provider"),
+        ("fallback", "", "requires a non-empty OPENAI_API_KEY"),
+        ("fallback", "  ", "requires a non-empty OPENAI_API_KEY"),
+    ],
+    ids=["mock-provider", "empty-key", "whitespace-key"],
+)
+def test_cli_live_mode_refuses_invalid_provider_config(
+    tmp_path: Path, mode: str, key: str, message: str
+) -> None:
     # cwd is an empty temp dir so no .env is read; the base URL is a dead loopback port.
     env = {
         "PATH": "/usr/bin:/bin",
         "DECISION_JUDGE_LIVE": "1",
-        "PROVIDER_MODE": "mock",
-        "OPENAI_API_KEY": "",
+        "PROVIDER_MODE": mode,
+        "OPENAI_API_KEY": key,
         "OPENAI_BASE_URL": "http://127.0.0.1:9",
     }
     result = subprocess.run(
@@ -692,8 +705,97 @@ def test_cli_live_mode_refuses_the_mock_provider(tmp_path: Path) -> None:
         cwd=tmp_path,
     )
     assert result.returncode != 0
-    assert "refuses the mock LLM provider" in result.stderr, result.stdout + result.stderr
+    assert message in result.stderr, result.stdout + result.stderr
     assert "Live judge:" not in result.stdout
+
+
+@pytest.fixture
+def live_record_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path]:
+    replay = tmp_path / "replay.json"
+    baseline = tmp_path / "baseline.json"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    monkeypatch.setenv("DECISION_JUDGE_LIVE", "1")
+    monkeypatch.setenv("PROVIDER_MODE", "fallback")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("JUDGE_MODEL", "judge-test-model")
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            str(SCRIPT),
+            "--live",
+            "--max-items",
+            "2",
+            "--record",
+            "--replay",
+            str(replay),
+            "--baseline",
+            str(baseline),
+        ],
+    )
+    return replay, baseline
+
+
+def test_cli_live_provider_error_aborts_recording(
+    monkeypatch: pytest.MonkeyPatch,
+    live_record_paths: tuple[Path, Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class FailsOnSecondItem(_FakeLLM):
+        def complete(self, request: LLMCompletionRequest) -> LLMCompletionResult:
+            if self.requests:
+                self.content = None
+            return super().complete(request)
+
+    llm = FailsOnSecondItem(json.dumps(_output()))
+    monkeypatch.setattr(llm_providers, "OpenAILLMProvider", lambda **kwargs: llm)
+
+    with pytest.raises(SystemExit) as exit_info:
+        runpy.run_path(str(SCRIPT), run_name="__main__")
+
+    assert exit_info.value.code == 1
+    assert len(llm.requests) == 2
+    failed_item = load_golden_set(GOLDEN).items[1].id
+    assert f"FAIL live judge for {failed_item}" in capsys.readouterr().err
+    assert all(not path.exists() for path in live_record_paths)
+
+
+def test_cli_live_success_records_model_verdicts(
+    monkeypatch: pytest.MonkeyPatch,
+    live_record_paths: tuple[Path, Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    llm = _FakeLLM(json.dumps(_output()))
+
+    def provider(**kwargs: Any) -> _FakeLLM:
+        assert kwargs == {
+            "api_key": "fake-test-key",
+            "base_url": "http://127.0.0.1:9",
+            "model": "judge-test-model",
+            "fallback": None,
+            "fail_closed": True,
+        }
+        return llm
+
+    monkeypatch.setattr(llm_providers, "OpenAILLMProvider", provider)
+
+    with pytest.raises(SystemExit) as exit_info:
+        runpy.run_path(str(SCRIPT), run_name="__main__")
+
+    assert exit_info.value.code == 0
+    assert capsys.readouterr().out.startswith("Live judge: 2 item(s) with model judge-test-model.")
+    assert [request.model for request in llm.requests] == ["judge-test-model"] * 2
+    replay_path, baseline_path = live_record_paths
+    entries = load_replay(replay_path).entries
+    assert entries.keys() == {item.id for item in load_golden_set(GOLDEN).items[:2]}
+    for entry in entries.values():
+        assert entry.provenance.producer == "model"
+        assert entry.provenance.model == "judge-test-model"
+        assert entry.output.model_dump() == _output()
+    assert not baseline_path.exists()
 
 
 # --- C1: the hard-check item ids are pinned (test and gate) --------------------------------
