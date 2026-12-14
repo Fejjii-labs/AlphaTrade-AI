@@ -7,8 +7,8 @@ and exits 1 on a regression or a stale/missing replay entry. No provider, no net
 
 --reference: grade with the offline reference grader (rules, not a model). No network.
 --live: call the real judge model (Settings.judge_model). Opt-in only: needs --live AND
-        DECISION_JUDGE_LIVE=1 in the environment, a configured non-mock provider, and
-        --max-items. Billed. Never run by tests or by the local CI gate.
+        DECISION_JUDGE_LIVE=1 in the environment, a non-mock provider mode,
+        OPENAI_API_KEY, and --max-items. Billed. Never call the real model in tests or CI.
 --record: write the verdicts of --reference/--live into the replay cache.
 --update-baseline: rewrite the baseline from the current replay metrics (a deliberate change).
         The pinned risk-fail item ids are kept (new ones are added, none are dropped).
@@ -77,20 +77,33 @@ def _grade(golden: GoldenSet, args: argparse.Namespace) -> dict[str, JudgeVerdic
     if os.environ.get(LIVE_ENV) != "1" or not args.max_items or args.max_items < 1:
         raise SystemExit(f"--live needs {LIVE_ENV}=1 and --max-items N (N >= 1).")
     from app.core.config import Settings
-    from app.decision_judge.judge import DecisionJudge
-    from app.providers.factory import resolve_providers
-    from app.providers.llm import MockLLMProvider
+    from app.decision_judge.judge import DecisionJudge, JudgeOutputError, JudgeUnavailableError
+    from app.providers.llm import OpenAILLMProvider
 
     settings = Settings()
-    llm = resolve_providers(settings).llm
-    if isinstance(llm, MockLLMProvider):
+    if settings.provider_mode.strip().lower() == "mock":
         raise SystemExit("--live refuses the mock LLM provider; configure a real provider.")
+    api_key = settings.openai_api_key.strip()
+    if not api_key:
+        raise SystemExit("--live requires a non-empty OPENAI_API_KEY.")
+    llm = OpenAILLMProvider(
+        api_key=api_key,
+        base_url=settings.openai_base_url,
+        model=settings.judge_model,
+        fallback=None,
+        fail_closed=True,
+    )
     judge = DecisionJudge(llm, settings)
     selected = items[: args.max_items]
-    print(f"Live judge: {len(selected)} item(s) with model {settings.judge_model}.")
-    return {
-        item.id: judge.judge(item.record, correlation_id=f"judge:{item.id}") for item in selected
-    }
+    print(f"Live judge: {len(selected)} item(s) with model {settings.judge_model}.", flush=True)
+    verdicts = {}
+    for item in selected:
+        try:
+            verdicts[item.id] = judge.judge(item.record, correlation_id=f"judge:{item.id}")
+        except (JudgeOutputError, JudgeUnavailableError) as exc:
+            print(f"FAIL live judge for {item.id}: {type(exc).__name__}.", file=sys.stderr)
+            raise SystemExit(1) from None
+    return verdicts
 
 
 def _record(golden: GoldenSet, path: Path, verdicts: dict[str, JudgeVerdict]) -> None:
