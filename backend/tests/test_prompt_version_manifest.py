@@ -26,6 +26,8 @@ def _sent_texts() -> dict[str, str]:
     """The system text each prompt id puts on the wire, as the code composes it."""
     from app.agent_capture.model import SYSTEM
     from app.agent_voice import live_protocol, protocol
+    from app.decision_judge.judge import JUDGE_PROMPT_NAME as JUDGE_PROMPT
+    from app.decision_judge.judge import judge_prompt
     from app.interactive_agent.conversation import _SYSTEM
     from app.interactive_agent.document_suggestion import SUGGESTION_PROMPT
     from app.interactive_agent.memory import PROPOSAL_PROMPT
@@ -60,6 +62,8 @@ def _sent_texts() -> dict[str, str]:
             default_registry(ConversationFeatures.all_on())
         ).text,
         CONTROL_PROMPT: load_prompt_record(CONTROL_PROMPT).text,
+        # Sent verbatim as the system message (DecisionJudge.judge).
+        JUDGE_PROMPT: judge_prompt().text,
     }
 
 

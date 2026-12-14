@@ -10,7 +10,7 @@ section in `AGENTS.md`. Claude Code branches use the `claude/` prefix.
 `backend/src/app/core/config.py` (`Settings`) is the single source of truth for model defaults:
 `LLM_MODEL=gpt-6-luna`, `LLM_TIER_A_MODEL=gpt-6.1-sol`, `LLM_TIER_B_MODEL=gpt-6-luna`,
 `AGENT_REASONING_MODEL=gpt-6-astra`, `AGENT_VOICE_REASONING_MODEL=gpt-6.1-sol`,
-`EMBEDDINGS_MODEL=text-embedding-3-small`. `.env.example` mirrors those defaults
+`EMBEDDINGS_MODEL=text-embedding-3-small`, `JUDGE_MODEL=gpt-6.1-sol`. `.env.example` mirrors those defaults
 (`backend/tests/test_model_defaults_consistency.py` enforces it). Docs must not restate a
 different default; dated evidence of what an environment ran at the time must say so.
 

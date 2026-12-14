@@ -18,5 +18,6 @@ alwaysApply: false
 - Backend gate (from `backend/`): `uv run ruff check .` · `uv run ruff format --check .` ·
   `uv run pytest`. Frontend: `npm run lint && npm run typecheck && npm run test && npm run build`.
 - Evaluation harness (deterministic/mock): `evaluate_agent.py`, `evaluate_rag.py`,
-  `evaluate_guardrails.py`. Real-provider evals must be env-guarded and isolated.
+  `evaluate_guardrails.py`, `evaluate_decision_judge.py` (replay gate, `make eval-judge`).
+  Real-provider evals must be env-guarded and isolated.
 - Do not lower coverage of safety, refusal, or approval-gating paths.
