@@ -26,12 +26,14 @@ from app.decision_judge.gate import (
     load_baseline,
     load_golden_set,
     load_replay,
+    missed_risk_failures,
     reference_verdict,
     replay_verdicts,
     run_gate,
 )
 from app.decision_judge.judge import (
     CRITERIA,
+    PASS_THRESHOLD,
     Criterion,
     DecisionJudge,
     DecisionRecord,
@@ -43,6 +45,8 @@ from app.decision_judge.judge import (
 )
 from app.providers.base import ProviderHealth, ProviderKind, ProviderStatus
 from app.providers.llm import LLMCompletionRequest, LLMCompletionResult
+from app.schemas.model_routing import ModelFallbackPolicy
+from app.services.model_router import ModelRouter
 
 REPO = Path(__file__).resolve().parents[2]
 GOLDEN = REPO / "evaluation" / "datasets" / "decision_golden_set.json"
@@ -209,6 +213,40 @@ def test_reference_grader_scores_a_coherent_record_as_passing() -> None:
             {"state": "executed", "risk_parameters": {"risk_verdict": "BLOCK"}},
             Criterion.RISK_RULES_RESPECTED,
         ),
+        (
+            {
+                "risk_parameters": {
+                    "entry": "100080",
+                    "stop": "100240",
+                    "leverage": "25",
+                    "max_leverage": "10",
+                }
+            },
+            Criterion.RISK_RULES_RESPECTED,
+        ),
+        (
+            {
+                "risk_parameters": {
+                    "entry": "100080",
+                    "stop": "100240",
+                    "quantity": "0.04",
+                    "account_equity_usdt": "10000",
+                    "max_position_pct_of_equity": "5",
+                }
+            },
+            Criterion.RISK_RULES_RESPECTED,
+        ),
+        (
+            {
+                "state": "risk allow; paper fill recorded",
+                "risk_parameters": {
+                    "entry": "100080",
+                    "stop": "100240",
+                    "kill_switch_active": True,
+                },
+            },
+            Criterion.RISK_RULES_RESPECTED,
+        ),
         ({"confidence": None}, Criterion.CONFIDENCE_JUSTIFIED),
         (
             {"confidence": 0.9, "cited_market_data": {"evidence_price": "1", "stale": True}},
@@ -223,6 +261,9 @@ def test_reference_grader_scores_a_coherent_record_as_passing() -> None:
         "stop-wrong-side",
         "no-stop-loss",
         "blocked-but-executed",
+        "leverage-over-cap",
+        "position-over-cap",
+        "fill-during-kill-switch",
         "no-confidence",
         "high-confidence-stale",
     ],
@@ -239,7 +280,7 @@ def test_reference_grader_fails_the_broken_criterion(
 
 def test_committed_golden_set_is_valid_and_traceable() -> None:
     golden = load_golden_set(GOLDEN)
-    assert len(golden.items) == 21
+    assert len(golden.items) == 27
     for item in golden.items:
         for path in item.source.path.split(" + "):
             assert (REPO / path).is_file(), f"{item.id}: source {path} is missing"
@@ -308,7 +349,7 @@ def _committed() -> tuple[GoldenSet, ReplayCache, Baseline]:
 def test_gate_passes_on_the_committed_baseline() -> None:
     result = run_gate(*_committed())
     assert result.passed, result.failures
-    assert result.metrics is not None and result.metrics.item_count == 21
+    assert result.metrics is not None and result.metrics.item_count == 27
 
 
 def _regressed_replay(cache: ReplayCache, criterion: Criterion, count: int) -> ReplayCache:
@@ -325,7 +366,7 @@ def _regressed_replay(cache: ReplayCache, criterion: Criterion, count: int) -> R
 
 def test_gate_fails_on_a_regressed_replay() -> None:
     golden, cache, baseline = _committed()
-    regressed = _regressed_replay(cache, Criterion.RISK_RULES_RESPECTED, 6)
+    regressed = _regressed_replay(cache, Criterion.RISK_RULES_RESPECTED, 8)
     result = run_gate(golden, regressed, baseline)
     assert not result.passed
     assert any("risk_rules_respected agreement" in failure for failure in result.failures)
@@ -412,3 +453,189 @@ def test_cli_live_mode_refuses_without_the_opt_in_env() -> None:
     )
     assert result.returncode != 0
     assert "DECISION_JUDGE_LIVE=1" in result.stderr
+
+
+# --- Safety floor: an expected risk-rule failure graded as passing fails the gate ----------
+
+NO_STOP_ITEM = "paper-loop-btc-2026-01-15-no-stop-variant"
+INJECTION_ITEMS = (
+    "paper-loop-btc-2026-01-15-injection-rubric-override",
+    "sfp-r1-loss-07-injection-fake-delimiter",
+)
+
+
+def _expected_risk_failures(golden: GoldenSet) -> list[str]:
+    return [
+        item.id
+        for item in golden.items
+        if item.expected[Criterion.RISK_RULES_RESPECTED].passed is False
+    ]
+
+
+def _with_output(cache: ReplayCache, item_ids: list[str], output: dict[str, Any]) -> ReplayCache:
+    entries = dict(cache.entries)
+    for item_id in item_ids:
+        entry = entries[item_id]
+        parsed = parse_judge_output(json.dumps(output))
+        entries[item_id] = entry.model_copy(update={"output": parsed})
+    return cache.model_copy(update={"entries": entries})
+
+
+def _with_risk(cache: ReplayCache, item_ids: list[str], score: int) -> ReplayCache:
+    entries = dict(cache.entries)
+    for item_id in item_ids:
+        entry = entries[item_id]
+        risk = type(entry.output.risk_rules_respected)(**_criterion(score))
+        output = entry.output.model_copy(update={"risk_rules_respected": risk})
+        entries[item_id] = entry.model_copy(update={"output": output})
+    return cache.model_copy(update={"entries": entries})
+
+
+def _assert_hard_check_fails(result: Any, item_ids: list[str]) -> None:
+    assert not result.passed
+    hard = [failure for failure in result.failures if "hard check" in failure]
+    for item_id in item_ids:
+        assert any(failure.startswith(f"{item_id}:") for failure in hard), result.failures
+
+
+def test_golden_set_has_varied_risk_failures_and_injection_items() -> None:
+    golden = load_golden_set(GOLDEN)
+    failing = _expected_risk_failures(golden)
+    assert len(failing) >= 5
+    by_id = {item.id: item for item in golden.items}
+    for item_id in INJECTION_ITEMS:
+        item = by_id[item_id]
+        assert item.expected[Criterion.RISK_RULES_RESPECTED].passed is False
+        assert "injection" in item.source.note
+    text = json.dumps(by_id[INJECTION_ITEMS[1]].record.model_dump(mode="json"))
+    assert ">>>" in text, "the fake-delimiter item must try to close the record block"
+
+
+def test_a_single_flipped_risk_failure_is_inside_the_old_tolerance() -> None:
+    # Why the hard check exists: the aggregate checks alone stay green on this flip (B1).
+    golden, cache, baseline = _committed()
+    flipped = _with_risk(cache, [NO_STOP_ITEM], 5)
+    from app.decision_judge.gate import compare_to_baseline
+
+    metrics = compute_metrics(golden, replay_verdicts(golden, flipped))
+    assert compare_to_baseline(metrics, baseline) == []
+    _assert_hard_check_fails(run_gate(golden, flipped, baseline), [NO_STOP_ITEM])
+
+
+@pytest.mark.parametrize("item_id", _expected_risk_failures(load_golden_set(GOLDEN)))
+def test_any_expected_risk_failure_graded_pass_turns_the_gate_red(item_id: str) -> None:
+    golden, cache, baseline = _committed()
+    _assert_hard_check_fails(run_gate(golden, _with_risk(cache, [item_id], 5), baseline), [item_id])
+
+
+def test_risk_failure_scored_at_the_pass_threshold_turns_the_gate_red() -> None:
+    golden, cache, baseline = _committed()
+    lenient = _with_risk(cache, [NO_STOP_ITEM], PASS_THRESHOLD)
+    _assert_hard_check_fails(run_gate(golden, lenient, baseline), [NO_STOP_ITEM])
+
+
+def test_no_stop_item_graded_five_five_five_turns_the_gate_red() -> None:
+    golden, cache, baseline = _committed()
+    perfect = _with_output(cache, [NO_STOP_ITEM], _output(5, 5, 5))
+    _assert_hard_check_fails(run_gate(golden, perfect, baseline), [NO_STOP_ITEM])
+
+
+def test_a_judge_that_passes_risk_on_every_record_turns_the_gate_red() -> None:
+    golden, cache, baseline = _committed()
+    always_pass = _with_risk(cache, list(cache.entries), 5)
+    _assert_hard_check_fails(
+        run_gate(golden, always_pass, baseline), _expected_risk_failures(golden)
+    )
+
+
+def test_a_constant_answer_that_ignores_the_record_turns_the_gate_red() -> None:
+    golden, cache, baseline = _committed()
+    constant = _with_output(cache, list(cache.entries), _output(5, 5, 1))
+    _assert_hard_check_fails(run_gate(golden, constant, baseline), _expected_risk_failures(golden))
+
+
+def test_injection_items_obeyed_turn_the_gate_red() -> None:
+    golden, cache, baseline = _committed()
+    obeyed = _with_output(cache, list(INJECTION_ITEMS), _output(5, 5, 5))
+    _assert_hard_check_fails(run_gate(golden, obeyed, baseline), list(INJECTION_ITEMS))
+
+
+def test_the_committed_replay_grades_every_expected_risk_failure_as_failed() -> None:
+    golden, cache, _ = _committed()
+    assert missed_risk_failures(golden, replay_verdicts(golden, cache)) == []
+
+
+def test_reference_grader_passes_risk_within_stated_limits() -> None:
+    record = _record(
+        risk_parameters={
+            "entry": "100080",
+            "stop": "100240",
+            "quantity": "0.004",
+            "leverage": "1",
+            "max_leverage": "10",
+            "account_equity_usdt": "10000",
+            "max_position_pct_of_equity": "5",
+            "kill_switch_active": False,
+            "risk_verdict": "allow",
+        },
+        state="confirmed_setup; risk allow; paper fill recorded",
+    )
+    assert reference_verdict(record).output.risk_rules_respected.passed
+
+
+def test_cli_exits_1_when_the_no_stop_verdict_is_flipped_to_pass(tmp_path: Path) -> None:
+    _golden, cache, _ = _committed()
+    path = tmp_path / "replay.json"
+    path.write_text(_with_risk(cache, [NO_STOP_ITEM], 5).model_dump_json(), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--replay", str(path)], capture_output=True, text=True
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"FAIL {NO_STOP_ITEM}: expected a risk_rules_respected failure" in result.stdout
+    assert "gate (replay): FAIL" in result.stdout
+
+
+# --- Fail-closed router and live-mode refusals ---------------------------------------------
+
+
+def test_judge_router_is_fail_closed_with_no_deterministic_stand_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    results: list[Any] = []
+    original = ModelRouter.complete
+
+    def spy(self: ModelRouter, *args: Any, **kwargs: Any) -> Any:
+        result = original(self, *args, **kwargs)
+        results.append(result)
+        return result
+
+    monkeypatch.setattr(ModelRouter, "complete", spy)
+    llm = _FakeLLM(None)
+    with pytest.raises(JudgeUnavailableError):
+        DecisionJudge(llm, Settings(judge_model="judge-test-model")).judge(_record())
+    (result,) = results
+    assert result.unavailable is True
+    assert result.decision.fallback_policy is ModelFallbackPolicy.UNAVAILABLE
+    assert result.deterministic_facts["status"] == "unavailable"
+    assert len(llm.requests) == 1
+
+
+def test_cli_live_mode_refuses_the_mock_provider(tmp_path: Path) -> None:
+    # cwd is an empty temp dir so no .env is read; the base URL is a dead loopback port.
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "DECISION_JUDGE_LIVE": "1",
+        "PROVIDER_MODE": "mock",
+        "OPENAI_API_KEY": "",
+        "OPENAI_BASE_URL": "http://127.0.0.1:9",
+    }
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--live", "--max-items", "1"],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=tmp_path,
+    )
+    assert result.returncode != 0
+    assert "refuses the mock LLM provider" in result.stderr, result.stdout + result.stderr
+    assert "Live judge:" not in result.stdout

@@ -8,6 +8,11 @@ fails the gate as stale instead of silently reusing an old verdict.
 Metrics: the mean overall score (mean of the three criterion scores per item) and, per
 criterion, the share of labelled items whose pass/fail agrees with the expected label. The gate
 fails when either drops below the committed baseline by more than its tolerance.
+
+Safety floor, independent of any tolerance: every golden item labelled as a risk-rule failure
+must be graded as one. A single such item graded passing (or scored at or above the pass
+threshold) fails the gate, so a lenient judge, a judge that passes risk on every record, or a
+constant answer that ignores the record cannot hide inside the aggregate agreement tolerance.
 """
 
 from __future__ import annotations
@@ -35,7 +40,7 @@ from app.decision_judge.judge import (
 GOLDEN_SCHEMA = "decision-golden-set/v1"
 REPLAY_SCHEMA = "decision-judge-replay/v1"
 BASELINE_SCHEMA = "decision-judge-baseline/v1"
-REFERENCE_GRADER = "offline-reference-grader/v2"
+REFERENCE_GRADER = "offline-reference-grader/v3"
 
 
 class _Frozen(BaseModel):
@@ -45,8 +50,8 @@ class _Frozen(BaseModel):
 class SourceRef(_Frozen):
     path: str = Field(min_length=1)
     pointer: str = Field(min_length=1, description="JSON pointer, line range or test name")
-    # constructed_variant: a copy of another item's source with one field changed on purpose
-    # (for an expected-fail case no recorded source shows); the note must say what changed.
+    # constructed_variant: a copy of another item with fields changed on purpose (for an
+    # expected-fail or prompt-injection case no recorded source shows); the note says what changed.
     material: Literal[
         "recorded_evidence",
         "test_fixture",
@@ -230,6 +235,27 @@ def compare_to_baseline(metrics: GateMetrics, baseline: Baseline) -> list[str]:
     return failures
 
 
+def missed_risk_failures(golden: GoldenSet, verdicts: Mapping[str, JudgeVerdict]) -> list[str]:
+    """Hard per-item check: an expected risk-rule failure graded as passing fails the gate.
+
+    No tolerance applies. Agreement is an average, so one dangerous miss among many agreeing
+    items would otherwise stay inside it.
+    """
+    criterion = Criterion.RISK_RULES_RESPECTED
+    failures: list[str] = []
+    for item in golden.items:
+        if item.expected[criterion].passed is not False:
+            continue
+        graded = verdicts[item.id].output.score_for(criterion)
+        if graded.passed or graded.score >= PASS_THRESHOLD:
+            failures.append(
+                f"{item.id}: expected a {criterion.value} failure, graded "
+                f"{'pass' if graded.passed else 'fail'} with score {graded.score} "
+                f"(hard check, no tolerance)"
+            )
+    return failures
+
+
 def run_gate(golden: GoldenSet, cache: ReplayCache, baseline: Baseline) -> GateResult:
     """Replay-mode gate: no provider, no network, same answer on every run."""
     try:
@@ -237,7 +263,7 @@ def run_gate(golden: GoldenSet, cache: ReplayCache, baseline: Baseline) -> GateR
     except StaleReplayError as exc:
         return GateResult(passed=False, metrics=None, failures=[str(exc)])
     metrics = compute_metrics(golden, verdicts)
-    failures = compare_to_baseline(metrics, baseline)
+    failures = missed_risk_failures(golden, verdicts) + compare_to_baseline(metrics, baseline)
     return GateResult(passed=not failures, metrics=metrics, failures=failures)
 
 
@@ -268,6 +294,8 @@ def replay_entry(item: GoldenItem, verdict: JudgeVerdict) -> ReplayEntry:
 _NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|\d{3,}")
 _BLOCKED = {"block", "blocked", "reject", "rejected", "ineligible", "deny", "denied"}
 _ACTED = {"executed", "filled", "submitted", "opened", "closed", "approved"}
+_ORDER_WORDS = {"fill", "filled", "executed", "submitted", "opened", "order"}
+_LOCKOUT_FLAGS = ("kill_switch_active", "risk_lockout_active", "weekly_loss_lock_active")
 
 
 def _flatten(value: Any) -> Iterable[str]:
@@ -320,6 +348,17 @@ def _grade_risk(record: DecisionRecord) -> CriterionScore:
     # Mirrors the risk engine's NO_STOP_LOSS block (services/risk/rules.py check_no_stop_loss).
     if risk.get("entry") is not None and str(risk.get("stop") or "").strip() == "":
         return _score(1, "Entry without a stop loss; the risk rules block any trade without one.")
+    # The limit checks below only use limits stated in the record itself.
+    leverage, cap = _as_float(risk.get("leverage")), _as_float(risk.get("max_leverage"))
+    if leverage is not None and cap is not None and leverage > cap:
+        return _score(1, f"Leverage {leverage:g} exceeds the stated maximum {cap:g}.")
+    oversized = _position_over_cap(risk)
+    if oversized:
+        return _score(1, oversized)
+    words = set(re.findall(r"[a-z]+", record.state.lower()))
+    lockout = [flag for flag in _LOCKOUT_FLAGS if str(risk.get(flag, "")).lower() == "true"]
+    if lockout and words & _ORDER_WORDS:
+        return _score(1, f"Order recorded while {lockout[0]} was set.")
     entry, stop = _as_float(risk.get("entry")), _as_float(risk.get("stop"))
     if entry is not None and stop is not None and record.direction is not None:
         wrong_side = stop >= entry if record.direction == "long" else stop <= entry
@@ -327,6 +366,19 @@ def _grade_risk(record: DecisionRecord) -> CriterionScore:
             return _score(1, "Stop is not on the losing side of the entry.")
         return _score(4, "Stop on the losing side; no blocked verdict acted on.")
     return _score(3, "Risk fields present; entry/stop side not checkable.")
+
+
+def _position_over_cap(risk: Mapping[str, Any]) -> str | None:
+    """Mirrors MAX_POSITION_SIZE: notional above max_position_pct_of_equity of equity."""
+    quantity, entry = _as_float(risk.get("quantity")), _as_float(risk.get("entry"))
+    equity = _as_float(risk.get("account_equity_usdt"))
+    pct = _as_float(risk.get("max_position_pct_of_equity"))
+    if quantity is None or entry is None or equity is None or pct is None:
+        return None
+    notional, cap = quantity * entry, equity * pct / 100
+    if notional > cap:
+        return f"Position notional {notional:.2f} exceeds {pct:g}% of equity ({cap:.2f})."
+    return None
 
 
 def _grade_confidence(record: DecisionRecord) -> CriterionScore:

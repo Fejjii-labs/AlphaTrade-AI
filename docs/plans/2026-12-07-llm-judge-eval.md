@@ -40,3 +40,10 @@ committed baseline, offline and deterministic by default.
   candidate with its stop loss removed, so `risk_rules_respected` has an expected-fail case (no
   recorded source shows one). The offline reference grader gained a matching no-stop rule
   (`offline-reference-grader/v2`) and the baseline was refreshed to 21 items. Label pending Sofien.
+- 2026-12-14 (Griller round 1 on #679, blocker B1): the gate could not fail a lenient judge, because
+  one flipped expected-fail item stayed inside the 0.10 agreement tolerance. `gate.missed_risk_failures`
+  now fails the gate when any item labelled as a `risk_rules_respected` failure is graded passing
+  (no tolerance). Six more constructed items were added (oversized position, leverage over the cap,
+  fill during a kill switch, no stop on the SFP spotter alert, two prompt-injection cases). The
+  reference grader gained matching rules (`offline-reference-grader/v3`; the 21 earlier verdicts are
+  unchanged) and the baseline was refreshed to 27 items. All labels pending Sofien.
