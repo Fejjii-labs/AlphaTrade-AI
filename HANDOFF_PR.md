@@ -1,5 +1,55 @@
 ## Handoff
 
+### Branch `claude/fix-main-153`: the 153 pre-existing full-backend failures on `main` (local only, not pushed)
+
+Based on `main` `993198de`. The failures are listed in `main-failed.txt` and the run is `r5-full.log` (CI `backend-full`, postgres:16). All 153 reproduced locally: 153 failed, 231 passed across the 18 files. After the fix, the same 18 files give **384 passed, 0 failed**.
+
+There are no migration changes: Alembic order is correct. `execution_receipts` is created in `4f0a2c9b71e8`, an ancestor of both `b7guestdemo001` and `c2guestcleanup001`, and there is a single head (`c8weekreview001`). Nothing here touches staging. The migration copy in `c2guestcleanup001` is unchanged, and `test_migration_sql_is_the_fixed_copy_of_the_module` still passes.
+
+| # | Symptom (count) | Root cause | Fix | Commit |
+|---|---|---|---|---|
+| 1 | `relation "execution_receipts" does not exist` (103) | Not a migration problem. The `Base.metadata` `after_create` hook (`install_historical_immutability`) calls `install_guest_sandbox_delete_guard`, which created `trg_execution_receipts_guest_sandbox_reassign` unconditionally. The narrow `postgres_persistence` template has `organizations` but no `execution_receipts`. | The lenient `create_all` path now creates reassign triggers only on parents that exist. `install_statements()` with no arguments (the migration copy) is unchanged. | `d62c79ce` |
+| 2 | `column "is_guest_sandbox" of relation "organizations" does not exist` (2) | `test_manual_demo_migration` and `test_trendpulse_screening_migration` upgrade to an older revision, then seed through shared ORM fixtures. `Organization.is_guest_sandbox` has a client default, so the ORM INSERT names a column the older schema lacks. It is not the same root cause as #1. | New `tests/support/tenancy_rows.py` inserts `(id, name)` only, and server defaults fill the rest (non-guest). Used by `phase7_postgres.seed_phase7_tenancy` and `experiment_fixtures.World`. | `e94d7eb4` |
+| 3 | `GuestSandboxBlockedError` (34) + 3 related assertion/IndexError failures in `test_blofin_demo_snapshot_worker.py` (40 total in the file) | The guard is right. `sync` and the manual mirror call `ensure_not_guest_organization` first (#608). A bare `MagicMock()` session returns a truthy mock from `scalar()`, so the guard fails closed. The `SimpleNamespace` session in `_fresh_internal_cycle` has no `scalar`. | Test doubles now answer only the `is_guest_sandbox` lookup with `False`. The guard is unchanged and still covered on a real DB by `test_guest_demo.py::test_exchange_services_refuse_a_guest_organization`. | `cf62647b` |
+| 4 | `HTTPBearer.__call__() missing ... 'request'` (4) | This is a production bug too: every WebSocket route failed. `guest_sandbox_gate` is an app-wide dependency (`FastAPI(dependencies=...)`), so it also runs on WebSocket routes. It took a `Request` and `Depends(HTTPBearer)`, which FastAPI cannot supply in a WebSocket scope. | The gate and the bearer take `HTTPConnection`, and the bearer subclass keeps `scheme_name="HTTPBearer"`, so OpenAPI is unchanged. A guest token on any WebSocket is refused (fail closed). New tests in `test_guest_demo.py`. | `b6c7fe32` |
+| 5 | `test_fresh_start_purge` (2) | `telegram_conversation_state` (#670) is not classified in `scripts/fresh_start_purge.py`. | Classified as **PURGE**: owner-chat memory whose turns can cite erased trades. Update dedupe stays in the kept `telegram_activation_inbound_cursors`. **Owner decision:** flip it to KEEP if Sofien wants chat memory kept. | `6321fd4e` |
+| 6 | `test_guest_cleanup_trigger_exemption_postgres` downgrade (1): `telegram alert rows exist` | `c6telegramalert001` downgrade refuses while `kind='alert'` rows exist, and the guest seed now contains sample alerts. | The test deletes the alert rows first (the migration's documented step). The table is dropped by `c4` in the same downgrade anyway. The migration guard is unchanged. | `49f1bdd4` |
+| 7 | `test_pr237_migration_aware_rollback` (1): `No module named app.core.guest_sandbox` | The rollback overlay copies the current `quota_service.py` into the reviewed-base tree, and it now imports `app.core.guest_sandbox`. | `QUOTA_COMPATIBILITY` also ships `src/app/core/guest_sandbox.py`, which needs only `app.core.errors` at import time. | `49f1bdd4` |
+
+Total: 103 + 2 + 40 + 4 + 2 + 1 + 1 = 153.
+
+#### Checks (targeted, `Full-Backend: false`)
+
+These ran on a disposable PostgreSQL **16.2** (pgserver binary, port 55531, schema `alphatrade_test`). It used the same env names as `ci.yml` `backend-full`, all set to `postgresql+psycopg://alphatrade:alphatrade@localhost:55531/alphatrade_test`: `AT028_POSTGRES_URL`, `EXPERIMENT_TEST_POSTGRES_URL`, `BLOFIN_ACTIVITY_TEST_POSTGRES_URL`, `PR237_ROLLBACK_POSTGRES_URL`. Run from `backend/`:
+
+```sh
+uv run --no-sync pytest -o addopts= --timeout=300 --timeout-method=thread -rfE <the 18 files of main-failed.txt>   # before: 153 failed, 231 passed; after: 384 passed
+uv run --no-sync pytest ... <11 cause-1 files>                         # 169 passed
+uv run --no-sync pytest ... tests/test_blofin_demo_snapshot_worker.py   # 115 passed
+uv run --no-sync pytest ... tests/test_agent_realtime_routes_postgres.py # 5 passed
+uv run --no-sync pytest ... tests/test_manual_demo_migration.py tests/test_trendpulse_screening_migration.py  # 6 passed
+uv run --no-sync pytest ... tests/test_guest_cleanup_trigger_exemption_postgres.py  # 18 passed
+uv run --no-sync pytest ... tests/test_pr237_migration_aware_rollback.py           # 2 passed
+uv run --no-sync pytest ... tests/test_fresh_start_purge.py                          # 69 passed
+uv run --no-sync pytest ... tests/test_guest_demo.py                                 # 86 passed (2 new)
+uv run --no-sync pytest ... <238 neighbouring files, 12 serial chunks of 20>         # 4099 passed, 0 failed, 0 skipped
+uv run --no-sync ruff check <changed files> && uv run --no-sync ruff format --check <changed files>   # clean
+uv run --no-sync mypy                                                                 # no issues, 78 files
+```
+
+The neighbouring files are every test file that imports or uses `experiment_fixtures`, `phase7_postgres`, `postgres_persistence`, `guest_sandbox_delete_guard`, `historical_immutability`, `security.guest`, `agent_voice`, `websocket_connect`, `blofin_sync_service`, `BloFinDemoManualMirror`, `fresh_start_purge` or `create_app(`, minus the 18 files above.
+
+Local environment notes. These are not code issues, but they explain false failures seen along the way:
+
+- The Postgres server timezone must be UTC, as in the CI container. With a CET server, 4 `agent_capture`/`agent_realtime_persistence` tests compare `+01:00` with `Z` and fail.
+- Never run two pytest processes against the same server: both use worker id `master`. One process's session cleanup drops `at_tpl_master_*` and can leave `alphatrade_test` dropped for the other.
+
+#### Not done / next
+
+- I did not run the full 11k suite locally. CI `backend-full` is the gate (`Full-Backend: true` once it is green).
+- Not pushed and no PR. `src/app/security/guest.py` and `guest_sandbox_delete_guard.py` are not on the hot-file list, and there are no migration, lockfile or CI changes.
+- Latent, not fixed: in the PR237 rollback package, `organization_is_guest` would raise on the old `Organization` model, which has no `is_guest_sandbox` attribute. That happens only on the quota-block path, which the boot probe does not exercise. Decide whether that rollback package is still a supported target.
+
 ### PR #706: judge follow-ups (pending)
 
 Branch `claude/judge-followups`, PR #706, based on `main` `1d034ee7` (the merged LLM judge, #679). `origin/main` at `69ea67bf` (squash-merged #682, Langfuse tracing) is merged in with a merge commit (task-authorized; no rebase, no force). The merge and the #682 follow-up below are committed locally only, **not pushed**.
@@ -90,6 +140,13 @@ uv run --no-sync mypy tests/test_langfuse_tracing.py  # no issues in 1 source fi
 ```
 
 From the repo root: `make eval-judge`: `Decision judge gate (replay): PASS`.
+
+The neighbouring files are every test file that imports or uses `experiment_fixtures`, `phase7_postgres`, `postgres_persistence`, `guest_sandbox_delete_guard`, `historical_immutability`, `security.guest`, `agent_voice`, `websocket_connect`, `blofin_sync_service`, `BloFinDemoManualMirror`, `fresh_start_purge` or `create_app(`, minus the 18 files above.
+
+Local environment notes. These are not code issues, but they explain false failures seen along the way:
+
+- The Postgres server timezone must be UTC, as in the CI container. With a CET server, 4 `agent_capture`/`agent_realtime_persistence` tests compare `+01:00` with `Z` and fail.
+- Never run two pytest processes against the same server: both use worker id `master`. One process's session cleanup drops `at_tpl_master_*` and can leave `alphatrade_test` dropped for the other.
 
 #### Not done / next
 
