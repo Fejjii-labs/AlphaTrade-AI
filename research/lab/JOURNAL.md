@@ -524,3 +524,34 @@ Holdout: not run (did not pass dev)
 Note: Close to the estimate (+36R) and under the bar. The window was read from the dev hour table, so even a pass would have been weak. Costs BTC and TAO; no reason to try other windows (that would be a sweep).
 
 (Holdout trials so far: 1, passed 1. Dev trials: 68 = 52 distinct candidates; 42 on dev v2.)
+
+## 2026-12-13 Nightly loop: two-part setup filters on top of the Nested limit entry, on dev v2 (`ceb1939b66e6`, config `70c8b0e23495`)
+Pre-registered and pushed before any run (`PREREG_setups_on_limit_2026-12-13.md`, commit `b9d4868b` on
+`claude/research-loop-2026-12-13`). Dev v2 rebuilt from the public archive (the build printed
+`ceb1939b66e6`); companions rebuilt (`0482c9fc6b34`, `6f09cac1c2ff`). Owner ideas from the app: none
+(export: 0), so no idea links or outcomes. No harness change. N = 3, all used. The holdout was opened
+once on 12 Dec for `limit-skip-zec-hype`, so no coin filter or refinement of it was pre-registered.
+Selection, stated before the runs: no single setup group without a coin name loses the 22.2R a skip
+must remove on top of the limit entry, so 12 setup filters and their 66 pairs were scored on dev
+(exact for skip filters) and three pairs with a setup reason were chosen. Their dev passes were
+expected by construction; the holdout was the test.
+
+## 2026-12-13 limit-skip-n3-vol-top-quartile (010769fc052b)
+Hypothesis: see candidates/limit-skip-n3-vol-top-quartile.json (Nested resting limit + skip Nested N3 + skip 1h volatility above the 75th percentile or unknown)
+Dev: +0.058 R per trade [-0.003, +0.118], periods better 2/2, passed yes; trades 791->449, +45.6R (year 1 +28.8, year 2 +16.9), max drawdown 37.5R -> 18.7R; BTC +12.6R, ETH -1.1R, TAO -4.7R, ZEC +26.6R, HYPE +12.3R
+Holdout: +0.065 R per trade [+0.013, +0.116], periods better 4/4 (2020 +7.1R, 2021 +21.1R, 2022 +24.0R, 2023-01..10 +11.1R), passed yes; trades 980->592, net -173.4R -> -110.1R, max drawdown 174.2R -> 123.7R; BTC +22.9R, ETH +19.4R, ZEC +21.0R. Holdout data rebuilt tonight in a new folder (set `481647ac3bc4`, entry detail `86271704a271`, refused `9471904bc3e1`, counts and fingerprints only).
+Note: Passes both bars, spread evenly over the three holdout coins, so not a hidden ZEC skip. It removes 40% of the trades (the volatility filter alone 299 of 980), and the holdout candidate still loses 0.112R per trade. 2 holdout trials at the time of this run.
+
+## 2026-12-13 limit-skip-n3-stop-over-4pct (36851d8da85e)
+Hypothesis: see candidates/limit-skip-n3-stop-over-4pct.json (Nested resting limit + skip Nested N3 + skip stops more than 4% away)
+Dev: +0.055 R per trade [+0.012, +0.097], periods better 2/2, passed yes; trades 791->612, +43.4R (year 1 +16.4, year 2 +27.0), max drawdown 37.5R -> 22.8R; BTC +13.9R, ETH +1.0R, TAO -0.8R, ZEC +17.0R, HYPE +12.3R
+Holdout: +0.035 R per trade [-0.005, +0.074], periods better 2/4 (2020 -7.4R, 2021 +20.9R, 2022 +20.5R, 2023-01..10 -0.1R), passed no; trades 980->757, net -173.4R -> -139.6R; BTC +24.3R, ETH +6.8R, ZEC +2.7R; D-line -8.5R.
+Note: Failed the holdout. The 4% threshold was read from the dev stop bands (the weakest reason of the three, said so before the run); out of sample the far-stop skip cost D-line and gained nothing in 2020 or 2023. It stays failed; no other threshold should be tried for it.
+
+## 2026-12-13 limit-skip-30m-n1h-trend (9e8ac66d6751)
+Hypothesis: see candidates/limit-skip-30m-n1h-trend.json (Nested resting limit + skip Nested 30m + Nested 1h only with the 4h trend)
+Dev: +0.050 R per trade [-0.005, +0.106], periods better 2/2, passed yes (on the bar); trades 791->503, +39.8R (year 1 +17.4, year 2 +22.5), max drawdown 37.5R -> 22.3R; BTC -3.2R, ETH +0.9R, TAO +9.5R, ZEC +20.5R, HYPE +12.1R
+Holdout: +0.064 R per trade [+0.018, +0.111], periods better 4/4 (2020 +21.6R, 2021 +17.3R, 2022 +16.0R, 2023-01..10 +8.3R), passed yes; trades 980->637, net -173.4R -> -110.2R, max drawdown 174.2R -> 118.0R; BTC +29.1R, ETH +31.1R, ZEC +2.9R; Nested 30m +40.5R (skipped), Nested 1h +10.2R, Nested 15m +12.4R (limit only).
+Note: The strongest lead so far for BTC and ETH: on the holdout almost all of its gain is on those two coins, and every year improved by a similar amount. On dev it cost BTC 3.2R, so the two data sets disagree on BTC. The holdout candidate still loses 0.112R per trade. 4 holdout trials at the time of this run, about 0.10 false passes expected by luck; the pairs were chosen from 78 combinations on dev, which flatters dev but not the holdout.
+
+(Holdout trials so far: 4, passed 3. Dev trials: 71 = 55 distinct candidates; 45 on dev v2.)

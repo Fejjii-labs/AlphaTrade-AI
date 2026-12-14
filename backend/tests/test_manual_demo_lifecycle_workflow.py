@@ -8,6 +8,7 @@ import httpx
 import pytest
 from sqlalchemy import func, select, text
 
+from app.core.config import Settings
 from app.core.errors import NotFoundError, TradingPolicyError
 from app.db.models import (
     AccountRiskAccountingState,
@@ -23,6 +24,7 @@ from app.interactive_agent.contracts import AgentTurnRequest
 from app.interactive_agent.manual_demo_selection import manual_selectors
 from app.interactive_agent.recorded_trade import read_recorded_trade
 from app.interactive_agent.service import InteractiveAgentService
+from app.observability import tracing
 from app.schemas.common import JournalTradeStatus
 from app.schemas.manual_demo import ManualDemoHistoryFilter, ManualDemoPreviewRequest
 from app.security.tenant import TenantContext
@@ -37,6 +39,55 @@ from tests.test_manual_demo_reconciliation import LIVE_TIME, LIVE_TS, _service, 
 from tests.test_manual_demo_reconciliation import native as native
 
 pytestmark = requires_postgres
+
+
+@pytest.mark.parametrize("enabled", [True, False], ids=["tracing-on", "tracing-off"])
+def test_native_receipt_integrity_with_and_without_tracing(native, monkeypatch, enabled):
+    memory = pytest.importorskip("opentelemetry.sdk.trace.export.in_memory_span_exporter")
+    exporter = memory.InMemorySpanExporter()
+    monkeypatch.setenv("LANGFUSE_ENABLED", str(enabled))
+    settings = Settings(
+        _env_file=None,
+        langfuse_host="http://localhost:3100",
+        langfuse_public_key="test-public",
+        langfuse_secret_key="test-secret",
+    )
+    world, changes = native
+    uid = "0123456789abcdef" * 2
+    changes["response"]["/api/v1/user/query-apikey"] = {"readOnly": 0, "uid": uid}
+    tracing.shutdown_tracing()
+    try:
+        assert tracing.configure_tracing(settings, exporter=exporter) is enabled
+        with tracing.trace_span("test.manual_demo_receipt") as span:
+            _, result = _submit(native)
+            with world[0]() as session:
+                receipt = session.scalars(
+                    select(AuditLog).where(
+                        AuditLog.resource_id == str(result.command_id),
+                        AuditLog.redacted_metadata["operation"].as_string()
+                        == "manual_demo_native_order_receipt",
+                    )
+                ).one()
+                facts = dict(receipt.redacted_metadata)
+                facts.pop("operation")
+                digest = facts.pop("receipt_hash")
+                assert len(digest) == 64 and digest == canonical_sha256(facts)
+                assert facts["native_account_uid"] == uid
+                tracing.set_span_attributes(
+                    span, {"receipt_hash": digest, "native_account_uid": uid}
+                )
+
+                verified = ManualDemoHistoryService(session).get(world[1], result.command_id)
+                assert verified.evidence.venue_order_id == result.venue_order_id == "28697026"
+        spans = exporter.get_finished_spans()
+        if enabled:
+            (exported,) = spans
+            assert exported.attributes["receipt_hash"] == "***REDACTED***"
+            assert exported.attributes["native_account_uid"] == "***REDACTED***"
+        else:
+            assert spans == ()
+    finally:
+        tracing.shutdown_tracing()
 
 
 def two_attempts(native):

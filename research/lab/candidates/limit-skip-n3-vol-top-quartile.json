@@ -1,0 +1,7 @@
+{
+  "id": "limit-skip-n3-vol-top-quartile",
+  "hypothesis": "Nested enters with the resting limit at the signal close, Nested N3 setups are not taken (the only stage that lost on dev in both years, while N4 and later made money) and no trade is taken when the last 1h volatility is in the top quarter of its past month or unknown, the band that lost on dev overall (it lost in year 1 and made money in year 2); the limit keeps its fee saving on the trades that remain.",
+  "limit_entry": {"price": "signal_close", "until": "signal_expiry", "families": ["nested"]},
+  "skip": {"stages": ["N3"]},
+  "filters": {"vol_pct": {"min": 0, "max": 75}}
+}

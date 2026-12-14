@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import gc
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -994,6 +995,8 @@ async def test_large_saved_note_lookup_reaches_playback(live_ledger, monkeypatch
     session.provider_id = "live_fixture"
     await caption(session, "input", "u1", "What are my saved BTC risk rules?", 0, 900)
     await caption(session, "output", "a1", "Checking that now.", 1000, 1200)
+    # Reclaim cycles from earlier tests before starting the delegation deadline.
+    gc.collect()
     await delegate(session, sent, "lookup", 950)
     result = next(event["result"] for event in sent if event["type"] == "turn.result")
     assert "saved BTC rules say" in result["reply"]

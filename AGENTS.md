@@ -27,6 +27,23 @@ After any push that follows a review comment or a merge from `main`, re-run the
 full backend gate locally before you rely on CI.
 All trading, secrets, and git safety rules in `.cursor/rules/` still apply.
 
+## LLM tracing (Langfuse, optional)
+
+Agent turns, model and embedding calls, and tool calls emit OpenTelemetry spans to a
+self-hosted Langfuse only when `LANGFUSE_ENABLED=true` (default off; see
+`docs/observability.md`). Route every new model call through `ModelRouter` so it is
+traced and costed. Never put secrets, user/org/account ids or balances on span
+attributes. Prompt and completion text export requires `ENVIRONMENT=local` and
+`LANGFUSE_EXPORT_PROMPT_TEXT=true` (default `false`). Use HTTPS for non-loopback
+collectors. Shutdown waits up to `LANGFUSE_SHUTDOWN_TIMEOUT_SECONDS` (default 3).
+Install with
+`uv sync --extra dev --extra tracing`; local Langfuse via `make langfuse-up`; tests via
+`make test-tracing` (in-memory exporter, no network). Without the `tracing` extra,
+`tests/test_langfuse_tracing.py` skips as a whole, so a passing run there proves nothing.
+Tracing helpers fail open: a Langfuse/OTLP client error is logged as a warning and never
+raises into, or changes the result of, the traced code (pinned by the fail-open tests in that
+file). Never point `LANGFUSE_HOST` at Langfuse Cloud.
+
 Decision-record judge gate (`docs/evaluation.md#decision-record-judge`): `make eval-judge`
 runs it offline in replay mode, and `scripts/ci-local.sh` runs it too. Never run its `--live`
 mode in tests or CI; it is billed and needs `DECISION_JUDGE_LIVE=1`. A change to
