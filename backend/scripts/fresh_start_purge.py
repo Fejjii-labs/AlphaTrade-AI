@@ -370,6 +370,9 @@ def classification_errors(
     missing = sorted(set(PURGE_TABLES) - live)
     if missing:
         errors.append(f"PURGE tables missing from database: {missing}")
+    for queue in OUTBOUND_QUEUE_TABLES:
+        if queue not in PURGE_TABLES:
+            errors.append(f"outbound queue {queue} must be PURGE (emptied with the trades)")
     for child, parent in sorted(set(fk_edges)):
         if parent in PURGE_TABLES and child not in PURGE_TABLES:
             errors.append(f"KEEP/unclassified table {child} references PURGE table {parent}")
@@ -482,11 +485,163 @@ def same_day_risk_errors(counts: Mapping[str, int], *, allow: bool) -> list[str]
 
 
 _OVERRIDE_RISK = " (override: --allow-same-day-risk-reset)"
+_OVERRIDE_ORDERS = " (override: --allow-resting-venue-orders)"
+_OVERRIDE_PROCESSES = " (override: --allow-running-processes)"
 
 SAME_DAY_RESET_BANNER = (
     "!!! --allow-same-day-risk-reset: today's paper loss, daily lock and breaker state "
     "will be WIPED. The paper bot gets a fresh daily allowance for the rest of the UTC "
     "day. The demo risk ledger is still carried. !!!"
+)
+
+
+# ---------------------------------------------------------------- running processes
+
+# A heartbeat or lease this fresh means the process is (or was seconds ago) alive. The
+# stale windows the app itself uses are 90 s (worker heartbeat, watcher) and 30 to 90 s
+# (leases); 120 s covers them with margin.
+LIVENESS_WINDOW_SECONDS = 120
+_FRESH = f"now() - interval '{LIVENESS_WINDOW_SECONDS} seconds'"
+
+# (label, table it reads, count of live signals). The API writes no heartbeat; its
+# connection pool shows up as another session of this database role.
+LIVENESS_CHECKS: tuple[tuple[str, str, str], ...] = (
+    (
+        "trading worker / exit monitor / watcher heartbeat",
+        "controlled_runtime_status",
+        "SELECT count(*) FROM controlled_runtime_status WHERE component IN "
+        f"('paper_worker', 'paper_exit_monitor', 'watcher') AND heartbeat_at > {_FRESH}",
+    ),
+    (
+        "Telegram runtime lease or heartbeat",
+        "controlled_runtime_status",
+        "SELECT count(*) FROM controlled_runtime_status WHERE component = 'telegram' "
+        f"AND (lease_expires_at > now() OR heartbeat_at > {_FRESH})",
+    ),
+    (
+        "paper worker runtime state",
+        "worker_runtime_state",
+        f"SELECT count(*) FROM worker_runtime_state WHERE heartbeat_at > {_FRESH}",
+    ),
+    (
+        "watcher worker lease",
+        "watcher_worker_leases",
+        "SELECT count(*) FROM watcher_worker_leases "
+        "WHERE owner_id IS NOT NULL AND expires_at > now()",
+    ),
+    (
+        "watcher heartbeat",
+        "watcher_heartbeats",
+        f"SELECT count(*) FROM watcher_heartbeats WHERE last_beat_at > {_FRESH}",
+    ),
+    (
+        "Binance REST coordinator lease",
+        "binance_rest_coordination",
+        "SELECT count(*) FROM binance_rest_coordination "
+        "WHERE lease_owner <> '' AND lease_expires_at > now()",
+    ),
+    (
+        "legacy scan worker heartbeat",
+        "worker_heartbeats",
+        f"SELECT count(*) FROM worker_heartbeats WHERE last_beat_at > {_FRESH}",
+    ),
+)
+
+OTHER_SESSIONS_LABEL = "other sessions of this database role (API, workers, shells)"
+OTHER_SESSIONS_SQL = (
+    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+    "AND pid <> pg_backend_pid() AND usename = current_user "
+    "AND backend_type = 'client backend'"
+)
+
+
+def liveness_errors(counts: Mapping[str, int], *, allow: bool) -> list[str]:
+    if allow:
+        return []
+    return [
+        f"{label}: {n} live; stop the API and workers or pass --allow-running-processes"
+        for label, n in counts.items()
+        if n
+    ]
+
+
+RUNNING_PROCESSES_BANNER = (
+    "!!! --allow-running-processes: a live API or worker can send a queued Telegram "
+    "alert from memory or write new trade rows while the reset runs. !!!"
+)
+
+# ---------------------------------------------------------------- resting venue orders
+
+# Orders the database still shows as live or resting on BloFin. Stop, OCO and TP/SL algo
+# orders are not stored as rows (the exit code reads them from the venue), so the latest
+# demo snapshot still showing a position is the signal for those. ``ACKNOWLEDGED`` with
+# nothing remaining is a filled order; ``SEND_ATTEMPTED`` is a normal sent effect.
+RESTING_ORDER_CHECKS: dict[str, str] = {
+    "orders": (
+        "SELECT count(*) FROM orders t "
+        "WHERE upper(t.status::text) IN ('PENDING', 'OPEN', 'PARTIALLY_FILLED')"
+    ),
+    "exchange_orders": (
+        "SELECT count(*) FROM exchange_orders t WHERE lower(t.status) "
+        "IN ('live', 'partially_filled', 'submitted', 'new', 'open', 'pending')"
+    ),
+    "execution_projections": (
+        "SELECT count(*) FROM execution_projections t WHERE t.state IN ('SUBMITTING', "
+        "'PARTIALLY_FILLED', 'RECONCILIATION_REQUIRED', 'ABSENCE_PENDING', "
+        "'RESUBMIT_AUTHORIZED', 'OPERATOR_HOLD') "
+        "OR (t.state = 'ACKNOWLEDGED' AND t.remaining_quantity > 0)"
+    ),
+    "venue_submit_effects": (
+        "SELECT count(*) FROM venue_submit_effects t WHERE t.state IN "
+        "('CREATED', 'LEASED', 'DISPATCH_AUTHORIZED', 'SEND_AMBIGUOUS', 'RECONCILING')"
+    ),
+    "telegram_trade_instructions": (
+        "SELECT count(*) FROM telegram_trade_instructions t WHERE t.state IN "
+        "('armed', 'triggered') AND (t.venue_algo_id IS NOT NULL "
+        "OR (t.plan::jsonb ->> 'route') = 'venue')"
+    ),
+    "blofin_demo_sync_snapshots": (
+        "SELECT count(*) FROM (SELECT DISTINCT ON (s.organization_id, s.user_id) "
+        "s.organization_id, s.position_count FROM blofin_demo_sync_snapshots s "
+        "ORDER BY s.organization_id, s.user_id, s.synced_at DESC, s.id DESC) t "
+        "WHERE t.position_count > 0"
+    ),
+}
+# These rows carry no organization id: they cannot be guest-scoped (no guest seed
+# writes them).
+_UNSCOPED_ORDER_TABLES = frozenset({"execution_projections", "venue_submit_effects"})
+
+
+def resting_orders_sql(table: str, *, guest: bool | None = None) -> str:
+    if table not in RESTING_ORDER_CHECKS:
+        raise PurgeRefusedError(f"not a venue order table: {table!r}")
+    if table in _UNSCOPED_ORDER_TABLES:
+        guest = None
+    head, _, condition = RESTING_ORDER_CHECKS[table].rpartition(" WHERE ")
+    return f"{head} WHERE ({condition}){_scope(guest)}"
+
+
+def resting_order_errors(counts: Mapping[str, int], *, allow: bool) -> list[str]:
+    if allow:
+        return []
+    return [
+        f"{t} shows {n} live or resting venue order(s)/position(s); cancel or close them "
+        "on BloFin demo, or pass --allow-resting-venue-orders"
+        for t, n in counts.items()
+        if n
+    ]
+
+
+# ---------------------------------------------------------------- outbound queues
+
+# Every durable queue that can still deliver a Telegram alert or notification about a
+# trade. They must be PURGE so they are emptied by the same TRUNCATE as the trades they
+# describe. In-memory send queues (``services/safety_alerts.py``) live only while a
+# process runs: the running-process guard covers them.
+OUTBOUND_QUEUE_TABLES: tuple[str, ...] = (
+    "telegram_security_outbox",
+    "telegram_paper_notifications",
+    "paper_validation_alerts",
 )
 
 
@@ -638,6 +793,27 @@ def purge_transaction(
             + (" ".join(f"{t}={n}" for t, n in risk_counts.items()) or "none tracked")
             + (_OVERRIDE_RISK if options.allow_same_day_risk_reset else "")
         )
+        guards["resting_venue_orders"] = order_counts = {
+            t: _scalar(conn, resting_orders_sql(t, guest=scope))
+            for t in RESTING_ORDER_CHECKS
+            if t in live
+        }
+        out(
+            "live or resting venue orders (database only): "
+            + (" ".join(f"{t}={n}" for t, n in order_counts.items()) or "none tracked")
+            + (_OVERRIDE_ORDERS if options.allow_resting_venue_orders else "")
+        )
+        liveness: dict[str, int] = {}
+        for label, table, sql in LIVENESS_CHECKS:
+            if table in live:
+                liveness[label] = liveness.get(label, 0) + _scalar(conn, sql)
+        liveness[OTHER_SESSIONS_LABEL] = _scalar(conn, OTHER_SESSIONS_SQL)
+        guards["running_processes"] = liveness
+        out(
+            f"running processes (fresh within {LIVENESS_WINDOW_SECONDS}s): "
+            + " ".join(f"[{label}]={n}" for label, n in liveness.items())
+            + (_OVERRIDE_PROCESSES if options.allow_running_processes else "")
+        )
         if "account_risk_accounting_states" in live:
             loss, baseline, locked = conn.execute(text(CARRY_REPORT_SQL)).one()
             out(
@@ -661,6 +837,8 @@ def purge_transaction(
             return PurgeOutcome(1 if errors else 0, errors, guards)
         errors += open_position_errors(open_counts, allow=options.allow_open_positions)
         errors += same_day_risk_errors(risk_counts, allow=options.allow_same_day_risk_reset)
+        errors += resting_order_errors(order_counts, allow=options.allow_resting_venue_orders)
+        errors += liveness_errors(liveness, allow=options.allow_running_processes)
         if errors:
             for e in errors:
                 out(f"REFUSED: {e}")
@@ -668,15 +846,17 @@ def purge_transaction(
             return PurgeOutcome(2, errors, guards)
         if options.allow_same_day_risk_reset and any(risk_counts.values()):
             out(SAME_DAY_RESET_BANNER)
+        if options.allow_running_processes and any(liveness.values()):
+            out(RUNNING_PROCESSES_BANNER)
         conn.execute(text(truncate_sql(purge)))
-        exposure_clear = not any(open_counts.values())
+        exposure_clear = not any(open_counts.values()) and not any(order_counts.values())
         if "account_risk_accounting_states" in rewrite:
             for sql in carry_sql(release_actual_exposure=exposure_clear):
                 conn.execute(text(sql))
             if not exposure_clear:
                 out(
-                    "WARNING: open positions were overridden; the demo ledger keeps their "
-                    "exposure charged (actual_notional) until it is reconciled by hand"
+                    "WARNING: open positions or resting orders were overridden; the demo ledger "
+                    "keeps their exposure charged (actual_notional) until reconciled by hand"
                 )
         after = _counts(conn, purge + keep + rewrite)
         problems = count_errors(before, after, keep + rewrite)
@@ -742,6 +922,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="with --execute, wipe today's paper loss/lock/breaker state (printed loudly)",
     )
+    parser.add_argument(
+        "--allow-resting-venue-orders",
+        action="store_true",
+        help="with --execute, truncate even if the database shows live/resting venue orders",
+    )
+    parser.add_argument(
+        "--allow-running-processes",
+        action="store_true",
+        help="with --execute, run while a worker/runtime/API looks alive (printed loudly)",
+    )
     args = parser.parse_args(argv)
     if args.execute and args.confirm != CONFIRM_TOKEN:
         print(f"REFUSED: --execute requires --confirm {CONFIRM_TOKEN}")
@@ -750,9 +940,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         execute=args.execute,
         allow_open_positions=args.allow_open_positions,
         allow_same_day_risk_reset=args.allow_same_day_risk_reset,
+        allow_resting_venue_orders=args.allow_resting_venue_orders,
+        allow_running_processes=args.allow_running_processes,
     )
     if options.allow_same_day_risk_reset:
         print(SAME_DAY_RESET_BANNER)
+    if options.allow_running_processes:
+        print(RUNNING_PROCESSES_BANNER)
     try:
         return run(options)
     except PurgeRefusedError as exc:

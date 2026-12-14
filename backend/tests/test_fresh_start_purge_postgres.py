@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.db.models import (
     AccountRiskAccountingState,
     AccountSafetyEpoch,
+    BloFinDemoSyncSnapshot,
     BotRiskSettings,
     DailyRiskState,
     ExecutionAccount,
@@ -31,6 +32,11 @@ from app.db.models import (
     User,
 )
 from app.db.risk_policy import RiskPolicyBreakerInterval, RiskPolicyBreakerState
+from app.db.runtime_status import ControlledRuntimeStatusRow
+from app.db.telegram_paper_agent import TelegramPaperNotificationRow
+from app.db.telegram_security import TelegramOutboxRow
+from app.db.telegram_trade_instructions import TelegramTradeInstructionRow
+from app.persistence.telegram_postgres import PostgresTelegramSecurityStore
 from app.schemas.common import PositionStatus, TradeDirection
 from app.services.demo_risk_v2 import demo_v2_claim_refusal
 from app.services.risk_policy.equity_stop import evaluate_equity_stop
@@ -360,3 +366,179 @@ def test_guest_sandbox_losses_never_block(world: World) -> None:
         session.commit()
     outcome, lines = world.purge()
     assert outcome.code == 0, lines
+
+
+# ---------------------------------------------------------------- part 2: processes, queues
+
+
+def _runtime_row(world: World, component: str, **fields: Any) -> None:
+    with world.factory() as session:
+        session.add(ControlledRuntimeStatusRow(component=component, **fields))
+        session.commit()
+
+
+@pytest.mark.parametrize(
+    ("component", "fields"),
+    [
+        ("paper_worker", {"heartbeat_at": "fresh"}),
+        ("watcher", {"heartbeat_at": "fresh"}),
+        # A stale heartbeat but an unexpired Telegram runtime lease: still live.
+        ("telegram", {"heartbeat_at": "stale", "lease_expires_at": "future"}),
+    ],
+)
+def test_a_live_worker_or_runtime_refuses_the_purge(
+    world: World, component: str, fields: dict[str, str]
+) -> None:
+    now = datetime.now(UTC)
+    values = {
+        "fresh": now,
+        "stale": now - timedelta(minutes=10),
+        "future": now + timedelta(seconds=30),
+    }
+    _runtime_row(world, component, **{k: values[v] for k, v in fields.items()})
+    _, dry_lines = world.dry_run()
+    assert any(line.startswith("running processes") for line in dry_lines)
+    refused, lines = world.purge()
+    assert refused.code == 2
+    assert any("--allow-running-processes" in line for line in lines)
+    outcome, lines = world.purge(allow_running_processes=True)
+    assert outcome.code == 0, lines
+    assert purge.RUNNING_PROCESSES_BANNER in lines
+
+
+def test_stale_heartbeats_and_expired_leases_do_not_refuse(world: World) -> None:
+    old = datetime.now(UTC) - timedelta(minutes=10)
+    _runtime_row(world, "paper_worker", heartbeat_at=old)
+    _runtime_row(world, "telegram", heartbeat_at=old, lease_expires_at=old)
+    # API alert cooldown rows are not liveness.
+    _runtime_row(world, "paper_worker_alert", heartbeat_at=datetime.now(UTC))
+    outcome, lines = world.purge()
+    assert outcome.code == 0, lines
+
+
+def test_another_session_of_the_role_refuses(world: World) -> None:
+    """The API has no heartbeat: its open pool connection is the signal."""
+
+    with world.engine.connect() as api_pool:
+        api_pool.execute(text("SELECT 1"))
+        refused, _ = world.purge()
+        assert refused.code == 2
+        assert refused.guards["running_processes"][purge.OTHER_SESSIONS_LABEL] >= 1
+
+
+def test_outbound_queues_are_emptied_in_the_same_transaction(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    with world.factory() as session:
+        session.add(
+            TelegramOutboxRow(
+                outbox_id=uuid4(),
+                organization_id=world.org,
+                user_id=world.user,
+                bot_id="bot",
+                chat_id="42",
+                idempotency_key="notify:old-trade",
+                kind="NOTIFY",
+                text="Your ETH trade closed at a loss.",
+                state="PENDING",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.add(
+            TelegramPaperNotificationRow(
+                intent_id=uuid4(),
+                identity_hash="a" * 64,
+                organization_id=world.org,
+                user_id=world.user,
+                account_id=world.account,
+                kind="JOURNAL_OUTCOME",
+                resource_type="journal_trade",
+                resource_id=uuid4(),
+                content_hash="b" * 64,
+                telegram_revision_id=uuid4(),
+                text="Your ETH trade closed at a loss.",
+                created_at=now,
+            )
+        )
+        session.commit()
+
+    # A failed verification rolls back everything: the alert is not wiped on its own.
+    monkeypatch.setattr(purge, "count_errors", lambda *a, **k: ["forced failure"])
+    failed, _ = world.purge()
+    assert failed.code == 3
+    assert world.count("telegram_security_outbox") == 1
+    monkeypatch.undo()
+
+    outcome, lines = world.purge()
+    assert outcome.code == 0, lines
+    for table in purge.OUTBOUND_QUEUE_TABLES:
+        assert world.count(table) == 0
+    # The delivery worker's own claim query finds nothing left to send.
+    store = PostgresTelegramSecurityStore(world.factory)
+    claimed = store.claim_outbox_batch(
+        now=now, limit=10, lease_owner="test", lease_for=timedelta(seconds=30)
+    )
+    assert claimed == []
+
+
+# ---------------------------------------------------------------- part 2: resting orders
+
+
+def _snapshot(world: World, *, positions: int, at: datetime) -> None:
+    with world.factory() as session:
+        session.add(
+            BloFinDemoSyncSnapshot(
+                organization_id=world.org,
+                user_id=world.user,
+                synced_at=at,
+                exchange_mode="paper_exchange_demo",
+                position_count=positions,
+            )
+        )
+        session.commit()
+
+
+def test_latest_demo_snapshot_with_a_position_refuses(world: World) -> None:
+    now = datetime.now(UTC)
+    _snapshot(world, positions=0, at=now - timedelta(hours=1))
+    _snapshot(world, positions=1, at=now)
+    refused, lines = world.purge()
+    assert refused.code == 2
+    assert refused.guards["resting_venue_orders"]["blofin_demo_sync_snapshots"] == 1
+    assert any("--allow-resting-venue-orders" in line for line in lines)
+    outcome, lines = world.purge(allow_resting_venue_orders=True)
+    assert outcome.code == 0, lines
+
+
+def test_an_older_snapshot_with_a_position_does_not_refuse(world: World) -> None:
+    now = datetime.now(UTC)
+    _snapshot(world, positions=2, at=now - timedelta(hours=1))
+    _snapshot(world, positions=0, at=now)
+    outcome, lines = world.purge()
+    assert outcome.code == 0, lines
+
+
+def test_an_armed_venue_trigger_refuses(world: World) -> None:
+    now = datetime.now(UTC)
+    with world.factory() as session:
+        session.add(
+            TelegramTradeInstructionRow(
+                organization_id=world.org,
+                user_id=world.user,
+                bot_id="bot",
+                telegram_update_id=7,
+                received_at=now,
+                raw_text="long ETH @3180 sl 3120",
+                parser="grammar",
+                outcome="instruction",
+                state="armed",
+                venue_algo_id="algo-1",
+                latency_ms={},
+            )
+        )
+        session.commit()
+    refused, _ = world.purge()
+    assert refused.code == 2
+    assert refused.guards["resting_venue_orders"]["telegram_trade_instructions"] == 1

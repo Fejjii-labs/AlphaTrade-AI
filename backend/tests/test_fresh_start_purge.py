@@ -277,3 +277,61 @@ def test_missing_env_refuses_without_connecting(monkeypatch, capsys) -> None:  #
     monkeypatch.delenv(purge.URL_ENV, raising=False)
     assert purge.main([]) == 2
     assert "REFUSED" in capsys.readouterr().out
+
+
+def test_new_override_flags_are_passed_and_running_processes_is_loud(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    called: list[object] = []
+    monkeypatch.setattr(purge, "run", lambda options: called.append(options) or 0)
+    argv = [
+        "--execute",
+        "--confirm",
+        purge.CONFIRM_TOKEN,
+        "--allow-resting-venue-orders",
+        "--allow-running-processes",
+    ]
+    assert purge.main(argv) == 0
+    assert called == [
+        purge.PurgeOptions(
+            execute=True, allow_resting_venue_orders=True, allow_running_processes=True
+        )
+    ]
+    assert purge.RUNNING_PROCESSES_BANNER in capsys.readouterr().out
+
+
+def test_outbound_queues_are_purge_and_moving_one_fails_the_guard(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    for queue in purge.OUTBOUND_QUEUE_TABLES:
+        assert purge.dispositions_of(queue) == ["PURGE"]
+    keep = dict(purge.KEEP_TABLES, telegram_security_outbox="moved by mistake")
+    purge_tables = {k: v for k, v in purge.PURGE_TABLES.items() if k != "telegram_security_outbox"}
+    monkeypatch.setattr(purge, "PURGE_TABLES", purge_tables)
+    monkeypatch.setattr(purge, "KEEP_TABLES", keep)
+    monkeypatch.setitem(purge.DISPOSITIONS, "PURGE", purge_tables)
+    monkeypatch.setitem(purge.DISPOSITIONS, "KEEP", keep)
+    errors = purge.classification_errors(list(purge.classified()), [])
+    assert any("outbound queue telegram_security_outbox must be PURGE" in e for e in errors)
+
+
+def test_liveness_and_order_guards_refuse_unless_allowed() -> None:
+    (error,) = purge.liveness_errors({"watcher heartbeat": 1, "x": 0}, allow=False)
+    assert "--allow-running-processes" in error
+    assert purge.liveness_errors({"watcher heartbeat": 1}, allow=True) == []
+    (error,) = purge.resting_order_errors({"orders": 3}, allow=False)
+    assert "--allow-resting-venue-orders" in error
+    assert purge.resting_order_errors({"orders": 3}, allow=True) == []
+
+
+def test_every_guard_reads_a_classified_table() -> None:
+    tables = {table for _, table, _ in purge.LIVENESS_CHECKS}
+    tables |= set(purge.RESTING_ORDER_CHECKS) | set(purge.SAME_DAY_RISK_CHECKS)
+    assert tables <= purge.classified()
+    for table in purge.RESTING_ORDER_CHECKS:
+        assert purge.dispositions_of(table) == ["PURGE"]
+
+
+def test_resting_order_sql_is_guest_scoped_where_rows_have_an_org() -> None:
+    scoped = purge.resting_orders_sql("blofin_demo_sync_snapshots", guest=False)
+    assert scoped.endswith("WHERE (t.position_count > 0) AND NOT " + purge._GUEST_ROW)
+    unscoped = purge.resting_orders_sql("execution_projections", guest=False)
+    assert purge._GUEST_ROW not in unscoped
+    with pytest.raises(purge.PurgeRefusedError):
+        purge.resting_orders_sql("users")
