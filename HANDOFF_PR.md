@@ -1,5 +1,54 @@
 ## Handoff
 
+### Branch `claude/fresh-start-safety`: fresh-start purge safety + Telegram memory (local only, not pushed)
+
+Based on `f216a6f1` (main `993198de` + draft PR #709). Approved by Sofien on 2026-12-14. No push, no PR, no staging access, no purge run against any real database. Telegram, BloFin and the model are fakes in every test.
+
+| Part | Commit | What changed |
+|---|---|---|
+| 1 Risk carry-over | `11903d22` | New **CARRY** disposition. `account_risk_accounting_states` is no longer truncated: in the same transaction, reservations of wiped commands are released, while today's `actual_daily_loss`/`demo_loss_utc_date`, the demo equity-stop baseline/trip day, `daily_locked` and slot counts are kept. These are the columns `demo_v2_claim_refusal` and `enforce_demo_equity_stop` read. `account_safety_epochs` → KEEP. Paper breaker state and `daily_risk_states` are recomputed from the wiped trade tables, so they can't be carried faithfully: `--execute` refuses on a same-day loss/lock/trip/open breaker window unless `--allow-same-day-risk-reset` is given. New seam: `purge_transaction(conn, PurgeOptions)`. |
+| 2 Processes, queues, orders | `d4cc6583` | Refuses while any heartbeat or lease is fresh (<120 s): paper worker, exit monitor, watcher, Telegram runtime lease, worker runtime state, watcher leases/heartbeats, Binance lease, legacy worker. Also refuses while another session of the DB role is connected; the API writes no heartbeat, so its pool is the signal. Override: `--allow-running-processes`. Outbox, notifications and `paper_validation_alerts` must be PURGE (guard) and are truncated in the same transaction; the in-memory safety-alert sender only lives in a running process, which the process guard covers. Resting venue orders (DB only): resting `orders`/`exchange_orders`, live `execution_projections`, in-flight `venue_submit_effects`, armed Telegram venue triggers, and a latest `blofin_demo_sync_snapshots` row with a position. Override: `--allow-resting-venue-orders`. |
+| 3 CI classification | `725c6734` | `tests/test_fresh_start_purge_migration_classification.py` (focused CI on any migration/models change, no DB). Every metadata table, plus every table the Alembic chain creates at head (static walk), must be in exactly one disposition with a one-line reason. A Postgres test upgrades to head and runs the script's guard. `SOFT_REFERENCES` in the script, plus a Postgres integration test: no kept row has a dangling FK; the surviving soft references are exactly the documented ones. |
+| 4 Telegram memory | `2f8c7282` | D: `telegram_update_replay_ledger` (KEEP), claimed before any effect on both paths, 7-day age prune in leased runtime housekeeping, backfill, uniqueness cutover. Save race: `version` + row lock + atomic pending consume. C: typed server-side `trade_ids`, read-time validation, owner binding, purge SANITIZE. |
+| Docs | `00553b37` | `AGENTS.md`, `CLAUDE.md`, `docs/telegram_conversation.md`, script docstring. |
+
+**New flags:** `--allow-resting-venue-orders`, `--allow-same-day-risk-reset`, `--allow-running-processes` (the last two print a banner). The existing `--allow-open-positions` is unchanged.
+
+**Migrations (additive except one constraint swap):** `c9tgreplay001` (ledger + backfill; drops `uq_telegram_trade_instructions_update` for a plain index, marked `destructive-ok`, downgrade refuses on duplicate update ids), `c10tgmemory001` (`telegram_conversation_state.version`, `.user_id`). Head: `c10tgmemory001`. The deviation from the spec's three migrations is that version and owner share one migration.
+
+**Soft references kept by decision (dangling after a purge):** `sfp_spotter_decisions.setup_id`/`candidate_id`, `audit_logs.resource_id`, `telegram_security_action_nonces.resource_id`, `telegram_security_authorization_intents.resource_id`, `experiment_samples.source_record_id`, plus JSON ids in `agent_saved_entries.sources`, `conversation_messages.payload`, `strategy_conversation_proposals.context_refs` and `strategy_lifecycle_events.evidence_snapshot`. In `telegram_activation_send_ledger`, a re-created alert with the same deterministic outbox key is **suppressed** as already sent.
+
+#### Checks (targeted, `Full-Backend: false`, disposable PostgreSQL 16.2 on 127.0.0.1:55611, TZ=UTC)
+
+```sh
+uv run --no-sync pytest -o addopts= tests/test_fresh_start_purge.py tests/test_fresh_start_purge_postgres.py tests/test_fresh_start_purge_migration_classification.py   # 104 passed (before part 4)
+uv run --no-sync pytest -o addopts= tests/test_telegram_conversation.py tests/test_telegram_conversation_guards.py tests/test_telegram_trade_instructions_inbound.py         # 162 passed
+uv run --no-sync pytest -o addopts= <10 other telegram conversation/control/instruction files>                                                                           # 380 passed
+uv run --no-sync pytest -o addopts= tests/test_telegram_update_replay.py                                                                                                  # 22 passed
+uv run --no-sync pytest -o addopts= <store/alerts/card PG, migration_safety, 3 purge files, replay migration, 5 runtime neighbours>                                       # 249 passed
+uv run --no-sync pytest -o addopts= <all 50+ tests/*migration*|*alembic* files> tests/test_paper_worker_supervisor.py tests/test_frontier_remediation.py                    # 119 passed, 5 skipped (env names)
+same 5 skipped files with EXPERIMENT_/BLOFIN_ACTIVITY_/KNOWLEDGE_POSTGRES_URL set                                                                                          # 9 passed
+uv run --no-sync ruff check . && uv run --no-sync ruff format --check .   # clean
+uv run --no-sync mypy                                                    # no issues, 79 files
+```
+
+Mutants (applied, run, restored): router skips the ledger, legacy claims after its effects, whole-array save, consume ignores revision, sanitize keeps legacy turns. All were KILLED.
+
+#### Not done / open decisions for Sofien
+
+- Not run locally: the full backend suite (CI `backend-full` is the gate), `PR237_ROLLBACK_POSTGRES_URL` tests.
+- `c9tgreplay001` preflight **fails the upgrade** if a Telegram instruction from the last 7 days can't be attributed to exactly one chat. Check staging before deploying (read-only count), or decide to relax it.
+- The unique `(bot_id, telegram_update_id)` constraint is dropped (spec cutover). Keeping it as defence-in-depth would be fully additive.
+- Paper same-day risk is refused, not rebased. A rebase (carrying the equity distance across the wipe) is possible but duplicates risk logic in the script.
+- `--allow-open-positions` / `--allow-resting-venue-orders` keep `actual_notional` charged in the carried ledger until it is reconciled by hand.
+- Existing chat memory is dropped on deploy: legacy rows have no owner and legacy turns have no `trade_ids`.
+- Under the current full reset, trade-linked turns never survive (expected). Keeping open trades through a reset is a separate decision.
+- Journal-trade refs are checked by organization only; instruction refs by organization and owner.
+- The script's sanitize SQL and the app resolver implement the same rule separately (the script has no app imports).
+- `run_backend_focused.py` doesn't select `tests/test_fresh_start_purge*.py` on a change to `backend/scripts/fresh_start_purge.py` alone. The migration-named classification test does run on every schema change.
+- 8 pre-existing mypy errors in `telegram_conversation/` (outside the strict set) are untouched.
+
+
 ### Branch `claude/fix-main-153`: the 153 pre-existing full-backend failures on `main` (local only, not pushed)
 
 Based on `main` `993198de`. The failures are listed in `main-failed.txt` and the run is `r5-full.log` (CI `backend-full`, postgres:16). All 153 reproduced locally: 153 failed, 231 passed across the 18 files. After the fix, the same 18 files give **384 passed, 0 failed**.
