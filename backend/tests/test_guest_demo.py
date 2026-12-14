@@ -10,6 +10,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -18,6 +19,10 @@ from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.agent_voice import live_socket
+from app.agent_voice.config import VoiceLimits, VoiceUnavailableError
+from app.agent_voice.live_config import LiveLimits
+from app.api.routes import agent_voice
 from app.core.config import Settings
 from app.core.errors import AuthError
 from app.core.exchange_demo_access import ensure_demo_account_organization
@@ -32,6 +37,7 @@ from app.core.guest_sandbox import (
 )
 from app.db.base import Base
 from app.db.models import (
+    Conversation,
     Document,
     JournalTrade,
     Membership,
@@ -61,6 +67,8 @@ from app.services.guest_demo_service import (
     delete_sandboxes,
 )
 from app.workers.guest_demo_cleanup import purge_guest_vectors, sweep_expired
+from tests.test_agent_live_integration import live_limits as live_limits
+from tests.test_agent_realtime_protocol import voice_limits as voice_limits
 
 PASSWORD = "SecurePass123!"
 SOFIEN_ORG = uuid.UUID("00000000-0000-0000-0000-00000000aa01")
@@ -452,6 +460,81 @@ def test_the_guest_gate_runs_on_websockets_and_refuses_a_guest_token(env: Env) -
 def test_the_guest_gate_keeps_the_http_bearer_security_scheme(env: Env) -> None:
     schemes = env.app.openapi()["components"]["securitySchemes"]
     assert schemes["HTTPBearer"] == {"type": "http", "scheme": "bearer"}
+
+
+@pytest.mark.parametrize("transport", ["live", "realtime"])
+@pytest.mark.parametrize("guest", [True, False], ids=["guest", "member"])
+def test_voice_websocket_admits_only_members_from_start_message(
+    env: Env,
+    monkeypatch: pytest.MonkeyPatch,
+    live_limits: LiveLimits,
+    voice_limits: VoiceLimits,
+    transport: str,
+    guest: bool,
+) -> None:
+    if guest:
+        body = env.start_guest()
+        token = body["tokens"]["access_token"]
+        organization_id = uuid.UUID(body["organization"]["id"])
+        user_id = uuid.UUID(body["user"]["id"])
+    else:
+        token = env.sofien_headers()["Authorization"].split()[1]
+        organization_id, user_id = SOFIEN_ORG, SOFIEN_USER
+
+    with env.factory.begin() as session:
+        if guest:
+            quota = session.scalar(
+                select(OrganizationQuota).where(
+                    OrganizationQuota.organization_id == organization_id
+                )
+            )
+            assert quota is not None
+            quota.monthly_token_limit = 1_000_000
+        conversation = Conversation(organization_id=organization_id, user_id=user_id)
+        session.add(conversation)
+        session.flush()
+        conversation_id = str(conversation.id)
+
+    # Give either tenant a matching voice budget so configuration cannot decide admission.
+    settings = env.settings.model_copy(update={"agent_live_enabled": True})
+    route: ModuleType
+    limits: LiveLimits | VoiceLimits
+    if transport == "live":
+        route = live_socket
+        limits = live_limits.model_copy(update={"organization_id": str(organization_id)})
+        monkeypatch.setattr(route, "load_live_limits", lambda _: limits)
+    else:
+        route = agent_voice
+        limits = voice_limits.model_copy(update={"organization_id": str(organization_id)})
+        monkeypatch.setattr(route, "load_limits", lambda _: limits)
+
+    provider_attempts: list[None] = []
+
+    def stop_before_provider(**_: object) -> None:
+        provider_attempts.append(None)
+        raise VoiceUnavailableError("test_voice_admitted")
+
+    monkeypatch.setattr(route, "get_settings", lambda: settings)
+    monkeypatch.setattr(route, "get_session_factory", lambda: env.factory)
+    monkeypatch.setattr(route, "AsyncOpenAI", stop_before_provider)
+
+    with env.client.websocket_connect(
+        f"/agent/voice/{transport}", headers={"origin": settings.cors_origins[0]}
+    ) as websocket:
+        websocket.send_json(
+            {
+                "type": "session.start",
+                "access_token": token,
+                "conversation_id": conversation_id,
+            }
+        )
+        event = websocket.receive_json()
+
+    assert len(provider_attempts) == (0 if guest else 1)
+    assert event == {
+        "type": "session.error",
+        "reason": "voice_session_unavailable" if guest else "test_voice_admitted",
+    }
 
 
 def test_every_registered_route_has_a_reviewed_guest_decision(env: Env) -> None:
