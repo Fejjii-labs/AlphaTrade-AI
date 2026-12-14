@@ -31,6 +31,7 @@ from typing import Any
 import structlog
 from pydantic import ValidationError
 
+from app.observability.tracing import mark_error, trace_span, traced
 from app.telegram_conversation.aliases import canonicalize, coins_named
 from app.telegram_conversation.brain import (
     ConversationBrain,
@@ -181,6 +182,7 @@ class ConversationRouter:
 
     # ------------------------------------------------------------ brain
 
+    @traced("agent.telegram.turn", "agent")
     def _brain_turn(
         self,
         *,
@@ -269,7 +271,10 @@ class ConversationRouter:
                 approved=pending is not None and is_affirmative(current),
             )
             try:
-                result = spec.handler(ctx, args)
+                with trace_span("telegram.intent", observation_type="tool") as span:
+                    result = spec.handler(ctx, args)
+                    if result.failed:
+                        mark_error(span, code="telegram_intent_failed")
             except Exception:
                 logger.error("telegram_conversation_handler_failed", exc_info=True)
                 return self._say("Something went wrong on my side. Nothing was changed.")
@@ -323,7 +328,10 @@ class ConversationRouter:
         plans: list[IntentOutcome] = []
         for spec, args in specs:  # phase 1: check every step against the owner's words
             try:
-                checked = spec.handler(ctx, args)
+                with trace_span("telegram.intent.validate", observation_type="tool") as span:
+                    checked = spec.handler(ctx, args)
+                    if checked.failed:
+                        mark_error(span, code="telegram_intent_failed")
             except Exception:
                 logger.error("telegram_conversation_handler_failed", exc_info=True)
                 return self._say("Something went wrong on my side. Nothing was changed.")
@@ -344,7 +352,10 @@ class ConversationRouter:
         for index, plan in enumerate(plans):  # phase 2: run in order
             try:
                 assert plan.run is not None
-                result = plan.run()
+                with trace_span("telegram.intent", observation_type="tool") as span:
+                    result = plan.run()
+                    if result.failed:
+                        mark_error(span, code="telegram_intent_failed")
             except Exception:
                 logger.error("telegram_conversation_handler_failed", exc_info=True)
                 result = IntentOutcome(

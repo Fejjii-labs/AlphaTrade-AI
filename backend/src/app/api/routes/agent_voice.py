@@ -22,6 +22,7 @@ from app.core.config import get_settings
 from app.core.dependencies import SettingsDep
 from app.core.errors import AppError
 from app.db.session import get_session_factory
+from app.observability.tracing import traced_async
 from app.security.rbac import TraderDep
 
 logger = structlog.get_logger(__name__)
@@ -58,6 +59,7 @@ router.add_api_websocket_route("/live", live_voice)
 
 
 @router.websocket("/realtime")
+@traced_async("agent.voice.realtime", "agent")
 async def realtime_voice(websocket: WebSocket) -> None:
     settings = get_settings()
     if websocket.headers.get("origin") not in settings.cors_origins:

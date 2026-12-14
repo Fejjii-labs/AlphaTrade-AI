@@ -19,6 +19,13 @@ from app.core.errors import ForbiddenError, ServiceUnavailableError, ValidationA
 from app.core.prompt_registry import prompt_sha256
 from app.core.provider_policy import provider_fail_closed
 from app.observability.metrics import MODEL_ROUTER_TIER_A_TIMEOUT_FALLBACK_TOTAL
+from app.observability.tracing import (
+    mark_error,
+    record_model_attempt,
+    set_span_attributes,
+    trace_span,
+    tracing_enabled,
+)
 from app.providers.llm import (
     LLMCompletionRequest,
     LLMCompletionResult,
@@ -209,6 +216,26 @@ class ModelRouter:
         messages: list[LLMMessage],
     ) -> ModelTaskResult:
         """Execute one routed completion and record actual-call telemetry."""
+        if not tracing_enabled():
+            return self._complete(request, messages)
+        with trace_span(
+            f"model_task {request.purpose.value}",
+            observation_type="chain",
+            attributes={
+                "langfuse.observation.metadata.purpose": request.purpose,
+                "langfuse.observation.metadata.prompt_id": request.prompt_id,
+                "langfuse.observation.metadata.prompt_version": request.prompt_version,
+            },
+        ) as span:
+            result = self._complete(request, messages)
+            _annotate_task_span(span, result)
+            return result
+
+    def _complete(
+        self,
+        request: ModelTaskRequest,
+        messages: list[LLMMessage],
+    ) -> ModelTaskResult:
         from app.services.turn_context import current_turn
 
         turn = current_turn()
@@ -300,6 +327,8 @@ class ModelRouter:
                     started_at=attempt_started,
                     attempt_number=index,
                     system_prompt_sha256=system_sha256,
+                    messages=messages,
+                    error=exc,
                 )
                 attempts.append(attempt)
                 if telemetry_error is not None:
@@ -327,6 +356,7 @@ class ModelRouter:
                 started_at=attempt_started,
                 attempt_number=index,
                 system_prompt_sha256=system_sha256,
+                messages=messages,
             )
             attempts.append(attempt)
             if telemetry_error is not None:
@@ -390,6 +420,8 @@ class ModelRouter:
         started_at: datetime,
         attempt_number: int = 0,
         system_prompt_sha256: str | None = None,
+        messages: list[LLMMessage] | None = None,
+        error: BaseException | None = None,
     ) -> tuple[ModelCallAttempt, ModelTelemetryPersistenceError | None]:
         completed = datetime.now(UTC)
         input_tokens = llm_result.input_tokens if llm_result is not None else 0
@@ -459,9 +491,23 @@ class ModelRouter:
                 }
             )
             self._attempts.append(failed)
+            self._trace_attempt(failed, messages, llm_result, error)
             return failed, exc
         self._attempts.append(persisted)
+        self._trace_attempt(persisted, messages, llm_result, error)
         return persisted, None
+
+    @staticmethod
+    def _trace_attempt(
+        attempt: ModelCallAttempt,
+        messages: list[LLMMessage] | None,
+        llm_result: LLMCompletionResult | None,
+        error: BaseException | None,
+    ) -> None:
+        if not tracing_enabled():
+            return
+        output = llm_result.content if llm_result is not None and attempt.success else None
+        record_model_attempt(attempt, messages=messages or (), output_text=output, error=error)
 
     def _success_result(
         self,
@@ -761,6 +807,31 @@ class ModelRouter:
         if model == self._tier_b_model:
             return self._tier_b_reasoning_effort
         return request.reasoning_effort
+
+
+def _annotate_task_span(span: Any | None, result: ModelTaskResult) -> None:
+    """Routing outcome on the task span: fallback, totals and failure (if any)."""
+    if span is None:
+        return
+    meta = "langfuse.observation.metadata."
+    set_span_attributes(
+        span,
+        {
+            meta + "selected_tier": result.decision.selected_tier,
+            meta + "selected_model": result.decision.selected_model,
+            meta + "resolved_model": result.resolved_model or None,
+            meta + "attempts": len(result.attempts),
+            meta + "fallback_used": result.fallback_used,
+            meta + "unavailable": result.unavailable,
+            meta + "failure_category": result.failure_category,
+            meta + "total_tokens": result.total_tokens,
+            meta + "total_cost_usd": result.total_cost,
+            meta + "cost_source": result.cost_source,
+            meta + "total_latency_ms": result.total_latency_ms,
+        },
+    )
+    if result.unavailable or result.failure_category is not ModelFailureCategory.NONE:
+        mark_error(span, None, code=result.failure_category.value)
 
 
 def _require_configured_model(value: str, label: str) -> str:
