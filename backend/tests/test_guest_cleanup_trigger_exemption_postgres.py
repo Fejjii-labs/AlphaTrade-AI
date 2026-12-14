@@ -758,6 +758,11 @@ def test_downgrade_restores_the_strict_triggers_and_upgrade_applies_again(
         assert guarded[name].count(world.guard_statement) == 1, name
     expired = _seeded_organization(world, guest=True, expires_in_hours=-1)
     before = _row_counts(world.owner, expired)
+    # c6telegramalert001 refuses to downgrade while ``kind = 'alert'`` instruction rows exist
+    # (the guest seed has sample alerts); removing them first is its documented step. The
+    # table itself is dropped further down by c4telegraminstr001, so it is not in ``kept``.
+    with world.owner.begin() as connection:
+        connection.execute(text("DELETE FROM telegram_trade_instructions WHERE kind = 'alert'"))
     try:
         command.downgrade(world.config, _PARENT)
         assert _version(world.owner) == _PARENT

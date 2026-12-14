@@ -68,6 +68,9 @@ QUOTA_COMPATIBILITY = (
     "src/app/db/voice_realtime.py",
     "src/app/services/quota_service.py",
     "src/app/schemas/usage.py",
+    # quota_service imports the guest-demo limit message and lookup (#608); the module needs
+    # only app.core.errors at import time, which the reviewed base already has.
+    "src/app/core/guest_sandbox.py",
 )
 TABLES = (
     "alembic_version",
