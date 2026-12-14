@@ -42,6 +42,11 @@ empty afterwards, or a sanitize check fails.
 
 Guest demo sandboxes hold sample rows only: they never block the purge.
 
+Run the migrations to head first (``c10tgmemory001``): the update replay ledger
+(``telegram_update_replay_ledger``, KEEP) must exist, or ``--execute`` refuses, because an
+update re-delivered after the wipe is recognised only by it. ``SOFT_REFERENCES`` lists the
+kept rows that hold ids of purged rows without a foreign key (dry-run prints them).
+
 TRUNCATE bypasses the row-level append-only DELETE guards on canonical
 candidates, plan revisions and demo lifecycle resolutions. That is
 intentional for this one owner-approved reset.
@@ -169,7 +174,6 @@ PURGE_TABLES: dict[str, str] = {
     "telegram_security_outbox": "Telegram delivery outbox",
     "telegram_paper_threads": "Telegram threads about old trades",
     "telegram_paper_notifications": "Telegram trade alert notifications",
-    "telegram_conversation_state": "owner chat memory (turns may cite erased trades)",
     "paper_evaluation_observations": "per-candidate evaluation outcomes and P&L",
     "canonical_candidates": "old trade candidates",
     "action_eligibility_identity_bindings": "eligibility identity bindings",
@@ -204,6 +208,7 @@ KEEP_TABLES: dict[str, str] = {
     "telegram_security_audit_events": "Telegram security audit",
     "telegram_activation_send_ledger": "Telegram activation idempotency",
     "telegram_activation_inbound_cursors": "Telegram update cursor",
+    "telegram_update_replay_ledger": "owner update replay claims (no trade ids; pruned by age)",
     "setup_definitions": "setup definitions",
     "global_setup_templates": "setup templates",
     "compiled_setup_definitions": "compiled strategy artifacts",
@@ -283,7 +288,15 @@ CARRY_TABLES: dict[str, str] = {
 }
 
 # Rows kept but cleaned after the truncate, in the same transaction.
-SANITIZE_TABLES: dict[str, str] = {}
+SANITIZE_TABLES: dict[str, str] = {
+    "telegram_conversation_state": (
+        "owner chat memory: pending cleared; turns citing erased or unverifiable trades dropped"
+    ),
+}
+
+# Must exist before --execute: without the replay ledger, an update re-delivered after the
+# wipe would no longer be recognised (the instruction rows that fenced it are purged).
+REQUIRED_TABLES: tuple[str, ...] = ("telegram_update_replay_ledger",)
 
 DISPOSITIONS: dict[str, dict[str, str]] = {
     "PURGE": PURGE_TABLES,
@@ -370,6 +383,9 @@ def classification_errors(
     missing = sorted(set(PURGE_TABLES) - live)
     if missing:
         errors.append(f"PURGE tables missing from database: {missing}")
+    required = sorted(set(REQUIRED_TABLES) - live)
+    if required:
+        errors.append(f"required tables missing (run the migrations first): {required}")
     for queue in OUTBOUND_QUEUE_TABLES:
         if queue not in PURGE_TABLES:
             errors.append(f"outbound queue {queue} must be PURGE (emptied with the trades)")
@@ -735,6 +751,61 @@ SOFT_REFERENCES: tuple[SoftReference, ...] = (
 )
 
 
+# ---------------------------------------------------------------- sanitize (chat memory)
+
+# A turn survives only if it carries a ``trade_ids`` array and every reference still
+# exists after the truncate, in the row's organization (instructions: also the row's
+# owner). ``[]`` (an independent turn) survives; a legacy turn without ``trade_ids`` or a
+# malformed one is dropped. Pending is always cleared. The app's read path applies the
+# same rule (``app/telegram_conversation/trade_refs.py`` + ``state.py``).
+_TURN_SURVIVES = """
+json_typeof(e.t -> 'trade_ids') = 'array'
+AND NOT EXISTS (
+  SELECT 1 FROM json_array_elements(e.t -> 'trade_ids') AS r(ref)
+  WHERE NOT (
+    (r.ref ->> 'kind' = 'journal_trade' AND EXISTS (
+      SELECT 1 FROM journal_trades j
+      WHERE j.id::text = r.ref ->> 'id' AND j.organization_id = s.organization_id))
+    OR (r.ref ->> 'kind' = 'telegram_instruction' AND EXISTS (
+      SELECT 1 FROM telegram_trade_instructions x
+      WHERE x.id::text = r.ref ->> 'id' AND x.organization_id = s.organization_id
+        AND x.user_id = s.user_id))
+  )
+)
+"""
+
+SANITIZE_SQL: dict[str, str] = {
+    "telegram_conversation_state": (
+        "UPDATE telegram_conversation_state s SET pending = NULL, pending_expires_at = NULL, "
+        "turns = COALESCE((SELECT json_agg(e.t ORDER BY e.i) "
+        "FROM json_array_elements(s.turns) WITH ORDINALITY AS e(t, i) "
+        f"WHERE {_TURN_SURVIVES}), '[]'::json), "
+        "version = version + 1, updated_at = now()"
+    ),
+}
+
+SANITIZE_CHECK_SQL: dict[str, str] = {
+    "telegram_conversation_state": (
+        "SELECT count(*) FROM telegram_conversation_state s WHERE s.pending IS NOT NULL "
+        "OR s.pending_expires_at IS NOT NULL OR EXISTS (SELECT 1 FROM "
+        "json_array_elements(s.turns) AS e(t) WHERE NOT (" + _TURN_SURVIVES + "))"
+    ),
+}
+
+# Dry-run prediction: every reference kind points at a PURGE table, so after the wipe
+# only turns with ``trade_ids = []`` can survive.
+SANITIZE_REPORT_SQL = (
+    "SELECT count(*) FILTER (WHERE s.pending IS NOT NULL), "
+    "coalesce(sum(json_array_length(s.turns)), 0), "
+    "coalesce(sum((SELECT count(*) FROM json_array_elements(s.turns) AS e(t) "
+    "WHERE json_typeof(e.t -> 'trade_ids') IS DISTINCT FROM 'array')), 0), "
+    "coalesce(sum((SELECT count(*) FROM json_array_elements(s.turns) AS e(t) "
+    "WHERE json_typeof(e.t -> 'trade_ids') = 'array' "
+    "AND json_array_length(e.t -> 'trade_ids') = 0)), 0) "
+    "FROM telegram_conversation_state s"
+)
+
+
 # ---------------------------------------------------------------- carry (part 1)
 
 
@@ -911,6 +982,13 @@ def purge_transaction(
                 + ("" if held is None else f" rows={held}")
                 + f"  # {ref.note}"
             )
+        if "telegram_conversation_state" in live:
+            pending, turns, legacy, independent = conn.execute(text(SANITIZE_REPORT_SQL)).one()
+            out(
+                f"chat memory sanitize: rows with pending={pending} turns={turns} "
+                f"legacy turns without trade ids={legacy}; predicted surviving "
+                f"(independent) turns={independent}"
+            )
         if "account_risk_accounting_states" in live:
             loss, baseline, locked = conn.execute(text(CARRY_REPORT_SQL)).one()
             out(
@@ -955,10 +1033,16 @@ def purge_transaction(
                     "WARNING: open positions or resting orders were overridden; the demo ledger "
                     "keeps their exposure charged (actual_notional) until reconciled by hand"
                 )
+        for table, sql in SANITIZE_SQL.items():
+            if table in rewrite:
+                conn.execute(text(sql))
         after = _counts(conn, purge + keep + rewrite)
         problems = count_errors(before, after, keep + rewrite)
         if "account_risk_accounting_states" in rewrite and _scalar(conn, CARRY_CHECK_SQL):
             problems.append("account_risk_accounting_states still holds reservations")
+        for table, sql in SANITIZE_CHECK_SQL.items():
+            if table in rewrite and _scalar(conn, sql):
+                problems.append(f"{table} still holds pending or unverifiable turns")
         _print_counts("PURGE", purge, before, after)
         _print_counts("KEEP", keep, before, after)
         if rewrite:

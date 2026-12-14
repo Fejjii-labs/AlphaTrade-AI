@@ -1,4 +1,5 @@
-"""Durable instruction rows. Idempotency is the unique (bot, update id) row.
+"""Durable instruction rows. Replay protection is the update replay ledger
+(``replay.py``); a row's id is the instruction id reserved by that ledger claim.
 
 Each method opens and commits its own short session; none holds a lock across
 venue or Telegram IO.
@@ -62,6 +63,7 @@ class InstructionStore:
     def claim_update(
         self,
         *,
+        instruction_id: UUID,
         organization_id: UUID,
         user_id: UUID,
         bot_id: str,
@@ -71,9 +73,11 @@ class InstructionStore:
         raw_text: str,
         parser: str = "grammar",
     ) -> UUID | None:
-        """Insert the row for this update; ``None`` when it was already claimed (replay)."""
+        """Insert the row under the id the replay ledger reserved; ``None`` when that
+        reservation was already used (the update was handled before)."""
 
         row = TelegramTradeInstructionRow(
+            id=instruction_id,
             organization_id=organization_id,
             user_id=user_id,
             bot_id=bot_id,
@@ -92,14 +96,9 @@ class InstructionStore:
                 session.commit()
             except IntegrityError:
                 session.rollback()
-                # Only the unique (bot, update) row is a replay; any other
+                # Only a reservation used twice is a replay; any other
                 # constraint failure is a real error and must not be hidden.
-                replay = session.scalar(
-                    select(TelegramTradeInstructionRow.id).where(
-                        TelegramTradeInstructionRow.bot_id == bot_id,
-                        TelegramTradeInstructionRow.telegram_update_id == update_id,
-                    )
-                )
+                replay = session.get(TelegramTradeInstructionRow, instruction_id)
                 if replay is None:
                     raise
                 return None

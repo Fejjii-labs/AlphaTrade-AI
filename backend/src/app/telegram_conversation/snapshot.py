@@ -14,7 +14,9 @@ from typing import Any
 
 import structlog
 
+from app.telegram_conversation.open_trade_facts import REF_KEY
 from app.telegram_conversation.services import ConversationServices
+from app.telegram_conversation.trade_refs import TradeRef, instruction, journal_trade
 from app.telegram_trade_instructions import messages
 
 logger = structlog.get_logger(__name__)
@@ -43,6 +45,9 @@ def _trade_line(trade: dict[str, Any]) -> str:
 @dataclass(slots=True)
 class Snapshot:
     data: dict[str, Any] = field(default_factory=dict)
+    # The trades behind ``data`` (armed instructions, open journal trades). Server-side
+    # only: never part of ``data``, so never in the model payload.
+    refs: tuple[TradeRef, ...] = ()
 
     def summary(self) -> str:
         """The same facts as plain words (used when a model reply quotes a number it
@@ -104,12 +109,21 @@ class SnapshotBuilder:
             }
             for view in views[:_MAX_ITEMS]
         ]
+        refs: list[TradeRef] = [instruction(view.instruction_id) for view in views[:_MAX_ITEMS]]
         trades: list[dict[str, Any]] = []
         if self._positions is not None:
             try:
                 trades = self._positions()[:_MAX_ITEMS]
             except Exception:
                 logger.warning("telegram_conversation_snapshot_positions_failed", exc_info=True)
+        visible: list[dict[str, Any]] = []
+        for trade in trades:
+            item = dict(trade)
+            identity = item.pop(REF_KEY, None)
+            if identity is not None:
+                refs.append(journal_trade(identity))
+            visible.append(item)
+        trades = visible
         data["open_trades"] = trades
         for coin in [v.coin for v in views] + [str(t.get("coin", "")) for t in trades]:
             if coin and coin not in coins:
@@ -136,4 +150,4 @@ class SnapshotBuilder:
                 account = {}
             if account:
                 data["account"] = account
-        return Snapshot(data)
+        return Snapshot(data, tuple(dict.fromkeys(refs)))

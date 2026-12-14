@@ -13,11 +13,8 @@ from typing import Any
 
 import pytest
 
-from app.telegram_conversation.state import (
-    RECENT_UPDATE_IDS,
-    InMemoryConversationStore,
-)
 from app.telegram_conversation.wording import is_affirmative, order_refusal
+from app.telegram_trade_instructions.replay import InMemoryReplayLedger, prune_replay_ledger
 from tests.test_telegram_conversation import (
     Chat,
     ConversationExecutor,
@@ -328,15 +325,35 @@ def test_a_question_about_cancelling_does_not_cancel() -> None:
 # ------------------------------------------------ 6. replay window, replies, snapshot
 
 
-def test_replay_check_keeps_a_window_of_recent_ids() -> None:
-    store = InMemoryConversationStore()
-    assert store.claim(10) and store.claim(7) and store.claim(12)
-    assert not store.claim(10) and not store.claim(7) and not store.claim(12)
-    assert store.claim(11)
-    for update_id in range(100, 100 + RECENT_UPDATE_IDS + 5):
-        assert store.claim(update_id)
-    assert store.claim(50)  # ids may restart lower after a long idle: only exact matches repeat
-    assert not store.claim(100 + RECENT_UPDATE_IDS + 4)
+def test_replay_ledger_claims_each_update_once_in_any_order() -> None:
+    ledger = InMemoryReplayLedger()
+
+    def claim(update_id: int, chat: str = "42") -> bool:
+        return ledger.claim(bot_id="bot", chat_id=chat, update_id=update_id) is not None
+
+    assert claim(10) and claim(7) and claim(12)
+    assert not claim(10) and not claim(7) and not claim(12)
+    assert claim(11)  # an older id not seen yet still counts
+    for update_id in range(100, 400):  # no window: nothing falls out
+        assert claim(update_id)
+    assert not claim(10) and not claim(150)
+    assert claim(10, chat="43")  # the key is per chat
+
+
+def test_replay_ledger_reserves_one_instruction_id_per_claim_and_prunes_by_age() -> None:
+    from datetime import UTC, datetime
+
+    now = [datetime(2026, 12, 1, tzinfo=UTC)]
+    ledger = InMemoryReplayLedger(clock=lambda: now[0])
+    first = ledger.claim(bot_id="bot", chat_id="42", update_id=1)
+    now[0] += timedelta(days=6)
+    second = ledger.claim(bot_id="bot", chat_id="42", update_id=2)
+    assert first is not None and second is not None
+    assert first.instruction_id != second.instruction_id
+    now[0] += timedelta(days=1, seconds=1)
+    assert prune_replay_ledger(ledger, now=now[0]) == 1  # only the claim older than 7 days
+    assert ledger.claimed(bot_id="bot", chat_id="42", update_id=1) is None
+    assert ledger.claimed(bot_id="bot", chat_id="42", update_id=2) == second.instruction_id
 
 
 def test_a_pending_question_expires_with_time_too() -> None:

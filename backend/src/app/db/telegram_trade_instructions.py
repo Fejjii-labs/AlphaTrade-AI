@@ -1,9 +1,11 @@
 """Telegram trade instructions from the bound owner chat (BloFin DEMO only).
 
 One row per Telegram update the instruction handler claims: the raw text, the
-parsed instruction, the armed plan and its lifecycle. The unique
-``(bot_id, telegram_update_id)`` makes a re-delivered update a no-op, so it can
-never arm or send twice. Plan: docs/plans/2026-12-06-telegram-trade-instructions.md.
+parsed instruction, the armed plan and its lifecycle. Replay protection lives in
+``telegram_update_replay_ledger`` (claimed before any effect, kept through the
+fresh-start purge); the row's id is the instruction id reserved by that claim, so a
+reservation cannot create two rows. ``telegram_update_id`` stays as provenance.
+Plan: docs/plans/2026-12-06-telegram-trade-instructions.md.
 """
 
 from __future__ import annotations
@@ -23,7 +25,6 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
-    UniqueConstraint,
     Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -67,9 +68,6 @@ OUTCOME_CHECK = "outcome IN (" + ", ".join(f"'{o}'" for o in OUTCOMES) + ")"
 class TelegramTradeInstructionRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "telegram_trade_instructions"
     __table_args__ = (
-        UniqueConstraint(
-            "bot_id", "telegram_update_id", name="uq_telegram_trade_instructions_update"
-        ),
         CheckConstraint(STATE_CHECK, name="ck_telegram_trade_instructions_state"),
         CheckConstraint(OUTCOME_CHECK, name="ck_telegram_trade_instructions_outcome"),
         CheckConstraint(
@@ -82,6 +80,7 @@ class TelegramTradeInstructionRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(
             "parser IN ('grammar', 'llm')", name="ck_telegram_trade_instructions_parser"
         ),
+        Index("ix_telegram_trade_instructions_update", "bot_id", "telegram_update_id"),
         Index("ix_telegram_trade_instructions_org_state", "organization_id", "state"),
         Index("ix_telegram_trade_instructions_state_expiry", "state", "expires_at"),
     )

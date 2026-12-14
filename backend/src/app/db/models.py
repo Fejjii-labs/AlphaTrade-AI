@@ -152,6 +152,7 @@ from app.db.telegram_security import (  # noqa: F401
     TelegramProtocolAuditEventRow,
 )
 from app.db.telegram_trade_instructions import TelegramTradeInstructionRow  # noqa: F401
+from app.db.telegram_update_replay import TelegramUpdateReplayRow  # noqa: F401
 from app.db.trade_candidate_summaries import TradeCandidateSummaryRow  # noqa: F401
 from app.db.two_factor import (  # noqa: F401
     TwoFactorRecoveryCodeRow,

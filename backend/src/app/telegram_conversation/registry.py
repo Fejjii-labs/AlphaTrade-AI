@@ -24,7 +24,9 @@ if TYPE_CHECKING:
     from app.core.config import Settings
     from app.telegram_conversation.services import ConversationServices
     from app.telegram_conversation.state import Pending
+    from app.telegram_conversation.trade_refs import TradeRef
     from app.telegram_trade_instructions.inbound import StageClock
+    from app.telegram_trade_instructions.replay import ReplayClaim
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +82,10 @@ class IntentContext:
     # words and returns ``kind="plan"`` with ``run`` (nothing executes until every step has
     # been checked), see ``features.gate``.
     plan_only: bool = False
+    # This update's replay-ledger claim (an instruction row uses its reserved id) and the
+    # trades the handlers touched (server ids, appended by the pipeline; never model text).
+    claim: ReplayClaim | None = None
+    refs: list[TradeRef] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -102,6 +108,8 @@ class IntentOutcome:
     # says what it does in plain words.
     run: Callable[[], IntentOutcome] | None = None
     summary: str = ""
+    # The trades this result is about (journal trades from trade control), server ids.
+    refs: tuple[TradeRef, ...] = ()
 
 
 Handler = Callable[[IntentContext, Any], IntentOutcome]

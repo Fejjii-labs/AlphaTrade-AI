@@ -1,9 +1,11 @@
 """Handle trade instructions from the bound owner chat. No confirmation step.
 
 ``TelegramPaperActivation`` has already checked the update comes from the bound
-recipient chat. Order of work for one message: claim the update row (a replay
-stops here), parse, validate, size, arm through the executor, reply. Every
-stage is timed. Without an executor nothing is armed and the reply says so.
+recipient chat. Order of work for one message: parse just enough to know the
+message is ours, claim the update in the replay ledger (a replay stops here, before
+any model call or reply), insert the instruction row under the reserved id, validate,
+size, arm through the executor, reply. Every stage is timed. Without an executor
+nothing is armed and the reply says so.
 
 The executor is the only path to the venue and runs the existing governed
 BloFin DEMO claim (kill switch, epoch, risk caps, daily loss, one entry per
@@ -49,6 +51,11 @@ from app.telegram_trade_instructions.contracts import (
 from app.telegram_trade_instructions.llm_fallback import LlmInstructionReader, imperative
 from app.telegram_trade_instructions.parser import claims, message_sides, parse
 from app.telegram_trade_instructions.rehydrate import NotResumableError, armed_plan_from_row
+from app.telegram_trade_instructions.replay import (
+    InMemoryReplayLedger,
+    ReplayClaim,
+    ReplayLedger,
+)
 from app.telegram_trade_instructions.store import ArmedRow, InstructionStore
 from app.telegram_trade_instructions.validation import (
     ArmedPlan,
@@ -59,6 +66,7 @@ from app.telegram_trade_instructions.validation import (
 )
 
 if TYPE_CHECKING:
+    from app.telegram_conversation.trade_refs import TradeRef
     from app.telegram_trade_instructions.alert_hook import AlertHook
 
 logger = structlog.get_logger(__name__)
@@ -184,8 +192,11 @@ class TradeInstructionInbound:
         llm: LlmInstructionReader | None = None,
         alerts: AlertHook | None = None,
         catalog: CoinCatalog | None = None,
+        ledger: ReplayLedger | None = None,
     ) -> None:
         self._settings = settings
+        # One replay ledger for both message paths (composition passes the durable one).
+        self._ledger: ReplayLedger = ledger if ledger is not None else InMemoryReplayLedger(clock)
         # Market alerts (notify only); their own module, rows of kind ``alert``.
         self._alerts = alerts
         self._store = store
@@ -251,6 +262,18 @@ class TradeInstructionInbound:
     @property
     def recipient(self) -> InstructionRecipient:
         return self._recipient
+
+    @property
+    def ledger(self) -> ReplayLedger:
+        return self._ledger
+
+    def claim_update(self, update_id: int) -> ReplayClaim | None:
+        """Claim this owner update before any effect; None for a replay."""
+
+        recipient = self._recipient
+        return self._ledger.claim(
+            bot_id=recipient.bot_id, chat_id=recipient.chat_id, update_id=update_id
+        )
 
     def send_text(self, text: str, keyboard: dict[str, object] | None = None) -> None:
         """A reply in the owner chat (the conversational router's answers), with an
@@ -355,19 +378,26 @@ class TradeInstructionInbound:
             lag = self._clock().timestamp() - sent_at_epoch
             stages.stages["telegram_to_received"] = max(0, round(lag * 1000))
         llm_read = None
-        if (
+        wants_llm = (
             isinstance(outcome, NeedsInput)
             and outcome.missing == "unreadable"
             and self._llm is not None
-        ):
-            if not imperative(text, coins):
-                # A question or a thought about a trade: the chat agent answers it.
-                return False
+        )
+        if wants_llm and not imperative(text, coins):
+            # A question or a thought about a trade: the chat agent answers it.
+            return False
+        claim = self.claim_update(update_id)
+        if claim is None:
+            logger.info("telegram_instruction_replayed", update_id=update_id)
+            return True  # ours, already handled: no model call, no reply
+        if wants_llm:
+            assert self._llm is not None
             llm_read = self._llm.read(text, coins=coins)
             outcome = llm_read.outcome
             stages.mark("llm")
         return self._execute(
             outcome,  # type: ignore[arg-type]  # alert outcomes are handled in _execute_reply
+            claim=claim,
             update_id=update_id,
             message_id=message_id,
             text=text,
@@ -386,13 +416,19 @@ class TradeInstructionInbound:
         parser: str = "grammar",
         prompt: PromptRecord | None = None,
         note: str | None = None,
+        claim: ReplayClaim,
+        refs: list[TradeRef] | None = None,
     ) -> str | None:
         """Run an already-read outcome through the same validators and executor as a typed
         instruction (the conversational router calls this; it never builds a command from
-        model text). Sends the reply and returns its text; None for a replayed update."""
+        model text). ``claim`` is the router's replay-ledger claim for this update. Sends
+        the reply and returns its text; None when the claim's reservation was used already.
+        The trades the reply is about are appended to ``refs`` (server ids only)."""
 
         return self._execute_reply(
             outcome,
+            claim=claim,
+            refs=refs,
             update_id=update_id,
             message_id=message_id,
             text=text,
@@ -406,6 +442,7 @@ class TradeInstructionInbound:
         self,
         outcome: ParseOutcome,
         *,
+        claim: ReplayClaim,
         update_id: int,
         message_id: str | None,
         text: str,
@@ -414,6 +451,8 @@ class TradeInstructionInbound:
     ) -> bool:
         self._execute_reply(
             outcome,
+            claim=claim,
+            refs=None,
             update_id=update_id,
             message_id=message_id,
             text=text,
@@ -428,6 +467,8 @@ class TradeInstructionInbound:
         self,
         outcome: ParseOutcome,
         *,
+        claim: ReplayClaim,
+        refs: list[TradeRef] | None,
         update_id: int,
         message_id: str | None,
         text: str,
@@ -436,8 +477,17 @@ class TradeInstructionInbound:
         parser: str,
         note: str | None,
     ) -> str | None:
+        from app.telegram_conversation.trade_refs import instruction
+
         recipient = self._recipient
+        if (claim.bot_id, claim.chat_id, claim.update_id) != (
+            recipient.bot_id,
+            recipient.chat_id,
+            update_id,
+        ):
+            raise ValueError("replay claim does not belong to this update")
         instruction_id = self._store.claim_update(
+            instruction_id=claim.instruction_id,
             organization_id=recipient.organization_id,
             user_id=recipient.user_id,
             bot_id=recipient.bot_id,
@@ -450,6 +500,7 @@ class TradeInstructionInbound:
         if instruction_id is None:
             logger.info("telegram_instruction_replayed", update_id=update_id)
             return None
+        about: list[TradeRef] = []
         if llm_prompt is not None:
             # Prompt provenance: the exact system prompt the model was given.
             self._store.record(
@@ -461,10 +512,10 @@ class TradeInstructionInbound:
         if self._alerts is not None and self._alerts.handles(outcome):
             reply = _Reply(*self._alerts.answer(instruction_id, outcome))  # type: ignore[arg-type]
         elif isinstance(outcome, ListCommand):
-            reply = self._list()
+            reply = self._list(about)
             self._store.record(instruction_id, outcome="list", state=STATE_ANSWERED)
         elif isinstance(outcome, CancelCommand):
-            reply = self._cancel_command(outcome)
+            reply = self._cancel_command(outcome, about)
             self._store.record(
                 instruction_id, outcome="cancel", state=STATE_ANSWERED, coin=outcome.coin
             )
@@ -486,6 +537,10 @@ class TradeInstructionInbound:
                 state=STATE_REFUSED,
                 reason="needs_unreadable",
             )
+        if not isinstance(outcome, ListCommand | CancelCommand):
+            about.append(instruction(instruction_id))  # this update's own row
+        if refs is not None:
+            refs.extend(about)
         if note:
             reply.text = f"{note}\n{reply.text}"
         self._replier.send(text=reply.text, keyboard=reply.keyboard)
@@ -724,21 +779,27 @@ class TradeInstructionInbound:
                 self._replier.send(text=messages.format_expired(view) + last)
         return expired
 
-    def _list(self) -> _Reply:
+    def _list(self, about: list[TradeRef]) -> _Reply:
+        from app.telegram_conversation.trade_refs import instruction
+
         views = self._store.open_views(self._recipient.organization_id)
+        about.extend(instruction(view.instruction_id) for view in views)
         alerts = [] if self._alerts is None else self._alerts.list_lines()
         if not alerts:
             return _Reply(messages.format_list(views))
         head = messages.format_list(views) + "\n" if views else ""
         return _Reply(head + "Alerts:\n" + "\n".join(alerts))
 
-    def _cancel_command(self, command: CancelCommand) -> _Reply:
+    def _cancel_command(self, command: CancelCommand, about: list[TradeRef]) -> _Reply:
+        from app.telegram_conversation.trade_refs import instruction
+
         alerts_text = ""
         if self._alerts is not None and command.scope != "trades":
             alerts_text = self._alerts.cancel(command.coin)
         if command.scope == "alerts":
             return _Reply(alerts_text or "No open alerts to cancel.")
         views = self._store.open_views(self._recipient.organization_id, coin=command.coin)
+        about.extend(instruction(view.instruction_id) for view in views)
         outcomes = [(view, self._cancel_one(view)) for view in views]
         cancelled = [view for view, outcome in outcomes if outcome == _CANCELLED]
         too_late = [view for view, outcome in outcomes if outcome == _TOO_LATE]

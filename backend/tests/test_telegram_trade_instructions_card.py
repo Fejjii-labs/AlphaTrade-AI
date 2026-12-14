@@ -48,6 +48,7 @@ def world() -> Iterator[SimpleNamespace]:
 def _owner_row(w: SimpleNamespace, update_id: int, **fields: object) -> None:
     store = InstructionStore(w.factory)
     identity = store.claim_update(
+        instruction_id=uuid4(),
         organization_id=w.org,
         user_id=w.user,
         bot_id="bot",

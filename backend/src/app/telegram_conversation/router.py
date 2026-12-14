@@ -17,6 +17,12 @@ the same guards as a single intent (nothing runs while any step is unclear, refu
 step the trade-control service refuses or fails; one reply says what was done and what was not.
 There is no confirmation step: the message is the confirmation.
 
+Every update is claimed in the durable replay ledger before anything else (a replay
+gets no reply, no model call and no action). Both turns of the exchange are stored with
+the typed trade ids they are about, from server code only (``trade_refs``). A pending
+question that a message answers by acting is consumed atomically first, so two
+messages can never both act on it.
+
 Stage timings (fast path, snapshot, brain, handler, reply) are logged per message.
 """
 
@@ -42,6 +48,7 @@ from app.telegram_conversation.registry import IntentContext, IntentOutcome, Int
 from app.telegram_conversation.services import ConversationServices
 from app.telegram_conversation.snapshot import Snapshot, SnapshotBuilder
 from app.telegram_conversation.state import PENDING_TTL, ConversationStore, Pending
+from app.telegram_conversation.trade_refs import TradeRef
 from app.telegram_conversation.wording import ABANDON, is_affirmative, order_refusal
 from app.telegram_trade_instructions.contracts import (
     CancelCommand,
@@ -50,6 +57,7 @@ from app.telegram_trade_instructions.contracts import (
 )
 from app.telegram_trade_instructions.inbound import StageClock, TradeInstructionInbound
 from app.telegram_trade_instructions.parser import message_coins, message_sides, parse
+from app.telegram_trade_instructions.replay import ReplayClaim
 
 logger = structlog.get_logger(__name__)
 
@@ -69,6 +77,10 @@ ONE_AT_A_TIME = (
     "Send anything else as its own message."
 )
 NOT_DONE_MULTI = "I haven't changed anything. If you want those, tell me as a request."
+RESTATE = (
+    "That question was already answered, or something changed meanwhile. "
+    "Nothing was changed: tell me again what you want."
+)
 
 
 def _lower_first(text: str) -> str:
@@ -118,7 +130,8 @@ class ConversationRouter:
         if sent_at_epoch is not None:
             lag = now.timestamp() - sent_at_epoch
             stages.stages["telegram_to_received"] = max(0, round(lag * 1000))
-        if not self._store.claim(update_id):
+        claim = self._inbound.claim_update(update_id)
+        if claim is None:
             logger.info("telegram_conversation_replayed", update_id=update_id)
             return True
         text = text.strip()[:MAX_OWNER_CHARS]
@@ -126,6 +139,7 @@ class ConversationRouter:
 
         route = "fast"
         reply: str | None = None
+        refs: list[TradeRef] = []
         outcome = self._fast_path(text)
         stages.mark("fast_path")
         if outcome is not None:
@@ -136,6 +150,8 @@ class ConversationRouter:
                 text=text,
                 stages=stages,
                 prompt=None,
+                claim=claim,
+                refs=refs,
             )
             state.pending = None
         else:
@@ -147,10 +163,12 @@ class ConversationRouter:
                 message_id=message_id,
                 stages=stages,
                 now=now,
+                claim=claim,
+                refs=refs,
             )
-        state.remember("owner", text, now)
+        state.remember("owner", text, now, refs)
         if reply:
-            state.remember("bot", reply, now)
+            state.remember("bot", reply, now, refs)
         self._store.save(state, now)
         stages.mark("done")
         logger.info("telegram_conversation_latency", route=route, **stages.stages)
@@ -192,6 +210,8 @@ class ConversationRouter:
         message_id: str | None,
         stages: StageClock,
         now: datetime,
+        claim: ReplayClaim,
+        refs: list[TradeRef],
     ) -> str | None:
         coins = self._inbound.coins
         pending: Pending | None = state.pending
@@ -209,6 +229,10 @@ class ConversationRouter:
             mentioned |= message_coins(pending.source_text, coins)
         snapshot = self._snapshots.build(mentioned)
         stages.mark("snapshot")
+        # Whatever the model sees may shape the answer: tag the turn with the trades in the
+        # snapshot and in the remembered turns it was given (conservative; never model text).
+        refs.extend(snapshot.refs)
+        refs.extend(ref for turn in state.turns for ref in turn.trade_ids or ())
         payload = user_payload(
             message=text,
             turns=state.turns,
@@ -223,6 +247,13 @@ class ConversationRouter:
             return self._say(_NO_BRAIN)
 
         if decision.action == "execute":
+            if pending is not None:
+                # This message answers the question by acting: take it once, atomically.
+                revision = self._store.consume_pending(state.revision)
+                if revision is None:
+                    logger.info("telegram_conversation_pending_already_taken")
+                    return self._say(RESTATE)
+                state.revision = revision
             steps = [(step.intent, step.args_json) for step in decision.steps or []]
             abandon = self._registry.get("abandon")
             if len(steps) > 1 and not (abandon is not None and ABANDON.search(current)):
@@ -242,6 +273,8 @@ class ConversationRouter:
                         refusal=order_refusal(current),
                         approved=False,
                         plan_only=True,
+                        claim=claim,
+                        refs=refs,
                     ),
                     now=now,
                 )
@@ -269,6 +302,8 @@ class ConversationRouter:
                 current=current,
                 refusal=order_refusal(current),
                 approved=pending is not None and is_affirmative(current),
+                claim=claim,
+                refs=refs,
             )
             try:
                 with trace_span("telegram.intent", observation_type="tool") as span:
@@ -279,6 +314,7 @@ class ConversationRouter:
                 logger.error("telegram_conversation_handler_failed", exc_info=True)
                 return self._say("Something went wrong on my side. Nothing was changed.")
             stages.mark("handler")
+            refs.extend(result.refs)
             return self._after_handler(state, result, intent=spec.name, now=now)
 
         reply = (decision.reply or "").strip()
@@ -335,6 +371,7 @@ class ConversationRouter:
             except Exception:
                 logger.error("telegram_conversation_handler_failed", exc_info=True)
                 return self._say("Something went wrong on my side. Nothing was changed.")
+            ctx.refs.extend(checked.refs)
             if checked.kind == "plan" and checked.run is not None:
                 plans.append(checked)
                 continue
@@ -361,6 +398,7 @@ class ConversationRouter:
                 result = IntentOutcome(
                     kind="done", reply="Something went wrong on my side.", failed=True
                 )
+            ctx.refs.extend(result.refs)
             if result.reply:
                 done.append(result.reply)
             if result.failed or result.kind != "done":

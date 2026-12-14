@@ -50,15 +50,16 @@ class _Row:
 
 
 class FakeStore:
-    """In-memory stand-in for ``InstructionStore`` with the same unique update rule."""
+    """In-memory stand-in for ``InstructionStore``: a row per reserved instruction id
+    (replays are refused earlier, by the replay ledger)."""
 
     def __init__(self) -> None:
         self.rows: dict[UUID, _Row] = {}
 
-    def claim_update(self, *, update_id: int, **_kw: object) -> UUID | None:
-        if any(row.update_id == update_id for row in self.rows.values()):
+    def claim_update(self, *, instruction_id: UUID, update_id: int, **_kw: object) -> UUID | None:
+        if instruction_id in self.rows:
             return None
-        row = _Row(id=uuid4(), update_id=update_id)
+        row = _Row(id=instruction_id, update_id=update_id)
         self.rows[row.id] = row
         return row.id
 
