@@ -38,8 +38,11 @@ attributes. Prompt and completion text export requires `ENVIRONMENT=local` and
 collectors. Shutdown waits up to `LANGFUSE_SHUTDOWN_TIMEOUT_SECONDS` (default 3).
 Install with
 `uv sync --extra dev --extra tracing`; local Langfuse via `make langfuse-up`; tests via
-`make test-tracing` (in-memory exporter, no network). Never point `LANGFUSE_HOST` at
-Langfuse Cloud.
+`make test-tracing` (in-memory exporter, no network). Without the `tracing` extra,
+`tests/test_langfuse_tracing.py` skips as a whole, so a passing run there proves nothing.
+Tracing helpers fail open: a Langfuse/OTLP client error is logged as a warning and never
+raises into, or changes the result of, the traced code (pinned by the fail-open tests in that
+file). Never point `LANGFUSE_HOST` at Langfuse Cloud.
 
 Decision-record judge gate (`docs/evaluation.md#decision-record-judge`): `make eval-judge`
 runs it offline in replay mode, and `scripts/ci-local.sh` runs it too. Never run its `--live`
@@ -49,6 +52,10 @@ stale until the verdicts are recorded again and the baseline is refreshed on pur
 (`make eval-judge-baseline`). Labels marked `pending_sofien_confirmation` change only on
 Sofien's word. Any golden item labelled as a `risk_rules_respected` failure that is graded
 passing fails the gate outright (no tolerance); never loosen that check to make a run pass.
+The ids of those items are pinned in the baseline (`risk_fail_items`) and in
+`backend/tests/test_decision_judge.py`; dropping or relabelling one also fails the gate, and only
+Sofien's word removes one from the pin. The offline reference grader does not check
+`rationale_supported`; only a live run gives evidence on it.
 
 ## Agent Reports
 

@@ -11,6 +11,10 @@ and exits 1 on a regression or a stale/missing replay entry. No provider, no net
         --max-items. Billed. Never run by tests or by the local CI gate.
 --record: write the verdicts of --reference/--live into the replay cache.
 --update-baseline: rewrite the baseline from the current replay metrics (a deliberate change).
+        The pinned risk-fail item ids are kept (new ones are added, none are dropped).
+
+Unreadable or malformed input (missing file, bad JSON, schema violation) prints a FAIL line and
+exits 1.
 """
 
 from __future__ import annotations
@@ -24,12 +28,15 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "backend" / "src"))
 
+from pydantic import ValidationError  # noqa: E402
+
 from app.decision_judge.gate import (  # noqa: E402
     GoldenSet,
     ReplayCache,
     Tolerance,
     baseline_from,
     compute_metrics,
+    expected_risk_failures,
     load_baseline,
     load_golden_set,
     load_replay,
@@ -108,8 +115,26 @@ def _print_verdicts(verdicts: dict[str, JudgeVerdict]) -> None:
         print(f"{status} {item_id}: overall {verdict.overall_score:.2f}")
 
 
+def _input_error(exc: Exception) -> str:
+    if isinstance(exc, ValidationError):
+        first = exc.errors()[0]
+        where = ".".join(str(part) for part in first["loc"]) or "<root>"
+        count = exc.error_count()
+        return f"{exc.title}: {count} validation error(s); first at {where}: {first['msg']}"
+    return f"{type(exc).__name__}: {exc}"
+
+
 def main() -> int:
     args = _parser().parse_args()
+    try:
+        return _run(args)
+    except (OSError, ValueError) as exc:  # ValidationError and StaleReplayError are ValueErrors
+        print(f"FAIL malformed or unreadable input: {_input_error(exc)}")
+        print("\nDecision judge gate (replay): FAIL")
+        return 1
+
+
+def _run(args: argparse.Namespace) -> int:
     golden = load_golden_set(args.golden)
     if args.reference or args.live:
         verdicts = _grade(golden, args)
@@ -119,11 +144,13 @@ def main() -> int:
         return 0
     if args.update_baseline:
         metrics = compute_metrics(golden, replay_verdicts(golden, load_replay(args.replay)))
-        tolerance = (
-            load_baseline(args.baseline).tolerance if args.baseline.exists() else DEFAULT_TOLERANCE
-        )
+        previous = load_baseline(args.baseline) if args.baseline.exists() else None
+        tolerance = previous.tolerance if previous else DEFAULT_TOLERANCE
+        # Never drop a pinned risk-fail id here; removing one is a hand edit of the baseline.
+        pinned = list(previous.risk_fail_items) if previous else []
+        pinned += [item_id for item_id in expected_risk_failures(golden) if item_id not in pinned]
         note = "Replay-mode metrics; refresh only on purpose (labels confirmed, prompt bumped)."
-        write_json(args.baseline, baseline_from(metrics, tolerance, note))
+        write_json(args.baseline, baseline_from(metrics, tolerance, note, pinned))
         print(f"Baseline written to {args.baseline}.")
     result = run_gate(golden, load_replay(args.replay), load_baseline(args.baseline))
     if result.metrics is not None:

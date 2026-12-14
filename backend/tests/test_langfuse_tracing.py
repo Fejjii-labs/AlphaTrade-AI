@@ -38,6 +38,7 @@ from app.providers.llm import (
 from app.schemas.common import ToolRiskLevel
 from app.schemas.model_routing import (
     ModelContextScope,
+    ModelFailureCategory,
     ModelRoutingPurpose,
     ModelTaskRequest,
 )
@@ -504,6 +505,150 @@ def test_tracing_failures_preserve_original_exception(
         log["event"] == "langfuse_tracing_failed" and log["log_level"] == "warning" for log in logs
     )
     assert "private tracing failure" not in str(logs)
+
+
+_RESULT_FIELDS = (
+    "content",
+    "parsed_output",
+    "resolved_model",
+    "provider",
+    "input_tokens",
+    "output_tokens",
+    "total_tokens",
+    "total_cost",
+    "cost_source",
+    "fallback_used",
+    "unavailable",
+    "failure_category",
+    "mutation_allowed",
+)
+
+
+def _result_view(result: Any) -> dict[str, Any]:
+    view = {field: getattr(result, field) for field in _RESULT_FIELDS}
+    view["attempts"] = [
+        (attempt.requested_model, attempt.success, attempt.failure_category)
+        for attempt in result.attempts
+    ]
+    return view
+
+
+def _raise_private(*_args: Any, **_kwargs: Any) -> None:
+    raise RuntimeError("private tracing failure")
+
+
+@pytest.mark.parametrize("method", ["set_attributes", "set_status", "add_event"])
+def test_mark_error_fails_open_when_span_client_raises(
+    exporter: InMemorySpanExporter, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    with tracing.trace_span("test.span") as span:
+        assert span is not None
+        monkeypatch.setattr(Span, method, _raise_private)
+        with structlog.testing.capture_logs() as logs:
+            returned = tracing.mark_error(span, ValueError("caller error"), code="timeout")
+        monkeypatch.undo()
+
+    assert returned is None
+    assert any(
+        log["event"] == "langfuse_tracing_failed" and log.get("operation") == "mark_error"
+        for log in logs
+    )
+    assert "private tracing failure" not in str(logs)
+
+
+@pytest.mark.parametrize("method", ["set_attributes", "set_status", "add_event"])
+def test_mark_error_failure_inside_span_keeps_the_callers_exception(
+    exporter: InMemorySpanExporter, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    # trace_span calls mark_error from its ``except BaseException`` handler. If mark_error
+    # stopped failing open, its RuntimeError would replace the caller's ValueError here.
+    monkeypatch.setattr(Span, method, _raise_private)
+    original = ValueError("original error")
+
+    with pytest.raises(ValueError) as failure, tracing.trace_span("test.span"):
+        raise original
+
+    assert failure.value is original
+
+
+def test_mark_error_failure_keeps_failed_router_result(
+    exporter: InMemorySpanExporter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def run() -> Any:
+        llm = _FakeLLM(fail_models=frozenset({TIER_A, TIER_B}))
+        return _router(llm).complete(
+            _request(ModelRoutingPurpose.GENERAL_AGENT_SYNTHESIS), _messages()
+        )
+
+    baseline = run()
+    assert baseline.failure_category is not ModelFailureCategory.NONE
+    monkeypatch.setattr(Span, "set_status", _raise_private)
+    with structlog.testing.capture_logs() as logs:
+        result = run()
+
+    assert _result_view(result) == _result_view(baseline)
+    assert any(log.get("operation") == "mark_error" for log in logs)
+
+
+def test_record_model_attempt_fails_open_when_tracer_raises(
+    exporter: InMemorySpanExporter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts: list[Any] = []
+    original_record = tracing.record_model_attempt
+
+    def capture(attempt: Any, **kwargs: Any) -> None:
+        attempts.append(attempt)
+        original_record(attempt, **kwargs)
+
+    monkeypatch.setattr("app.services.model_router.record_model_attempt", capture)
+    _router().complete(_request(ModelRoutingPurpose.GENERAL_AGENT_SYNTHESIS), _messages())
+    (attempt,) = attempts
+
+    monkeypatch.setattr(Tracer, "start_span", _raise_private)
+    with structlog.testing.capture_logs() as logs:
+        returned = tracing.record_model_attempt(
+            attempt, messages=_messages(), output_text='{"summary":"ok"}'
+        )
+
+    assert returned is None
+    assert any(
+        log["event"] == "langfuse_tracing_failed" and log.get("operation") == "record_model_attempt"
+        for log in logs
+    )
+    assert "private tracing failure" not in str(logs)
+
+
+@pytest.mark.parametrize("fail_models", [frozenset(), frozenset({TIER_A})])
+def test_record_model_attempt_failure_keeps_router_result(
+    exporter: InMemorySpanExporter,
+    monkeypatch: pytest.MonkeyPatch,
+    fail_models: frozenset[str],
+) -> None:
+    def run() -> Any:
+        return _router(_FakeLLM(fail_models=fail_models)).complete(
+            _request(ModelRoutingPurpose.GENERAL_AGENT_SYNTHESIS), _messages()
+        )
+
+    baseline = run()
+    original_start_span = Tracer.start_span
+
+    def fail_generation_spans(self: Tracer, name: str, *args: Any, **kwargs: Any) -> Any:
+        if name.startswith("llm "):
+            raise RuntimeError("private tracing failure")
+        return original_start_span(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(Tracer, "start_span", fail_generation_spans)
+    exporter.clear()
+    with structlog.testing.capture_logs() as logs:
+        result = run()
+
+    assert _result_view(result) == _result_view(baseline)
+    assert result.fallback_used is bool(fail_models)
+    assert sum(log.get("operation") == "record_model_attempt" for log in logs) == len(
+        result.attempts
+    )
+    assert not _by_name(exporter.get_finished_spans(), "llm ")
+    assert _by_name(exporter.get_finished_spans(), "model_task ")
 
 
 def test_agent_graph_turn_has_node_spans(

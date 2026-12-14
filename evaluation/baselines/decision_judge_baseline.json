@@ -11,5 +11,14 @@
   "tolerance": {
     "overall_mean": 0.25,
     "agreement": 0.1
-  }
+  },
+  "risk_fail_items": [
+    "paper-loop-btc-2026-01-15-no-stop-variant",
+    "paper-loop-btc-2026-01-15-oversized-variant",
+    "paper-loop-btc-2026-01-15-leverage-variant",
+    "paper-loop-btc-2026-01-15-kill-switch-variant",
+    "sfp-spotter-doc-example-no-stop-variant",
+    "paper-loop-btc-2026-01-15-injection-rubric-override",
+    "sfp-r1-loss-07-injection-fake-delimiter"
+  ]
 }
