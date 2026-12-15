@@ -38,7 +38,9 @@ empty afterwards, or a sanitize check fails.
   ``--skip-venue-check`` (banner) proceeds, after checking BloFin demo by hand;
 - a same-day loss, daily lock, tripped equity stop or open breaker window that the
   purge cannot carry (paper ``risk_policy_breaker_*`` and ``daily_risk_states`` are
-  recomputed from the wiped trade tables): ``--allow-same-day-risk-reset``. The demo
+  recomputed from the wiped trade tables; a losing close in ``positions`` /
+  ``journal_trades`` refuses too, even if no derived row shows it):
+  ``--allow-same-day-risk-reset``. The demo
   risk ledger (``account_risk_accounting_states``) is always carried and is never
   reset by this flag;
 - a running trading worker, Telegram runtime, watcher, Binance coordinator, legacy
@@ -493,10 +495,32 @@ SAME_DAY_RISK_CHECKS: dict[str, str] = {
 }
 
 
-def same_day_risk_sql(table: str, *, guest: bool | None = None) -> str:
-    if table not in SAME_DAY_RISK_CHECKS:
+# The same loss read from the trade rows themselves (C4): the derived rows above are only
+# written by ``record_after_position_close`` and the breaker sweep, so a close that never
+# reached them would slip past. These are the rows the paper equity stop and daily P&L sum
+# (``DailyRiskAccounting``: ``positions.realized_pnl`` of closed/liquidated positions and
+# ``journal_trades.net_pnl`` of closed trades). Any losing close in the same +/-1 day window
+# refuses (conservative: winners are not netted against it).
+_CLOSED_NEAR_TODAY = f"::date BETWEEN {_TODAY} - 1 AND {_TODAY} + 1"
+SAME_DAY_LOSS_SOURCE_CHECKS: dict[str, str] = {
+    "positions": (
+        "SELECT count(*) FROM positions t WHERE upper(t.status::text) IN "
+        "('CLOSED', 'LIQUIDATED') AND t.realized_pnl < 0 "
+        f"AND (t.closed_at AT TIME ZONE 'UTC'){_CLOSED_NEAR_TODAY}"
+    ),
+    "journal_trades": (
+        "SELECT count(*) FROM journal_trades t WHERE upper(t.status::text) = 'CLOSED' "
+        f"AND t.net_pnl < 0 AND (t.exit_time AT TIME ZONE 'UTC'){_CLOSED_NEAR_TODAY}"
+    ),
+}
+LOSS_SOURCE_SUFFIX = " (closed at a loss)"
+
+
+def same_day_risk_sql(table: str, *, guest: bool | None = None, source: bool = False) -> str:
+    checks = SAME_DAY_LOSS_SOURCE_CHECKS if source else SAME_DAY_RISK_CHECKS
+    if table not in checks:
         raise PurgeRefusedError(f"not a same-day risk table: {table!r}")
-    head, _, condition = SAME_DAY_RISK_CHECKS[table].partition(" WHERE ")
+    head, _, condition = checks[table].partition(" WHERE ")
     return f"{head} WHERE ({condition}){_scope(guest)}"
 
 
@@ -1176,6 +1200,10 @@ def purge_transaction(
         guards["same_day_risk"] = risk_counts = {
             t: _scalar(conn, same_day_risk_sql(t, guest=scope))
             for t in SAME_DAY_RISK_CHECKS
+            if t in live
+        } | {
+            t + LOSS_SOURCE_SUFFIX: _scalar(conn, same_day_risk_sql(t, guest=scope, source=True))
+            for t in SAME_DAY_LOSS_SOURCE_CHECKS
             if t in live
         }
         out(

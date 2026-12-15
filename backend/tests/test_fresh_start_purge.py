@@ -564,3 +564,10 @@ def test_other_sessions_check_counts_every_role_and_warns_when_hidden() -> None:
     assert "current_database()" in purge.OTHER_SESSIONS_SQL
     assert "WARNING" in purge.other_sessions_note(full_visibility=False)
     assert "WARNING" not in purge.other_sessions_note(full_visibility=True)
+
+
+def test_loss_source_checks_read_the_purged_trade_tables_and_are_guest_scoped() -> None:
+    for table in purge.SAME_DAY_LOSS_SOURCE_CHECKS:
+        assert purge.dispositions_of(table) == ["PURGE"]
+        sql = purge.same_day_risk_sql(table, guest=False, source=True)
+        assert sql.endswith("AND NOT " + purge._GUEST_ROW) and "< 0" in sql
