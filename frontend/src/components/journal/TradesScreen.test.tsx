@@ -243,6 +243,8 @@ it("shows only the read-only live mirror, with a Real money badge, for the real-
   vi.spyOn(api.journal, "liveMirrorStatus").mockResolvedValue({ state: "failed", updated_at: "2026-12-01T10:00:00Z" });
   vi.spyOn(api.journal, "liveAccount").mockResolvedValue({
     available: true, captured_at: "2026-12-01T10:00:00Z", total_equity_usd: "500", balances: [],
+    read_status: "ok", stale: false, stale_after_seconds: 600,
+    last_attempt_at: "2026-12-01T10:00:00Z", last_failure_at: null, last_error: null,
   });
   vi.mocked(api.journal.listTrades).mockImplementation(async (query) => {
     const items =
