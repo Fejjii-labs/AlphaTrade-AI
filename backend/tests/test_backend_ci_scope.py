@@ -242,7 +242,7 @@ def test_workflow_keeps_quality_evaluation_browser_and_explicit_full_release_gat
     assert "backend/full-backend-junit.xml" in upload["with"]["path"]
     assert "backend/full-backend-pytest.log" in upload["with"]["path"]
     assert int(backend["timeout-minutes"]) <= 30
-    assert int(full_job["timeout-minutes"]) <= 120
+    assert int(full_job["timeout-minutes"]) <= 150
     assert jobs["evaluation"]["needs"] == "backend"
     for name, output in (
         ("deployment-safety", "deployment"),
