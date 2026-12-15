@@ -141,6 +141,7 @@ PURGE_TABLES: dict[str, str] = {
     "telegram_security_outbox": "Telegram delivery outbox",
     "telegram_paper_threads": "Telegram threads about old trades",
     "telegram_paper_notifications": "Telegram trade alert notifications",
+    "telegram_conversation_state": "owner chat memory (turns may cite erased trades)",
     "paper_evaluation_observations": "per-candidate evaluation outcomes and P&L",
     "canonical_candidates": "old trade candidates",
     "action_eligibility_identity_bindings": "eligibility identity bindings",
