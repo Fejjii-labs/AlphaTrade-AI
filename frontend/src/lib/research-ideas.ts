@@ -127,6 +127,8 @@ export type IdeaPrefill = {
   coins: string[];
   timeframe: IdeaTimeframe | null;
   example: IdeaExample | null;
+  /** Words for the "What should change?" box (from a Week review note). */
+  text?: string;
 };
 
 const DAY_REVIEW_FAMILY: Record<string, SetupFamily> = { nested: "nested", d_line: "dline", dline: "dline", sfp: "sfp" };
@@ -178,5 +180,6 @@ export function prefillFromParams(params: URLSearchParams): IdeaPrefill | null {
           description: (params.get("note") ?? "").trim().slice(0, 200) || `${symbol} ${tf} setup on ${day}`,
         }
       : null;
-  return { family: family ?? "all", coins, timeframe, example };
+  const text = (params.get("text") ?? "").trim().slice(0, 1000);
+  return { family: family ?? "all", coins, timeframe, example, ...(text ? { text } : {}) };
 }

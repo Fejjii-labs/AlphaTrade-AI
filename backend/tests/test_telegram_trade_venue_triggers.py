@@ -860,8 +860,11 @@ def test_process_dying_mid_arming_leaves_no_orphan_trigger() -> None:
     """The order rested but the process died before the row was armed and answered."""
 
     world = _world()
+    claim = world.inbound.claim_update(99)
+    assert claim is not None
     store = InstructionStore(world.factory)
     identity = store.claim_update(
+        instruction_id=claim.instruction_id,
         organization_id=ORG,
         user_id=USER,
         bot_id="bot",

@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 Outcome = Literal["traded", "turned_down", "never_confirmed"]
 Verdict = Literal["good_call", "bot_wrong"]
-ChartTimeframe = Literal["15m", "30m", "1h", "4h"]
+ChartTimeframe = Literal["5m", "15m", "30m", "1h", "4h", "1d"]
 
 
 class DayReviewLadder(BaseModel):

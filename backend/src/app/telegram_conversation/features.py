@@ -324,6 +324,8 @@ def _run_alert(ctx: IntentContext, outcome: AlertArgs) -> IntentOutcome:
         text=ctx.text,
         stages=ctx.stages,
         prompt=ctx.prompt,
+        claim=ctx.claim,
+        refs=ctx.refs,
     )
     return IntentOutcome(kind="done", sent=True, reply=reply)
 

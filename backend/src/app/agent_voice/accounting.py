@@ -17,6 +17,7 @@ from app.agent_voice.config import VoiceLimits, VoiceUnavailableError
 from app.agent_voice.live_config import LiveLimits
 from app.agent_voice.reservations_sweep import release_expired_voice_holds
 from app.core.config import Settings
+from app.core.guest_sandbox import ensure_not_guest
 from app.db.models import Organization, OrganizationQuota, UsageEvent
 from app.db.voice_realtime import VoiceSessionReservation
 from app.repositories.usage import UsageRepository
@@ -48,6 +49,7 @@ class VoiceLedger:
         from app.security.rbac import MUTATION_ROLES
 
         tenant = AuthService(session, self.settings).resolve_tenant(self.token)
+        ensure_not_guest(tenant)
         if tenant.membership_role not in MUTATION_ROLES:
             raise VoiceUnavailableError("voice_permission_denied")
         if str(tenant.organization_id) != self.limits.organization_id:
@@ -273,7 +275,7 @@ class VoiceLedger:
             raise VoiceUnavailableError("voice_response_cap_exhausted")
         return left
 
-    def response_done(self, response: dict[str, Any]) -> None:
+    def response_done(self, response: dict[str, Any]) -> tuple[int, int, Decimal | None] | None:
         # Never called with a client event. Only the authenticated upstream WS is trusted.
         response_id = str(response.get("id", ""))
         usage = response.get("usage")
@@ -318,7 +320,7 @@ class VoiceLedger:
             if item is None:
                 raise VoiceUnavailableError("unadmitted_provider_response")
             if item.get("state") == "done":
-                return
+                return None
             item.update(
                 state="done", usage=usage, estimated_cost=str(cost) if cost is not None else None
             )
@@ -349,6 +351,7 @@ class VoiceLedger:
                     )
                 )
             session.commit()
+        return input_tokens, output_tokens, cost
 
     def tool(self, call_id: str, body: dict[str, Any]) -> tuple[str, bool]:
         def remember(_row: VoiceSessionReservation, data: dict[str, Any]) -> tuple[str, bool]:

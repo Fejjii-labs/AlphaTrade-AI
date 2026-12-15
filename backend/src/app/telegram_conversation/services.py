@@ -17,8 +17,10 @@ from app.telegram_trade_instructions.messages import InstructionView
 
 if TYPE_CHECKING:
     from app.core.config import Settings
+    from app.telegram_conversation.trade_refs import TradeRef
     from app.telegram_trade_instructions.alert_hook import AlertHook
     from app.telegram_trade_instructions.inbound import StageClock, TradeInstructionInbound
+    from app.telegram_trade_instructions.replay import ReplayClaim
 
 logger = structlog.get_logger(__name__)
 
@@ -116,9 +118,15 @@ class ConversationServices:
         stages: StageClock,
         prompt: PromptRecord | None,
         note: str | None = None,
+        claim: ReplayClaim | None,
+        refs: list[TradeRef] | None = None,
     ) -> str | None:
-        """The typed outcome through the same validators and executor as a typed command."""
+        """The typed outcome through the same validators and executor as a typed command.
+        ``claim`` is this update's replay-ledger claim; the trades the reply is about are
+        appended to ``refs`` (server ids only)."""
 
+        if claim is None:
+            raise ValueError("an owner update must be claimed before it can run")
         return self._inbound.run_outcome(
             outcome,
             update_id=update_id,
@@ -128,4 +136,6 @@ class ConversationServices:
             parser="grammar" if prompt is None else "llm",
             prompt=prompt,
             note=note,
+            claim=claim,
+            refs=refs,
         )

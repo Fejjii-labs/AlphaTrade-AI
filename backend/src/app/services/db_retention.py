@@ -88,6 +88,7 @@ KEEP_FOREVER_TABLES = frozenset(
         "telegram_paper_threads",
         "telegram_paper_messages",
         "trade_candidate_summaries",
+        "research_week_notes",
     }
 )
 

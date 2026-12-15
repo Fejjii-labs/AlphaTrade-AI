@@ -14,6 +14,12 @@ from app.guardrails.citations import CITATION_NOT_IN_RETRIEVED_SET, verify_cited
 from app.guardrails.context_sanitizer import sanitize_retrieved_snippet
 from app.guardrails.narrative_validation import NarrativeValidationGuardrail
 from app.guardrails.redaction import redact_mapping
+from app.observability.tracing import (
+    generation_usage,
+    set_span_io,
+    trace_span,
+    tracing_enabled,
+)
 from app.providers.llm import LLMCompletionRequest, LLMCompletionResult, LLMMessage, LLMProvider
 from app.schemas.agent import AgentState, Intent
 from app.schemas.analysis import TradingAnalysisDetail
@@ -285,15 +291,50 @@ class NarrativeService:
                 fallback_used=result.fallback_used or result.unavailable,
                 parsed_json=parsed if isinstance(parsed, dict) else None,
             )
-        return self._llm.complete(
-            LLMCompletionRequest(
-                messages=messages,
-                model=self._model,
-                temperature=0.0,
-                max_tokens=900,
-                response_format=narrative_response_format(),
-            )
+        request = LLMCompletionRequest(
+            messages=messages,
+            model=self._model,
+            temperature=0.0,
+            max_tokens=900,
+            response_format=narrative_response_format(),
         )
+        if not tracing_enabled():
+            return self._llm.complete(request)
+        from app.core.prompt_registry import prompt_sha256
+        from app.services.cost_estimator import estimate_model_cost
+
+        with trace_span(
+            "llm narrative_synthesis",
+            observation_type="generation",
+            attributes={
+                "gen_ai.request.model": request.model,
+                "gen_ai.system": self._llm.name,
+                "langfuse.observation.metadata.prompt_id": prompt.id,
+                "langfuse.observation.metadata.prompt_version": prompt.version,
+                "langfuse.observation.metadata.system_prompt_sha256": prompt_sha256(system_content),
+            },
+        ) as span:
+            result = self._llm.complete(request)
+            generation_usage(
+                span,
+                input_tokens=result.input_tokens,
+                output_tokens=result.output_tokens,
+                latency_ms=result.latency_ms,
+                resolved_model=result.model,
+                fallback_used=result.fallback_used,
+                cost=estimate_model_cost(
+                    model=result.model,
+                    input_tokens=result.input_tokens,
+                    output_tokens=result.output_tokens,
+                    cached_input_tokens=result.cached_input_tokens,
+                ),
+            )
+            set_span_io(
+                span,
+                input_value=[{"role": m.role, "content": m.content} for m in messages],
+                output_value=result.content,
+            )
+            return result
 
 
 def narrative_response_format() -> dict[str, Any]:

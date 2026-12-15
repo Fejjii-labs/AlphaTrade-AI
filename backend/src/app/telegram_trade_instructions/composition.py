@@ -116,6 +116,7 @@ def build_trade_instruction_inbound(
         catalog = BloFinCoinCatalog(ttl_seconds=settings.telegram_trade_coin_catalog_ttl_seconds)
     replier = BotApiReplier(settings, chat_id=chat_id)
     from app.telegram_trade_instructions.alert_hook import build_alert_hook
+    from app.telegram_trade_instructions.replay import DbReplayLedger
 
     inbound = TradeInstructionInbound(
         settings=settings,
@@ -130,6 +131,8 @@ def build_trade_instruction_inbound(
             organization_id=organization_id, user_id=user_id, bot_id=bot_id, chat_id=chat_id
         ),
         executor=executor,
+        # Durable, kept through the fresh-start purge; both message paths claim here.
+        ledger=DbReplayLedger(session_factory),
     )
     inbound.attach_control(
         control=control_commands, strategy=strategy_control, trade_control=trade_control
@@ -198,7 +201,11 @@ def _attach_conversation(
             brain=brain,
             registry=registry,
             store=DbConversationStore(
-                session_factory, organization_id=organization_id, bot_id=bot_id, chat_id=chat_id
+                session_factory,
+                organization_id=organization_id,
+                user_id=user_id,
+                bot_id=bot_id,
+                chat_id=chat_id,
             ),
             snapshots=snapshots,
         )
@@ -209,51 +216,12 @@ def _open_trades_source(  # type: ignore[no-untyped-def]
     session_factory: sessionmaker[Session], organization_id: UUID, settings: Settings
 ):
     """Open trades of the BloFin demo (practice) account only, for the brain's snapshot
-    (read-only): Journal trades whose execution belongs to the governed demo account.
+    (read-only), with the Dashboard's price, P&L, R, take-profit and stop figures.
     Paper, manual-elsewhere or other-account trades are never shown as "your trades"."""
 
-    def read() -> list[dict[str, object]]:
-        from sqlalchemy import select
+    from app.telegram_conversation.open_trade_facts import open_trades_source
 
-        from app.db.models import ExecutionCommand, JournalTrade
-        from app.schemas.common import JournalTradeStatus
-
-        try:
-            demo_org = UUID(settings.governed_blofin_demo_organization_id)
-            demo_account = UUID(settings.governed_blofin_demo_account_id)
-        except (TypeError, ValueError):
-            return []
-        if demo_org != organization_id:
-            return []
-        with session_factory() as session:
-            rows = session.scalars(
-                select(JournalTrade)
-                .join(ExecutionCommand, ExecutionCommand.id == JournalTrade.execution_lifecycle_id)
-                .where(
-                    JournalTrade.organization_id == organization_id,
-                    JournalTrade.status == JournalTradeStatus.OPEN,
-                    JournalTrade.entry_price.is_not(None),
-                    ExecutionCommand.organization_id == organization_id,
-                    ExecutionCommand.account_id == demo_account,
-                )
-                .order_by(JournalTrade.entry_time.desc())
-                .limit(12)
-            )
-            return [
-                {
-                    "coin": row.symbol.split("-")[0].split("/")[0].removesuffix("USDT"),
-                    "side": getattr(row.direction, "value", str(row.direction)),
-                    "entry": None
-                    if row.entry_price is None
-                    else format(row.entry_price.normalize(), "f"),
-                    "stop": None
-                    if row.planned_stop_price is None
-                    else format(row.planned_stop_price.normalize(), "f"),
-                }
-                for row in rows
-            ]
-
-    return read
+    return open_trades_source(session_factory, organization_id, settings)
 
 
 def build_governed_executor(

@@ -32,7 +32,7 @@ replayed message records nothing twice.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
 from uuid import UUID
 
@@ -74,6 +74,9 @@ class ControlReply:
 
     text: str
     outcome: str
+    # Journal trade ids of the positions this answer is about (server ids; conversation
+    # memory tags the turn with them).
+    trade_ids: tuple[UUID, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -142,6 +145,23 @@ class TradeControlService:
     # ------------------------------------------------------------------ intents
 
     def close_trade(self, args: CloseTradeArgs, *, source_key: str | None) -> ControlReply:
+        refs: list[UUID] = []
+        reply = self._close_trade(refs, args, source_key=source_key)
+        return replace(reply, trade_ids=tuple(dict.fromkeys(refs)))
+
+    def close_at_level(self, args: CloseAtLevelArgs, *, source_key: str | None) -> ControlReply:
+        refs: list[UUID] = []
+        reply = self._close_at_level(refs, args, source_key=source_key)
+        return replace(reply, trade_ids=tuple(dict.fromkeys(refs)))
+
+    def move_stop(self, args: MoveStopArgs, *, source_key: str | None) -> ControlReply:
+        refs: list[UUID] = []
+        reply = self._move_stop_request(refs, args, source_key=source_key)
+        return replace(reply, trade_ids=tuple(dict.fromkeys(refs)))
+
+    def _close_trade(
+        self, refs: list[UUID], args: CloseTradeArgs, *, source_key: str | None
+    ) -> ControlReply:
         from app.services.demo_close_requests import demo_close_state, open_demo_close_request
 
         with self._factory() as session:
@@ -150,7 +170,7 @@ class TradeControlService:
                 return refused
             if args.coin is None and not args.all_trades:
                 return ControlReply("Which coin should I close?", "which_coin")
-            positions = self._positions(session, args.coin)
+            positions = self._positions(session, args.coin, refs)
             if isinstance(positions, ControlReply):
                 return positions
             if args.fraction < 1:
@@ -305,20 +325,25 @@ class TradeControlService:
             refused = self._refusal(session)
             if refused is not None:
                 return refused
-            positions = self._positions(session, None)
+            refs: list[UUID] = []
+            positions = self._positions(session, None, refs)
             if isinstance(positions, ControlReply):
-                return positions
+                return replace(positions, trade_ids=tuple(refs))
             coins = sorted({_coin(position) for position, _ in positions})
-        return ControlReply(f"Which coin? (you have {', '.join(coins)} open)", "which_coin")
+        return ControlReply(
+            f"Which coin? (you have {', '.join(coins)} open)", "which_coin", tuple(refs)
+        )
 
-    def close_at_level(self, args: CloseAtLevelArgs, *, source_key: str | None) -> ControlReply:
+    def _close_at_level(
+        self, refs: list[UUID], args: CloseAtLevelArgs, *, source_key: str | None
+    ) -> ControlReply:
         from app.services.demo_owner_requests import request_close_at
 
         with self._factory() as session:
             refused = self._refusal(session)
             if refused is not None:
                 return refused
-            positions = self._positions(session, args.coin)
+            positions = self._positions(session, args.coin, refs)
             if isinstance(positions, ControlReply):
                 return positions
             if len(positions) > 1:
@@ -372,7 +397,9 @@ class TradeControlService:
             "close_at_requested",
         )
 
-    def move_stop(self, args: MoveStopArgs, *, source_key: str | None) -> ControlReply:
+    def _move_stop_request(
+        self, refs: list[UUID], args: MoveStopArgs, *, source_key: str | None
+    ) -> ControlReply:
         if args.breakeven == (args.stop is not None):
             return ControlReply(
                 "Give a stop price or say break-even, e.g. 'move ETH stop to 3120'.",
@@ -382,7 +409,7 @@ class TradeControlService:
             refused = self._refusal(session)
             if refused is not None:
                 return refused
-            positions = self._positions(session, args.coin)
+            positions = self._positions(session, args.coin, refs)
             if isinstance(positions, ControlReply):
                 return positions
             if len(positions) > 1:
@@ -504,10 +531,11 @@ class TradeControlService:
         return None
 
     def _positions(
-        self, session: Session, coin: str | None
+        self, session: Session, coin: str | None, refs: list[UUID] | None = None
     ) -> list[tuple[OpenPosition, ExecutionCommand]] | ControlReply:
         """The coin's open bot ladder trades with their commands, or the reply saying why
-        there are none (no trade, a manual trade, a trade the bot cannot close)."""
+        there are none (no trade, a manual trade, a trade the bot cannot close). The
+        journal trade ids the answer is about are appended to ``refs``."""
 
         from app.services.dashboard.open_positions import open_positions
 
@@ -520,6 +548,8 @@ class TradeControlService:
         view = open_positions(session, self._settings, tenant, demo_marks=True)
         on_coin = [p for p in view.items if coin is None or _coin(p) == coin]
         bots = [p for p in on_coin if p.kind == "bot" and p.can_close]
+        if refs is not None:
+            refs.extend(p.trade_id for p in (bots or on_coin[:1]))
         if not bots:
             what = f"{coin} " if coin else ""
             manual = [p for p in on_coin if p.kind == "manual"]

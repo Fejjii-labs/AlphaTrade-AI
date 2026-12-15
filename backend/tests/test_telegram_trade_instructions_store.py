@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
@@ -19,6 +19,7 @@ from app.telegram_trade_instructions.inbound import (
     InstructionRecipient,
     TradeInstructionInbound,
 )
+from app.telegram_trade_instructions.replay import DbReplayLedger
 from app.telegram_trade_instructions.store import InstructionStore
 from tests.test_telegram_trade_instructions_inbound import (
     FakeExecutor,
@@ -47,8 +48,9 @@ def world() -> Iterator[SimpleNamespace]:
     drop_clone(engine)
 
 
-def _claim(w: SimpleNamespace, update_id: int) -> object:
+def _claim(w: SimpleNamespace, update_id: int, instruction_id: UUID | None = None) -> object:
     return w.store.claim_update(
+        instruction_id=instruction_id or uuid4(),
         organization_id=w.org,
         user_id=w.user,
         bot_id="bot",
@@ -68,6 +70,7 @@ def test_state_side_and_user_are_constrained(world: SimpleNamespace) -> None:
             world.store.record(identity, **bad)
     with pytest.raises(IntegrityError):
         world.store.claim_update(
+            instruction_id=uuid4(),
             organization_id=world.org,
             user_id=uuid4(),
             bot_id="bot",
@@ -78,13 +81,13 @@ def test_state_side_and_user_are_constrained(world: SimpleNamespace) -> None:
         )
 
 
-def test_unique_update_makes_replays_a_no_op(world: SimpleNamespace) -> None:
-    first = _claim(world, 11)
-    assert first is not None
-    assert _claim(world, 11) is None
-    assert _claim(world, 12) is not None
+def test_instruction_claim_rejects_reused_reservations_and_updates(world: SimpleNamespace) -> None:
+    reserved = uuid4()
+    assert _claim(world, 11, reserved) == reserved
+    assert _claim(world, 12, reserved) is None  # primary key alone
+    assert _claim(world, 11) is None  # bot/update pair with a new reservation
     with world.factory() as session:
-        assert len(session.scalars(select(TelegramTradeInstructionRow)).all()) == 2
+        assert session.scalars(select(TelegramTradeInstructionRow.id)).all() == [reserved]
 
 
 def test_transition_is_compare_and_set(world: SimpleNamespace) -> None:
@@ -132,6 +135,7 @@ def test_inbound_end_to_end_on_postgres(world: SimpleNamespace) -> None:
         ),
         executor=executor,
         clock=lambda: NOW,
+        ledger=DbReplayLedger(world.factory),
     )
     assert inbound.handle_message(update_id=1, message_id="m1", text="long ETH @3180 sl 3120")
     assert inbound.handle_message(update_id=1, message_id="m1", text="long ETH @3180 sl 3120")

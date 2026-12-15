@@ -202,6 +202,11 @@ def reconcile_demo_exit(
     # order's attachAlgoOrders: measured). The trade starts when that order was
     # created, not when the trigger was armed (maybe hours earlier).
     fired_trigger = venue_trigger(plan) is not None
+    from app.providers.exchange.governed_blofin_limit import venue_limit
+
+    # A Nested limit entry also carries its stop on the order (a fill may come while the
+    # worker is down); BloFin names the limit order as that TP/SL's sourceOrderId.
+    attached_stop = fired_trigger or venue_limit(plan) is not None
     since = entry.created_at if fired_trigger and entry.created_at is not None else plan.valid_from
 
     risk_payload = plan.model_dump(mode="json").get("risk_and_exits")
@@ -419,7 +424,7 @@ def reconcile_demo_exit(
     # Each named TP/SL is read by its id; it is the attached stop only when BloFin
     # names our entry as its sourceOrderId. Any other id is left to the backup check.
     by_attached: set[str] = set()
-    if fired_trigger and ladder and trigger_categories:
+    if attached_stop and ladder and trigger_categories:
         for tpsl_id in sorted({t for _, t in exit_order_protection_ids}):
             effective = [
                 row
@@ -539,10 +544,10 @@ def reconcile_demo_exit(
             <= _time(row.get("createTime"))
             <= entry_created + ATTACHED_TPSL_WINDOW
         )
-        # A fired trigger's attached TP/SL names its market order as the source.
+        # A fired trigger's (or limit entry's) attached TP/SL names that order as source.
         source_lineage = (
             via_named
-            and fired_trigger
+            and attached_stop
             and row.get("clientOrderId") in (None, "")
             and row.get("sourceOrderId") == entry.order_id
             and str(row.get("reduceOnly")).lower() == "true"

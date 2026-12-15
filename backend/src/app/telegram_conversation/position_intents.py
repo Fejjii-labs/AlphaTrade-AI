@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.telegram_conversation.aliases import ALL_WORDS
 from app.telegram_conversation.features import Missing, Plan, coin_in_text, gate
 from app.telegram_conversation.registry import IntentContext, IntentOutcome
+from app.telegram_conversation.trade_refs import journal_trade
 from app.telegram_conversation.wording import negates_all, order_refusal, without_percents
 from app.telegram_trade_control.intents import CloseAtLevelArgs, CloseTradeArgs, MoveStopArgs
 from app.telegram_trade_instructions.llm_fallback import _decimal, message_numbers
@@ -202,7 +203,8 @@ def _run(ctx: IntentContext, name: str, args: BaseModel) -> IntentOutcome:
     # The update id is the request's source key: a replayed update records each step once
     # (the steps of one message are different audit event types).
     reply = run_intent(service, name, args, source_key=f"telegram:{_bot_id(ctx)}:{ctx.update_id}")
-    return IntentOutcome(kind="done", reply=reply.text, failed=not reply.ok)
+    refs = tuple(journal_trade(identity) for identity in getattr(reply, "trade_ids", ()))
+    return IntentOutcome(kind="done", reply=reply.text, failed=not reply.ok, refs=refs)
 
 
 def _gate(ctx: IntentContext, name: str, model: type[BaseModel], args: Any, verify: Any) -> Any:

@@ -58,6 +58,8 @@ REFRESH = timedelta(hours=1)
 LOOKBACK_DAYS = 7
 MAX_DAYS_PER_CYCLE = 2
 _INTERVAL_MINUTES = {"5m": 5, "15m": 15, "30m": 30, "1h": 60, "2h": 120, "4h": 240}
+# Chart reads also serve the daily candle; the simulation itself reads 5 minutes to 4 hours.
+_READ_MINUTES = {**_INTERVAL_MINUTES, "1d": 1440}
 _SETTLED_NOT_SIMULATED = frozenset(
     {
         "no_target",
@@ -106,7 +108,7 @@ def binance_candle_reader(settings: Settings) -> CandleReader:
     from app.market_contracts.adapters.http import ReadOnlyHttpGetClient
 
     def read(symbol: str, interval: str, start: datetime, end: datetime) -> list[Candle]:
-        minutes = _INTERVAL_MINUTES[interval]
+        minutes = _READ_MINUTES[interval]
         step = timedelta(minutes=minutes)
         client = ReadOnlyHttpGetClient(
             base_url=settings.market_data_futures_base_url,

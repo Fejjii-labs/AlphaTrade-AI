@@ -65,10 +65,12 @@ describe("day review helpers", () => {
   it("snaps marker times to the candle of the chart timeframe", () => {
     expect(snapTime("2026-11-30T10:07:00Z", "15m")).toBe(Date.parse("2026-11-30T10:00:00Z") / 1000);
     expect(snapTime("2026-11-30T10:07:00Z", "4h")).toBe(Date.parse("2026-11-30T08:00:00Z") / 1000);
+    expect(snapTime("2026-11-30T10:07:40Z", "5m")).toBe(Date.parse("2026-11-30T10:05:00Z") / 1000);
+    expect(snapTime("2026-11-30T23:59:00Z", "1d")).toBe(Date.parse("2026-11-30T00:00:00Z") / 1000);
   });
 
   it("keeps every chart window under the API's 500 candles", () => {
-    const minutes = { "15m": 15, "30m": 30, "1h": 60, "4h": 240 } as const;
+    const minutes = { "5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240, "1d": 1440 } as const;
     for (const tf of TIMEFRAMES) {
       for (const w of [dayWindow("2026-11-30", tf), setupWindow(base, tf)]) {
         const candles = (Date.parse(w.end) - Date.parse(w.start)) / 60000 / minutes[tf];

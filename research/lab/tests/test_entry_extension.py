@@ -660,7 +660,7 @@ def _live():
 def test_the_planned_reward_check_is_the_live_one_at_the_lines_the_build_cites():
     """backend/src/app/services/planned_reward_risk.py: line 56 (worst zone edge), 81-96 (risk and
     size-weighted reward, the runner zero), 115 (reward >= risk); called at
-    governed_blofin_demo.py:1695 and canonical_trade_plan.py:282."""
+    governed_blofin_demo.py:1770 and canonical_trade_plan.py:282."""
     live = _live()
     from copy import deepcopy
     from decimal import Decimal
@@ -672,7 +672,7 @@ def test_the_planned_reward_check_is_the_live_one_at_the_lines_the_build_cites()
             ("services/planned_reward_risk.py", 56, "entry = terms.entry_zone.upper if long else terms.entry_zone.lower"),
             ("services/planned_reward_risk.py", 96, "reward += distance * fraction"),
             ("services/planned_reward_risk.py", 115, "meets_minimum=reward >= risk * MINIMUM_REWARD_RISK"),
-            ("services/governed_blofin_demo.py", 1695, "planned_reward_risk(revised)"),
+            ("services/governed_blofin_demo.py", 1770, "planned_reward_risk(revised)"),
             ("services/canonical_trade_plan.py", 282, "planned_reward_risk(command.terms)"),
             ("services/automated_paper_loop.py", 515, "planned_reward_risk(terms)"),
             ("services/automated_paper_loop.py", 1646, "def first_level_ladder_legs("),

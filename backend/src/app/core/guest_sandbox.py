@@ -14,7 +14,9 @@ import re
 import uuid
 from typing import Any, Protocol
 
-from sqlalchemy import ColumnElement, exists, select
+from sqlalchemy import Boolean, ColumnElement, Uuid, exists, inspect, select
+from sqlalchemy import column as sa_column
+from sqlalchemy import table as sa_table
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, ForbiddenError
@@ -79,12 +81,29 @@ def ensure_not_guest(tenant: _HasGuestFlag, *, what: str | None = None) -> None:
 
 
 def organization_is_guest(session: Session, organization_id: uuid.UUID) -> bool:
-    """True when the organization is a guest sandbox. An unknown organization is not one."""
+    """True when the organization is a guest sandbox. An unknown organization is not one.
+
+    Rollback compatibility (PR237 overlay): this module ships into an older package whose
+    ``Organization`` model has no ``is_guest_sandbox`` attribute. There the flag is read from
+    the table directly, so a guest row still counts as a guest. Only when the database has
+    no such column either (a schema older than the guest sandbox, where none can exist) is
+    the organization treated as not a guest.
+    """
     from app.db.models import Organization
 
-    flag = session.scalar(
-        select(Organization.is_guest_sandbox).where(Organization.id == organization_id)
+    column = getattr(Organization, "is_guest_sandbox", None)
+    if column is not None:
+        flag = session.scalar(select(column).where(Organization.id == organization_id))
+        return bool(flag)
+    columns = inspect(session.connection()).get_columns(Organization.__tablename__)
+    if not any(c["name"] == "is_guest_sandbox" for c in columns):
+        return False
+    table = sa_table(
+        Organization.__tablename__,
+        sa_column("id", Uuid),
+        sa_column("is_guest_sandbox", Boolean),
     )
+    flag = session.scalar(select(table.c.is_guest_sandbox).where(table.c.id == organization_id))
     return bool(flag)
 
 
@@ -175,6 +194,7 @@ GUEST_ALLOWED_PREFIXES: tuple[str, ...] = (
     "/manual-levels",
     "/positions",
     "/research/day-review",
+    "/research/week-review",
     "/research/ideas",
 )
 

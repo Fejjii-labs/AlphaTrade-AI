@@ -73,6 +73,9 @@ def build_driver(settings: Settings) -> WorkerLoopDriver:
 def main() -> None:
     settings = get_settings()
     configure_logging(log_level=settings.log_level, json_logs=settings.log_json)
+    from app.observability.tracing import configure_tracing
+
+    configure_tracing(settings)
     if not settings.worker_enabled:
         logger.warning("worker_disabled", hint="set WORKER_ENABLED=true to run the worker")
         return

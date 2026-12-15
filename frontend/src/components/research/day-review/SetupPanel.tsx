@@ -26,12 +26,14 @@ import {
   setupWindow,
   skipReasonText,
   snapTime,
+  TIMEFRAMES,
 } from "@/lib/research-day-review";
 import { ideaFromSetupHref } from "@/lib/research-ideas";
 import { cn } from "@/lib/utils";
 
 import { CandleChart, ChartsAttribution, type ChartMarker, type ChartPriceLine } from "./CandleChart";
-import { OutcomeDot, TIMEFRAME_OPTIONS, useCandles } from "./CoinDayChart";
+import { OutcomeDot, TIMEFRAME_OPTIONS } from "./CoinDayChart";
+import { usePagedCandles } from "./usePagedCandles";
 
 const PATTERN_KINDS = new Set(["pattern_start", "impulse", "pullback", "confirmation"]);
 
@@ -257,10 +259,10 @@ function PanelBody({
   onFeedbackSaved: (key: string, feedback: DayReviewFeedback | null) => void;
 }) {
   const [timeframe, setTimeframe] = useState<ChartTimeframe>(
-    (["15m", "30m", "1h", "4h"] as const).find((tf) => tf === setup.timeframe) ?? "15m",
+    TIMEFRAMES.find((tf) => tf === setup.timeframe) ?? "15m",
   );
   const window = useMemo(() => setupWindow(setup, timeframe), [setup, timeframe]);
-  const { data, loading, error, reload } = useCandles(setup.symbol, timeframe, window);
+  const { data, loading, error, reload, loadMore } = usePagedCandles(setup.symbol, timeframe, window);
   const lines = useMemo(() => setupPriceLines(setup), [setup]);
   const markers = useMemo(() => setupMarkers(setup, timeframe), [setup, timeframe]);
   const result = setupResult(setup);
@@ -286,10 +288,12 @@ function PanelBody({
       {error ? <ErrorState message={error} onRetry={() => void reload()} /> : null}
       {data ? (
         <CandleChart
-          candles={data.candles}
+          candles={data}
           markers={markers}
           priceLines={lines}
           height={300}
+          viewKey={`${setup.key}:${timeframe}`}
+          onNeedMore={(edge) => void loadMore(edge)}
           ariaLabel={`${setup.symbol} ${timeframe} chart of this setup`}
         />
       ) : null}

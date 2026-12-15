@@ -124,6 +124,7 @@ def test_interactive_prompt_history_up_to_v4_is_derived_from_v1() -> None:
 _ADDED_AFTER_MOVE = {
     "agent_document_suggestion",
     "agent_memory_proposal",
+    "decision_record_judge",
     "research_idea_draft",
     "telegram_trade_instruction",
     "telegram_conversation",

@@ -139,7 +139,7 @@ class LiveLedger(VoiceLedger):
 
         self.update(remember)
 
-    def usage(self, event: dict[str, Any], *, final: bool = False) -> None:
+    def usage(self, event: dict[str, Any], *, final: bool = False) -> Decimal | None:
         # Only provider events reach this method. Client usage fields are refused.
         value = event.get("usage", {}).get("seconds")
         if (
@@ -179,7 +179,7 @@ class LiveLedger(VoiceLedger):
                 if final and seconds == Decimal(previous):
                     if event["reason"] != live["reason"]:
                         raise VoiceUnavailableError("live_final_receipt_conflict")
-                    return
+                    return None
                 raise VoiceUnavailableError("live_usage_after_finalization")
             live.update(
                 seconds=str(seconds), finalized=final, reason=event.get("reason") if final else None
@@ -219,6 +219,7 @@ class LiveLedger(VoiceLedger):
             session.commit()
         if not live["within_reservation"]:
             raise VoiceUnavailableError("live_duration_outside_reservation")
+        return seconds
 
     def close(self, failure: dict[str, Any] | None = None) -> None:
         # Classify and settle in one locked transaction. Realtime's separate

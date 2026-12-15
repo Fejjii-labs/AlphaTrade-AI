@@ -53,7 +53,7 @@ _COINS = {
 _SEED = 20261130
 _RANGE_START = datetime(2026, 11, 10, tzinfo=UTC)
 _RANGE_END = datetime(2026, 12, 4, tzinfo=UTC)
-_MINUTES = {"5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240}
+_MINUTES = {"5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240, "1d": 1440}
 
 
 @dataclass(frozen=True)

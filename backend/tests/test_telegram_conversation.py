@@ -31,7 +31,6 @@ from app.telegram_conversation.services import ConversationServices
 from app.telegram_conversation.snapshot import SnapshotBuilder
 from app.telegram_conversation.state import (
     PENDING_TTL,
-    ConversationState,
     DbConversationStore,
     InMemoryConversationStore,
     Pending,
@@ -572,6 +571,7 @@ PINNED_PROMPT_SHA = {
     5: "d4ff8e89ca11f354a2e64f0202856cb1f00541dbd5977a7121a0b74f178c1b35",
     6: "c3fc9522e4a29bf81986f2c30aba23c9443aab0b3ee7b897a58a1b9c294fa0d2",
     7: "8aadffa17ac633b9b7cd32858f0bc917625d62591c55713cbae9c32e8f68dbb0",
+    8: "3244947c81ae514072a594eccddd415bd3c5eea50fa64baba7929ad367734ae1",
 }
 
 
@@ -710,16 +710,15 @@ def test_other_branches_register_intents_that_reach_the_prompt_and_the_router() 
 # ---------------------------------------------------------------- storage and wiring
 
 
-def test_db_store_round_trips_turns_pending_and_replays() -> None:
+def test_db_store_round_trips_turns_and_pending() -> None:
     engine = create_engine("sqlite://")
     TelegramConversationStateRow.__table__.create(engine)  # type: ignore[attr-defined]
     factory = sessionmaker(engine, expire_on_commit=False)
-    store = DbConversationStore(factory, organization_id=ORG, bot_id="bot", chat_id="42")
+    store = DbConversationStore(
+        factory, organization_id=ORG, user_id=USER, bot_id="bot", chat_id="42"
+    )
     now = Clock().now
-    # A window of recent ids, not a high-water mark: an older id not seen yet still counts.
-    assert store.claim(10) is True and store.claim(10) is False
-    assert store.claim(9) is True and store.claim(9) is False
-    state = ConversationState()
+    state = store.load(now)
     state.remember("owner", "long ethereum now", now)
     state.pending = Pending(
         intent="trade",
@@ -731,9 +730,10 @@ def test_db_store_round_trips_turns_pending_and_replays() -> None:
     store.save(state, now)
     loaded = store.load(now)
     assert [t.text for t in loaded.turns] == ["long ethereum now"]
+    assert loaded.turns[0].trade_ids == ()
     assert loaded.pending is not None and loaded.pending.args == {"coin": "ETH"}
+    assert loaded.revision == 1
     assert store.load(now + PENDING_TTL + timedelta(seconds=1)).pending is None
-    assert loaded.last_update_id == 10
 
 
 def test_flag_default_off_and_composition_attaches_the_router_only_when_on() -> None:

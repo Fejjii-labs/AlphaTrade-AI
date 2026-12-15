@@ -66,6 +66,7 @@ from app.api.routes import (
     research_day_review,
     research_ideas,
     research_validation,
+    research_week_review,
     risk,
     strategy_analytics,
     strategy_brain,
@@ -258,6 +259,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     assert_execution_capable_composition_root(settings)
     install_persistence_firewall()
     configure_logging(log_level=settings.log_level, json_logs=settings.log_json)
+    from app.observability.tracing import configure_tracing
+
+    configure_tracing(settings)
 
     docs_enabled = settings.environment == Environment.LOCAL
     app = FastAPI(
@@ -363,6 +367,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         positions.router,
         loss_review.router,
         research_day_review.router,
+        research_week_review.router,
         research_ideas.router,
         journal.router,
         lessons.router,

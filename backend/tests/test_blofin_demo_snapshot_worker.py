@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import DEFAULT, MagicMock
 from uuid import UUID, uuid4
 
 import httpx
@@ -78,6 +78,30 @@ def _capture_blofin_logs() -> Iterator[list[dict[str, object]]]:
             structlog.get_logger("workers.blofin_demo_snapshot"),
         )
         yield logs
+
+
+def _not_a_guest(statement: object, *_args: object, **_kwargs: object) -> bool:
+    """Answer the guest-sandbox lookup (``organization_is_guest``) for a stand-in session.
+
+    ``sync`` and the manual mirror refuse guest organizations first. A bare ``MagicMock``
+    session returns a truthy mock there, so the guard (rightly, it fails closed) refuses
+    every call. These tests cover non-guest organizations, so the lookup answers False.
+    """
+    assert "is_guest_sandbox" in str(statement), statement
+    return False
+
+
+def _non_guest_session() -> MagicMock:
+    """A ``MagicMock`` session whose guest-sandbox lookup says "not a guest"."""
+    session = MagicMock()
+
+    def scalar(statement: object, *args: object, **kwargs: object) -> object:
+        if "is_guest_sandbox" in str(statement):
+            return _not_a_guest(statement)
+        return DEFAULT
+
+    session.scalar.side_effect = scalar
+    return session
 
 
 def _closed_settings() -> Settings:
@@ -314,7 +338,7 @@ def test_worker_sync_uses_get_only_demo_key_and_refuses_trade_permission_on_dedi
         "app.services.blofin_sync_service.ensure_demo_exchange_access",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("trading access")),
     )
-    service = BloFinSyncService(MagicMock(), settings)
+    service = BloFinSyncService(_non_guest_session(), settings)
 
     def keep(row: object) -> None:
         if getattr(row, "id", None) is None:
@@ -364,7 +388,7 @@ def test_worker_sync_uses_get_only_demo_key_and_refuses_trade_permission_on_dedi
         "app.services.blofin_sync_service.get_readonly_account_provider",
         lambda _cfg: TradingKeyProvider(trade_client),
     )
-    dedicated_service = BloFinSyncService(MagicMock(), dedicated)
+    dedicated_service = BloFinSyncService(_non_guest_session(), dedicated)
     monkeypatch.setattr(dedicated_service._snapshots, "add", keep)
     monkeypatch.setattr(dedicated_service._audit, "record", lambda *_args, **_kwargs: None)
     refused = dedicated_service.sync(organization_id=uuid4(), user_id=uuid4(), sync_origin="worker")
@@ -409,7 +433,7 @@ def _fallback_sync_service(
         "app.services.blofin_sync_service.get_readonly_account_provider",
         lambda cfg: get_readonly_account_provider(cfg, transport=httpx.MockTransport(handle)),
     )
-    service = BloFinSyncService(MagicMock(), settings)
+    service = BloFinSyncService(_non_guest_session(), settings)
 
     def keep(row: object) -> None:
         if getattr(row, "id", None) is None:
@@ -462,7 +486,7 @@ def test_fallback_refuses_without_a_matching_account_pin(
         raise AssertionError("unpinned fallback opened a client")
 
     monkeypatch.setattr("app.services.blofin_sync_service.get_readonly_account_provider", provider)
-    service = BloFinSyncService(MagicMock(), _trading_key_settings())
+    service = BloFinSyncService(_non_guest_session(), _trading_key_settings())
 
     def keep(row: object) -> None:
         if getattr(row, "id", None) is None:
@@ -536,7 +560,7 @@ def test_fallback_latest_applies_the_snapshot_proof(
     settings = _trading_key_settings()
     _pin_activity(monkeypatch, organization_id, "pinned-demo-account")
     binding = connection_binding(settings, readonly=False)
-    session = MagicMock()
+    session = _non_guest_session()
     proof = SimpleNamespace(
         credential_binding=binding,
         identity_verified_at=datetime(2026, 10, 21, tzinfo=UTC),
@@ -1623,7 +1647,7 @@ def _mirror_settings(**updates: object) -> Settings:
 
 def _apply_mirror(client: _PinClient, settings: Settings, organization_id: UUID) -> None:
     BloFinDemoManualMirror(client, now=datetime(2026, 10, 21, tzinfo=UTC)).apply(
-        MagicMock(),
+        _non_guest_session(),
         organization_id=organization_id,
         user_id=uuid4(),
         settings=settings,
@@ -1744,7 +1768,7 @@ def test_disabled_internal_mirror_does_not_read_or_pin() -> None:
     settings = _internal_key_settings(blofin_demo_manual_mirror_enabled=False)
     client = _PinClient(uid=None, account_reads=False)
     report = BloFinDemoManualMirror(client, now=datetime(2026, 10, 21, tzinfo=UTC)).apply(
-        MagicMock(),
+        _non_guest_session(),
         organization_id=uuid4(),
         user_id=uuid4(),
         settings=settings,
@@ -1791,7 +1815,9 @@ def _fresh_internal_cycle(
     now = datetime(2026, 10, 21, 12, tzinfo=UTC)
     synced: list[str] = []
     recorded: list[str] = []
-    session = SimpleNamespace(closed=False, rollback=lambda: None, commit=lambda: None)
+    session = SimpleNamespace(
+        closed=False, rollback=lambda: None, commit=lambda: None, scalar=_not_a_guest
+    )
     session.close = lambda: setattr(session, "closed", True)
 
     class Service:
@@ -2056,7 +2082,7 @@ def test_dedicated_readonly_snapshot_fails_closed_without_the_account_pin(
 
     monkeypatch.setattr("app.services.blofin_sync_service.get_readonly_account_provider", provider)
     settings = _readonly_mirror_settings()
-    service = BloFinSyncService(MagicMock(), settings)
+    service = BloFinSyncService(_non_guest_session(), settings)
 
     def keep(row: object) -> None:
         if getattr(row, "id", None) is None:
@@ -2143,7 +2169,7 @@ def _api_fallback_service(
     monkeypatch.setattr(blofin_sync_service, "get_demo_account_provider", demo_provider)
     monkeypatch.setattr(blofin_sync_service, "get_readonly_account_provider", readonly_provider)
     monkeypatch.setattr(blofin_sync_service, "ensure_demo_exchange_access", lambda _s: None)
-    service = BloFinSyncService(MagicMock(), settings)
+    service = BloFinSyncService(_non_guest_session(), settings)
 
     def keep(row: object) -> None:
         if getattr(row, "id", None) is None:
@@ -2258,7 +2284,7 @@ def test_latest_refuses_before_any_snapshot_read_without_the_account_pin(
         )
     )
     monkeypatch.setattr("app.services.blofin_sync_service.get_activity_settings", lambda: config)
-    session = MagicMock()
+    session = _non_guest_session()
     session.get.return_value = None
     service = BloFinSyncService(session, settings_factory())  # type: ignore[operator]
     monkeypatch.setattr(
