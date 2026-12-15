@@ -159,7 +159,7 @@ class StrategyVersioningService:
         source: StrategyChangeSource,
         reason: str | None,
         validation_status: Any | None = None,
-        pattern_spec: dict[str, Any] | None | object = _KEEP,
+        pattern_spec: dict[str, Any] | object | None = _KEEP,
         select_version: bool = True,
     ) -> UserStrategyVersion:
         resolved_spec = parent.pattern_spec if pattern_spec is _KEEP else pattern_spec

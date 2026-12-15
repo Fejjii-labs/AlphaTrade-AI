@@ -319,6 +319,17 @@ class AuditEventType(StrEnum):
     EXECUTION_ACCOUNT_REGISTERED = "execution_account_registered"
     MANUAL_DEMO_CANCEL_REQUESTED = "manual_demo_cancel_requested"
     DEMO_LIFECYCLE_RECONCILED = "demo_lifecycle_reconciled"
+    # Owner "Close now" for a governed demo ladder trade (services/demo_close_requests.py).
+    DEMO_CLOSE_REQUESTED = "demo_close_requested"
+    DEMO_CLOSE_SENT = "demo_close_sent"
+    DEMO_CLOSE_SEND_FAILED = "demo_close_send_failed"
+    DEMO_CLOSE_TARGETS_CANCELLED = "demo_close_targets_cancelled"
+    DEMO_CLOSE_REFUSED = "demo_close_refused"
+    DEMO_CLOSE_STUCK = "demo_close_stuck"
+    # Owner stop moves and close-at-level requests (services/demo_owner_requests.py).
+    DEMO_STOP_MOVE_REQUESTED = "demo_stop_move_requested"
+    DEMO_CLOSE_AT_REQUESTED = "demo_close_at_requested"
+    DEMO_PARTIAL_CLOSE_REQUESTED = "demo_partial_close_requested"
     PAPER_ORDER_REJECTED = "paper_order_rejected"
     EXCHANGE_DEMO_ORDER_CREATED = "exchange_demo_order_created"
     EXCHANGE_DEMO_ORDER_FAILED = "exchange_demo_order_failed"
@@ -414,6 +425,8 @@ class AuditEventType(StrEnum):
     BACKTEST_RUN_FAILED = "backtest_run_failed"
     BACKTEST_RUN_VERIFIED = "backtest_run_verified"
     BACKTEST_JOURNALED = "backtest_journaled"
+    # Owner watchlist change or Undo from the Telegram chat (telegram_trade_instructions).
+    WATCHLIST_UPDATED = "watchlist_updated"
     # Legacy values retained for existing DB rows
     PROPOSAL_CREATED = "proposal_created"
     POSITION_UPDATE = "position_update"
@@ -514,6 +527,23 @@ class JournalAccountScope(StrEnum):
 
     DEMO = "demo"
     REAL_MONEY = "real_money"
+
+
+class JournalDashboardScope(StrEnum):
+    """Account scope: exactly one per response, never mixed.
+
+    ``demo``, ``paper`` and ``real`` are the account scopes; ``backtest``,
+    ``imported`` and ``system`` are only read when selected explicitly.
+    """
+
+    DEMO = "demo"
+    PAPER = "paper"
+    REAL = "real"
+    # Only the read-only mirror of manual trades on the live BloFin account.
+    REAL_MONEY = "real_money"
+    BACKTEST = "backtest"
+    IMPORTED = "imported"
+    SYSTEM = "system"
 
 
 class JournalTradeStatus(StrEnum):

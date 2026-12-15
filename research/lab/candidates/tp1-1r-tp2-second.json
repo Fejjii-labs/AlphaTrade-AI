@@ -1,0 +1,9 @@
+{
+  "id": "tp1-1r-tp2-second",
+  "hypothesis": "Owner P4 (9 Dec): P1 and P3 together: Nested TP1 at 1.0R, then TP2 at the second qualifying level beyond TP1 and TP3 at the next (all families; D-line keeps its TP1); live legs and stop; new ladder through the live 1:1 check (refused signals it lifts to 1R are taken).",
+  "tp_place": {
+    "tp1_r": 1.0,
+    "tp2": "second"
+  },
+  "admit_refused": true
+}

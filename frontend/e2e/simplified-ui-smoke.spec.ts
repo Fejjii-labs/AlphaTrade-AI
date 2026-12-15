@@ -59,8 +59,8 @@ test("desktop/mobile five destinations and preview→Send retains a source witho
         viewport.width >= 1024
           ? page.getByRole("navigation", { name: "Primary destinations" })
           : page.getByTestId("mobile-bottom-navigation");
-      // Five sidebar pages (Settings is a gear below them); four phone tabs plus More.
-      await expect(nav.getByRole("link")).toHaveCount(viewport.width >= 1024 ? 5 : 4);
+      // Six sidebar pages (Settings is a gear below them); four phone tabs plus More.
+      await expect(nav.getByRole("link")).toHaveCount(viewport.width >= 1024 ? 6 : 4);
       await page.screenshot({
         path: path.join(SHOTS, `${viewport.label}-${destination.file}.png`),
         fullPage: true,

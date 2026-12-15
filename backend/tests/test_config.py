@@ -5,12 +5,84 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import ExecutionMode, Settings
+from app.core.config import Environment, ExecutionMode, Settings
 from app.services.paper_fill import (
     DEFAULT_PAPER_FILL_MAJOR_SPREAD_HAIRCUT,
     DEFAULT_PAPER_FILL_SPREAD_HAIRCUT,
 )
 from app.strategy_brain.sfp.contracts import SFP_MIN_STOP_ATR_FLOOR
+from tests.test_deployment_safety import _PRODUCTION_BASE, _STAGING_BASE
+
+_LANGFUSE_SETTINGS = {
+    "langfuse_enabled": True,
+    "langfuse_public_key": "test-public",
+    "langfuse_secret_key": "test-secret",
+}
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "http://localhost:3100",
+        "http://127.0.0.1",
+        "http://127.42.0.9:8080",
+        "http://[::1]:3100",
+        "https://collector.example:8443",
+    ],
+)
+def test_langfuse_accepts_loopback_http_and_self_hosted_https(host: str) -> None:
+    assert Settings(**_LANGFUSE_SETTINGS, langfuse_host=host).langfuse_host == host
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "http://10.0.0.5:3100",
+        "http://collector.example",
+        "http://localhost.example",
+        "http://127.0.0.1.example",
+        "http://[::ffff:127.0.0.1]",
+    ],
+)
+def test_langfuse_rejects_non_loopback_http(host: str) -> None:
+    with pytest.raises(ValidationError, match="requires HTTPS outside loopback"):
+        Settings(**_LANGFUSE_SETTINGS, langfuse_host=host)
+
+
+@pytest.mark.parametrize(
+    "host", ["http://user@localhost", "https://user:private@collector.example"]
+)
+def test_langfuse_rejects_userinfo_without_echoing_input(host: str) -> None:
+    with pytest.raises(ValidationError, match="LANGFUSE_HOST") as failure:
+        Settings(**_LANGFUSE_SETTINGS, langfuse_host=host)
+    assert host not in str(failure.value)
+    assert failure.value.errors()[0]["input"] is None
+
+
+@pytest.mark.parametrize("base", [_STAGING_BASE, _PRODUCTION_BASE], ids=["staging", "production"])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_langfuse_refuses_prompt_text_outside_local(base: dict, enabled: bool) -> None:
+    values = (
+        base
+        | _LANGFUSE_SETTINGS
+        | {
+            "langfuse_enabled": enabled,
+            "langfuse_host": "https://collector.example",
+        }
+    )
+    assert not Settings(**values).langfuse_export_prompt_text
+    with pytest.raises(
+        ValidationError, match="LANGFUSE_EXPORT_PROMPT_TEXT requires ENVIRONMENT=local"
+    ):
+        Settings(**values, langfuse_export_prompt_text=True)
+
+
+def test_langfuse_local_text_opt_in_and_shutdown_timeout_default() -> None:
+    settings = Settings(
+        **_LANGFUSE_SETTINGS, environment=Environment.LOCAL, langfuse_export_prompt_text=True
+    )
+    assert settings.langfuse_export_prompt_text
+    assert settings.langfuse_shutdown_timeout_seconds == 3.0
 
 
 def test_defaults_are_safe() -> None:

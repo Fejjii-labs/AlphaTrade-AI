@@ -96,7 +96,7 @@ def propose_memory_notes(
     # Sync handler (threadpool): no transaction stays open while the model runs.
     session.commit()
     try:
-        plan = MemoryProposer(settings).propose(
+        plan = MemoryProposer(settings, session=session).propose(
             organization_id=org,
             user_id=user,
             conversation_id=conversation.id,

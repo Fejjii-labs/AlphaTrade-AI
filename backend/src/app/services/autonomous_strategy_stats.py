@@ -1,11 +1,15 @@
 """Per-strategy journal trade stats for the Autonomous Trading page.
 
-Read-only. Counts come from canonical journal trades for the calling user,
-grouped by linked strategy. Only sources in ``COUNTED_SOURCES`` (an allowlist)
-are counted, so a new trade source is left out until someone opts it in.
+Read-only. Rows, counts, win rate and P&L come from the shared definition in
+``journal_trade_figures`` (the same one the Dashboard and Trades -> Stats use):
+the rows are the Dashboard's rows for one account scope (default ``demo``), a
+trade counts only when filled and closed, win/loss come from net P&L, and a
+missing P&L stays null.
 
-Journal rows linked to a strategy the caller does not own in this organization
-(deleted, or foreign) are folded into ``unattributed`` so totals still add up.
+Bot trades record the strategy *version*, not the strategy, so each row's
+strategy is ``coalesce(user_strategy_id, the version's strategy)``. Journal rows
+linked to a strategy the caller does not own in this organization (deleted, or
+foreign) are folded into ``unattributed`` so totals still add up.
 
 Setup detections with a null organization (global scan rows) are deliberately
 not shown: ``last_setup_at`` reflects only detections tagged with the caller's
@@ -15,45 +19,55 @@ organization.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from collections import defaultdict
+from collections.abc import Sequence
 from datetime import datetime
-from decimal import Decimal
 
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.autonomous_trading_settings import AutonomousTradingSettingsRow
-from app.db.models import JournalTrade, SetupDetectionRecord, UserStrategy
+from app.db.models import SetupDetectionRecord, UserStrategy
+from app.repositories.journal_trades import (
+    JournalTradeRepository,
+    JournalTradeStatsRow,
+    SourceVenueRule,
+)
 from app.schemas.autonomous_strategy_stats import (
     AutonomousStrategyStatsView,
     StrategyStatsRow,
     StrategyTradeStats,
 )
-from app.schemas.common import JournalTradeSource, JournalTradeStatus, TradeResult
+from app.schemas.common import JournalDashboardScope, JournalTradeSource
 from app.services.autonomous_trading_settings_service import saved_strategy_ids
 from app.services.display_names import strategy_label
+from app.services.journal_trade_figures import (
+    DEFAULT_SCOPE,
+    attach_strategies,
+    countable_rows,
+    scope_rules,
+    scope_sources,
+    strategy_owner_by_version,
+    tally,
+)
 
-# Allowlist: every source counted in the per-strategy totals. BACKTEST is left out.
-COUNTED_SOURCES: tuple[JournalTradeSource, ...] = (
-    JournalTradeSource.MANUAL,
-    JournalTradeSource.PAPER_EXECUTION,
-    JournalTradeSource.MANUAL_DEMO_TEST,
-    JournalTradeSource.BLOFIN_DEMO_MANUAL,
-    JournalTradeSource.PAPER_VALIDATION,
-    JournalTradeSource.IMPORTED,
-    JournalTradeSource.SYSTEM,
-)
-EXCLUDED_SOURCES: tuple[JournalTradeSource, ...] = tuple(
-    source for source in JournalTradeSource if source not in COUNTED_SOURCES
-)
+# Matches the Dashboard's row cap, so both read the same most-recent window.
+DEFAULT_MAX_ROWS = 10_000
 
 
 class AutonomousStrategyStatsService:
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, *, max_rows: int = DEFAULT_MAX_ROWS) -> None:
         self._session = session
+        self._trades = JournalTradeRepository(session)
+        self._max_rows = max_rows
 
     def view(
-        self, *, organization_id: uuid.UUID, user_id: uuid.UUID
+        self,
+        *,
+        organization_id: uuid.UUID,
+        user_id: uuid.UUID,
+        scope: JournalDashboardScope = DEFAULT_SCOPE,
+        source: JournalTradeSource | None = None,
     ) -> AutonomousStrategyStatsView:
         strategies = self._session.scalars(
             select(UserStrategy)
@@ -63,9 +77,11 @@ class AutonomousStrategyStatsService:
             )
             .order_by(UserStrategy.enabled.desc(), UserStrategy.name.asc())
         ).all()
+        rules = scope_rules(scope, source)
         stats = self._trade_stats(
             organization_id=organization_id,
             user_id=user_id,
+            rules=rules,
             owned={row.id for row in strategies},
         )
         setups = self._last_setups(
@@ -99,45 +115,62 @@ class AutonomousStrategyStatsService:
                 for row in strategies
             ],
             unattributed=stats.get(None, StrategyTradeStats()),
-            excluded_sources=[source.value for source in EXCLUDED_SOURCES],
-            counted_sources=[source.value for source in COUNTED_SOURCES],
+            scope=scope,
+            excluded_sources=[
+                s.value for s in JournalTradeSource if s not in set(scope_sources(rules))
+            ],
+            counted_sources=[s.value for s in scope_sources(rules)],
         )
 
     def _trade_stats(
-        self, *, organization_id: uuid.UUID, user_id: uuid.UUID, owned: set[uuid.UUID]
+        self,
+        *,
+        organization_id: uuid.UUID,
+        user_id: uuid.UUID,
+        rules: Sequence[SourceVenueRule],
+        owned: set[uuid.UUID],
     ) -> dict[uuid.UUID | None, StrategyTradeStats]:
-        closed = JournalTrade.status == JournalTradeStatus.CLOSED
-        rows = self._session.execute(
-            select(
-                JournalTrade.user_strategy_id,
-                func.sum(case((closed, 1), else_=0)),
-                func.sum(case((closed & (JournalTrade.result == TradeResult.WIN), 1), else_=0)),
-                func.sum(case((closed & (JournalTrade.result == TradeResult.LOSS), 1), else_=0)),
-                func.sum(case((closed, JournalTrade.net_pnl), else_=None)),
-                func.sum(case((JournalTrade.status == JournalTradeStatus.OPEN, 1), else_=0)),
-                func.max(func.coalesce(JournalTrade.exit_time, JournalTrade.entry_time)),
-            )
-            .where(
-                JournalTrade.organization_id == organization_id,
-                JournalTrade.user_id == user_id,
-                JournalTrade.source.in_(COUNTED_SOURCES),
-            )
-            .group_by(JournalTrade.user_strategy_id)
-        ).all()
-        totals: dict[uuid.UUID | None, _Totals] = {}
-        for strategy_id, closed_count, wins, losses, net_pnl, open_count, last_at in rows:
+        rows, _truncated = self._trades.fetch_dashboard_rows(
+            organization_id=organization_id,
+            user_id=user_id,
+            rules=rules,
+            max_rows=self._max_rows,
+        )
+        grouped: dict[uuid.UUID | None, list[JournalTradeStatsRow]] = defaultdict(list)
+        for row in attach_strategies(self._session, countable_rows(rows)):
             # Links to a strategy the caller does not own here (deleted/foreign)
             # are folded into unattributed instead of silently disappearing.
-            key = strategy_id if strategy_id in owned else None
-            totals.setdefault(key, _Totals()).add(
-                closed=int(closed_count or 0),
-                wins=int(wins or 0),
-                losses=int(losses or 0),
-                net_pnl=net_pnl,
-                open_positions=int(open_count or 0),
-                last_at=last_at,
+            grouped[row.user_strategy_id if row.user_strategy_id in owned else None].append(row)
+
+        open_counts: dict[uuid.UUID | None, int] = defaultdict(int)
+        open_rows = self._trades.count_open_trades_by_strategy(
+            organization_id=organization_id, user_id=user_id, rules=rules
+        )
+        owner_by_version = strategy_owner_by_version(
+            self._session, {version for _s, version, _n in open_rows if version is not None}
+        )
+        for strategy_id, version_id, count in open_rows:
+            resolved = (
+                strategy_id or owner_by_version.get(version_id) if version_id else strategy_id
             )
-        return {key: acc.to_stats() for key, acc in totals.items()}
+            open_counts[resolved if resolved in owned else None] += count
+
+        stats: dict[uuid.UUID | None, StrategyTradeStats] = {}
+        for key in grouped.keys() | open_counts.keys():
+            bucket = grouped.get(key, [])
+            counts = tally(bucket)
+            times = [row.effective_time for row in bucket if row.effective_time is not None]
+            stats[key] = StrategyTradeStats(
+                closed_trades=counts.trade_count,
+                wins=counts.wins,
+                losses=counts.losses,
+                breakeven=counts.breakeven,
+                win_rate=counts.win_rate,
+                net_pnl=counts.net_pnl,
+                open_positions=open_counts.get(key, 0),
+                last_trade_at=max(times) if times else None,
+            )
+        return stats
 
     def _last_setups(
         self, *, organization_id: uuid.UUID, setup_names: set[str]
@@ -153,62 +186,3 @@ class AutonomousStrategyStatsService:
             .group_by(SetupDetectionRecord.setup_name)
         ).all()
         return {name: at for name, at in rows if at is not None}
-
-
-@dataclass
-class _Totals:
-    closed: int = 0
-    wins: int = 0
-    losses: int = 0
-    net_pnl: Decimal | None = None
-    open_positions: int = 0
-    last_at: datetime | None = None
-
-    def add(
-        self,
-        *,
-        closed: int,
-        wins: int,
-        losses: int,
-        net_pnl: Decimal | None,
-        open_positions: int,
-        last_at: datetime | None,
-    ) -> None:
-        self.closed += closed
-        self.wins += wins
-        self.losses += losses
-        if net_pnl is not None:
-            self.net_pnl = (self.net_pnl or Decimal("0")) + Decimal(net_pnl)
-        self.open_positions += open_positions
-        if last_at is not None and (self.last_at is None or last_at > self.last_at):
-            self.last_at = last_at
-
-    def to_stats(self) -> StrategyTradeStats:
-        return _stats(
-            closed_trades=self.closed,
-            wins=self.wins,
-            losses=self.losses,
-            net_pnl=self.net_pnl,
-            open_positions=self.open_positions,
-            last_trade_at=self.last_at,
-        )
-
-
-def _stats(
-    *,
-    closed_trades: int,
-    wins: int,
-    losses: int,
-    net_pnl: Decimal | None,
-    open_positions: int,
-    last_trade_at: datetime | None,
-) -> StrategyTradeStats:
-    return StrategyTradeStats(
-        closed_trades=closed_trades,
-        wins=wins,
-        losses=losses,
-        win_rate=round(wins / closed_trades, 4) if closed_trades else None,
-        net_pnl=Decimal(net_pnl) if net_pnl is not None else Decimal("0"),
-        open_positions=open_positions,
-        last_trade_at=last_trade_at,
-    )

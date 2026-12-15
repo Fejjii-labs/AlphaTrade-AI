@@ -5,6 +5,7 @@ import { useCallback } from "react";
 import { Badge } from "@/components/ui/badge";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useAsyncData } from "@/hooks/useAsyncData";
+import { useGuestSandbox } from "@/hooks/useGuestSandbox";
 import { api } from "@/lib/api";
 import type { LiveMirrorStatus } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
@@ -20,6 +21,24 @@ export function RealMoneyBadge() {
   return (
     <Badge variant="danger" data-testid="real-money-badge">
       Real money
+    </Badge>
+  );
+}
+
+/** Small marker for a trade that lost its whole margin without being liquidated. */
+export function FullMarginLossBadge() {
+  return (
+    <Badge variant="warning" data-testid="full-margin-loss-badge">
+      Lost full margin
+    </Badge>
+  );
+}
+
+/** Small marker for a trade BloFin liquidated. */
+export function LiquidatedBadge() {
+  return (
+    <Badge variant="danger" data-testid="liquidated-badge">
+      Liquidated
     </Badge>
   );
 }
@@ -87,13 +106,18 @@ export function AccountTabs({
   value: AccountView | null;
   onChange: (next: AccountView) => void;
 }) {
+  // The demo has no live-money mirror, so its tabs stop at Demo and Bot.
+  const { isGuest } = useGuestSandbox();
+  const options = ACCOUNT_VIEW_OPTIONS.filter((option) => !isGuest || option.value !== "real_money");
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid="account-tabs">
       <SegmentedControl
         aria-label="Account"
+        // Full width with equal segments on phones, like the Trades/Stats tabs below it.
+        className="w-full sm:w-auto [&>button]:flex-1 sm:[&>button]:flex-none"
         value={(value ?? "") as AccountView}
         onChange={onChange}
-        options={ACCOUNT_VIEW_OPTIONS.map((option) => ({
+        options={options.map((option) => ({
           ...option,
           tone: option.value === "real_money" ? "default" : "demo",
         }))}

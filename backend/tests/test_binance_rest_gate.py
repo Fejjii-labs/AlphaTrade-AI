@@ -131,10 +131,20 @@ def test_418_without_retry_after_uses_exponential_backoff_with_jitter() -> None:
     assert capped == pytest.approx(900.0 * 1.25)
 
 
-def test_429_without_retry_after_keeps_the_short_exponential_backoff() -> None:
-    gate = _gate(Clock(), rng=1.0)
-    assert gate.note_failure("rate_limit", None) == pytest.approx(5.0 * 1.25)
+def test_429_without_retry_after_waits_for_the_next_minute_window_not_the_ban_floor() -> None:
+    # Binance counts weight per calendar minute; a 5 s retry lands in the same
+    # full window (7 Dec 2026: 429s from 00:30:41 to :58, then a 418 at 00:31:38).
+    wall = {"t": NOW_S + 50.0}
+    gate = BinanceRestGate(
+        clock=Clock(), wall_clock=lambda: wall["t"], rng=lambda: 1.0, boot_ramp_seconds=0.0
+    )
+    assert gate.note_failure("rate_limit", None) == pytest.approx(10.0 + 1.0 + 0.25)
+    wall["t"] = NOW_S + 59.0
     assert gate.note_failure("rate_limit", None) == pytest.approx(10.0 * 1.25)
+    # Never the 2 minute ban floor, and a server Retry-After still wins.
+    wall["t"] = NOW_S
+    assert gate.note_failure("rate_limit", None) == pytest.approx(61.25)
+    assert gate.note_failure("rate_limit", 3.0) == pytest.approx(40.0 * 1.25)
 
 
 def test_429_backs_off_honors_retry_after_and_stops_other_calls() -> None:
@@ -158,7 +168,14 @@ def test_429_backs_off_honors_retry_after_and_stops_other_calls() -> None:
 
 def test_short_429_retries_after_gate_reopens() -> None:
     clock = Clock()
-    gate = _gate(clock)
+    # Late in the minute: the next weight window opens within the retry bound.
+    gate = BinanceRestGate(
+        clock=clock,
+        wall_clock=lambda: NOW_S + 55.0,
+        rng=lambda: 0.0,
+        boot_ramp_seconds=0.0,
+        aggtrades_min_interval_seconds=0.0,
+    )
     slept: list[float] = []
 
     def sleeper(seconds: float) -> None:

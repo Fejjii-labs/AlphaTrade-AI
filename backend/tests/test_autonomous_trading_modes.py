@@ -6,6 +6,7 @@ The kill switch blocks every mode. Real-money settings never resolve.
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -477,6 +478,7 @@ def test_watcher_kill_switch_blocks_even_when_the_mode_is_disarmed() -> None:
         discussion=SimpleNamespace(candidate=candidate, assessment=None, window=None),  # type: ignore[arg-type]
     )
     runtime = SimpleNamespace(
+        _stop=threading.Event(),
         _canonical_runtime=object(),
         _settings=settings,
         _eval_clock=SimpleNamespace(now=lambda: None),
@@ -561,6 +563,7 @@ def test_autonomous_off_blocks_worker_demo_entries_too(
         discussion=SimpleNamespace(candidate=candidate, assessment=None, window=None),  # type: ignore[arg-type]
     )
     runtime = SimpleNamespace(
+        _stop=threading.Event(),
         _canonical_runtime=object(),
         _settings=settings,
         _eval_clock=SimpleNamespace(now=lambda: None),

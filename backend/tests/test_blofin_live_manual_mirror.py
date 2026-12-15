@@ -334,12 +334,17 @@ def test_repository_list_and_stats_keep_accounts_apart(session: Session) -> None
 
 
 def test_live_source_is_in_no_bot_demo_sfp_or_risk_include_list() -> None:
-    from app.services import autonomous_strategy_stats, trading_profile
+    from app.schemas.journal_performance_dashboard import JournalDashboardScope
+    from app.services import trading_profile
     from app.services.journal_statistics_service import _EXECUTION_ACTOR_BY_SOURCE
+    from app.services.journal_trade_figures import SCOPE_RULES
 
     live = JournalTradeSource.BLOFIN_LIVE_MANUAL
-    assert live not in autonomous_strategy_stats.COUNTED_SOURCES
-    assert live in autonomous_strategy_stats.EXCLUDED_SOURCES
+    # The Autonomous stats read the same scope rules as the Dashboard: only real_money has it.
+    scopes_with_live = {
+        scope for scope, rules in SCOPE_RULES.items() if any(live in rule.sources for rule in rules)
+    }
+    assert scopes_with_live == {JournalDashboardScope.REAL_MONEY}
     assert live not in trading_profile.HAND_SOURCES
     assert live in _EXECUTION_ACTOR_BY_SOURCE
     import inspect
@@ -478,6 +483,28 @@ def test_current_window_is_read_first_and_backfill_runs_newest_to_oldest(session
     assert [at for at, _ in log[1:]] == [NOW - timedelta(days=6 * k) for k in (1, 2, 3)]
     # Backfill windows never write the cycle marker; only the current read does.
     assert [rec for _, rec in log] == [True, False, False, False]
+
+
+def test_current_read_failure_logs_only_the_safe_mirror_reason(session: Session) -> None:
+    from structlog.testing import capture_logs
+
+    from app.services.blofin_demo_manual_mirror import MirrorReadError
+
+    _owner(session)
+    for error, expected in (
+        (MirrorReadError("history cursor did not advance"), "history cursor did not advance"),
+        # Any other exception type may carry ids or keys, so only its type is logged.
+        (RuntimeError("apiKey=SECRET-123 account 4242"), None),
+    ):
+        cycle, _ = _cycle(session, _LiveClient({}))
+        _scripted(cycle, lambda at, rec, error=error: error, [])
+        with capture_logs() as logs:
+            assert cycle().status != "ok"
+        events = [e for e in logs if e["event"] == "blofin_live_journal_current_read_failed"]
+        assert len(events) == 1
+        assert events[0]["error_type"] == type(error).__name__
+        assert events[0].get("reason") == expected
+        assert "SECRET-123" not in str(events[0]) and "4242" not in str(events[0])
 
 
 def test_an_incomplete_backfill_window_counts_as_done(session: Session) -> None:

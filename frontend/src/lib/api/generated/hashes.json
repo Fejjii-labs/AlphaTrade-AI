@@ -1,6 +1,6 @@
 {
-  "openapi_sha256": "c8b996e278aad9e299fd4d8df3bae4e36ab3e13c49073a745ef2c7527a1af8db",
-  "pilot_sha256": "1d47a9b7d20056dec636bc45c9110a21dfc8b1ad64cf97f451e82d6f6a7f53f2",
+  "openapi_sha256": "fe2ca2ba198339875157a0d3a872cb151f89bd9bbbe01f0acb6cc61d1dcfabf9",
+  "pilot_sha256": "8b53fc14ed6df76307b9ab3cd0bde1bb2d0fae53448cbac47e38f2cad806acfe",
   "schemas": {
     "AccountMode": "0d7a38d0433240925513df0814ac36c497880945d49b5e563ad77ee16c3be2f1",
     "ActionRequest": "3f1f59fc3e48b3482b6d6ab4166719d64a93ec682a89555b139463942fba145a",
@@ -156,7 +156,7 @@
     "StrategyAnalyticsBucket": "efb7a8123e6e250492e2dd900b757618d4af9c2713839fe3367b013499a6bb58",
     "StrategyAnalyticsDimension": "f8bcdeb4360b3f13838d3af9b94c1583d5c85d8af683c142720dadb18ea868c3",
     "StrategyAnalyticsFilters": "c4f76ff787f1569575a53d9dcde3e1585f58e66b6faa6f275bd489b75f2ba79d",
-    "StrategyAnalyticsMetrics": "383d4978a4adac4e4a23c6516f61eb81ae734a5a43f7de294c73f751b6e47078",
+    "StrategyAnalyticsMetrics": "8c6b0188c64ccefe03958383b9aa0bd9eded39e046edea3f57f146325d55b998",
     "StrategyAnalyticsReport": "6b85594e60b0a9b8f1c93424f62e367567089509bab561367236dff30bedffeb",
     "StrategyAnalyticsSample": "cfcd6f7caa1bd4212cf647210e54ce4bc147ee83748742718f5f8a2b96b11f11",
     "StrategyAnalyticsWarning": "7952f9633475d751e513fb974cddcb17e8fbebd6d5d17097d68d84a36aaafe8d",
@@ -177,7 +177,7 @@
     "Timeframe": "8420891ad9c0992aa4f93a23ca8b470d80cb7e18c8fe340f4ac4bca7aac05d69",
     "ToolOutput": "2a374d2824bb3468bead9ef15c1ec6386ca14d4aad418b96be125c17809f97fe",
     "TradeDirection": "836e1c42017dad62486bfd3f5b11af622065b5f70cc1146c5c6b61f0f228cd26",
-    "TradePlanRevision": "2b8ec8ce5b759962d1f5c2f93b44d9ca67920b50559d49476993e04c5b9a1132",
+    "TradePlanRevision": "4da458aec7490d8bfb3f116e41400f41bdd4b29bef5af90f7c7d1dca79a18925",
     "TradingAnalysisDetail": "90421c421dd35cea1479e692ed9906177e182075233345e55b7ce03c17baaaf7",
     "TradingNarrativeDetail": "0b7b68677f8553eb570710e846a132b2360cf378d494a68eccc5ad5540f0c189",
     "TrendPulseEvidenceReference": "dcb0091e6d429aac7d3ddcc1320c6bd8977c9356a0f0b4ae8d66ea8e81b1ed1c",

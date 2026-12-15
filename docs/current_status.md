@@ -2,6 +2,15 @@
 
 **Refreshed:** November 30, 2026 (top section). Older sections below are kept as dated evidence; the October 24 section was refreshed October 24, 2026, 22:50 Europe/Berlin. **Repository:** [Fejjii-labs/AlphaTrade-AI](https://github.com/Fejjii-labs/AlphaTrade-AI) (moved from `Fejjii/AlphaTrade-AI`; older links below point at the original repository and are kept as historical evidence).
 
+## Resting stepped-exit targets (code added December 2, 2026; flag off)
+
+Audit H-2: stepped-exit targets were checked once per worker cycle at the last price, so a wick
+that touched TP1 to TP3 between cycles was missed (the backtest fills on touch).
+`GOVERNED_DEMO_LADDER_RESTING_TARGETS` (default **off**, not set on staging) rests each target as a
+reduce-only limit order on BloFin demo. It has not been run against BloFin demo yet; the
+activation checks are in `docs/governed_blofin_demo_execution.md` (section "Resting stepped-exit
+targets"). With the flag off, behaviour is unchanged.
+
 ## Status as of November 30, 2026
 
 Checked on Render staging and BloFin demo on November 30, 2026.

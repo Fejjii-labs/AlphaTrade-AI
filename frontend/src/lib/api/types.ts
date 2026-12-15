@@ -9,6 +9,38 @@ export type DemoBotRiskSettings = {
   grades_gate_entries: boolean;
 };
 
+/** GET /autonomous/limits: what the demo bot trades under, in percent of live demo equity. */
+export type TradingLimitsOverview = {
+  is_sample: boolean;
+  risk_model: "demo_v2" | "legacy";
+  /** This workspace owns the BloFin practice account. */
+  practice_account_linked: boolean;
+  /** Only the configured risk owner may change the bot's risk per trade. */
+  can_edit_risk: boolean;
+  equity: string | null;
+  equity_as_of: string | null;
+  equity_source: "blofin_demo" | "sample" | null;
+  equity_stale: boolean;
+  day_start_equity: string | null;
+  pnl_today: string | null;
+  pnl_today_percent: string | null;
+  risk_per_trade_percent: string | null;
+  grade_risk_overrides: Record<string, string>;
+  grades_gate_entries: boolean;
+  sfp_risk_percent: string | null;
+  daily_loss_budget_percent: string | null;
+  daily_loss_used: string | null;
+  daily_loss_used_percent: string | null;
+  daily_budget_reached: boolean | null;
+  /** False when used + one full trade's risk would pass the budget (the server's refusal rule). */
+  room_for_full_trade: boolean | null;
+  kill_switch_threshold_percent: string | null;
+  kill_switch_basis: "demo_equity" | "simulator_books";
+  kill_switch_tripped_today: boolean;
+  simulator_equity_stop_percent: string;
+  limitations: string[];
+};
+
 export type RiskSeverity = "info" | "low" | "medium" | "high" | "critical";
 export type TradeDirection = "long" | "short";
 export type ProposalStatus =
@@ -1267,13 +1299,124 @@ export interface AutonomousActivityView {
   recent_actions: BotAction[];
 }
 
+/** Owner "Close now" state of one open bot demo ladder trade. */
+export type DemoCloseStatus = "none" | "requested" | "sent" | "refused";
+
+/** One open bot demo ladder trade (GET /autonomous/demo-trades). */
+export interface DemoCloseTrade {
+  command_id: string;
+  journal_trade_id: string;
+  symbol: string;
+  direction: string;
+  entry_price?: string | null;
+  entry_time?: string | null;
+  close_status: DemoCloseStatus;
+  close_reason?: string | null;
+}
+
+/** GET /autonomous/demo-trades: open bot demo ladder trades the owner can close now. */
+export interface DemoCloseTradesView {
+  enabled: boolean;
+  items: DemoCloseTrade[];
+}
+
+/** One Telegram trade instruction on the Bot page card (GET /autonomous/telegram-instructions). */
+export interface TelegramInstructionItem {
+  id: string;
+  message: string;
+  coin: string;
+  side: "long" | "short";
+  entry: string;
+  stop: string;
+  targets: string[];
+  conditions: string[];
+  state: "watching" | "triggered" | "entered" | "skipped" | "refused" | "expired" | "cancelled" | "closed" | "failed";
+  reason?: string | null;
+  received_at: string;
+  expires_at?: string | null;
+  latency_ms?: number | null;
+  /** Levels only: "venue" rests on BloFin as a trigger order; "bot" is watched by the bot. */
+  route?: "venue" | "bot" | null;
+}
+
+/** One line of the guest demo's sample Telegram exchange. */
+export interface TelegramExchangeLine {
+  speaker: "owner" | "bot";
+  text: string;
+  button?: string | null;
+}
+
+/** A Telegram market alert (notify only, never trades), e.g. "SOL rises to $145". */
+export interface TelegramAlertItem {
+  id: string;
+  message: string;
+  coin: string;
+  watch: string;
+  repeat: boolean;
+  state: "watching" | "sent" | "expired" | "cancelled" | "failed";
+  sent: number;
+  last_sent_at?: string | null;
+  last_message?: string | null;
+  received_at: string;
+  expires_at?: string | null;
+}
+
+/** GET /autonomous/telegram-instructions: owner's instructions, or a guest sandbox's samples. */
+export interface TelegramInstructionsView {
+  enabled: boolean;
+  simulation: boolean;
+  items: TelegramInstructionItem[];
+  example: TelegramExchangeLine[];
+  /** TELEGRAM_MARKET_ALERTS_ENABLED (always true in the guest demo). */
+  alerts_enabled?: boolean;
+  alerts?: TelegramAlertItem[];
+}
+
+/**
+ * Which venue the bot reads prices from. "mixed": some coins on the Bybit backup;
+ * "switching": Binance refuses reads and no coin has moved yet; "paused": no backup set up.
+ */
+export type PriceSourceState = "binance" | "bybit" | "mixed" | "paused" | "switching";
+export type PriceSourceReason = "banned" | "rate_limited" | "on_hold" | "unreachable" | "recovered" | "restart";
+
+/** One switch between price sources (newest first in `PriceSourceView.switches`). */
+export interface PriceSourceSwitch {
+  at: string;
+  from_source: PriceSourceState;
+  to_source: PriceSourceState;
+  reason?: PriceSourceReason | null;
+  /** Coins that moved when only some did; empty means all coins. */
+  coins?: string[];
+  /** How many coins moved; `coins` may list fewer. */
+  coin_count?: number;
+}
+
+/** GET /autonomous/price-source: the worker's report, or a guest sandbox's sample. */
+export interface PriceSourceView {
+  /** "unknown" when the worker has not reported recently (never a guess). */
+  state: PriceSourceState | "unknown";
+  since?: string | null;
+  reason?: PriceSourceReason | null;
+  backup_coins?: string[];
+  /** How many coins are on Bybit; `backup_coins` may list fewer. */
+  backup_coin_count?: number;
+  /** "mixed" only: Binance refuses reads, so the other coins are paused. */
+  others_paused?: boolean;
+  checked_at?: string | null;
+  simulation?: boolean;
+  switches?: PriceSourceSwitch[];
+}
+
 /** Journal-trade totals for one strategy (GET /autonomous/strategy-stats). */
 export interface StrategyTradeStats {
   closed_trades: number;
   wins: number;
   losses: number;
+  breakeven: number;
+  /** wins / (wins + losses), the same as the Dashboard and Trades → Stats. */
   win_rate: number | null;
-  net_pnl: string;
+  /** Null when no counted trade has a recorded net P&L (never zero). */
+  net_pnl: string | null;
   open_positions: number;
   last_trade_at: string | null;
 }
@@ -1292,8 +1435,10 @@ export interface StrategyStatsRow {
 export interface AutonomousStrategyStatsView {
   strategies: StrategyStatsRow[];
   unattributed: StrategyTradeStats;
+  /** Account scope the figures are for (same scopes as the Dashboard calendar). */
+  scope: JournalDashboardScope;
   excluded_sources: string[];
-  // Allowlist of journal sources counted in the totals.
+  // Journal sources counted in the totals for this scope.
   counted_sources: string[];
 }
 
@@ -2326,6 +2471,17 @@ export interface Organization {
   id: string;
   name: string;
   created_at: string;
+  /** True for a "Try the demo" guest sandbox: synthetic data, no outside connections. */
+  is_guest_sandbox?: boolean;
+  /** When the guest sandbox is cleaned up; null for real workspaces. */
+  guest_expires_at?: string | null;
+}
+
+/** GET /auth/guest-demo/status (public). */
+export interface GuestDemoStatus {
+  enabled: boolean;
+  ttl_hours: number;
+  daily_message_limit: number;
 }
 
 export interface TokenPair {
@@ -3770,12 +3926,18 @@ export interface TelegramPolicyOptions {
   strategy_families?: TelegramFilterOption[];
 }
 
-/** On/off for the four server-chat Telegram messages; all default on. */
+/** On/off for the server-chat Telegram messages; all default on except the daily loss review. */
 export interface TelegramMessageSwitches {
   trade_opened: boolean;
   trade_closed: boolean;
+  /** Stepped-exit take-profit fills and stop moves on a bot demo trade. */
+  trade_updates: boolean;
   daily_summary: boolean;
   sfp_setup: boolean;
+  /** Sunday evening; default on. Absent on older APIs. */
+  weekly_loss_review?: boolean;
+  /** Optional daily review; default off. Absent on older APIs. */
+  daily_loss_review?: boolean;
 }
 
 export interface NotificationPreferences {
@@ -4600,6 +4762,14 @@ export interface JournalTradeStatsMetrics {
   win_rate: number | null;
   pnl_sample_count: number;
   net_pnl_total: string | null;
+  /** Liquidations (BloFin orderCategory) and their net P&L. Every other figure still includes them. */
+  liquidation_count?: number;
+  liquidation_net_pnl?: string | null;
+  /** Not liquidated, final close lost its whole margin (ratio <= -1), and its net P&L. */
+  full_margin_loss_count?: number;
+  full_margin_loss_net_pnl?: string | null;
+  /** Net P&L without both; set only when either count is above 0. */
+  net_pnl_excluding_liquidations?: string | null;
   gross_pnl_total: string | null;
   expectancy: string | null;
   average_winner: string | null;
@@ -4673,6 +4843,8 @@ export type JournalStatsParams = {
   execution_actor?: ExecutionActor;
   /** Account the figures are about. Server default: demo. */
   account?: "demo" | "real_money";
+  /** Same scopes as the Dashboard calendar; when set, the rows are exactly the calendar's rows. */
+  scope?: JournalDashboardScope;
   date_from?: string;
   date_to?: string;
   limit?: number;
@@ -4735,6 +4907,14 @@ export interface JournalDashboardSummary {
   breakeven: number;
   win_rate: number | null;
   net_pnl: string | null;
+  /** Liquidations (BloFin orderCategory) and their net P&L. Every other figure still includes them. */
+  liquidation_count?: number;
+  liquidation_net_pnl?: string | null;
+  /** Not liquidated, final close lost its whole margin (ratio <= -1), and its net P&L. */
+  full_margin_loss_count?: number;
+  full_margin_loss_net_pnl?: string | null;
+  /** Net P&L without both; set only when either count is above 0. */
+  net_pnl_excluding_liquidations?: string | null;
   gross_profit: string | null;
   gross_loss: string | null;
   profit_factor: number | null;
@@ -4743,6 +4923,19 @@ export interface JournalDashboardSummary {
   win_loss_ratio: number | null;
   /** (win% × avg win) − (loss% × |avg loss|) = net P&L ÷ closed trades with P&L. */
   expectancy: string | null;
+}
+
+/** One closed trade on a calendar day (the day's hover list). */
+export interface JournalDashboardDayTrade {
+  trade_id: string;
+  coin: string;
+  direction: string;
+  strategy?: string | null;
+  timeframe: string;
+  result: string;
+  net_pnl?: string | null;
+  r_multiple?: string | null;
+  exit_reason?: string | null;
 }
 
 export interface JournalDashboardDay {
@@ -4755,6 +4948,8 @@ export interface JournalDashboardDay {
   /** Trades that day whose P&L is pending from BloFin. */
   pnl_pending_count?: number;
   win_rate: number | null;
+  /** The day's closed trades, oldest first (capped at 20). */
+  trades?: JournalDashboardDayTrade[];
 }
 
 export interface JournalDashboardCurvePoint {

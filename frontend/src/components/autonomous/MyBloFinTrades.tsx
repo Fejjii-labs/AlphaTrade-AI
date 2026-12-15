@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback } from "react";
 
+import { HideForGuest } from "@/components/guest/GuestGate";
 import { BloFinSyncLine } from "@/components/journal/BloFinSyncLine";
 import { NewDemoOrder } from "@/components/journal/NewDemoOrder";
 import { useAsyncData } from "@/hooks/useAsyncData";
@@ -29,7 +30,9 @@ export function MyBloFinTrades() {
   const { data, loading, error, reload } = useAsyncData(loader, []);
   return (
     <div className="space-y-3" data-testid="my-blofin-trades">
-      <BloFinSyncLine onSynced={() => void reload()} />
+      <HideForGuest>
+        <BloFinSyncLine onSynced={() => void reload()} />
+      </HideForGuest>
       {loading ? (
         <p className="text-sm text-text-muted">Loading…</p>
       ) : error || !data ? (
@@ -53,7 +56,9 @@ export function MyBloFinTrades() {
         </ul>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <NewDemoOrder />
+        <HideForGuest>
+          <NewDemoOrder />
+        </HideForGuest>
         <Link href="/journal" className="inline-flex min-h-11 items-center text-sm text-accent">
           All trades
         </Link>

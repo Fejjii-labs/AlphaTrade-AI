@@ -32,6 +32,7 @@ from app.security.passwords import hash_password, validate_password, verify_pass
 from app.security.tenant import TenantContext
 from app.security.token_denylist import AccessTokenDenylist, get_access_token_denylist
 from app.security.tokens import (
+    GUEST_CLAIM,
     create_access_token,
     create_two_factor_pending_token,
     decode_access_token,
@@ -107,6 +108,9 @@ class AuthService:
         org = self._orgs.get(membership.organization_id)
         if org is None:
             raise AuthError("Organization not found.")
+        if org.is_guest_sandbox:
+            # Guest sandboxes are entered through "Try the demo" only, never by password.
+            raise AuthError("Invalid email or password.")
         two_factor = self._two_factor()
         if two_factor.is_enabled(user.id) and not two_factor.remembered_device_valid(
             user_id=user.id, organization_id=org.id, device_token=data.device_token
@@ -214,12 +218,17 @@ class AuthService:
         )
         self._refresh_tokens.add(new_row)
         self._refresh_tokens.revoke(row, replaced_by_id=new_row.id)
+        refresh_org = self._orgs.get(membership.organization_id)
+        if refresh_org is None:
+            raise AuthError("Organization not found.")
+        self._ensure_guest_sandbox_live(refresh_org)
         access_token, expires_in = create_access_token(
             user_id=user.id,
             organization_id=membership.organization_id,
             email=user.email,
             settings=self._settings,
             actor="user",
+            guest_sandbox=refresh_org.is_guest_sandbox,
         )
         return TokenPair(
             access_token=access_token,
@@ -266,6 +275,15 @@ class AuthService:
             raise AuthError("Access token has been revoked.")
         user_id = uuid.UUID(str(payload["sub"]))
         organization_id = uuid.UUID(str(payload["org_id"]))
+        # L-5: a password reset voids every access token issued before it.
+        revoked_before = self._denylist.user_tokens_revoked_before(str(user_id))
+        if revoked_before is not None and int(payload.get("iat", 0)) < revoked_before:
+            self._record_auth_event(
+                AuditEventType.AUTH_ACCESS_REVOKED,
+                user_id=user_id,
+                metadata={"reason": "user_tokens_revoked"},
+            )
+            raise AuthError("Access token has been revoked.")
         user = self._users.get(user_id)
         if user is None or not user.is_active:
             raise AuthError("Account is unavailable.")
@@ -274,11 +292,19 @@ class AuthService:
         membership = self._memberships.get_for_user_and_org(user_id, organization_id)
         if membership is None:
             raise AuthError("Organization membership not valid for this token.")
+        org = self._orgs.get(organization_id)
+        if org is None:
+            raise AuthError("Organization not found.")
+        self._ensure_guest_sandbox_live(org)
+        if bool(payload.get(GUEST_CLAIM)) != org.is_guest_sandbox:
+            # A guest token must carry the marker the global gate reads, and no other token may.
+            raise AuthError("Access token does not match this organization.")
         return TenantContext(
             user_id=user.id,
             organization_id=organization_id,
             email=user.email,
             membership_role=membership.role,
+            is_guest_sandbox=org.is_guest_sandbox,
         )
 
     def get_me(self, tenant: TenantContext) -> AuthResponse:
@@ -354,13 +380,31 @@ class AuthService:
             )
         )
 
-    def _issue_tokens(self, *, user: UserModel, organization_id: uuid.UUID) -> TokenPair:
+    @staticmethod
+    def _ensure_guest_sandbox_live(org: OrganizationModel) -> None:
+        """An expired guest sandbox signs nobody in, even before the cleanup job removes it."""
+        if not org.is_guest_sandbox:
+            return
+        expires_at = org.guest_expires_at
+        if expires_at is not None and expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        if expires_at is None or expires_at <= datetime.now(UTC):
+            raise AuthError("This demo sandbox has expired. Start a new demo.")
+
+    def issue_guest_tokens(self, *, user: UserModel, organization_id: uuid.UUID) -> TokenPair:
+        """Tokens for a freshly created guest sandbox user (marked with the guest claim)."""
+        return self._issue_tokens(user=user, organization_id=organization_id, guest_sandbox=True)
+
+    def _issue_tokens(
+        self, *, user: UserModel, organization_id: uuid.UUID, guest_sandbox: bool = False
+    ) -> TokenPair:
         access_token, expires_in = create_access_token(
             user_id=user.id,
             organization_id=organization_id,
             email=user.email,
             settings=self._settings,
             actor="user",
+            guest_sandbox=guest_sandbox,
         )
         refresh_token = secrets.token_urlsafe(48)
         self._refresh_tokens.add(
@@ -398,6 +442,12 @@ class AuthService:
                 email_verified=user.email_verified,
                 created_at=user.created_at,
             ),
-            organization=Organization(id=org.id, name=org.name, created_at=org.created_at),
+            organization=Organization(
+                id=org.id,
+                name=org.name,
+                created_at=org.created_at,
+                is_guest_sandbox=org.is_guest_sandbox,
+                guest_expires_at=org.guest_expires_at,
+            ),
             tokens=tokens,
         )

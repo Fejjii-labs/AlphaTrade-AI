@@ -4034,6 +4034,13 @@ export interface components {
             expectancy?: string | null;
             /** Fees Total */
             fees_total?: string | null;
+            /**
+             * Full Margin Loss Count
+             * @default 0
+             */
+            full_margin_loss_count?: number;
+            /** Full Margin Loss Net Pnl */
+            full_margin_loss_net_pnl?: string | null;
             /** Funding Total */
             funding_total?: string | null;
             /** Gross Pnl Total */
@@ -4047,6 +4054,13 @@ export interface components {
             invalid_fields?: {
                 [key: string]: number;
             };
+            /**
+             * Liquidation Count
+             * @default 0
+             */
+            liquidation_count?: number;
+            /** Liquidation Net Pnl */
+            liquidation_net_pnl?: string | null;
             /**
              * Losses
              * @default 0
@@ -4074,6 +4088,8 @@ export interface components {
             missing_fields?: {
                 [key: string]: number;
             };
+            /** Net Pnl Excluding Liquidations */
+            net_pnl_excluding_liquidations?: string | null;
             /** Net Pnl Total */
             net_pnl_total?: string | null;
             /**
@@ -4691,7 +4707,7 @@ export interface components {
              * @default CanonicalTradePlanContentV1
              * @enum {string}
              */
-            schema_version?: "CanonicalTradePlanContentV1" | "ManualDemoTradePlanV1";
+            schema_version?: "CanonicalTradePlanContentV1" | "ManualDemoTradePlanV1" | "OwnerInstructionTradePlanV1";
             /** Setup Definition Id */
             setup_definition_id: string | null;
             side: components["schemas"]["EntrySide"];

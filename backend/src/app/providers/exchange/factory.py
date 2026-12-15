@@ -45,7 +45,10 @@ class ResolvedExchange:
 
 
 def build_blofin_client(
-    settings: Settings, *, transport: httpx.BaseTransport | None = None
+    settings: Settings,
+    *,
+    transport: httpx.BaseTransport | None = None,
+    keep_alive: bool = False,
 ) -> BloFinClient:
     """Construct a signed BloFin demo client only after the execution gate opens.
 
@@ -63,6 +66,7 @@ def build_blofin_client(
         max_retries=settings.blofin_max_retries,
         rate_limit_requests_per_second=settings.blofin_rate_limit_requests_per_second,
         transport=transport,
+        keep_alive=keep_alive,
     )
 
 

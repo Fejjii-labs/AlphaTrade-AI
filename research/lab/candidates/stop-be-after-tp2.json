@@ -1,0 +1,7 @@
+{
+  "id": "stop-be-after-tp2",
+  "hypothesis": "V3 (PREREG_stop_after_tp1_2026-12-04): moving to break-even plus fees only after TP2 leaves the trade room through the noisy TP1 zone, so fewer TP2/TP3 winners are cut, while trades that reached TP2 can no longer end as losers.",
+  "stop": {
+    "mode": "be_after_tp2"
+  }
+}

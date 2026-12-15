@@ -1,0 +1,7 @@
+{
+  "id": "limit-skip-30m-n1h-trend",
+  "hypothesis": "Nested enters with the resting limit at the signal close, Nested 30m setups are not taken (the only Nested timeframe that lost on dev in both years) and Nested 1h is taken only with the 4h trend, the rule Nested 15m already follows live; the limit keeps its fee saving on the trades that remain.",
+  "limit_entry": {"price": "signal_close", "until": "signal_expiry", "families": ["nested"]},
+  "skip": {"timeframes": ["30m"]},
+  "filters": {"trend_4h": {"families": ["nested"], "timeframes": ["1h"]}}
+}

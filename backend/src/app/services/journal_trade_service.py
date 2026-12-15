@@ -557,6 +557,7 @@ class JournalTradeService:
                 stop_reason=event.stop_reason,
                 previous_stop=event.previous_stop,
                 new_stop=event.new_stop,
+                reason=_owner_exit_reason(event.evidence),
                 occurred_at=event.occurred_at,
             )
             for event in events
@@ -1097,3 +1098,10 @@ def coins_per_contract(plan: object | None) -> Decimal:
     except ArithmeticError:
         return Decimal("1")
     return multiplier if multiplier.is_finite() and multiplier > 0 else Decimal("1")
+
+
+def _owner_exit_reason(evidence: object) -> str | None:
+    """'owner_close' / 'owner_partial' when the owner asked for this exit (Telegram), else None."""
+
+    reason = evidence.get("reason") if isinstance(evidence, dict) else None
+    return reason if reason in ("owner_close", "owner_partial") else None

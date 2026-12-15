@@ -377,14 +377,15 @@ class BinancePublicMarketDataProvider:
                     "Binance USD-M is in a rate-limit backoff for this process.",
                     retry_after_seconds=left,
                 )
+        sent_minute = None if gate is None else gate.current_minute()
         with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
             response = client.get(url, params=params)
         if gate is not None:
             if response.status_code in (418, 429):
                 kind = "ban" if response.status_code == 418 else "rate_limit"
                 retry_after = _retry_after_header(response)
-                gate.note_used_weight(response.headers)
-                gate.note_failure(kind, retry_after)
+                gate.note_used_weight(response.headers, sent_minute=sent_minute)
+                gate.note_failure(kind, retry_after, sent_minute=sent_minute)
                 if kind == "ban":
                     raise UpstreamBanError(
                         "Binance USD-M temporarily banned this process (HTTP 418).",
@@ -395,7 +396,7 @@ class BinancePublicMarketDataProvider:
                     retry_after_seconds=retry_after,
                 )
             response.raise_for_status()
-            gate.note_success(response.headers)
+            gate.note_success(response.headers, sent_minute=sent_minute)
             return response.json()
         response.raise_for_status()
         return response.json()

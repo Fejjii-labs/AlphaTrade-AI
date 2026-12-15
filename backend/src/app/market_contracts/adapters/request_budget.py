@@ -116,8 +116,49 @@ def record_cache_hit() -> None:
         _METRICS.cache_hits += 1
 
 
-def record_request(*, weight: int, rate_limited: bool = False, retry: bool = False) -> None:
+# Weight this process sent in the last minute, by endpoint class. Logged next to
+# Binance's per-IP ``X-MBX-USED-WEIGHT-1M`` so traffic that is not ours shows up.
+_RECENT_WINDOW_SECONDS = 60.0
+_RECENT: deque[tuple[float, int, str]] = deque()
+
+
+def _path_class(path: str | None) -> str:
+    if path == "/fapi/v1/aggTrades":
+        return "agg_trades"
+    return "klines" if path == "/fapi/v1/klines" else "other"
+
+
+def _evict_recent(now: float) -> None:
+    while _RECENT and _RECENT[0][0] <= now - _RECENT_WINDOW_SECONDS:
+        _RECENT.popleft()
+
+
+def own_weight_last_minute(now: float | None = None) -> dict[str, int]:
+    """``{"total", "agg_trades", "klines", "other"}`` sent by this process in 60 s."""
+
+    current = time.monotonic() if now is None else now
+    totals = {"total": 0, "agg_trades": 0, "klines": 0, "other": 0}
     with _METRICS_LOCK:
+        _evict_recent(current)
+        for _stamp, weight, kind in _RECENT:
+            totals[kind] += weight
+            totals["total"] += weight
+    return totals
+
+
+def record_request(
+    *,
+    weight: int,
+    rate_limited: bool = False,
+    retry: bool = False,
+    path: str | None = None,
+    binance: bool = True,
+) -> None:
+    with _METRICS_LOCK:
+        if binance:
+            stamp = time.monotonic()
+            _evict_recent(stamp)
+            _RECENT.append((stamp, weight, _path_class(path)))
         _METRICS.requests += 1
         _METRICS.weight_used += weight
         if rate_limited:
@@ -133,9 +174,32 @@ class SlidingWeightBudget:
     limit: int
     window_seconds: float = 60.0
     max_wait_seconds: float = 60.0
+    # Smoothing: at most ``burst_share`` of the minute budget inside any
+    # ``burst_seconds``. 0 turns it off. A bar close (15m, 30m and 1h together at
+    # the top of the hour) or a restart catch-up then spreads over the minute
+    # instead of landing in its first seconds.
+    burst_share: float = 0.0
+    burst_seconds: float = 10.0
     _events: deque[tuple[float, int]] = field(default_factory=deque)
     _clock: Callable[[], float] = time.monotonic
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    # Startup ramp: only ``_ramp_share`` of the minute and burst caps until
+    # ``_ramp_until``. The IP's minute window still holds what the previous
+    # instance sent; a fresh budget does not know that (7 Dec 2026 redeploy).
+    _ramp_until: float | None = None
+    _ramp_share: float = 1.0
+
+    def start_ramp(self, seconds: float, share: float) -> None:
+        """Cap the budget at ``share`` of its limits for the next ``seconds``."""
+
+        with self._lock:
+            self._ramp_until = self._clock() + max(seconds, 0.0)
+            self._ramp_share = min(max(share, 0.05), 1.0)
+
+    def _scale(self, now: float) -> float:
+        if self._ramp_until is None or now >= self._ramp_until:
+            return 1.0
+        return self._ramp_share
 
     def used(self, now: float | None = None) -> int:
         with self._lock:
@@ -156,7 +220,6 @@ class SlidingWeightBudget:
 
         if weight < 1:
             raise ValueError("request weight must be >= 1")
-        ceiling = max(weight, int(self.limit * BULK_SHARE_OF_BUDGET)) if bulk else self.limit
         if weight > self.limit:
             raise RateLimitedError(
                 "A single read exceeds the Binance request-weight budget.",
@@ -167,11 +230,14 @@ class SlidingWeightBudget:
             with self._lock:
                 now = self._clock()
                 self._evict(now)
-                if self._used_unlocked(now) + weight <= ceiling:
+                limit = self.limit * self._scale(now)
+                ceiling = max(weight, int(limit * BULK_SHARE_OF_BUDGET) if bulk else int(limit))
+                burst_wait = self._burst_wait(now, weight, bulk=bulk)
+                if self._used_unlocked(now) + weight <= ceiling and burst_wait is None:
                     self._events.append((now, weight))
                     note_budget_ok()
                     return
-                delay = self._wait_step(now)
+                delay = self._wait_step(now) if burst_wait is None else burst_wait
             if waited + delay > self.max_wait_seconds:
                 note_budget_exhausted()
                 raise RateLimitedError(
@@ -185,6 +251,24 @@ class SlidingWeightBudget:
         current = self._clock() if now is None else now
         self._evict(current)
         return sum(weight for _stamp, weight in self._events)
+
+    def _burst_wait(self, now: float, weight: int, *, bulk: bool = False) -> float | None:
+        """Seconds until ``weight`` fits the short window, or None when it fits now.
+
+        Bulk reads (aggTrades) may fill only ``BULK_SHARE_OF_BUDGET`` of the short
+        window too, so candle reads for exits and trade management never queue
+        behind the trade tape.
+        """
+
+        if self.burst_share <= 0 or self.burst_seconds <= 0:
+            return None
+        cap = int(self.limit * self.burst_share * self._scale(now))
+        cap = max(weight, int(cap * BULK_SHARE_OF_BUDGET) if bulk else cap)
+        recent = [(stamp, used) for stamp, used in self._events if stamp > now - self.burst_seconds]
+        if sum(used for _stamp, used in recent) + weight <= cap:
+            return None
+        wait = self.burst_seconds - (now - recent[0][0])
+        return min(max(wait, 0.05), _PROGRESS_CHUNK_SECONDS)
 
     def _wait_step(self, now: float) -> float:
         if not self._events:

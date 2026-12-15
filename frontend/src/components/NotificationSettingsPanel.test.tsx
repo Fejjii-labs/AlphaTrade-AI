@@ -175,13 +175,22 @@ describe("Alerts card", () => {
   it("shows plain delivery facts and none of the removed technical controls", async () => {
     const form = await mount();
     const always = screen.getByTestId("always-sent");
-    for (const label of ["Trade opened", "Trade closed", "Daily summary", "SFP setup messages"]) {
-      // Older APIs omit message_switches: every switch shows on.
+    for (const label of [
+      "Trade opened",
+      "Trade closed",
+      "Daily summary",
+      "SFP setup messages",
+      "Weekly loss review",
+    ]) {
+      // Older APIs omit message_switches: every switch shows on, except the optional daily one.
       expect(within(always).getByRole("switch", { name: label })).toHaveAttribute(
         "aria-checked",
         "true",
       );
     }
+    expect(
+      within(always).getByRole("switch", { name: "Daily loss review (optional)" }),
+    ).toHaveAttribute("aria-checked", "false");
     expect(always).not.toHaveTextContent("Always sent");
     const safety = within(always).getByText("Safety alerts").closest("li");
     expect(safety).toHaveTextContent("Always on");
@@ -373,8 +382,10 @@ describe("Message switches", () => {
   it.each([
     ["Trade opened", "trade_opened"],
     ["Trade closed", "trade_closed"],
+    ["Take-profit and stop updates", "trade_updates"],
     ["Daily summary", "daily_summary"],
     ["SFP setup messages", "sfp_setup"],
+    ["Weekly loss review", "weekly_loss_review"],
   ] as const)("switches %s off on its own and leaves the setup policy alone", async (label, key) => {
     await mount();
     const always = screen.getByTestId("always-sent");
@@ -385,12 +396,37 @@ describe("Message switches", () => {
       message_switches: {
         trade_opened: true,
         trade_closed: true,
+        trade_updates: true,
         daily_summary: true,
         sfp_setup: true,
+        weekly_loss_review: true,
+        daily_loss_review: false,
         [key]: false,
       },
     });
     expect(toggle).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("turns the optional daily loss review on and the weekly one stays on", async () => {
+    await mount();
+    const toggle = within(screen.getByTestId("always-sent")).getByRole("switch", {
+      name: "Daily loss review (optional)",
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle);
+    await screen.findByText("Alert settings saved.");
+    expect(lastWrite()).toEqual({
+      message_switches: {
+        trade_opened: true,
+        trade_closed: true,
+        trade_updates: true,
+        daily_summary: true,
+        sfp_setup: true,
+        weekly_loss_review: true,
+        daily_loss_review: true,
+      },
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
   });
 
   it("shows the saved state and reverts when a save fails", async () => {
@@ -400,6 +436,7 @@ describe("Message switches", () => {
       message_switches: {
         trade_opened: true,
         trade_closed: true,
+        trade_updates: true,
         daily_summary: false,
         sfp_setup: true,
       },

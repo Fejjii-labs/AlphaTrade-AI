@@ -69,6 +69,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import ExecutionMode, Settings
 from app.core.errors import ExchangeDemoInactiveError
+from app.core.guest_sandbox import ensure_not_guest_organization
 from app.db.models import JournalTrade
 from app.providers.exchange.errors import ExchangeRateLimitError, ExchangeUnavailableError
 from app.schemas.common import (
@@ -81,6 +82,14 @@ from app.schemas.common import (
 )
 from app.schemas.dashboard_demo_account import DashboardDemoAccount
 from app.security.tenant import TenantContext
+from app.services.journal_liquidation import (
+    FULL_MARGIN_LOSS_EXIT_REASON,
+    FULL_MARGIN_LOSS_TAG,
+    LIQUIDATION_EXIT_REASON,
+    LIQUIDATION_RATIO_THRESHOLD,
+    LIQUIDATION_TAG,
+    is_liquidation_category,
+)
 from app.services.risk.mirror_economics import RECONCILED_TAG, exact_prefix
 
 logger = structlog.get_logger("services.blofin_demo_manual_mirror")
@@ -108,6 +117,15 @@ _CURSOR = {
     _FUNDING: "billId",
     _ORDERS: "orderId",
 }
+# BloFin's live fills and orders history ignore ``begin``/``end`` and page the
+# whole account, newest first (measured on 2026-12-01: 97% of rows were older
+# than the window). These reads stop once a page reaches rows older than
+# ``begin`` and keep only rows inside the window, which is what the documented
+# filter promises. Positions history and funding honour the filter.
+_ROW_TIME = {
+    _FILLS: "ts",
+    _ORDERS: "createTime",
+}
 # Every venue field the parsers read. The worker keeps only these per row as
 # each page arrives and drops the raw page, so a full read holds projected
 # rows, never whole pages.
@@ -126,14 +144,17 @@ _ROW_FIELDS = (
     "historyId",
     "instId",
     "leverage",
+    "liquidationPositions",
     "maxPositions",
     "openAveragePrice",
+    "orderCategory",
     "orderId",
     "positionId",
     "positionSide",
     "positions",
     "pnl",
     "realizedPnl",
+    "realizedPnlRatio",
     "reduceOnly",
     "settleCurrency",
     "side",
@@ -356,6 +377,8 @@ class MirrorDraft:
     price_matches: bool
     order_ids: tuple[str, ...]
     open_tracker: bool
+    liquidated: bool = False
+    full_margin_loss: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -438,6 +461,32 @@ class _Slice:
     target: Decimal | None = None
     order_ids: tuple[str, ...] = ()
     side_source: str = "side"
+    # BloFin realizedPnlRatio (P&L / margin) and liquidationPositions, as reported.
+    pnl_ratio: Decimal | None = None
+    liquidation_positions: Decimal | None = None
+
+
+def _group_liquidated(group: list[_Slice], linked_orders: list[dict[str, Any]]) -> bool:
+    """BloFin says so: a linked order has a liquidation ``orderCategory``, or any closing slice
+    reports ``liquidationPositions`` above 0. ``adl`` is not a liquidation. Without the closing
+    orders in the read window nothing here can say liquidated."""
+    if any(
+        item.liquidation_positions is not None and item.liquidation_positions > 0 for item in group
+    ):
+        return True
+    return any(is_liquidation_category(row.get("orderCategory")) for row in linked_orders)
+
+
+def _group_lost_full_margin(group: list[_Slice]) -> bool:
+    """The final close (the last slice) lost the whole margin: realizedPnlRatio <= -1. An
+    earlier partial close with a deep ratio does not count."""
+    ordered = sorted(group, key=lambda item: (item.closed_at, item.history_id))
+    last = ordered[-1] if ordered else None
+    return (
+        last is not None
+        and last.pnl_ratio is not None
+        and last.pnl_ratio <= LIQUIDATION_RATIO_THRESHOLD
+    )
 
 
 def _money(value: Decimal) -> Decimal:
@@ -506,6 +555,13 @@ def _instruments(rows: list[dict[str, Any]]) -> tuple[dict[str, _Instrument], bo
 
 
 _OPEN_FILL_LEAD = timedelta(seconds=5)
+# How far before the full window a dependent read may reach for a position that
+# opened before the window and closed inside it (fills, funding and orders).
+_MAX_OPEN_LOOKBACK = timedelta(days=30)
+# BloFin's funding-fees endpoint rejects a begin..end span over 30 days (measured on
+# the live account 2026-12-03: 30 days ok, 31 refused). Positions, fills and orders
+# history accept longer spans. A longer funding read goes in slices of this size.
+_FUNDING_MAX_SPAN = timedelta(days=29)
 
 
 def _price_move_side(row: dict[str, Any]) -> str | None:
@@ -705,6 +761,8 @@ def _parse_slices_detailed(
                 settle=meta.settle if meta else None,
                 side_conflict=conflict,
                 side_source=_side_source(row),
+                pnl_ratio=_decimal(row.get("realizedPnlRatio")),
+                liquidation_positions=_decimal(row.get("liquidationPositions")),
             )
         )
     return slices, skipped_rows, incomplete
@@ -1007,7 +1065,8 @@ def _position_draft(
         funding = sum((item.funding or Decimal(0) for item in group), Decimal(0))
     # Order ids only link the journal row to its BloFin orders; they do not
     # gate or change the BloFin P&L.
-    order_ids = _position_order_ids(group, all_slices, orders, conflicting_order_ids)
+    linked = _position_orders(group, all_slices, orders, conflicting_order_ids)
+    order_ids = tuple(linked)
     net = None if reason else _money(realized)
     gross = realized + fees + (funding or Decimal(0))
     result = (
@@ -1018,6 +1077,8 @@ def _position_draft(
         )
     )
     size = _money(quantity)
+    liquidated = _group_liquidated(group, list(linked.values()))
+    full_margin_loss = not liquidated and _group_lost_full_margin(group)
     return replace(
         drafts[0],
         history_ids=tuple(item.history_id for item in group),
@@ -1034,19 +1095,30 @@ def _position_draft(
         result=result,
         verified=net is not None,
         order_ids=order_ids,
-        exit_reason=f"unverified:{reason}"
-        if reason
-        else ("closed" if quantity == first.max_contracts else "partially_closed"),
+        exit_reason=_label_exit_reason(liquidated, full_margin_loss)
+        or (
+            f"unverified:{reason}"
+            if reason
+            else ("closed" if quantity == first.max_contracts else "partially_closed")
+        ),
+        liquidated=liquidated,
+        full_margin_loss=full_margin_loss,
     )
 
 
-def _position_order_ids(
+def _label_exit_reason(liquidated: bool, full_margin_loss: bool) -> str | None:
+    if liquidated:
+        return LIQUIDATION_EXIT_REASON
+    return FULL_MARGIN_LOSS_EXIT_REASON if full_margin_loss else None
+
+
+def _position_orders(
     group: list[_Slice],
     all_slices: list[_Slice],
     orders: list[dict[str, Any]],
     conflicting_order_ids: set[str],
-) -> tuple[str, ...]:
-    """BloFin order ids that belong to this position lifetime, to link the row.
+) -> dict[str, dict[str, Any]]:
+    """BloFin orders (by id) that belong to this position lifetime, to link the row.
 
     Without an explicit positionId, only an exclusive instrument/time window
     permits attribution; an ambiguous, unnamed or conflicting order links
@@ -1080,7 +1152,7 @@ def _position_order_ids(
                 if when is None or not start <= when <= end:
                     continue
                 if any(opened <= when <= closed for opened, closed in other_lifetimes.items()):
-                    return ()
+                    return {}
         else:
             when = _time(row.get("createTime"))
             if when is None or not start <= when <= end:
@@ -1092,14 +1164,14 @@ def _position_order_ids(
                 and start <= other.closed_at
                 for other in all_slices
             ):
-                return ()
+                return {}
         oid = row.get("orderId")
         if not isinstance(oid, str) or not oid:
-            return ()
+            return {}
         if oid in conflicting_order_ids:
-            return ()
+            return {}
         by_id[oid] = row
-    return tuple(by_id)
+    return by_id
 
 
 def _open_direction(row: dict[str, Any], quantity: Decimal) -> TradeDirection | None:
@@ -1281,6 +1353,8 @@ def _read_pages(
     after: str | None = None
     seen: set[str] = set()
     cursor_key = _CURSOR[path]
+    time_key = _ROW_TIME.get(path)
+    begin_ms, end_ms = int(begin), int(end)
     for _page in range(max_pages):
         params = {"begin": begin, "end": end, "limit": "100"}
         if after is not None:
@@ -1292,16 +1366,52 @@ def _read_pages(
             return client.request("GET", path, params=params, signed=True)
 
         page = fetch() if retry is None else retry(fetch)
+        oldest = _page_oldest_ms(page, time_key)
         # The page is dropped before any error is raised, so no traceback
         # frame keeps it alive.
         error, cursor, size = _take_page(page, cursor_key, seen, rows, project)
         del page
         if error is not None:
             raise MirrorReadError(error)
-        if size < 100:
-            return rows, False
+        if size < 100 or (oldest is not None and oldest < begin_ms):
+            # A page that reaches before ``begin`` ends the read: rows are newest first.
+            return _inside_window(rows, time_key, begin_ms, end_ms), False
         after = cursor
-    return rows, True
+    return _inside_window(rows, time_key, begin_ms, end_ms), True
+
+
+def _row_ms(row: object, time_key: str) -> int | None:
+    if not isinstance(row, dict):
+        return None
+    value = row.get(time_key)
+    if isinstance(value, bool) or not isinstance(value, str | int):
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+
+def _page_oldest_ms(page: object, time_key: str | None) -> int | None:
+    """Time of the page's last (oldest) row, or None when it is unknown."""
+    if time_key is None or not isinstance(page, list) or not page:
+        return None
+    return _row_ms(page[-1], time_key)
+
+
+def _inside_window(
+    rows: list[dict[str, Any]], time_key: str | None, begin_ms: int, end_ms: int
+) -> list[dict[str, Any]]:
+    """Drop rows the venue returned outside ``begin``..``end``; keep rows without a time."""
+    if time_key is None:
+        return rows
+    kept = [
+        row
+        for row in rows
+        if (when := _row_ms(row, time_key)) is None or begin_ms <= when <= end_ms
+    ]
+    rows[:] = kept
+    return rows
 
 
 def _take_page(
@@ -1368,7 +1478,7 @@ def _tags(draft: MirrorDraft, existing: list[str], *, reconciled: bool) -> list[
         for tag in existing
         if isinstance(tag, str)
         and not tag.startswith("blofin-")
-        and tag not in {_VERIFIED, _UNVERIFIED}
+        and tag not in {_VERIFIED, _UNVERIFIED, LIQUIDATION_TAG, FULL_MARGIN_LOSS_TAG}
     ]
     mirror = [f"blofin-history:{item}" for item in draft.history_ids]
     mirror.append(
@@ -1384,6 +1494,10 @@ def _tags(draft: MirrorDraft, existing: list[str], *, reconciled: bool) -> list[
         mirror = [tag for tag in mirror if tag != _UNVERIFIED]
     if reconciled:
         mirror.append(RECONCILED_TAG)
+    if draft.liquidated:
+        mirror.append(LIQUIDATION_TAG)
+    elif draft.full_margin_loss:
+        mirror.append(FULL_MARGIN_LOSS_TAG)
     return kept + mirror
 
 
@@ -1668,6 +1782,8 @@ class BloFinDemoManualMirror:
         settings: Settings,
     ) -> MirrorReport:
         """Write journal rows. Flag off performs no venue read and no write."""
+        # A guest sandbox never reaches an exchange, whatever the pins say.
+        ensure_not_guest_organization(session, organization_id, what="exchange_mirror")
         if settings.enable_real_trading or settings.execution_mode is not ExecutionMode.PAPER:
             raise ExchangeDemoInactiveError("BloFin manual mirror stays paper-only.")
         if not getattr(settings, self._account.enabled_setting):
@@ -1684,8 +1800,14 @@ class BloFinDemoManualMirror:
         import_start = settings.blofin_import_start_at
         if not self._account.honors_import_floor:
             import_start = None
+        # Dependent reads may reach back to an open before the window, never past the
+        # import floor (nothing before it is read or imported).
+        deps_floor = begin - _MAX_OPEN_LOOKBACK
+        if import_start is not None:
+            deps_floor = max(deps_floor, import_start)
         if import_start is not None and import_start > begin:
             begin = min(import_start, end)
+        deps_floor = min(deps_floor, begin)
         overlap = timedelta(seconds=settings.blofin_demo_manual_mirror_overlap_seconds)
         instruments = self._client.request("GET", _INSTRUMENTS, params=None, signed=False)
         positions = self._client.request("GET", _POSITIONS, params=None, signed=True)
@@ -1706,11 +1828,19 @@ class BloFinDemoManualMirror:
             # older slice that overlaps them must be seen for shared funding.
             delta_ids = {str(row.get("historyId")) for row in history}
             opened = _earliest_open(history, fallback=begin)
-            deps_begin = max(begin, min(opened, history_begin) - overlap)
+            deps_begin = max(deps_floor, min(opened, history_begin) - overlap)
             if delta_ids and deps_begin < history_begin:
                 # Drop the first read before the wider one, not after it.
                 del history
                 history = self._read(_HISTORY, deps_begin, end_ms, capped_error=True)
+        else:
+            # Full window: a position that closed inside the window may have opened before
+            # it. Its opening fill, funding and orders must be read too, or the row is
+            # skipped (no_opening_fill), the history read counts as incomplete and no row
+            # in this read gets verified P&L. Bounded, so one old row cannot widen the
+            # dependent reads without limit.
+            opened = _earliest_open(history, fallback=begin)
+            deps_begin = max(deps_floor, min(begin, opened - overlap))
         fills_capped = funding_capped = orders_capped = False
         fills: list[dict[str, Any]] = []
         funding: list[dict[str, Any]] = []
@@ -1929,19 +2059,56 @@ class BloFinDemoManualMirror:
         self, path: str, deps_begin: datetime, overlap: timedelta, end_ms: str
     ) -> tuple[list[dict[str, Any]], bool]:
         since = min(deps_begin, _since(self._cursor, path, deps_begin, overlap))
-        rows, capped = _history_pages(
-            self._client,
-            path,
-            _ms(since),
-            end_ms,
-            self._pace,
-            self._retry,
-            self._max_pages,
-            project=True,
-        )
+        if path == _FUNDING:
+            rows, capped = self._funding_slices(since, end_ms)
+        else:
+            rows, capped = _history_pages(
+                self._client,
+                path,
+                _ms(since),
+                end_ms,
+                self._pace,
+                self._retry,
+                self._max_pages,
+                project=True,
+            )
         if capped:
             self._log_page_cap(path, since, len(rows))
         return rows, capped
+
+    def _funding_slices(self, since: datetime, end_ms: str) -> tuple[list[dict[str, Any]], bool]:
+        """Funding rows for ``since``..``end_ms``, read newest slice first, no slice over
+        ``_FUNDING_MAX_SPAN``. A row seen in two slices is kept once (by ``billId``)."""
+        since_ms = int(_ms(since))
+        slice_end = int(end_ms)
+        span_ms = int(_FUNDING_MAX_SPAN.total_seconds() * 1000)
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        capped = False
+        while True:
+            slice_begin = max(since_ms, slice_end - span_ms)
+            found, slice_capped = _history_pages(
+                self._client,
+                _FUNDING,
+                str(slice_begin),
+                str(slice_end),
+                self._pace,
+                self._retry,
+                self._max_pages,
+                project=True,
+            )
+            capped = capped or slice_capped
+            for row in found:
+                key = row.get(_CURSOR[_FUNDING])
+                if key is not None:
+                    if str(key) in seen:
+                        continue
+                    seen.add(str(key))
+                rows.append(row)
+            del found
+            if slice_begin <= since_ms:
+                return rows, capped
+            slice_end = slice_begin - 1
 
     def _log_page_cap(self, path: str, since: datetime, rows: int) -> None:
         # BloFin pages newest first, so the unread rows are the oldest ones.
@@ -2223,7 +2390,8 @@ def _without_verified_economics(built: BuildResult) -> BuildResult:
             gross_pnl=None,
             net_pnl=None,
             result=TradeResult.OPEN,
-            exit_reason="unverified:history_read_incomplete",
+            exit_reason=_label_exit_reason(draft.liquidated, draft.full_margin_loss)
+            or "unverified:history_read_incomplete",
             verified=False,
             planned_risk=None,
         )

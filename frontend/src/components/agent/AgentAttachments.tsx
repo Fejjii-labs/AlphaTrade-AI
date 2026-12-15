@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { FileText, X } from "lucide-react";
+import { ApiError, NetworkError } from "@/lib/api/client";
 import { api } from "@/lib/api";
 import type { AgentAttachment, FileImportPreview, KnowledgeSuggestion } from "@/lib/api/types";
 import { Button } from "@/components/ui/button";
@@ -24,7 +25,35 @@ export type PendingAttachment = {
   retryable?: boolean;
 };
 
-export const UPLOAD_FAILED_MESSAGE = "Couldn't read the file. Try again.";
+export const UPLOAD_FAILED_MESSAGE = "Couldn't upload the file. Try again.";
+export const ALLOWANCE_FULL_MESSAGE =
+  "Your attachment allowance is full. Remove files you no longer need, or wait: unsent files are cleared after 24 hours.";
+
+/**
+ * The reason an upload failed, in words, and whether trying the same file again can help.
+ * Network and server trouble and a full allowance are retryable; a file the server rejected is not.
+ */
+export function uploadFailure(error: unknown): { message: string; retryable: boolean } {
+  if (error instanceof ApiError) {
+    if (error.status === 413 && /unsent|allowance/i.test(error.message)) {
+      return { message: ALLOWANCE_FULL_MESSAGE, retryable: true };
+    }
+    if (error.status === 413) return { message: "The file is too large. Files must be 5 MB or smaller.", retryable: false };
+    if (error.status === 429) return { message: "Too many uploads at once. Wait a moment, then retry.", retryable: true };
+    if (error.status === 503 || /parsing is busy/i.test(error.message)) {
+      return { message: "The file reader is busy. Retry in a moment.", retryable: true };
+    }
+    if (error.status === 401 || error.status === 403) return { message: "You can't attach files right now.", retryable: false };
+    if (error.status >= 400 && error.status < 500) {
+      return { message: error.message || UPLOAD_FAILED_MESSAGE, retryable: false };
+    }
+    return { message: UPLOAD_FAILED_MESSAGE, retryable: true };
+  }
+  if (error instanceof NetworkError || error instanceof TypeError) {
+    return { message: "Couldn't reach the server. Check your connection and retry.", retryable: true };
+  }
+  return { message: UPLOAD_FAILED_MESSAGE, retryable: true };
+}
 
 /** Client-side check before upload; the server repeats every check. */
 export function attachmentProblem(file: File): string | null {
@@ -195,6 +224,13 @@ export function SaveToKnowledge({ item }: { item: AgentAttachment }) {
     <div className="mt-2 w-full space-y-2 rounded-control border border-border-subtle p-3 text-sm" data-testid="agent-save-to-knowledge">
       <div className="flex flex-wrap gap-2">
         <Input aria-label="Knowledge title" value={title} maxLength={255} className="min-w-0 flex-1"
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            // Enter here never submits an enclosing form (the chat composer).
+            event.preventDefault();
+            event.stopPropagation();
+            if (!busy && title.trim() && !preview) void loadPreview();
+          }}
           onChange={(event) => { setTitle(event.target.value); setPreview(null); }} />
         <Select aria-label="Knowledge category" value={category}
           onChange={(event) => { setCategory(event.target.value); setPreview(null); }}>
@@ -274,6 +310,13 @@ export function KnowledgeSuggestionCard({ attachment, file }: { attachment: Agen
       {suggestion.summary ? <p className="text-text-secondary">{suggestion.summary}</p> : null}
       <div className="flex flex-wrap gap-2">
         <Input aria-label="Knowledge title" value={title} maxLength={255} className="min-w-0 flex-1"
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            // Enter saves to Knowledge; it must never submit the chat form around this card.
+            event.preventDefault();
+            event.stopPropagation();
+            if (!busy && title.trim()) void save();
+          }}
           onChange={(event) => setTitle(event.target.value)} />
         <Select aria-label="Knowledge category" value={category} onChange={(event) => setCategory(event.target.value)}>
           {KNOWLEDGE_CATEGORIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}

@@ -123,7 +123,7 @@ jobs:
     needs: backend
     if: always() && !cancelled() && needs.backend.outputs.full_backend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     services:
       postgres:
         image: postgres:16-alpine
@@ -145,11 +145,18 @@ jobs:
       EXPERIMENT_TEST_POSTGRES_URL: postgresql+psycopg://alphatrade:alphatrade@localhost:5432/alphatrade_test
       BLOFIN_ACTIVITY_TEST_POSTGRES_URL: postgresql+psycopg://alphatrade:alphatrade@localhost:5432/alphatrade_test
       PR237_ROLLBACK_POSTGRES_URL: postgresql+psycopg://alphatrade:alphatrade@localhost:5432/alphatrade_test
+      # Guest seed and cleanup tests require a separate Alembic-migrated database.
+      GUEST_SEED_POSTGRES_URL: postgresql+psycopg://alphatrade:alphatrade@localhost:5432/alphatrade_test_guest
+      GUEST_CLEANUP_POSTGRES_URL: postgresql+psycopg://alphatrade:alphatrade@localhost:5432/alphatrade_test_guest
     defaults:
       run:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+        with:
+          # test_pr237_migration_aware_rollback runs `git archive` on three historical
+          # commits; the default depth-1 checkout does not have them (audit H-4).
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
@@ -164,6 +171,10 @@ jobs:
         # here, in the manual job, and in scripts/ci-local.sh, not in the PR jobs, so
         # it adds no hosted minutes to pull requests.
         run: uv run mypy
+      - name: Prepare guest demo PostgreSQL database
+        run: |
+          docker exec "${{ job.services.postgres.id }}" createdb -U alphatrade alphatrade_test_guest
+          ALEMBIC_DATABASE_URL="$GUEST_SEED_POSTGRES_URL" uv run alembic upgrade head
       - name: Complete backend release acceptance
         # bash -e does not fail a pipeline when pytest fails and tee succeeds.
         shell: bash -eo pipefail {0}

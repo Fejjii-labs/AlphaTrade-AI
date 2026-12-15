@@ -138,6 +138,11 @@ class PaperExitCandleLoader:
         cache_key = f"{origin}:{mode}"
         cached = self._sources.get(cache_key)
         if cached is not None:
+            # A failover source that a ban moved to Bybit returns once Binance is
+            # healthy. Asked here, before a walk starts, never in the middle of one.
+            recover = getattr(cached, "try_recover_primary", None)
+            if callable(recover):
+                recover()
             return cached
         # Tests inject the live adapter under the mode name.
         injected = self._sources.get(mode)

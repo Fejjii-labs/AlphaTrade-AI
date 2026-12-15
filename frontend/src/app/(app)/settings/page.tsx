@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { Row } from "@/components/ui/row";
+import { HideForGuest } from "@/components/guest/GuestGate";
 import { useAuth } from "@/contexts/AuthContext";
 import { SETTINGS_HASH_FORWARDS } from "@/lib/navigation/settings-sections";
 
@@ -45,7 +46,9 @@ function AccountSettings() {
           <Row label="Workspace" value={organization?.name || "Unavailable"} />
         </CardContent>
       </Card>
-      <TwoFactorSection />
+      <HideForGuest>
+        <TwoFactorSection />
+      </HideForGuest>
       <div>
         <Button variant="outline" className="h-11" onClick={() => void logout()}>
           Log out

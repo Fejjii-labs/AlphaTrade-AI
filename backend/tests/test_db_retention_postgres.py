@@ -161,6 +161,7 @@ def test_postgres_pass_applies_every_rule_and_leaves_guarded_tables(pg_factory) 
 
     # Every policy ran on Postgres; none failed and was skipped.
     assert set(by_policy) == {
+        "agent_chat_attachments:unbound",
         "canonical_candidates",
         "watcher_observability_events",
         "watcher_observability_events:error",

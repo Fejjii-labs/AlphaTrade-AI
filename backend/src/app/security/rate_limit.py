@@ -362,6 +362,54 @@ def tenant_rate_limit_dependency(
     return _dependency
 
 
+def embedding_budget_dependency(scope: str) -> Callable[..., None]:
+    """Per-tenant rate limit and daily embedding quota for routes that call the paid API (M-3).
+
+    Limits come from ``Settings`` at request time. The hourly limit is counted per user and
+    per IP; the daily quota is counted per organization across every route that embeds, so
+    one tenant cannot spend the shared embedding budget however many routes it loops on.
+    """
+
+    def _dependency(
+        request: Request,
+        tenant: Annotated[TenantContext, Depends(get_current_tenant)],
+        session: SessionDep,
+        audit_service: AuditServiceDep,
+    ) -> None:
+        settings = _request_settings(request)
+        _enforce_limits(
+            request=request,
+            session=session,
+            audit_service=audit_service,
+            scope=scope,
+            window_seconds=3600,
+            ip_limit=settings.embedding_route_ip_limit_per_hour,
+            user_limit=settings.embedding_route_user_limit_per_hour,
+            tenant=tenant,
+        )
+        try:
+            get_rate_limiter().check(
+                f"embedding:daily:org:{tenant.organization_id}",
+                limit=settings.embedding_daily_quota_per_org,
+                window_seconds=86_400,
+            )
+        except RateLimitExceededError:
+            _audit_rate_limit_violation(
+                request=request,
+                session=session,
+                audit_service=audit_service,
+                scope="embedding:daily",
+                client_ip_value=client_ip(request, settings),
+                tenant=tenant,
+                severity=AuditSeverity.MEDIUM,
+            )
+            raise RateLimitExceededError(
+                "Daily embedding quota reached for this organization. Try again tomorrow."
+            ) from None
+
+    return _dependency
+
+
 def auth_register_rate_limit(
     request: Request,
     session: SessionDep,
@@ -382,9 +430,41 @@ def auth_register_rate_limit(
     )
 
 
+def guest_demo_create_rate_limit(
+    request: Request,
+    session: SessionDep,
+    audit_service: AuditServiceDep,
+) -> None:
+    """Per-IP budget for new guest demo sandboxes (``GUEST_DEMO_CREATIONS_PER_IP_PER_HOUR``)."""
+
+    settings = _request_settings(request)
+    _enforce_limits(
+        request=request,
+        session=session,
+        audit_service=audit_service,
+        scope="auth:guest-demo",
+        window_seconds=3600,
+        ip_limit=settings.guest_demo_creations_per_ip_per_hour,
+        user_limit=None,
+        tenant=None,
+    )
+
+
 def _login_email_key(email: str) -> str:
     digest = hashlib.sha256(email.strip().lower().encode()).hexdigest()
     return f"auth:login:email:{digest}"
+
+
+def _login_email_ip_key(email: str, ip: str) -> str:
+    """Failure counter for one email from one client IP (M-5)."""
+
+    return f"{_login_email_key(email)}:ip:{ip}"
+
+
+def _login_ip_key(ip: str) -> str:
+    """Failure counter for one client IP across every email (M-5)."""
+
+    return f"auth:login-failures:ip:{ip}"
 
 
 def enforce_login_email_limit(
@@ -393,25 +473,37 @@ def enforce_login_email_limit(
     audit_service: AuditServiceDep,
     email: str,
 ) -> None:
-    """Refuse a login once its email holds too many recent failures (L13).
+    """Refuse a login once its (email, IP) pair or its IP holds too many recent failures.
 
-    Runs before the password check, keyed on the submitted email (hashed), so the
-    answer is the same for known and unknown accounts and for every client IP.
+    Runs before the password check. Failures are never counted against the email alone,
+    so a stranger cannot lock the real owner out from another IP (M-5). A guesser is still
+    stopped: ten bad passwords for one email from one IP, or many bad logins across emails
+    from one IP, are refused. Both keys are hashed or IP-only, and unknown emails behave
+    exactly like known ones.
     """
 
     settings = _request_settings(request)
-    if not get_rate_limiter().is_limited(
-        _login_email_key(email),
+    ip = client_ip(request, settings)
+    limiter = get_rate_limiter()
+    window = settings.auth_login_email_window_seconds
+    pair_limited = limiter.is_limited(
+        _login_email_ip_key(email, ip),
         limit=settings.auth_login_email_failure_limit,
-        window_seconds=settings.auth_login_email_window_seconds,
-    ):
+        window_seconds=window,
+    )
+    ip_limited = limiter.is_limited(
+        _login_ip_key(ip),
+        limit=settings.auth_login_ip_failure_limit,
+        window_seconds=window,
+    )
+    if not (pair_limited or ip_limited):
         return
     _audit_rate_limit_violation(
         request=request,
         session=session,
         audit_service=audit_service,
-        scope="auth:login:email",
-        client_ip_value=client_ip(request, settings),
+        scope="auth:login:email" if pair_limited else "auth:login:ip",
+        client_ip_value=ip,
         tenant=None,
         severity=AuditSeverity.HIGH,
     )
@@ -419,15 +511,24 @@ def enforce_login_email_limit(
 
 
 def record_login_email_failure(request: Request, email: str) -> None:
-    """Count one failed login against the submitted email (L13)."""
+    """Count one failed login against (email, IP) and against the IP (M-5)."""
 
     settings = _request_settings(request)
+    ip = client_ip(request, settings)
+    window = settings.auth_login_email_window_seconds
+    limiter = get_rate_limiter()
     # At the limit, check() raises; the next attempt is refused by enforce_login_email_limit.
     with contextlib.suppress(RateLimitExceededError):
-        get_rate_limiter().check(
-            _login_email_key(email),
+        limiter.check(
+            _login_email_ip_key(email, ip),
             limit=settings.auth_login_email_failure_limit,
-            window_seconds=settings.auth_login_email_window_seconds,
+            window_seconds=window,
+        )
+    with contextlib.suppress(RateLimitExceededError):
+        limiter.check(
+            _login_ip_key(ip),
+            limit=settings.auth_login_ip_failure_limit,
+            window_seconds=window,
         )
 
 

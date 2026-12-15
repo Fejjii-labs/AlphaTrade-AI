@@ -19,7 +19,6 @@ from app.interactive_agent.attachments import TurnAttachmentInputs
 from app.interactive_agent.chat_market import ChatMarketQuoteReader
 from app.interactive_agent.contracts import (
     PAYLOAD_KEY,
-    RECORDED_EVIDENCE_LIMIT,
     AgentTurnRequest,
     AgentTurnResult,
     ArtifactKind,
@@ -33,9 +32,11 @@ from app.interactive_agent.conversation import (
     compose_visible_reply,
     verify_source_markers,
 )
+from app.interactive_agent.fact_budget import bound_facts
 from app.interactive_agent.parsing import extract_symbol
 from app.interactive_agent.service import InteractiveAgentService
 from app.interactive_agent.vector_adapter import AgentVectorAdapter, DetachedUsage
+from app.observability.tracing import traced
 from app.providers.embeddings import EmbeddingsProvider
 from app.providers.llm import LLMProvider
 from app.services.turn_coordinator import (
@@ -104,6 +105,7 @@ def store_capture_receipt(session: Session, result: AgentTurnResult) -> None:
     assistant.payload = {**assistant.payload, PAYLOAD_KEY: detail}
 
 
+@traced("agent.capture", "chain")
 def capture_in_phases(
     sessions: Callable[[], Session],
     settings: Settings,
@@ -208,6 +210,7 @@ def attach_turn_inputs(
     return prepared
 
 
+@traced("agent.interactive.turn", "agent")
 def run_interactive(
     coordinator: TurnCoordinator,
     settings: Settings,
@@ -402,9 +405,7 @@ def run_interactive(
                 citations = marker_check.payload()
             result.model_usage = [responder.last_usage] if responder.last_usage else []
             if supplemental_facts:
-                result.recorded_evidence = deferred.inputs["factual_context"][
-                    :RECORDED_EVIDENCE_LIMIT
-                ]
+                result.recorded_evidence = bound_facts(deferred.inputs["factual_context"])
             result.capture_status = "unavailable"
             result.capture_error = (
                 "Reply saved. Capture is pending; recover or retry capture if interrupted."

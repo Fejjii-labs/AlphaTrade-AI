@@ -210,6 +210,11 @@ class AccountService:
         revoked_devices = revoke_trusted_devices(self._session, user.id)
         if access_token:
             self._denylist_access_token(access_token)
+        # L-5: also void every other access token this user still holds (<= 15 minutes old).
+        if self._settings.access_token_denylist_enabled:
+            self._denylist.revoke_user_tokens(
+                str(user.id), ttl_seconds=self._settings.access_token_expire_minutes * 60 + 60
+            )
         self._record_event(
             AuditEventType.AUTH_PASSWORD_RESET_COMPLETED,
             user_id=user.id,

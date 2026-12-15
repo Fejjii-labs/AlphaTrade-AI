@@ -29,12 +29,13 @@ describe("CommandMenu keyboard interaction (FP2-202)", () => {
     expect(input).toHaveAttribute("aria-controls", listbox.id);
   });
 
-  it("lists the five pages and the four Settings tabs only", () => {
+  it("lists the six pages and the four Settings tabs only", () => {
     const { options } = openMenu();
     expect(options().map((option) => option.getAttribute("href"))).toEqual([
       "/",
       "/journal",
       "/strategies",
+      "/research",
       "/autonomous",
       "/agent",
       "/settings",

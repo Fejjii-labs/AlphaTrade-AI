@@ -11,11 +11,29 @@ from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from functools import lru_cache
+from ipaddress import IPv6Address, ip_address
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+
+def _invalid_langfuse_setting(field: str, message: str) -> ValidationError:
+    # Model validators otherwise attach the complete settings input, including credentials.
+    return ValidationError.from_exception_data(
+        "Settings",
+        [
+            {
+                "type": "value_error",
+                "loc": (field,),
+                "input": None,
+                "ctx": {"error": ValueError(message)},
+            }
+        ],
+        hide_input=True,
+    )
 
 
 class Environment(StrEnum):
@@ -237,6 +255,101 @@ class Settings(BaseSettings):
     # always included. ``degraded_repeat``, clock skew, and ``arming_refused``
     # stay logs-only and cannot be listed here.
     telegram_safety_alert_allowlist: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    # Owner control commands from the bound chat (app.telegram_trade_instructions.control).
+    # Watchlist: "watch SOL instead of TAO", "add SOL", "stop watching TAO"; applied at
+    # once through the Settings > Watchlist store, with an Undo button. Off by default.
+    telegram_watchlist_commands_enabled: bool = False
+    # Status: "what's open?", "P&L today?", "status", "what are you watching?". Read-only.
+    telegram_status_commands_enabled: bool = False
+    # Status questions the fast grammar does not read go to the tier B model to pick one
+    # of the status replies (one call each); anything else still goes to the agent chat.
+    telegram_status_llm_fallback_enabled: bool = False
+    # Telegram trade instructions (docs/plans/2026-12-06-telegram-trade-instructions.md).
+    # Off by default. When on, instruction-shaped messages from the bound owner chat
+    # are parsed and answered by app.telegram_trade_instructions instead of the agent.
+    # BloFin DEMO only; nothing here can reach a live order path.
+    telegram_trade_instructions_enabled: bool = False
+    # Phase 3: when the grammar cannot read an instruction-shaped message, ask the
+    # tier B model (LLM_TIER_B_MODEL) to fill the same structured instruction.
+    # Off by default (each fallback is one model call).
+    telegram_trade_llm_fallback_enabled: bool = False
+    # Conversational Telegram (docs/telegram_conversation.md): every message from the
+    # bound owner chat goes to a tiny exact-command fast path, then to an LLM brain
+    # (LLM_TIER_B_MODEL) that acts, asks or answers. Replaces the paper-agent chat
+    # reply for the owner chat. Needs TELEGRAM_TRADE_INSTRUCTIONS_ENABLED. Off by default.
+    telegram_conversation_enabled: bool = False
+    # Coins an instruction may name (base coin, USDT perpetual on BloFin demo).
+    telegram_trade_coins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["BTC", "ZEC", "ETH", "SOL", "XRP"]
+    )
+    # A1 (docs/plans/2026-12-07-telegram-control-gate.md): also accept every live USDT
+    # perpetual BloFin lists (public instruments read on the demo host, cached for
+    # telegram_trade_coin_catalog_ttl_seconds). Off by default: TELEGRAM_TRADE_COINS only.
+    telegram_trade_any_coin_enabled: bool = False
+    telegram_trade_coin_catalog_ttl_seconds: int = Field(default=600, ge=60, le=86400)
+    # With any-coin on, a catalog coin counts when written in lower case only if it is
+    # listed here (everyday coin names); any other ticker needs capitals or a pair suffix
+    # (``NOT``, ``ONEUSDT``), so "not now" never becomes an order. Everyday words that are
+    # also coins ("near", "dot", "ton", "etc") are left out: write NEAR / DOT / TON / ETC in
+    # capitals or as a pair (``nearusdt``).
+    telegram_trade_lowercase_coins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "btc", "eth", "sol", "xrp", "bnb", "doge", "ada", "link", "avax", "ltc",
+            "zec", "tao", "hype", "sui", "apt", "arb", "op", "pepe", "trx", "atom",
+            "uni", "aave", "inj", "shib", "bch", "fil", "wif", "bonk",
+        ]
+    )  # fmt: skip
+    # A3: close, close at a level and move the stop of open bot demo ladder trades from
+    # the bound owner chat (owner close request, close-at-level, owner stop move; tighten
+    # only). Off by default. BloFin DEMO ladder trades only; manual trades stay read-only.
+    telegram_trade_control_enabled: bool = False
+    # Entry or trigger must sit within this percent of the current price.
+    telegram_trade_max_distance_percent: Decimal = Field(default=Decimal("8"), gt=0, le=25)
+    # Stop distance from the entry, at most this percent.
+    telegram_trade_max_stop_percent: Decimal = Field(default=Decimal("10"), gt=0, le=25)
+    # Longest expiry a message may set (hours). The default expiry is end of UTC day.
+    telegram_trade_max_expiry_hours: int = Field(default=72, ge=1, le=168)
+    # Per-coin strategy control from the bound owner chat ("turn off Nested on HYPE",
+    # "pause the bot on ZEC"), applied through the Bot page's strategy selection with an
+    # Undo button. Never changes risk numbers or server timeframes. Off by default.
+    telegram_strategy_control_enabled: bool = False
+    # Seconds a getUpdates long poll is held open on the dedicated inbound thread.
+    # 0 keeps the existing per-cycle poll (no extra thread).
+    telegram_long_poll_seconds: int = Field(default=0, ge=0, le=50)
+    # Fast path for "now" trades: keep the governed demo reads warm on a background
+    # thread and take the book from the demo WebSocket, so a message costs one POST.
+    # Off by default. While on it reads the demo account (4 GETs) every
+    # telegram_trade_warm_account_seconds, plus settings every 15 s and contract
+    # terms every 120 s; stale reads fall back to the full read path.
+    telegram_trade_fast_path_enabled: bool = False
+    telegram_trade_warm_account_seconds: float = Field(default=1.5, ge=0.5, le=10)
+    # Option 2 (owner decision, 7 Dec 2026): a level instruction with no conditions
+    # (or marked instant) rests on BloFin DEMO as a trigger order with its stop
+    # attached, claimed at arming; BloFin fills it when touched. Off by default:
+    # every level is then watched by the bot (Option 1). docs/blofin_trigger_orders.md.
+    telegram_trade_venue_triggers_enabled: bool = False
+    # Exchange-data conditions in Telegram instructions (funding, open interest change,
+    # long/short ratio, CVD; owner request 7 Dec 2026). Off by default. Read from the
+    # perpetual evidence venues (Binance USD-M, Bybit failover) through the shared
+    # Binance budget and REST gate, only for coins with a tracked condition, every
+    # telegram_market_conditions_refresh_seconds. docs/telegram_market_conditions.md.
+    telegram_market_conditions_enabled: bool = False
+    telegram_market_conditions_refresh_seconds: int = Field(default=60, ge=30, le=300)
+    # Telegram market alerts (owner request, 7 Dec 2026): "tell me when SOL hits 145",
+    # "notify me when volume spikes on HYPE", "alert me when BTC reaches support".
+    # Notify only, never trades. Off by default. Separate from TELEGRAM_ALERTS_ENABLED,
+    # which gates outbound alert delivery and is already on where delivery runs.
+    telegram_market_alerts_enabled: bool = False
+    # Repeating ("every time") alerts send at most one message per cooldown.
+    telegram_alert_cooldown_minutes: int = Field(default=30, ge=1, le=1440)
+    # Volume spike / dry-up: a closed candle's volume against its prior N-candle mean.
+    telegram_alert_volume_timeframe: Literal["1m", "5m"] = "5m"
+    telegram_alert_volume_lookback: int = Field(default=20, ge=5, le=25)
+    telegram_alert_volume_spike_ratio: Decimal = Field(default=Decimal("3"), gt=1, le=20)
+    telegram_alert_volume_dry_ratio: Decimal = Field(default=Decimal("0.5"), gt=0, lt=1)
+    # Support/resistance: price within this percent of the nearest structure level.
+    telegram_alert_level_timeframe: Literal["1h", "2h", "4h"] = "1h"
+    telegram_alert_level_proximity_percent: Decimal = Field(default=Decimal("0.3"), gt=0, le=2)
     email_alerts_enabled: bool = False
 
     # Interactive provider voice stays unavailable without a verified finite
@@ -360,6 +473,11 @@ class Settings(BaseSettings):
     governed_demo_nested_htf_trend_timeframes: Annotated[list[str], NoDecode] = Field(
         default_factory=list
     )
+    # Nested enters with a resting BloFin limit at the signal price (the confirmation
+    # candle's close), cancelled at the signal's own expiry; unfilled means no trade
+    # (owner approval 9 Dec 2026, research loop 8 Dec item h; docs/blofin_limit_entries.md).
+    # Demo data mode only (one entry per coin); D-line, SFP and Telegram trades unchanged.
+    governed_demo_nested_limit_entry: bool = False
     # Stepped exits for Nested/SFP on the BloFin demo (strategy spec v1): families
     # listed here trade TP1 (~1R, 15%, then break-even) / TP2 50% at the structure
     # target / TP3 20% at the next structure / 15% runner. Off (empty) by default;
@@ -370,6 +488,10 @@ class Settings(BaseSettings):
     # at the bot's current stop, moved with it (break-even, trail): a safety net if the
     # bot is down. BloFin cancels it when the position closes. Off by default.
     governed_demo_ladder_backup_stop: bool = False
+    # Audit H-2: each stepped-exit target also rests on BloFin as a reduce-only limit order,
+    # so a wick that touches it fills it (as in the backtest) between worker cycles. Off by
+    # default; a failed placement pages and that leg falls back to the cycle check.
+    governed_demo_ladder_resting_targets: bool = False
     # Settings with ladder families and the backup stop off are refused at startup
     # (audit M-1), so a lost variable cannot leave stepped exits with no BloFin stop.
     # Only this clearly named override allows it (for example a test environment).
@@ -440,6 +562,15 @@ class Settings(BaseSettings):
         default=Decimal("10"), gt=Decimal("0"), le=Decimal("50")
     )
     account_equity_stop_baseline_grace_seconds: int = Field(default=900, ge=60, le=3600)
+    # When the first check of a UTC day comes after the grace window, the last
+    # equity reading before 00:00 UTC becomes that day's baseline if it is no
+    # older than this, and the drawdown is judged against it. An older or
+    # missing reading still arms the switch. 0 turns the carry-over off.
+    # 3600: the reading is taken at most one Watcher cycle before midnight and the
+    # late check at most one scan after it (the in-cycle rollover check), about 40
+    # minutes with the 19-minute cycles seen on 2026-12-05 (that day's gap was 28).
+    # Any equity gain between the reading and midnight is forgiven, so keep it short.
+    account_equity_stop_baseline_carry_seconds: int = Field(default=3600, ge=0, le=21600)
     # Stop equity is balance + all-time realized + unrealized of open
     # positions. An open position whose row was last written longer ago than
     # this is a stale mark, and the stop fails closed (cause equity_stale).
@@ -688,6 +819,9 @@ class Settings(BaseSettings):
     db_statement_timeout_seconds: int = Field(default=300, ge=0, le=86400)
     db_lock_timeout_seconds: int = Field(default=60, ge=0, le=3600)
     db_idle_in_transaction_timeout_seconds: int = Field(default=600, ge=0, le=86400)
+    # The API runs ``SELECT 1`` this often (seconds) so a free Supabase project is not
+    # paused for inactivity while the worker is stopped. 0 (default) = off.
+    database_keepalive_interval_seconds: int = Field(default=0, ge=0, le=7 * 86400)
     redis_url: str = "redis://localhost:6379/0"
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: str = ""
@@ -715,6 +849,8 @@ class Settings(BaseSettings):
     agent_turn_image_budget_bytes: int = Field(default=20_971_520, ge=1_048_576, le=41_943_040)
     # Upload bytes one user may hold that are not yet sent with a message.
     agent_attachment_unsent_max_bytes: int = Field(default=41_943_040, ge=1_048_576, le=209_715_200)
+    # An upload never sent with a message is deleted after this many hours.
+    agent_attachment_unsent_ttl_hours: int = Field(default=24, ge=1, le=720)
     # Journal trade screenshots the agent may add when a turn reads that trade.
     agent_journal_images_max: int = Field(default=3, ge=0, le=10)
     llm_tier_a_model: str = "gpt-6.1-sol"
@@ -726,6 +862,8 @@ class Settings(BaseSettings):
     llm_daily_spend_warning_usd: Decimal = Field(default=Decimal("50.00"), ge=Decimal("0"))
     model_router_policy_version: str = "model-router/v1"
     model_router_fail_closed: bool = False
+    # Offline decision-record judge (app.decision_judge); only the opt-in live eval calls it.
+    judge_model: str = Field(default="gpt-6.1-sol", min_length=1, max_length=80)
     embeddings_model: str = "text-embedding-3-small"
     # None = auto (384 mock; OpenAI model native size when key configured).
     embeddings_dimensions: int | None = Field(default=None, ge=1)
@@ -761,8 +899,16 @@ class Settings(BaseSettings):
     # Agent chat only. The whole market quote stops at this wall clock.
     # Worker and Watcher scans keep the request retry settings below.
     agent_chat_market_retrieval_budget_seconds: float = Field(default=15.0, ge=1.0, le=60.0)
-    # Public USD-M request-weight budget. 2400/min is the exchange IP cap.
-    binance_request_weight_per_minute: int = Field(default=1800, ge=20, le=2400)
+    # Public USD-M request-weight budget. 2400/min is the exchange IP cap, and
+    # Render's outbound IPs are shared, so the cap is not ours alone. 1200 leaves
+    # half of it free (was 1800 until the 2026-12-05 bans).
+    binance_request_weight_per_minute: int = Field(default=1200, ge=20, le=2400)
+    # Share of that budget the worker's shared clients may spend inside any 10 s.
+    # Spreads the top-of-hour bar close and a restart catch-up. 0 = no smoothing.
+    binance_request_weight_burst_share: float = Field(default=0.3, ge=0.0, le=1.0)
+    # The API process (chat, status, chart reads) caps its shared budget here.
+    # Worker 1200 + API 300 = 1500 of the 2400 IP cap.
+    binance_api_request_weight_per_minute: int = Field(default=300, ge=20, le=2400)
     # One retry. Extra retries during HTTP 418/429 multiply request weight.
     # Retry-After is still honored inside that single retry.
     binance_request_max_retries: int = Field(default=1, ge=0, le=8)
@@ -801,12 +947,21 @@ class Settings(BaseSettings):
     market_monitor_api_in_process_live: bool = False
 
     # --- Observability ---
-    langsmith_api_key: str = ""
+    # LANGSMITH_API_KEY was retired (never wired); a leftover env var is ignored.
     observability_strict_mode: bool = False
     trace_id_header: str = "X-Trace-ID"
     # AT-016 RED metrics — disabled by default; scrape token required outside local.
     metrics_enabled: bool = False
     metrics_scrape_token: str = ""
+    # LLM tracing to a self-hosted Langfuse over OTLP/HTTP (app/observability/tracing.py).
+    # Off by default; needs `uv sync --extra tracing`. Langfuse Cloud hosts are refused.
+    langfuse_enabled: bool = False
+    langfuse_host: str = "http://localhost:3100"
+    langfuse_public_key: str = Field(default="", repr=False)
+    langfuse_secret_key: str = Field(default="", repr=False)
+    # Local-only opt-in to exporting redacted prompt and completion text.
+    langfuse_export_prompt_text: bool = False
+    langfuse_shutdown_timeout_seconds: float = Field(default=3.0, gt=0, allow_inf_nan=False)
 
     # --- Authentication ---
     jwt_secret: str = Field(
@@ -892,15 +1047,46 @@ class Settings(BaseSettings):
     # --- LLM narrative polish (Slice 21 — explanation only, not decision authority) ---
     narrative_llm_enabled: bool = True
 
+    # --- Guest demo sandbox ("Try the demo") ---
+    # Off by default: a deliberate switch on staging. A guest gets its own organization with
+    # synthetic data, no exchange, Telegram, billing or admin access (docs/guest_demo.md).
+    guest_demo_enabled: bool = False
+    # AI agent inside the sandbox: off (owner decision 2026-12-03, jailbreak risk and model
+    # cost). Off refuses every guest route that calls a model (core/guest_sandbox.py).
+    guest_demo_agent_enabled: bool = False
+    guest_demo_ttl_hours: int = Field(default=24, ge=1, le=168)
+    guest_demo_max_live_sandboxes: int = Field(default=50, ge=1, le=10_000)
+    guest_demo_creations_per_ip_per_hour: int = Field(default=3, ge=1, le=1000)
+    guest_demo_daily_message_limit: int = Field(default=30, ge=1, le=10_000)
+    guest_demo_daily_token_cap: int = Field(default=60_000, ge=1_000, le=10_000_000)
+    guest_demo_chat_per_minute: int = Field(default=6, ge=1, le=600)
+    guest_demo_upload_per_hour: int = Field(default=6, ge=1, le=600)
+    guest_demo_search_per_minute: int = Field(default=10, ge=1, le=600)
+    guest_demo_upload_max_bytes: int = Field(default=262_144, ge=1_024, le=5_000_000)
+    guest_demo_upload_max_count: int = Field(default=3, ge=0, le=50)
+
     # --- Rate limiting ---
     rate_limit_use_redis: bool = True
     rate_limit_allow_in_memory_fallback: bool = True
     # Production registration stays at 10/hour/IP. The disposable e2e server raises
     # this because one loopback worker legitimately registers for the whole smoke suite.
     auth_register_rate_limit: int = Field(default=10, ge=1, le=10_000)
-    # L13: failed logins per submitted email, across all client IPs.
+    # L13/M-5: failed logins per (submitted email, client IP) pair. The email alone is never
+    # locked, so a stranger cannot keep the real owner out from another IP.
     auth_login_email_failure_limit: int = Field(default=10, ge=1, le=10_000)
+    # M-5: failed logins from one client IP across all emails.
+    auth_login_ip_failure_limit: int = Field(default=30, ge=1, le=10_000)
     auth_login_email_window_seconds: int = Field(default=900, ge=60, le=86_400)
+    # M-3: routes that call the shared paid embedding API (knowledge search, strategy library
+    # sync, lesson accept, journal entry sync). Hourly limits per user and per IP, plus one
+    # daily quota per organization across all of those routes.
+    embedding_route_user_limit_per_hour: int = Field(default=120, ge=1, le=100_000)
+    embedding_route_ip_limit_per_hour: int = Field(default=240, ge=1, le=100_000)
+    embedding_daily_quota_per_org: int = Field(default=500, ge=1, le=1_000_000)
+    # L-1/M-4: hard request-body caps, enforced before any handler reads the body.
+    # The default covers every route; public webhooks get the much smaller cap.
+    max_request_body_bytes: int = Field(default=10_485_760, ge=1024, le=104_857_600)
+    webhook_max_body_bytes: int = Field(default=262_144, ge=1024, le=10_485_760)
     redis_connect_timeout_seconds: float = 1.0
     jwt_secret_min_length: int = 32
 
@@ -979,7 +1165,9 @@ class Settings(BaseSettings):
         "paper_partial_exits_enabled",
         "governed_demo_partial_exits_enabled",
         "governed_demo_ladder_backup_stop",
+        "governed_demo_ladder_resting_targets",
         "governed_demo_ladder_allow_no_backup_stop",
+        "governed_demo_nested_limit_entry",
         mode="before",
     )
     @classmethod
@@ -1171,6 +1359,34 @@ class Settings(BaseSettings):
             return value.upper()
         return value
 
+    @field_validator("telegram_trade_coins", mode="before")
+    @classmethod
+    def _split_telegram_trade_coins(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = value.split(",")
+        if isinstance(value, list):
+            coins = [str(item).strip().upper() for item in value if str(item).strip()]
+            for coin in coins:
+                if not coin.isalnum() or not 2 <= len(coin) <= 10:
+                    raise ValueError(f"TELEGRAM_TRADE_COINS has an invalid coin: {coin!r}")
+            return coins
+        return value
+
+    @field_validator("telegram_trade_lowercase_coins", mode="before")
+    @classmethod
+    def _split_telegram_trade_lowercase_coins(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = value.split(",")
+        if isinstance(value, list):
+            coins = [str(item).strip().lower() for item in value if str(item).strip()]
+            for coin in coins:
+                if not coin.isalnum() or not 2 <= len(coin) <= 12:
+                    raise ValueError(
+                        f"TELEGRAM_TRADE_LOWERCASE_COINS has an invalid coin: {coin!r}"
+                    )
+            return coins
+        return value
+
     @field_validator("telegram_inbound_mode", mode="before")
     @classmethod
     def _normalize_telegram_inbound_mode(cls, value: object) -> object:
@@ -1253,11 +1469,75 @@ class Settings(BaseSettings):
             )
         return self
 
+    @model_validator(mode="after")
+    def _validate_langfuse_tracing(self) -> Settings:
+        """Tracing exports only to a self-hosted Langfuse with both project keys set."""
+        if self.langfuse_export_prompt_text and self.environment != Environment.LOCAL:
+            raise _invalid_langfuse_setting(
+                "langfuse_export_prompt_text",
+                "LANGFUSE_EXPORT_PROMPT_TEXT requires ENVIRONMENT=local.",
+            )
+        if not self.langfuse_enabled:
+            return self
+
+        host_url = self.langfuse_host.strip()
+        invalid_host = "LANGFUSE_HOST must be an HTTP(S) origin such as http://localhost:3100."
+        try:
+            url = urlsplit(host_url)
+            host = url.hostname or ""
+            port = url.port
+        except ValueError:
+            raise _invalid_langfuse_setting("langfuse_host", invalid_host) from None
+        if (
+            not host
+            or not host.isascii()
+            or any(character in host for character in "%\\")
+            or any(character.isspace() or ord(character) < 32 for character in host_url)
+            or url.scheme not in {"http", "https"}
+            or url.username is not None
+            or url.password is not None
+            or url.path not in {"", "/"}
+            or url.query
+            or url.fragment
+            or port == 0
+        ):
+            raise _invalid_langfuse_setting("langfuse_host", invalid_host)
+        normalized_host = host.removesuffix(".")
+        if normalized_host == "langfuse.com" or normalized_host.endswith(".langfuse.com"):
+            raise _invalid_langfuse_setting(
+                "langfuse_host", "LANGFUSE_HOST must be a self-hosted Langfuse."
+            )
+        if url.scheme == "http" and normalized_host != "localhost":
+            try:
+                address = ip_address(host)
+                loopback = address == IPv6Address("::1") or (
+                    address.version == 4 and address.is_loopback
+                )
+            except ValueError:
+                loopback = False
+            if not loopback:
+                raise _invalid_langfuse_setting(
+                    "langfuse_host", "LANGFUSE_HOST requires HTTPS outside loopback."
+                )
+        if not self.langfuse_public_key.strip() or not self.langfuse_secret_key.strip():
+            raise _invalid_langfuse_setting(
+                "langfuse_enabled",
+                "langfuse_enabled=true requires LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY.",
+            )
+        return self
+
     @field_validator("retention_demo_snapshot_days", mode="before")
     @classmethod
     def _demo_snapshot_days_unset_is_unlimited(cls, value: object) -> object:
         if value is None or (isinstance(value, str) and not value.strip()):
             return 0
+        return value
+
+    @field_validator("database_keepalive_interval_seconds")
+    @classmethod
+    def _keepalive_is_off_or_at_least_a_minute(cls, value: int) -> int:
+        if 0 < value < 60:
+            raise ValueError("DATABASE_KEEPALIVE_INTERVAL_SECONDS must be 0 (off) or >= 60")
         return value
 
     @model_validator(mode="after")

@@ -79,6 +79,8 @@ _KILL_SWITCH_SOURCES = frozenset(
         "global_setting",
         "drawdown",
         "account_equity_stop",
+        "account_equity_stop_missed_snapshot",
+        "account_equity_stop_carried_baseline",
         "breaker",
         "fail_closed",
         "exit_monitor",
@@ -99,11 +101,14 @@ _COOLDOWN_SECONDS = {
     "kill_switch_activated": 900,
     "demo_trade_protection_failed": 900,  # re-sent every 15 min while it keeps failing
     "demo_reconcile_window_full": 3600,  # at most one page an hour while it stays full
+    "demo_equity_unreadable": 3600,  # per account; also kept durably in demo_risk_v2
     "exit_monitor_heartbeat_missing": 900,
     "exit_monitor_heartbeat_stale": 900,
     "worker_config_degraded": 6 * 3600,
     "market_data_banned": 900,
     "market_data_starved": 1800,
+    "market_source_failover_active": 1,  # its cooldown lives in market_ban_visibility
+    "market_source_failover_ended": 1,  # sent only as the answer to a delivered switch page
     "worker_memory_watchdog_repeat": 900,
     "worker_unclean_exit": 900,
     "blofin_demo_mirror_page_cap": 6 * 3600,
@@ -111,6 +116,7 @@ _COOLDOWN_SECONDS = {
     "blofin_live_key_refused": 6 * 3600,  # paged once per refusal reason, then every 6 h
     "database_storage_high": 6 * 3600,
     "worker_component_failing": 1800,
+    "worker_component_recovered": 1,  # sent only after a delivered failing page
     "account_equity_stop_sweep_stale": 900,
     "account_equity_stop_sweep_missing": 900,
     "account_equity_stop_sweep_failed": 900,
@@ -122,6 +128,7 @@ TELEGRAM_SAFETY_MANDATORY_CODES: frozenset[str] = frozenset(
         "kill_switch_activated",
         "demo_trade_protection_failed",
         "demo_reconcile_window_full",
+        "demo_equity_unreadable",
         "blofin_live_key_refused",
         "backfill_loss",
         "stale_live_loss",
@@ -140,6 +147,8 @@ TELEGRAM_SAFETY_DEFAULT_CODES: frozenset[str] = frozenset(
         "worker_config_degraded",
         "market_data_banned",
         "market_data_starved",
+        "market_source_failover_active",
+        "market_source_failover_ended",
         "worker_memory_watchdog_repeat",
         "worker_unclean_exit",
         "daily_loss_limit_reached",
@@ -147,8 +156,12 @@ TELEGRAM_SAFETY_DEFAULT_CODES: frozenset[str] = frozenset(
         "blofin_live_window_skipped",
         "database_storage_high",
         "worker_component_failing",
+        "worker_component_recovered",
         # The owner's Take/Skip rating on a confirmed SFP setup (the bot trades it on demo).
         "sfp_spotter_setup",
+        # Stepped-exit take-profit fill or stop move on a bot demo trade
+        # (services/demo_ladder_telegram.py); switchable in Settings -> Alerts.
+        "demo_trade_update",
         # SFP forward test stopped (services/sfp_forward_test.py); once per start date.
         "sfp_forward_test_stopped",
         "stop_hit",
@@ -171,6 +184,8 @@ TELEGRAM_SAFETY_OPTIONAL_CODES: frozenset[str] = frozenset(
         "demo_trade_opened",
         "demo_trade_closed",
         "demo_daily_summary",
+        "loss_review_weekly",
+        "loss_review_daily",
     }
 )
 TELEGRAM_SAFETY_KNOWN_CODES: frozenset[str] = (
@@ -217,6 +232,7 @@ _HEADLINES: dict[str, str] = {
     "account_equity_stop_sweep_missing": "⚠️ Equity stop check is not running",
     "account_equity_stop_sweep_failed": "⚠️ Equity stop check failed",
     "account_equity_stop_orphan_breaker_rows": "⚠️ Equity stop records need a look",
+    "demo_equity_unreadable": "⚠️ Demo equity cannot be read",
     "worker_heartbeat_missing": "⚠️ The bot is not responding",
     "worker_heartbeat_stale": "⚠️ The bot is responding slowly",
     "exit_monitor_heartbeat_missing": "⚠️ The exit monitor is not responding",
@@ -224,6 +240,8 @@ _HEADLINES: dict[str, str] = {
     "worker_config_degraded": "⚠️ Bot settings problem",
     "market_data_banned": "⚠️ Market data is blocked",
     "market_data_starved": "⚠️ Market data reads are being refused",
+    "market_source_failover_active": "⚠️ Market data switched to Bybit",
+    "market_source_failover_ended": "✅ Market data is back on Binance",
     "worker_memory_watchdog_repeat": "⚠️ The bot restarted to free memory",
     "worker_unclean_exit": "⚠️ The bot restarted unexpectedly",
     "blofin_demo_mirror_page_cap": "⚠️ BloFin history read limit reached",
@@ -237,6 +255,15 @@ _KILL_SWITCH_WHY: dict[str, str] = {
     "manual": "It was switched on by hand.",
     "drawdown": "The drawdown limit was reached.",
     "account_equity_stop": "The account equity stop was reached.",
+    "account_equity_stop_missed_snapshot": (
+        "The start-of-day equity snapshot was missed and there was no recent reading to "
+        "use instead. This is a missed snapshot, not a measured loss. Check that the "
+        "worker is running before you turn it off."
+    ),
+    "account_equity_stop_carried_baseline": (
+        "The account equity stop was reached. The day's first check came late, so the loss "
+        "was measured from the last equity reading before 00:00 UTC."
+    ),
     "breaker": "A safety breaker tripped.",
     "exit_monitor": "The exit monitor found a problem with an open trade.",
     "demo_protection": (
@@ -263,8 +290,52 @@ _FIELD_LABELS: dict[str, str] = {
 }
 
 
+# Reasons and states that arrive as a fixed token, in the owner's words.
+_REASON_WORDS: dict[str, str] = {
+    "http_418": "Binance blocked this server",
+    "http_429": "Binance asked this server to slow down",
+}
+_STATUS_WORDS: dict[str, str] = {
+    "on_backup": "using the Bybit backup",
+    "on_primary": "back on Binance",
+    "banned": "blocked",
+    "starved": "read limit reached",
+}
+
+
 def _plain(value: str) -> str:
     return redact_text(value).replace("_", " ").strip()[:160]
+
+
+def _local_until(value: str, *, now: datetime | None = None) -> str:
+    """``2026-12-07T08:41:00+00:00`` -> ``09:41 CET`` (``Tue 09:41 CET`` on another day).
+
+    Same zone as the other Telegram messages. A value that is not a timestamp is shown
+    as plain text, never raw.
+    """
+
+    from app.candidate_alerts.content import ALERT_TIMEZONE
+
+    try:
+        moment = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return _plain(value)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    local = moment.astimezone(ALERT_TIMEZONE)
+    today = (now or datetime.now(UTC)).astimezone(ALERT_TIMEZONE).date()
+    layout = "%H:%M %Z" if local.date() == today else "%a %H:%M %Z"
+    return local.strftime(layout)
+
+
+def _field_text(key: str, value: str) -> str:
+    if key == "until":
+        return _local_until(value)
+    if key == "reason":
+        return _REASON_WORDS.get(value.strip(), _plain(value))
+    if key == "status":
+        return _STATUS_WORDS.get(value.strip(), _plain(value))
+    return _plain(value)
 
 
 def safety_alert_message(
@@ -293,7 +364,7 @@ def safety_alert_message(
     for key, label in _FIELD_LABELS.items():
         value = fields.get(key)
         if isinstance(value, str) and value.strip():
-            lines.append(f"{label}: {_plain(value)}")
+            lines.append(f"{label}: {_field_text(key, value)}")
     return _AMOUNT.sub("[redacted]", "\n".join(lines))
 
 

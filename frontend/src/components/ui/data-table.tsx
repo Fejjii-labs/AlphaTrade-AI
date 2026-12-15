@@ -50,7 +50,9 @@ export function DataTable<Row>({
   className,
 }: DataTableProps<Row>) {
   return (
-    <div className={cn("overflow-x-auto rounded-card border border-border-subtle", className)}>
+    // `relative` keeps absolutely positioned descendants (sr-only link text in the last
+    // column) inside the scroller; without it they widen the page and phones zoom out.
+    <div className={cn("relative overflow-x-auto rounded-card border border-border-subtle", className)}>
       <table
         className="w-full border-collapse text-left"
         data-testid="data-table"

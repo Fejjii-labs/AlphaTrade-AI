@@ -1,0 +1,8 @@
+{
+  "id": "tp2-second-level",
+  "hypothesis": "Owner P3 (9 Dec): every family, TP2 at the second qualifying level beyond TP1 (skip the nearest) and TP3 at the level after; with fewer than two levels the live ladder stands; TP1, legs and stop unchanged; new ladder through the live 1:1 check (refused signals it lifts to 1R are taken). Winners run far past the first level, losers never reach TP2.",
+  "tp_place": {
+    "tp2": "second"
+  },
+  "admit_refused": true
+}

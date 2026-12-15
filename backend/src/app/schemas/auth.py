@@ -22,6 +22,8 @@ class Organization(ORMModel):
     id: UUID
     name: str
     created_at: datetime
+    is_guest_sandbox: bool = False
+    guest_expires_at: datetime | None = None
 
 
 class User(ORMModel):
@@ -91,3 +93,11 @@ class AuthResponse(ORMModel):
     organization: Organization
     membership_role: MembershipRole | None = None
     tokens: TokenPair
+
+
+class GuestDemoStatus(ORMModel):
+    """Public: whether the login page may offer "Try the demo", and what a sandbox allows."""
+
+    enabled: bool
+    ttl_hours: int
+    daily_message_limit: int

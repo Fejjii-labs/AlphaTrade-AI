@@ -7,6 +7,7 @@ without explicit human approval. Real trading remains disabled
 **Related:** [backup_inventory.md](backup_inventory.md) ·
 [backup_restore_drill_plan.md](backup_restore_drill_plan.md) ·
 [backup_restore_drill_evidence.md](backup_restore_drill_evidence.md) ·
+[runbooks/database_move_supabase.md](runbooks/database_move_supabase.md) (move to Supabase, R2 backups) ·
 [staging_deployment_runbook.md](staging_deployment_runbook.md) §13
 
 ---
@@ -238,7 +239,7 @@ Hour windows have a 24-hour floor (maximum 8760); settings reject anything short
 | `telegram_paper_notifications` | 7 days (`RETENTION_TELEGRAM_NOTIFICATIONS_HOURS=168`, must be ≥ candidate days) | a candidate alert until its summary row exists. The security outbox, threads, messages and confirmations are never pruned. |
 | `paper_evaluation_observations`, candidate/eligibility stage | 7 days (`RETENTION_CANDIDATE_DAYS`) | rows with a journal trade, a fill or an approved plan |
 | `paper_evaluation_observations`, watcher_scan/setup_assessment stage | 24 h (`RETENTION_PAPER_EVALUATION_HOURS`) | same |
-| `audit_logs` | 90 days (`RETENTION_AUDIT_LOG_DAYS`) | rows an approval or demo lifecycle resolution references |
+| `audit_logs` | 90 days (`RETENTION_AUDIT_LOG_DAYS`) | rows an approval or demo lifecycle resolution references; trade evidence the app reads back (`resource_type` `experiment_execution`, `manual_demo_test`, `setup_lifetime_pin`, `sfp_forward_test_stop`; `AUDIT_EVIDENCE_RESOURCE_TYPES`) |
 | `watcher_observability_events`, all | 24 h (`RETENTION_WATCHER_EVENTS_HOURS`, `RETENTION_WATCHER_ERROR_EVENTS_HOURS`) | — |
 | `watcher_subscription_eval_attempts`, `watcher_source_fetch_attempts` | 24 h (`RETENTION_WATCHER_ATTEMPTS_HOURS`) | — |
 | `watcher_scan_attempts` | 24 h (`RETENTION_WATCHER_ATTEMPTS_HOURS`) | a lineage's terminal attempt; attempts of a lineage that did not succeed or has an attempt inside the window; attempts a child row references |

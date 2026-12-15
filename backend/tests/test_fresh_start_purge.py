@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import pkgutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "fresh_start_purge.py
 _spec = importlib.util.spec_from_file_location("fresh_start_purge", SCRIPT)
 assert _spec and _spec.loader
 purge = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = purge  # dataclasses resolve annotations through it
 _spec.loader.exec_module(purge)
 
 STAGING = f"postgresql://u:pw@{purge.STAGING_HOST}.oregon-postgres.render.com/db"
@@ -37,9 +39,10 @@ def _orm_edges() -> list[tuple[str, str]]:
 
 def test_every_orm_table_is_classified_exactly_once() -> None:
     orm = set(_metadata().tables)
-    assert not set(purge.PURGE_TABLES) & set(purge.KEEP_TABLES)
-    assert orm - set(purge.PURGE_TABLES) - set(purge.KEEP_TABLES) == set()
-    assert (set(purge.PURGE_TABLES) | set(purge.KEEP_TABLES)) - orm == {"alembic_version"}
+    for name in orm | purge.classified():
+        assert len(purge.dispositions_of(name)) <= 1, (name, purge.dispositions_of(name))
+    assert orm - purge.classified() == set()
+    assert purge.classified() - orm == {"alembic_version"}
 
 
 def test_orm_classification_passes_guards() -> None:
@@ -78,6 +81,7 @@ def test_purge_order_is_children_first() -> None:
         "experiments",
         "trendpulse_screening_runs",
         "conversations",
+        "account_safety_epochs",
         "conversation_messages",
     ],
 )
@@ -104,8 +108,6 @@ def test_owner_keep_list_is_kept(keep: str) -> None:
         "paper_trades",
         "telegram_security_outbox",
         "daily_risk_states",
-        "account_risk_accounting_states",
-        "account_safety_epochs",
         "risk_policy_breaker_states",
         "risk_policy_breaker_intervals",
         "risk_policy_breaker_resets",
@@ -126,9 +128,15 @@ def test_open_position_tables_are_orm_purge_tables_with_status() -> None:
 
 
 def test_open_positions_sql() -> None:
-    assert purge.open_positions_sql("positions") == (
-        "SELECT count(*) FROM \"positions\" WHERE upper(status::text) = 'OPEN'"
+    plain = "SELECT count(*) FROM \"positions\" t WHERE upper(t.status::text) = 'OPEN'"
+    guest = (
+        "EXISTS (SELECT 1 FROM organizations o "
+        "WHERE o.id = t.organization_id AND o.is_guest_sandbox)"
     )
+    assert purge.open_positions_sql("positions") == plain
+    # Guest demo sandboxes hold sample rows: counted apart, never part of the refusal.
+    assert purge.open_positions_sql("positions", guest=False) == f"{plain} AND NOT {guest}"
+    assert purge.open_positions_sql("positions", guest=True) == f"{plain} AND {guest}"
     with pytest.raises(purge.PurgeRefusedError):
         purge.open_positions_sql("users")
 
@@ -208,23 +216,122 @@ def test_count_errors_detect_keep_change_and_leftover_rows() -> None:
 
 
 def test_execute_requires_exact_confirm(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
-    called = []
-    monkeypatch.setattr(purge, "run", lambda **kw: called.append(kw) or 0)
+    called: list[object] = []
+    monkeypatch.setattr(purge, "run", lambda options: called.append(options) or 0)
     assert purge.main(["--execute"]) == 2
     assert purge.main(["--execute", "--confirm", "fresh-start-2026-11-22"]) == 2
     assert called == []
-    assert purge.main([]) == 0 and called == [{"execute": False, "allow_open_positions": False}]
+    assert purge.main([]) == 0 and called == [purge.PurgeOptions()]
     called.clear()
     assert purge.main(["--dry-run"]) == 0
     argv = ["--execute", "--confirm", purge.CONFIRM_TOKEN, "--allow-open-positions"]
     assert purge.main(argv) == 0
     assert called == [
-        {"execute": False, "allow_open_positions": False},
-        {"execute": True, "allow_open_positions": True},
+        purge.PurgeOptions(),
+        purge.PurgeOptions(execute=True, allow_open_positions=True),
     ]
+
+
+def test_same_day_risk_flag_is_passed_and_printed_loudly(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    called: list[object] = []
+    monkeypatch.setattr(purge, "run", lambda options: called.append(options) or 0)
+    argv = ["--execute", "--confirm", purge.CONFIRM_TOKEN, "--allow-same-day-risk-reset"]
+    assert purge.main(argv) == 0
+    assert called == [purge.PurgeOptions(execute=True, allow_same_day_risk_reset=True)]
+    assert purge.SAME_DAY_RESET_BANNER in capsys.readouterr().out
+
+
+def test_demo_risk_ledger_is_carried_and_epochs_kept() -> None:
+    assert purge.dispositions_of("account_risk_accounting_states") == ["CARRY"]
+    assert purge.dispositions_of("account_safety_epochs") == ["KEEP"]
+    for table in purge.SAME_DAY_RISK_CHECKS:
+        assert purge.dispositions_of(table) == ["PURGE"]
+
+
+def test_carry_sql_keeps_todays_loss_and_baseline_and_releases_reservations() -> None:
+    (sql,) = purge.carry_sql(release_actual_exposure=True)
+    for released in ("reserved_notional = 0", "demo_reserved_daily_loss = 0", "actual_notional"):
+        assert released in sql
+    for kept in ("actual_daily_loss", "demo_equity", "daily_locked", "demo_loss_utc_date"):
+        assert kept not in sql
+    (held,) = purge.carry_sql(release_actual_exposure=False)
+    assert "actual_notional" not in held
+
+
+def test_same_day_risk_sql_is_guest_scoped() -> None:
+    sql = purge.same_day_risk_sql("daily_risk_states", guest=False)
+    assert sql.startswith("SELECT count(*) FROM daily_risk_states t WHERE (")
+    assert sql.endswith("AND NOT " + purge._GUEST_ROW)
+    assert purge.same_day_risk_sql("daily_risk_states") == (
+        purge.SAME_DAY_RISK_CHECKS["daily_risk_states"].replace(" WHERE ", " WHERE (", 1) + ")"
+    )
+    with pytest.raises(purge.PurgeRefusedError):
+        purge.same_day_risk_sql("users")
+    assert purge.same_day_risk_errors({"daily_risk_states": 1}, allow=True) == []
+    assert purge.same_day_risk_errors({"daily_risk_states": 0}, allow=False) == []
+    (error,) = purge.same_day_risk_errors({"daily_risk_states": 2}, allow=False)
+    assert "--allow-same-day-risk-reset" in error
 
 
 def test_missing_env_refuses_without_connecting(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
     monkeypatch.delenv(purge.URL_ENV, raising=False)
     assert purge.main([]) == 2
     assert "REFUSED" in capsys.readouterr().out
+
+
+def test_new_override_flags_are_passed_and_running_processes_is_loud(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    called: list[object] = []
+    monkeypatch.setattr(purge, "run", lambda options: called.append(options) or 0)
+    argv = [
+        "--execute",
+        "--confirm",
+        purge.CONFIRM_TOKEN,
+        "--allow-resting-venue-orders",
+        "--allow-running-processes",
+    ]
+    assert purge.main(argv) == 0
+    assert called == [
+        purge.PurgeOptions(
+            execute=True, allow_resting_venue_orders=True, allow_running_processes=True
+        )
+    ]
+    assert purge.RUNNING_PROCESSES_BANNER in capsys.readouterr().out
+
+
+def test_outbound_queues_are_purge_and_moving_one_fails_the_guard(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    for queue in purge.OUTBOUND_QUEUE_TABLES:
+        assert purge.dispositions_of(queue) == ["PURGE"]
+    keep = dict(purge.KEEP_TABLES, telegram_security_outbox="moved by mistake")
+    purge_tables = {k: v for k, v in purge.PURGE_TABLES.items() if k != "telegram_security_outbox"}
+    monkeypatch.setattr(purge, "PURGE_TABLES", purge_tables)
+    monkeypatch.setattr(purge, "KEEP_TABLES", keep)
+    monkeypatch.setitem(purge.DISPOSITIONS, "PURGE", purge_tables)
+    monkeypatch.setitem(purge.DISPOSITIONS, "KEEP", keep)
+    errors = purge.classification_errors(list(purge.classified()), [])
+    assert any("outbound queue telegram_security_outbox must be PURGE" in e for e in errors)
+
+
+def test_liveness_and_order_guards_refuse_unless_allowed() -> None:
+    (error,) = purge.liveness_errors({"watcher heartbeat": 1, "x": 0}, allow=False)
+    assert "--allow-running-processes" in error
+    assert purge.liveness_errors({"watcher heartbeat": 1}, allow=True) == []
+    (error,) = purge.resting_order_errors({"orders": 3}, allow=False)
+    assert "--allow-resting-venue-orders" in error
+    assert purge.resting_order_errors({"orders": 3}, allow=True) == []
+
+
+def test_every_guard_reads_a_classified_table() -> None:
+    tables = {table for _, table, _ in purge.LIVENESS_CHECKS}
+    tables |= set(purge.RESTING_ORDER_CHECKS) | set(purge.SAME_DAY_RISK_CHECKS)
+    assert tables <= purge.classified()
+    for table in purge.RESTING_ORDER_CHECKS:
+        assert purge.dispositions_of(table) == ["PURGE"]
+
+
+def test_resting_order_sql_is_guest_scoped_where_rows_have_an_org() -> None:
+    scoped = purge.resting_orders_sql("blofin_demo_sync_snapshots", guest=False)
+    assert scoped.endswith("WHERE (t.position_count > 0) AND NOT " + purge._GUEST_ROW)
+    unscoped = purge.resting_orders_sql("execution_projections", guest=False)
+    assert purge._GUEST_ROW not in unscoped
+    with pytest.raises(purge.PurgeRefusedError):
+        purge.resting_orders_sql("users")

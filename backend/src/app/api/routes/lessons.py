@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
 from app.core.dependencies import LessonCandidateServiceDep, SessionDep
 from app.schemas.common import LessonCandidateStatus
@@ -18,6 +18,7 @@ from app.schemas.lesson import (
     PaginatedAcceptedLessons,
     PaginatedLessonCandidates,
 )
+from app.security.rate_limit import embedding_budget_dependency
 from app.security.rbac import TraderDep
 
 router = APIRouter(prefix="/lessons", tags=["lessons"])
@@ -88,6 +89,7 @@ def create_lesson_candidate(
     "/candidates/{lesson_id}/accept",
     response_model=AcceptedLesson,
     summary="Accept lesson candidate",
+    dependencies=[Depends(embedding_budget_dependency("lessons:accept"))],
 )
 def accept_lesson_candidate(
     lesson_id: uuid.UUID,

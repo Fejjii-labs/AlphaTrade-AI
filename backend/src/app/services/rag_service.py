@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.errors import ServiceUnavailableError, ValidationAppError
+from app.core.guest_sandbox import ensure_guest_model_calls_allowed
 from app.core.provider_policy import provider_fail_closed, requires_authoritative_qdrant
 from app.db.models import Chunk as ChunkModel
 from app.db.models import Document as DocumentModel
@@ -247,7 +248,7 @@ class RagService:
         document.ingestion_metadata = DocumentIngestionMetadata(file=file_provenance).model_dump(
             mode="json"
         )
-        job = enqueue_indexing(self._session, document)
+        job = enqueue_indexing(self._session, document, settings=self._settings)
         # Admission remains metered even while remote indexing is pending.
         UsageService(self._session, strict_mode=True).record(
             UsageEventCreate(
@@ -392,6 +393,7 @@ class RagService:
         )
         if document is None:
             raise NotFoundError("Knowledge document not found in your scope.")
+        ensure_guest_model_calls_allowed(self._session, organization_id, self._settings)
         job = (
             self._session.get(KnowledgeIndexingJob, document.indexing_generation)
             if document.indexing_generation
@@ -399,7 +401,7 @@ class RagService:
         )
         if job is not None and job.status in {"pending", "processing", "ready"}:
             return self._duplicate_result(document)
-        job = enqueue_indexing(self._session, document)
+        job = enqueue_indexing(self._session, document, settings=self._settings)
         job.status, job.attempts, job.error_code = "pending", 0, None
         job.available_at, job.claim_token, job.claimed_until = datetime.now(UTC), None, None
         indexing_observation(document, job, len(self._chunks.list_by_document(document.id)))
@@ -408,6 +410,9 @@ class RagService:
 
     def search(self, query: RagQuery, *, request_id: str | None = None) -> RagSearchResponse:
         """Retrieve ranked chunks with citation metadata."""
+        if self._session is not None:
+            # The query is embedded: refuse a guest sandbox while the demo agent is off.
+            ensure_guest_model_calls_allowed(self._session, query.organization_id, self._settings)
         embed_result = self._embeddings.embed_with_metadata([query.query])
         vectors = embed_result.vectors
         if provider_fail_closed(self._settings) and embed_result.fallback_used:

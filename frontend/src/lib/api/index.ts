@@ -9,6 +9,7 @@ import type {
   ApprovalRequest,
   AuditRecord,
   AuthResponse,
+  GuestDemoStatus,
   LoginResponse,
   TwoFactorLoginResponse,
   TwoFactorConfirm,
@@ -131,7 +132,12 @@ import type {
   UserStrategy,
   AutonomousActivityView,
   AutonomousSettingsBounds,
+  TradingLimitsOverview,
   AutonomousStrategyStatsView,
+  DemoCloseTrade,
+  DemoCloseTradesView,
+  TelegramInstructionsView,
+  PriceSourceView,
   DemoBotRiskSettings,
   RiskPolicyView,
   AutonomousTradingSettingsView,
@@ -262,6 +268,8 @@ export const api = {
         body: JSON.stringify(body),
         auth: false,
       }),
+    guestDemoStatus: () => apiFetch<GuestDemoStatus>("/auth/guest-demo/status", { auth: false }),
+    guestDemo: () => apiFetch<AuthResponse>("/auth/guest-demo", { method: "POST", auth: false }),
     loginTwoFactor: (body: {
       pending_token: string;
       code?: string;
@@ -1431,6 +1439,7 @@ export const api = {
       apiFetch<AutonomousTradingSettingsView>("/autonomous/settings", { auth: true }),
     bounds: () =>
       apiFetch<AutonomousSettingsBounds>("/autonomous/settings/bounds", { auth: true }),
+    limits: () => apiFetch<TradingLimitsOverview>("/autonomous/limits", { auth: true }),
     activity: () =>
       apiFetch<AutonomousActivityView>("/autonomous/activity", { auth: true }),
     strategyStats: () =>
@@ -1441,6 +1450,20 @@ export const api = {
         body: JSON.stringify(body),
         auth: true,
       }),
+    /** Owner only: open bot demo ladder trades and their "Close now" state. */
+    demoTrades: () => apiFetch<DemoCloseTradesView>("/autonomous/demo-trades", { auth: true }),
+    closeDemoTrade: (commandId: string) =>
+      apiFetch<DemoCloseTrade>(`/autonomous/demo-trades/${encodeURIComponent(commandId)}/close`, {
+        method: "POST",
+        auth: true,
+      }),
+    closeAllDemoTrades: () =>
+      apiFetch<DemoCloseTrade[]>("/autonomous/demo-trades/close-all", { method: "POST", auth: true }),
+    /** Owner (or guest sandbox samples): Telegram trade instructions, read-only. */
+    telegramInstructions: () =>
+      apiFetch<TelegramInstructionsView>("/autonomous/telegram-instructions", { auth: true }),
+    /** Owner (or guest sandbox sample): which price source the bot reads, read-only. */
+    priceSource: () => apiFetch<PriceSourceView>("/autonomous/price-source", { auth: true }),
   },
   riskPolicy: {
     demoBotSettings: () =>

@@ -11,7 +11,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.prompt_registry import load_prompt_record
 from app.db.models import AgentChatAttachment, Document
+from app.db.models import ModelCallAttempt as ModelCallAttemptRow
 from app.interactive_agent import document_suggestion as module
 from app.interactive_agent.attachments import create_attachment
 from app.interactive_agent.document_suggestion import (
@@ -165,3 +167,24 @@ def test_http_images_and_other_users_files_get_no_suggestion(
     assert client.post(f"/agent/attachments/{image_id}/knowledge-suggestion").status_code == 422
     assert client.post(f"/agent/attachments/{foreign_id}/knowledge-suggestion").status_code == 404
     assert model.requests == []
+
+
+def test_http_suggestion_records_the_prompt_hash(
+    memory_client: tuple[TestClient, sessionmaker[Session]],
+    agent_db,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Audit M-1: the route passes a session, so the call is stored with its prompt hash."""
+    client, factory = memory_client
+    _, settings = agent_db
+    model = _Model(_reply())
+    monkeypatch.setattr(module, "resolve_providers", lambda _settings: SimpleNamespace(llm=model))
+    attachment_id = _upload(factory, settings, "rules.txt", b"Stop trading after a 2% loss.")
+    assert (
+        client.post(f"/agent/attachments/{attachment_id}/knowledge-suggestion").status_code == 200
+    )
+    prompt = load_prompt_record("agent_document_suggestion")
+    with factory() as session:
+        row = session.scalars(select(ModelCallAttemptRow)).one()
+        assert row.system_prompt_sha256 == prompt.sha256
+        assert (row.prompt_id, row.prompt_version) == (prompt.id, prompt.version)

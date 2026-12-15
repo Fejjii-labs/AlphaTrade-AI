@@ -137,6 +137,9 @@ class BybitUsdtPerpetualSource:
 
     name = "bybit-usdt-perpetual"
     kind = ProviderKind.MARKET_DATA
+    # ``recent-trade`` returns only the newest prints and takes no time range. A
+    # poll that misses the last proven print can never backfill the gap.
+    trade_history_is_tail_only = True
 
     def __init__(
         self,

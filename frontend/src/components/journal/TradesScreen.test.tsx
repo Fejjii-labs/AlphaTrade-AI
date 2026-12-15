@@ -124,11 +124,12 @@ it("formats sync age and state", () => {
 
 it("clears the list when the authenticated user changes", async () => {
   const { rerender } = render(<JournalPage />);
-  await screen.findByText("ETHUSDT");
+  // Phone cards and the desktop table both render the trade.
+  await screen.findAllByText("ETHUSDT");
   identity = { ...identity, user: { id: "reader-2" } };
   vi.mocked(api.journal.listTrades).mockResolvedValue({ items: [], total: 0, limit: 200, offset: 0 });
   rerender(<JournalPage />);
-  await screen.findByText("No trades yet.");
+  await screen.findAllByText("No trades yet.");
   expect(screen.queryByText("ETHUSDT")).not.toBeInTheDocument();
 });
 
@@ -170,14 +171,14 @@ it("shows Trades and Stats as URL tabs that keep the account; Stats follows the 
   expect(stats).toHaveTextContent("Net P&L+42.50");
   expect(screen.queryByRole("region", { name: "By source" })).not.toBeInTheDocument();
   expect(within(screen.getByRole("region", { name: "By symbol" })).getByText("-3.00")).toHaveClass("text-negative");
-  expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "strategy", source: "paper_execution" });
+  expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "strategy", source: "paper_execution", scope: "demo" });
   vi.mocked(api.journal.statistics).mockClear();
   cleanup();
   params.set("account", "demo");
   render(<JournalPage />);
   await screen.findByTestId("trade-stats");
-  expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "strategy", source: "blofin_demo_manual" });
-  expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "symbol", source: "blofin_demo_manual" });
+  expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "strategy", source: "blofin_demo_manual", scope: "demo" });
+  expect(api.journal.statistics).toHaveBeenCalledWith({ group_by: "symbol", source: "blofin_demo_manual", scope: "demo" });
   expect(api.journal.listTrades).not.toHaveBeenCalled();
 });
 
@@ -251,7 +252,8 @@ it("shows only the read-only live mirror, with a Real money badge, for the real-
     return { items, total: items.length, limit: 200, offset: 0 };
   });
   render(<JournalPage />);
-  const table = await screen.findByTestId("journal-trades-table");
+  await screen.findByTestId("journal-trades-table");
+  const table = screen.getByTestId("data-table");
   expect(within(table).getByText("BTCUSDT")).toBeInTheDocument();
   expect(within(table).getByTestId("real-money-badge")).toHaveTextContent("Real money");
   expect(screen.queryByText("LEAKUSDT")).not.toBeInTheDocument();

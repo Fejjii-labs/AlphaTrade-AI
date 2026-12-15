@@ -18,6 +18,8 @@ export type JournalTradeExitEvent = {
   stop_reason: "breakeven" | "trail" | string | null;
   previous_stop: string | null;
   new_stop: string | null;
+  /** "owner_close" / "owner_partial": a fill the owner asked for from Telegram. */
+  reason?: "owner_close" | "owner_partial" | string | null;
   occurred_at: string;
 };
 /** Optional owner-entered "SFP details" on a trade tagged sfp (all fields optional). */

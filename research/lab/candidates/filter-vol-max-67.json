@@ -1,0 +1,10 @@
+{
+  "id": "filter-vol-max-67",
+  "hypothesis": "Skip signals taken when the last closed 1h ATR% is above the 67th percentile of the previous 720 hours (or unknown): in the dev v2 loser diagnostics the high-volatility third lost 16.7R while the middle third made 20.5R, so breaks in already-stretched volatility look like the entries that fail, while normal-volatility winners are kept.",
+  "filters": {
+    "vol_pct": {
+      "min": 0,
+      "max": 67
+    }
+  }
+}

@@ -81,6 +81,10 @@ def trade(db: Session, **values: object) -> JournalTrade:
         "planned_risk_amount": Decimal("10"),
         "mae_amount": Decimal("4"),
         "mfe_amount": Decimal("20"),
+        # Fill prices make these filled trades even when net P&L is None: a venue-backed
+        # row with neither P&L nor prices is an unfilled order and is not counted.
+        "entry_price": Decimal("100"),
+        "exit_price": Decimal("101"),
         "entry_time": START,
         "exit_time": START + timedelta(hours=1),
         **values,

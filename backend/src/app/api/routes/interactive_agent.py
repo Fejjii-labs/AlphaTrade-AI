@@ -37,6 +37,7 @@ from app.interactive_agent.proposals import find_proposal
 from app.interactive_agent.service import InteractiveAgentService
 from app.interactive_agent.turn_contracts import TURN_CONFLICT_RESPONSES
 from app.schemas.trading_profile import TradingProfile
+from app.security.guest import GUEST_SEARCH_RATE_LIMIT, GUEST_UPLOAD_RATE_LIMIT, GuestUploadGuard
 from app.security.rate_limit import tenant_rate_limit_dependency
 from app.security.rbac import TraderDep
 from app.services.agent_paper_execution import AgentPaperExecutionService
@@ -317,7 +318,7 @@ async def speak_voice(
 @attachments_router.post(
     "/attachments",
     response_model=AgentAttachment,
-    dependencies=[_attachment_upload_rate_limit],
+    dependencies=[_attachment_upload_rate_limit, GuestUploadGuard, GUEST_UPLOAD_RATE_LIMIT],
     summary="Attach an image or document to an agent chat message",
 )
 async def upload_agent_attachment(
@@ -392,7 +393,7 @@ def delete_agent_attachment(
 @router.post(
     "/attachments/{attachment_id}/knowledge-suggestion",
     response_model=DocumentSuggestion,
-    dependencies=[_document_suggestion_rate_limit],
+    dependencies=[_document_suggestion_rate_limit, GUEST_SEARCH_RATE_LIMIT],
     summary="Suggest a Knowledge title, category and summary for an attached document",
 )
 def suggest_agent_attachment_knowledge(
@@ -421,6 +422,7 @@ def suggest_agent_attachment_knowledge(
         organization_id=tenant.organization_id,
         user_id=tenant.user_id,
         resource_id=attachment_id,
+        session=session,
     )
 
 

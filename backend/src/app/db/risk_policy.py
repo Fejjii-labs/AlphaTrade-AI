@@ -274,6 +274,11 @@ class RiskPolicyBreakerState(UUIDPrimaryKeyMixin, Base):
     day_start_balance: Mapped[Decimal | None] = mapped_column(_MONEY, nullable=True)
     day_start_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     equity_stop_tripped_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Newest usable sweep reading and the balance inside it. A day whose first
+    # check is late takes its baseline from the last reading before 00:00 UTC.
+    last_equity: Mapped[Decimal | None] = mapped_column(_MONEY, nullable=True)
+    last_equity_balance: Mapped[Decimal | None] = mapped_column(_MONEY, nullable=True)
+    last_equity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
