@@ -79,11 +79,15 @@ class World:
         session.add(ExecutionAccount(id=account, organization_id=org, user_id=user, name="demo"))
         session.flush()
 
-    def purge(self, **options: Any) -> tuple[Any, list[str]]:
+    def purge(self, venue: Any = None, **options: Any) -> tuple[Any, list[str]]:
+        """``venue``: the fake BloFin demo reader (default: a flat, empty account)."""
         lines: list[str] = []
         with self.engine.connect() as conn:
             outcome = purge.purge_transaction(
-                conn, purge.PurgeOptions(execute=True, **options), out=lines.append
+                conn,
+                purge.PurgeOptions(execute=True, **options),
+                out=lines.append,
+                venue_reader=venue or _flat_venue,
             )
         return outcome, lines
 
@@ -96,6 +100,10 @@ class World:
     def count(self, table: str) -> int:
         with self.engine.connect() as conn:
             return int(conn.execute(text(f'SELECT count(*) FROM "{table}"')).scalar_one())
+
+
+def _flat_venue() -> Any:
+    return purge.VenueState(open_orders=0, algo_orders=0, tpsl_orders=0, positions=0)
 
 
 @pytest.fixture
@@ -409,7 +417,8 @@ def test_a_live_worker_or_runtime_refuses_the_purge(
 
 
 def test_stale_heartbeats_and_expired_leases_do_not_refuse(world: World) -> None:
-    old = datetime.now(UTC) - timedelta(minutes=10)
+    # Older than the slowest writer can be while alive (see LIVENESS_WINDOWS).
+    old = datetime.now(UTC) - timedelta(seconds=purge.SUPERVISED_LOOP_WINDOW_SECONDS + 60)
     _runtime_row(world, "paper_worker", heartbeat_at=old)
     _runtime_row(world, "telegram", heartbeat_at=old, lease_expires_at=old)
     # API alert cooldown rows are not liveness.
@@ -783,3 +792,310 @@ def test_open_trade_threads_and_linked_turns_are_purged_under_the_override(
     with world.factory() as session:
         row = session.query(TelegramConversationStateRow).one()
         assert [turn["text"] for turn in row.turns] == ["hello"]
+
+
+# ---------------------------------------------------------------- C2: BloFin demo venue
+
+
+def _venue(**counts: int) -> Any:
+    def read() -> Any:
+        return purge.VenueState(
+            **{"open_orders": 0, "algo_orders": 0, "tpsl_orders": 0, "positions": 0, **counts}
+        )
+
+    return read
+
+
+@pytest.mark.parametrize("kind", ["open_orders", "algo_orders", "tpsl_orders", "positions"])
+def test_a_resting_order_or_position_on_blofin_demo_refuses(world: World, kind: str) -> None:
+    """The database shows nothing; the venue does."""
+
+    _ledger(world, actual_notional=Decimal("700"), symbol_actual={"BTC-USDT": "700"})
+    refused, lines = world.purge(venue=_venue(**{kind: 1}))
+    assert refused.code == 2
+    assert refused.guards["venue"][kind] == 1
+    assert any("BloFin demo" in line and "--allow-resting-venue-orders" in line for line in lines)
+    assert world.count("account_risk_accounting_states") == 1
+
+    outcome, lines = world.purge(venue=_venue(**{kind: 1}), allow_resting_venue_orders=True)
+    assert outcome.code == 0, lines
+    # Venue exposure is still out there: the demo ledger keeps it charged.
+    assert _carried(world).actual_notional == Decimal("700")
+    assert any("exposure charged" in line for line in lines)
+
+
+def test_an_unreachable_venue_refuses_even_with_the_order_override(world: World) -> None:
+    calls: list[int] = []
+
+    def down() -> Any:
+        calls.append(1)
+        raise TimeoutError("connect timeout")
+
+    for options in ({}, {"allow_resting_venue_orders": True}, {"allow_running_processes": True}):
+        refused, lines = world.purge(venue=down, **options)
+        assert refused.code == 2, options
+        assert any("could not be queried" in line for line in lines)
+        assert any("--skip-venue-check" in line for line in lines)
+
+    calls.clear()
+    outcome, lines = world.purge(venue=down, skip_venue_check=True)
+    assert outcome.code == 0, lines
+    assert calls == []  # skipped means not asked at all
+    assert purge.SKIP_VENUE_CHECK_BANNER in lines
+
+
+def test_no_venue_reader_fails_closed(world: World) -> None:
+    lines: list[str] = []
+    with world.engine.connect() as conn:
+        outcome = purge.purge_transaction(conn, purge.PurgeOptions(execute=True), out=lines.append)
+    assert outcome.code == 2
+    assert any("--skip-venue-check" in line for line in lines)
+
+
+def test_dry_run_reports_the_venue_state(world: World) -> None:
+    lines: list[str] = []
+    with world.engine.connect() as conn:
+        purge.purge_transaction(
+            conn, purge.PurgeOptions(), out=lines.append, venue_reader=_venue(tpsl_orders=2)
+        )
+    assert any(line.startswith("BloFin demo venue:") and "tpsl_orders=2" in line for line in lines)
+
+
+# ---------------------------------------------------------------- C3: liveness windows
+
+
+@pytest.mark.parametrize("age_seconds", [30 * 60, 3 * 3600])
+@pytest.mark.parametrize("signal", ["paper_worker", "watcher", "runtime_state", "watcher_beat"])
+def test_a_slow_but_alive_writer_still_refuses(world: World, signal: str, age_seconds: int) -> None:
+    """Poll intervals go up to 3600 s (x8 failure backoff): an old beat is not a dead one."""
+
+    from app.db.watcher_orchestration import WatcherHeartbeatRow
+    from app.db.worker_runtime_state import WorkerRuntimeStateRow
+
+    at = datetime.now(UTC) - timedelta(seconds=age_seconds)
+    if signal in {"paper_worker", "watcher"}:
+        _runtime_row(world, signal, heartbeat_at=at)
+    else:
+        with world.factory() as session:
+            if signal == "runtime_state":
+                session.add(
+                    WorkerRuntimeStateRow(component="paper_worker", worker_id="w1", heartbeat_at=at)
+                )
+            else:
+                session.add(
+                    WatcherHeartbeatRow(
+                        organization_id=world.org,
+                        scan_scope="BTC-USDT:15m",
+                        owner_id="w1",
+                        lease_epoch=1,
+                        fencing_token=1,
+                        last_beat_at=at,
+                    )
+                )
+            session.commit()
+    refused, lines = world.purge()
+    assert refused.code == 2, lines
+    assert any("--allow-running-processes" in line for line in lines)
+
+
+def _other_role_url(world: World) -> str:
+    from sqlalchemy.engine import make_url
+
+    with world.engine.connect() as conn:
+        try:
+            conn.execute(text("DROP ROLE IF EXISTS fsp_other_role"))
+            conn.execute(text("CREATE ROLE fsp_other_role LOGIN PASSWORD 'fsp-other'"))
+            conn.commit()
+        except Exception as exc:  # noqa: BLE001 - needs CREATEROLE on the disposable server
+            pytest.skip(f"cannot create a second role on the test server: {type(exc).__name__}")
+    return (
+        make_url(str(world.engine.url.render_as_string(hide_password=False)))
+        .set(username="fsp_other_role", password="fsp-other")
+        .render_as_string(hide_password=False)
+    )
+
+
+def test_a_session_of_another_role_refuses(world: World) -> None:
+    """A pooler or the API logging in as another role is still a live client."""
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
+
+    other = create_engine(_other_role_url(world), poolclass=NullPool)
+    try:
+        with other.connect() as api_pool:
+            api_pool.execute(text("SELECT 1"))
+            refused, lines = world.purge()
+            assert refused.code == 2, lines
+            assert refused.guards["running_processes"][purge.OTHER_SESSIONS_LABEL] >= 1
+            # The same check, run by a role that cannot read other roles' details, still
+            # counts this session (backend_type is hidden there, the role name is not).
+            with other.connect() as limited:
+                assert not limited.execute(text(purge.FULL_VISIBILITY_SQL)).scalar_one()
+        refused, _ = world.purge()
+        assert refused.code == 0
+    finally:
+        other.dispose()
+        with world.engine.connect() as conn:
+            conn.execute(text("DROP ROLE IF EXISTS fsp_other_role"))
+            conn.commit()
+
+
+def test_limited_visibility_still_counts_other_roles(world: World) -> None:
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
+
+    other = create_engine(_other_role_url(world), poolclass=NullPool)
+    try:
+        with world.engine.connect() as owner_session, other.connect() as limited:
+            owner_session.execute(text("SELECT 1"))
+            assert limited.execute(text(purge.OTHER_SESSIONS_SQL)).scalar_one() >= 1
+    finally:
+        other.dispose()
+        with world.engine.connect() as conn:
+            conn.execute(text("DROP ROLE IF EXISTS fsp_other_role"))
+            conn.commit()
+
+
+# ---------------------------------------------------------------- C4: source-row paper loss
+
+
+@pytest.mark.parametrize("source", ["position", "liquidation", "journal_trade"])
+def test_a_paper_loss_missing_from_the_derived_rows_still_refuses(
+    world: World, source: str
+) -> None:
+    """record_after_position_close never ran and no breaker sweep happened: no
+    daily_risk_states or breaker row shows the loss. The trade row itself still does."""
+
+    from app.db.models import JournalTrade
+    from app.schemas.common import JournalTradeSource, JournalTradeStatus
+
+    now = datetime.now(UTC)
+    with world.factory() as session:
+        if source == "journal_trade":
+            session.add(
+                JournalTrade(
+                    organization_id=world.org,
+                    user_id=world.user,
+                    source=JournalTradeSource.PAPER_EXECUTION,
+                    status=JournalTradeStatus.CLOSED,
+                    symbol="ETH-USDT",
+                    timeframe="15m",
+                    direction=TradeDirection.LONG,
+                    net_pnl=Decimal("-40"),
+                    exit_time=now - timedelta(minutes=5),
+                )
+            )
+        else:
+            session.add(
+                Position(
+                    organization_id=world.org,
+                    user_id=world.user,
+                    symbol="BTC-USDT",
+                    direction=TradeDirection.LONG,
+                    size=Decimal("1"),
+                    entry_price=Decimal("100"),
+                    leverage=Decimal("1"),
+                    status=PositionStatus.LIQUIDATED
+                    if source == "liquidation"
+                    else PositionStatus.CLOSED,
+                    realized_pnl=Decimal("-40"),
+                    opened_at=now - timedelta(hours=1),
+                    closed_at=now - timedelta(minutes=5),
+                )
+            )
+        session.commit()
+    for derived in purge.SAME_DAY_RISK_CHECKS:
+        if derived in {"daily_risk_states", "risk_policy_breaker_states"}:
+            assert world.count(derived) == 0
+
+    refused, lines = world.purge()
+    assert refused.code == 2, lines
+    assert any("--allow-same-day-risk-reset" in line for line in lines)
+    table = "journal_trades" if source == "journal_trade" else "positions"
+    assert refused.guards["same_day_risk"][f"{table} (closed at a loss)"] == 1
+
+    outcome, lines = world.purge(allow_same_day_risk_reset=True)
+    assert outcome.code == 0, lines
+    assert purge.SAME_DAY_RESET_BANNER in lines
+
+
+def test_an_old_loss_or_a_winning_close_today_does_not_refuse(world: World) -> None:
+    now = datetime.now(UTC)
+    with world.factory() as session:
+        for pnl, closed in ((Decimal("-40"), now - timedelta(days=3)), (Decimal("25"), now)):
+            session.add(
+                Position(
+                    organization_id=world.org,
+                    user_id=world.user,
+                    symbol="BTC-USDT",
+                    direction=TradeDirection.LONG,
+                    size=Decimal("1"),
+                    entry_price=Decimal("100"),
+                    leverage=Decimal("1"),
+                    status=PositionStatus.CLOSED,
+                    realized_pnl=pnl,
+                    opened_at=closed - timedelta(hours=1),
+                    closed_at=closed,
+                )
+            )
+        session.commit()
+    outcome, lines = world.purge()
+    assert outcome.code == 0, lines
+
+
+# ---------------------------------------------------------------- C5: override receipts
+
+
+def _receipts(world: World) -> list[AuditLog]:
+    with world.factory() as session:
+        rows = (
+            session.query(AuditLog)
+            .filter(AuditLog.action == AuditEventType.FRESH_START_PURGE_OVERRIDE)
+            .all()
+        )
+        for row in rows:
+            session.expunge(row)
+        return rows
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "allow_open_positions",
+        "allow_resting_venue_orders",
+        "allow_same_day_risk_reset",
+        "allow_running_processes",
+        "skip_venue_check",
+    ],
+)
+def test_every_override_leaves_one_audit_receipt_in_the_same_transaction(
+    world: World, flag: str
+) -> None:
+    keep_before = world.count("audit_logs")
+    outcome, lines = world.purge(**{flag: True})
+    assert outcome.code == 0, lines
+    (receipt,) = _receipts(world)
+    assert world.count("audit_logs") == keep_before + 1
+    cli = "--" + flag.replace("_", "-")
+    assert receipt.redacted_metadata["overrides"] == [cli]
+    assert receipt.resource_type == "fresh_start_purge"
+    assert set(receipt.redacted_metadata["guards"]) >= {"open_positions", "running_processes"}
+    receipt_lines = [line for line in lines if line.startswith("OVERRIDE RECEIPT:")]
+    assert len(receipt_lines) == 1
+    assert str(receipt.id) in receipt_lines[0] and cli in receipt_lines[0]
+
+
+def test_no_override_no_receipt(world: World) -> None:
+    outcome, lines = world.purge()
+    assert outcome.code == 0, lines
+    assert _receipts(world) == []
+    assert not any(line.startswith("OVERRIDE RECEIPT:") for line in lines)
+
+
+def test_a_refused_run_with_an_override_leaves_no_receipt(world: World) -> None:
+    """The receipt commits with the reset or not at all."""
+
+    refused, lines = world.purge(venue=_venue(positions=1), allow_running_processes=True)
+    assert refused.code == 2, lines
+    assert _receipts(world) == []

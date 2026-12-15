@@ -335,3 +335,230 @@ def test_resting_order_sql_is_guest_scoped_where_rows_have_an_org() -> None:
     assert purge._GUEST_ROW not in unscoped
     with pytest.raises(purge.PurgeRefusedError):
         purge.resting_orders_sql("users")
+
+
+# ---------------------------------------------------------------- venue check (C2)
+
+DEMO_HOST = "https://demo-trading-openapi.blofin.com"
+
+
+def _venue(**counts: int):  # type: ignore[no-untyped-def]
+    return purge.VenueState(**{"open_orders": 0, "algo_orders": 0, "tpsl_orders": 0, **counts})
+
+
+def test_venue_state_refuses_unless_allowed() -> None:
+    assert purge.venue_errors(_venue(), allow=False) == []
+    errors = purge.venue_errors(_venue(tpsl_orders=1, positions=2), allow=False)
+    assert len(errors) == 2
+    assert all("BloFin demo" in e and "--allow-resting-venue-orders" in e for e in errors)
+    assert purge.venue_errors(_venue(open_orders=1, algo_orders=1, positions=1), allow=True) == []
+
+
+def test_unreachable_venue_fails_closed_without_echoing_the_error() -> None:
+    def boom() -> object:
+        raise RuntimeError("api-key-abc123 at https://demo-trading-openapi.blofin.com")
+
+    state, error = purge.query_venue(boom, timeout_seconds=1)
+    assert state is None
+    assert "could not be queried" in error and "RuntimeError" in error
+    assert "--skip-venue-check" in error
+    assert "abc123" not in error and "https://" not in error
+
+
+def test_a_hanging_venue_read_times_out_and_fails_closed() -> None:
+    import threading
+
+    release = threading.Event()
+    try:
+        state, error = purge.query_venue(lambda: release.wait(5) and _venue(), timeout_seconds=0.05)
+    finally:
+        release.set()
+    assert state is None
+    assert "timed out" in error and "--skip-venue-check" in error
+
+
+def test_no_venue_reader_fails_closed() -> None:
+    state, error = purge.query_venue(None, timeout_seconds=1)
+    assert state is None and "--skip-venue-check" in error
+
+
+def test_venue_reader_result_must_be_a_venue_state() -> None:
+    state, error = purge.query_venue(lambda: {"open_orders": 0}, timeout_seconds=1)
+    assert state is None and "--skip-venue-check" in error
+
+
+def _readonly_settings(**overrides: object):  # type: ignore[no-untyped-def]
+    from app.core.config import Settings
+
+    values: dict[str, object] = {
+        "_env_file": None,
+        "environment": "local",
+        "provider_mode": "mock",
+        "rate_limit_use_redis": False,
+        "market_data_cache_use_redis": False,
+        "execution_mode": "paper",
+        "enable_real_trading": False,
+        "exchange_mode": "paper_internal",
+        "blofin_demo_enabled": False,
+        "blofin_readonly_sync_enabled": False,
+        "blofin_readonly_api_key": "ro-key",
+        "blofin_readonly_api_secret": "ro-secret",
+        "blofin_readonly_api_passphrase": "ro-pass",
+        "blofin_demo_rest_base_url": DEMO_HOST,
+        "blofin_max_retries": 0,
+    }
+    values.update(overrides)
+    return Settings(**values)  # type: ignore[arg-type]
+
+
+def _venue_transport(seen: list[object], *, pending_rows: int = 1):  # type: ignore[no-untyped-def]
+    import httpx
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        data = {
+            "/api/v1/account/positions": [
+                {"instId": "BTC-USDT", "positions": "0.1"},
+                {"instId": "ETH-USDT", "positions": "0"},
+            ],
+            "/api/v1/trade/orders-pending": [{"orderId": str(i)} for i in range(pending_rows)],
+            "/api/v1/trade/orders-algo-pending": [{"algoId": "a1"}],
+            "/api/v1/trade/orders-tpsl-pending": [{"tpslId": "t1"}, {"tpslId": "t2"}],
+        }[request.url.path]
+        return httpx.Response(200, json={"code": "0", "data": data})
+
+    return httpx.MockTransport(handle)
+
+
+def test_blofin_reader_reads_the_demo_venue_with_get_only() -> None:
+    seen: list[object] = []
+    state = purge.blofin_demo_venue_state(
+        settings=_readonly_settings(), transport=_venue_transport(seen)
+    )
+    assert state == purge.VenueState(open_orders=1, algo_orders=1, tpsl_orders=2, positions=1)
+    assert {r.method for r in seen} == {"GET"}  # type: ignore[attr-defined]
+    assert {r.url.host for r in seen} == {"demo-trading-openapi.blofin.com"}  # type: ignore[attr-defined]
+    assert {r.url.path for r in seen} == {  # type: ignore[attr-defined]
+        "/api/v1/account/positions",
+        "/api/v1/trade/orders-pending",
+        "/api/v1/trade/orders-algo-pending",
+        "/api/v1/trade/orders-tpsl-pending",
+    }
+
+
+def test_blofin_reader_refuses_a_page_that_may_be_truncated() -> None:
+    seen: list[object] = []
+    state, error = purge.query_venue(
+        lambda: purge.blofin_demo_venue_state(
+            settings=_readonly_settings(), transport=_venue_transport(seen, pending_rows=100)
+        ),
+        timeout_seconds=5,
+    )
+    assert state is None and "--skip-venue-check" in error
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"blofin_readonly_api_key": "", "blofin_readonly_api_secret": ""},
+        {"blofin_demo_rest_base_url": ""},
+        {"blofin_demo_rest_base_url": "https://openapi.blofin.com"},  # live host: never
+        {"enable_real_trading": True},
+    ],
+)
+def test_blofin_reader_without_demo_credentials_fails_closed_before_any_request(
+    overrides: dict[str, object],
+) -> None:
+    seen: list[object] = []
+
+    def read() -> object:
+        return purge.blofin_demo_venue_state(
+            settings=_readonly_settings(**overrides), transport=_venue_transport(seen)
+        )
+
+    state, error = purge.query_venue(read, timeout_seconds=5)
+    assert state is None and "--skip-venue-check" in error
+    assert seen == []
+
+
+def test_readonly_client_still_refuses_order_writes_on_the_pending_paths() -> None:
+    from app.core.blofin_readonly_access import BloFinReadOnlyClient
+    from app.core.errors import ExchangeDemoInactiveError
+
+    seen: list[object] = []
+    client = BloFinReadOnlyClient(
+        base_url=DEMO_HOST,
+        api_key="k",
+        api_secret="s",
+        api_passphrase="p",
+        transport=_venue_transport(seen),
+    )
+    for path in purge.VENUE_PENDING_PATHS.values():
+        with pytest.raises(ExchangeDemoInactiveError):
+            client.request("POST", path, body={}, signed=True)
+        with pytest.raises(ExchangeDemoInactiveError):
+            client.request("GET", path, params={"instId": "BTC-USDT", "x": "1"}, signed=True)
+        with pytest.raises(ExchangeDemoInactiveError):
+            client.request("GET", path, params={"limit": "100"}, signed=False)
+    for path in ("/api/v1/trade/cancel-order", "/api/v1/trade/cancel-algo", "/api/v1/trade/order"):
+        with pytest.raises(ExchangeDemoInactiveError):
+            client.request("POST", path, body={}, signed=True)
+    assert seen == []
+
+
+def test_skip_venue_check_flag_is_passed_and_printed_loudly(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    called: list[object] = []
+    monkeypatch.setattr(purge, "run", lambda options: called.append(options) or 0)
+    argv = ["--execute", "--confirm", purge.CONFIRM_TOKEN, "--skip-venue-check"]
+    assert purge.main(argv) == 0
+    assert called == [purge.PurgeOptions(execute=True, skip_venue_check=True)]
+    assert purge.SKIP_VENUE_CHECK_BANNER in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- liveness windows (C3)
+
+
+def _le(field: str) -> float:
+    from app.core.config import Settings
+
+    (bound,) = [m.le for m in Settings.model_fields[field].metadata if hasattr(m, "le")]
+    return float(bound)
+
+
+def test_every_liveness_signal_has_a_window_derived_from_its_writer() -> None:
+    labels = {label for label, _, _ in purge.LIVENESS_CHECKS}
+    assert labels == set(purge.LIVENESS_WINDOWS)
+    for label, (seconds, writer) in purge.LIVENESS_WINDOWS.items():
+        assert seconds > 0 and writer, label
+        assert (
+            f"{seconds} seconds" in dict((lb, sql) for lb, _, sql in purge.LIVENESS_CHECKS)[label]
+        ), label
+
+
+def test_liveness_windows_cover_the_slowest_configurable_writer() -> None:
+    """A running process must never look dead: each window is at least the longest gap its
+    writer can leave between two beats at the largest value its Settings field allows."""
+    from app.workers.paper_worker import _FAILURE_BACKOFF_MAX_MULTIPLIER
+
+    loop = _le("watcher_paper_poll_interval_seconds") * _FAILURE_BACKOFF_MAX_MULTIPLIER
+    assert purge.SUPERVISED_LOOP_WINDOW_SECONDS > loop
+    for label in (
+        "trading worker / exit monitor / watcher heartbeat",
+        "Telegram runtime lease or heartbeat",
+        "paper worker runtime state",
+        "watcher heartbeat",
+    ):
+        assert purge.LIVENESS_WINDOWS[label][0] == purge.SUPERVISED_LOOP_WINDOW_SECONDS
+    assert purge.LIVENESS_WINDOWS["Binance REST coordinator lease"][0] > _le(
+        "binance_market_lease_heartbeat_seconds"
+    )
+    assert purge.LIVENESS_WINDOWS["legacy scan worker heartbeat"][0] > _le(
+        "worker_scan_interval_seconds"
+    )
+
+
+def test_other_sessions_check_counts_every_role_and_warns_when_hidden() -> None:
+    assert "usename = current_user" not in purge.OTHER_SESSIONS_SQL
+    assert "current_database()" in purge.OTHER_SESSIONS_SQL
+    assert "WARNING" in purge.other_sessions_note(full_visibility=False)
+    assert "WARNING" not in purge.other_sessions_note(full_visibility=True)
