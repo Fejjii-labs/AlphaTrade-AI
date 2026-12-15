@@ -24,7 +24,9 @@ empty afterwards, or a sanitize check fails.
 
 ``--execute`` refuses (exit 2), each with its own override:
 
-- open rows in ``positions`` / ``journal_trades``: ``--allow-open-positions``;
+- open rows in ``positions`` / ``journal_trades``: ``--allow-open-positions``. The
+  override never keeps an open trade's chat: Telegram threads, messages and memory turns
+  about it are purged like any other (owner decision, 2026-12-15);
 - live or resting venue orders the database knows about (resting ``orders`` /
   ``exchange_orders``, live execution projections, in-flight venue submit effects,
   armed Telegram triggers, a latest BloFin demo snapshot that still shows a position):

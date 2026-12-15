@@ -64,7 +64,9 @@ staging; its docstring is the runbook. Every table has exactly one disposition w
 reason: `PURGE` (truncated), `KEEP`, `CARRY` (risk state kept through a same-day reset: the
 demo risk ledger keeps today's realised loss, lock and equity-stop baseline) or `SANITIZE`
 (kept, cleaned in the same transaction: Telegram chat memory loses pending questions and turns
-citing erased trades). A new table fails
+citing erased trades). Chat threads of open trades are purged too: there is no
+keep-the-active-trade-thread exception, even under `--allow-open-positions` (Sofien,
+2026-12-15). A new table fails
 `backend/tests/test_fresh_start_purge_migration_classification.py` (focused CI, any migration
 change) until it is classified there.
 

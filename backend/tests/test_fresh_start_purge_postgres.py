@@ -684,3 +684,102 @@ def test_no_kept_row_references_a_purged_id_except_documented_soft_references(
     assert world.count("account_risk_accounting_states") == 1
     assert world.count("telegram_trade_instructions") == 0
     assert world.count("daily_risk_states") == 0
+
+
+# Owner decision (Sofien, 2026-12-15): a fresh start purges the chat threads of open trades
+# too. There is no keep-the-active-trade-thread exception, even under the override.
+OPEN_TRADE_CHAT_TABLES = (
+    "telegram_paper_threads",
+    "telegram_paper_messages",
+    "telegram_paper_confirmations",
+    "telegram_paper_notifications",
+)
+
+
+def test_open_trade_chat_tables_are_purge_with_no_open_trade_exception() -> None:
+    for table in OPEN_TRADE_CHAT_TABLES:
+        assert table in purge.PURGE_TABLES, table
+    assert set(purge.OPEN_POSITION_TABLES) <= set(purge.PURGE_TABLES)
+    assert purge.SANITIZE_TABLES.keys() == {"telegram_conversation_state"}
+
+
+def test_open_trade_threads_and_linked_turns_are_purged_under_the_override(
+    world: World,
+) -> None:
+    from app.db.models import JournalTrade
+    from app.db.telegram_conversation import TelegramConversationStateRow
+    from app.db.telegram_paper_agent import TelegramPaperMessageRow, TelegramPaperThreadRow
+    from app.schemas.common import JournalTradeSource, JournalTradeStatus
+
+    now = datetime.now(UTC)
+    trade_id, thread_id = uuid4(), uuid4()
+    with world.factory() as session:
+        session.add(
+            JournalTrade(
+                id=trade_id,
+                organization_id=world.org,
+                user_id=world.user,
+                source=JournalTradeSource.MANUAL,
+                status=JournalTradeStatus.OPEN,
+                symbol="ETH-USDT",
+                timeframe="15m",
+                direction=TradeDirection.LONG,
+            )
+        )
+        session.flush()
+        session.add(
+            TelegramPaperThreadRow(
+                thread_id=thread_id,
+                organization_id=world.org,
+                user_id=world.user,
+                account_id=world.account,
+                binding_id=uuid4(),
+                bot_id="bot",
+                chat_id="42",
+                resource_type="journal_trade",
+                resource_id=trade_id,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.flush()
+        session.add(
+            TelegramPaperMessageRow(
+                message_id=uuid4(),
+                thread_id=thread_id,
+                organization_id=world.org,
+                user_id=world.user,
+                role="owner",
+                intent="status",
+                content="how is my ETH trade?",
+                created_at=now,
+            )
+        )
+        linked = {"kind": "journal_trade", "id": str(trade_id)}
+        session.add(
+            TelegramConversationStateRow(
+                organization_id=world.org,
+                user_id=world.user,
+                bot_id="bot",
+                chat_id="42",
+                last_update_id=0,
+                recent_update_ids=[],
+                turns=[
+                    {"role": "owner", "text": "open trade", "at": "x", "trade_ids": [linked]},
+                    {"role": "owner", "text": "hello", "at": "x", "trade_ids": []},
+                ],
+            )
+        )
+        session.commit()
+
+    refused, _ = world.purge()
+    assert refused.code == 2  # the open trade still refuses without the override
+    assert world.count("telegram_paper_threads") == 1
+
+    outcome, lines = world.purge(allow_open_positions=True)
+    assert outcome.code == 0, lines
+    for table in ("journal_trades", "telegram_paper_threads", "telegram_paper_messages"):
+        assert world.count(table) == 0, table
+    with world.factory() as session:
+        row = session.query(TelegramConversationStateRow).one()
+        assert [turn["text"] for turn in row.turns] == ["hello"]
