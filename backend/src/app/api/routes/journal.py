@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Form, Query, Response, UploadFile
@@ -92,7 +92,7 @@ from app.schemas.journal_trades import (
     PaginatedJournalTrades,
 )
 from app.schemas.lesson import LessonCandidate
-from app.schemas.live_mirror import LiveAccountBalance, LiveBalanceRow, LiveMirrorStatus
+from app.schemas.live_mirror import LiveAccountBalance, LiveMirrorStatus
 from app.security.guest import (
     GUEST_UPLOAD_RATE_LIMIT,
     GuestUploadGuard,
@@ -101,7 +101,7 @@ from app.security.guest import (
 from app.security.rate_limit import embedding_budget_dependency
 from app.security.rbac import ReaderDep, TraderDep
 from app.services.blofin_demo_manual_mirror import live_mirror_status
-from app.services.blofin_live_account import latest_live_balance
+from app.services.blofin_live_account import latest_live_balance, live_balance_view
 from app.services.manual_demo_history import ManualDemoHistoryService
 
 router = APIRouter(prefix="/journal", tags=["journal"])
@@ -410,18 +410,22 @@ def list_journal_trades(
     summary="Latest balance of the read-only live (real-money) BloFin account",
     dependencies=[Depends(forbid_guest_sandbox)],
 )
-def live_account_route(tenant: ReaderDep, session: SessionDep) -> LiveAccountBalance:
-    """BloFin's own figures from the last live-journal cycle; ``available`` false before one."""
+def live_account_route(
+    tenant: ReaderDep, session: SessionDep, settings: SettingsDep
+) -> LiveAccountBalance:
+    """BloFin's own figures from the last good read, with the latest read's outcome.
+
+    ``available`` is false before a good read; ``stale`` once the figures are older
+    than two live-journal intervals; ``read_status`` 'failed' when the latest attempt
+    failed (the figures shown are then the last good ones).
+    """
     row = latest_live_balance(
         session, organization_id=tenant.organization_id, user_id=tenant.user_id
     )
-    if row is None:
-        return LiveAccountBalance(available=False)
-    return LiveAccountBalance(
-        available=True,
-        captured_at=row.captured_at,
-        total_equity_usd=row.total_equity_usd,
-        balances=[LiveBalanceRow.model_validate(item) for item in row.balances or []],
+    return live_balance_view(
+        row,
+        now=datetime.now(UTC),
+        interval_seconds=settings.blofin_live_journal_interval_seconds,
     )
 
 

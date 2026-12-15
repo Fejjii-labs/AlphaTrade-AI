@@ -4004,6 +4004,10 @@ class BloFinLiveAccountSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     One row per owner, overwritten by each live-journal cycle. Figures are BloFin's own
     ``GET /api/v1/account/balance`` values, stored as strings; nothing here can trade.
+    ``captured_at`` is the time of the last good read (None before one); the
+    ``last_*`` columns record the outcome of the latest attempt, so a failed read
+    never leaves older figures looking current. ``last_error`` is a fixed token
+    (``services/blofin_live_account.BALANCE_ERRORS``), never exception text.
     """
 
     __tablename__ = "blofin_live_account_snapshots"
@@ -4011,15 +4015,20 @@ class BloFinLiveAccountSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UniqueConstraint(
             "organization_id", "user_id", name="uq_blofin_live_account_snapshots_owner"
         ),
+        CheckConstraint("last_read_status IN ('ok', 'failed')", name="read_status"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("organizations.id"), nullable=False, index=True
     )
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
-    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     total_equity_usd: Mapped[str | None] = mapped_column(String(64), nullable=True)
     balances: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    last_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_read_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    last_failure_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 _ = _install_history

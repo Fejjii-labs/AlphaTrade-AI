@@ -34,6 +34,7 @@ from app.providers.exchange.errors import (
 
 if TYPE_CHECKING:
     from app.providers.exchange.blofin_live_readonly import BloFinLiveReadOnlyClient
+    from app.schemas.live_mirror import LiveBalanceErrorToken
     from app.workers.paper_worker import CycleOutcome
 
 logger = structlog.get_logger("workers.blofin_live_journal")
@@ -149,6 +150,9 @@ class BloFinLiveJournalCycle:
         refusal = self._key_refusal(client)
         if refusal is not None:
             self._arm_backoff(now)
+            # No balance was read: the card must not show the last figures as current.
+            transient = refusal == "key_check_unavailable"
+            self._record_balance_failure(now, "venue_unavailable" if transient else "key_refused")
             return CycleOutcome("degraded", error=refusal)
         session = self._new_session()
         try:
@@ -206,9 +210,18 @@ class BloFinLiveJournalCycle:
     def _snapshot_balance(
         self, session: Any, client: Any, org: uuid.UUID, user_id: uuid.UUID, now: datetime
     ) -> None:
-        """Store BloFin's own balance figures. A failure never affects the journal."""
+        """Store BloFin's own balance figures, or record that the read failed.
+
+        A failure never affects the journal. On failure the last good figures stay and
+        the row records the attempt time and a fixed error token (never exception text).
+        """
         from app.providers.exchange.blofin_live_readonly import BALANCE_PATH
-        from app.services.blofin_live_account import parse_live_balance, store_live_balance
+        from app.services.blofin_live_account import (
+            balance_error_token,
+            parse_live_balance,
+            record_live_balance_failure,
+            store_live_balance,
+        )
 
         try:
             total, rows = parse_live_balance(client.request("GET", BALANCE_PATH, signed=True))
@@ -221,9 +234,46 @@ class BloFinLiveJournalCycle:
                 balances=rows,
             )
             session.commit()
+            return
         except Exception as exc:
             session.rollback()
-            logger.warning("blofin_live_balance_failed", error_type=type(exc).__name__)
+            error = balance_error_token(exc)
+            logger.warning("blofin_live_balance_failed", error_type=type(exc).__name__, error=error)
+        try:
+            record_live_balance_failure(
+                session, organization_id=org, user_id=user_id, attempted_at=now, error=error
+            )
+            session.commit()
+        except Exception as exc:
+            session.rollback()
+            logger.warning("blofin_live_balance_status_unrecorded", error_type=type(exc).__name__)
+
+    def _record_balance_failure(self, now: datetime, error: LiveBalanceErrorToken) -> None:
+        """No balance read this cycle (key refused or unchecked). Best effort."""
+        from app.services.blofin_live_account import record_live_balance_failure
+
+        try:
+            session = self._new_session()
+        except Exception:
+            return
+        try:
+            org = live_owner_pin(self.settings)
+            user_id = _owner_user(session, org) if org is not None else None
+            if org is None or user_id is None:
+                return
+            record_live_balance_failure(
+                session,
+                organization_id=org,
+                user_id=user_id,
+                attempted_at=now,
+                error=error,
+            )
+            session.commit()
+        except Exception as exc:
+            session.rollback()
+            logger.warning("blofin_live_balance_status_unrecorded", error_type=type(exc).__name__)
+        finally:
+            session.close()
 
     def _record_failed_cycle(self) -> None:
         """A refused key must not leave an older 'ok' marker looking current."""

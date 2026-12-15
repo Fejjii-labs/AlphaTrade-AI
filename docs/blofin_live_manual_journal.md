@@ -30,7 +30,14 @@ One dedicated client (`providers/exchange/blofin_live_readonly.py`) talks to
 Pending orders and everything else are not read. The balance is stored as BloFin reported it
 (one row per owner in `blofin_live_account_snapshots`, overwritten each cycle) and shown at the
 top of the Real money tab on Dashboard and Trades. A failed balance read keeps the last figures
-and never affects the journal.
+and never affects the journal. The row also records the latest attempt (`last_attempt_at`,
+`last_read_status` ok/failed, `last_failure_at`, `last_error`: a fixed token such as
+`key_refused` or `venue_unavailable`, never exception text). A refused or unchecked key counts as
+a failed balance read. `GET /journal/live-account` returns `read_status` (ok, failed or never)
+and `stale`, true once the last good read is older than two
+`BLOFIN_LIVE_JOURNAL_INTERVAL_SECONDS` (`stale_after_seconds`). The card then shows a warning
+badge ("Stale" and/or "Last read failed"), dims the figures and labels them "Last good read",
+never "As of".
 
 The mirror is the demo manual mirror ([blofin_demo_manual_mirror.md](blofin_demo_manual_mirror.md)),
 parametrised by account (`MirrorAccount` in `services/blofin_demo_manual_mirror.py`). The same

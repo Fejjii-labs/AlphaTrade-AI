@@ -34,10 +34,26 @@ class LiveBalanceRow(StrictModel):
     unrealized_pnl: str | None = None
 
 
+LiveBalanceErrorToken = Literal[
+    "key_refused", "auth_rejected", "venue_unavailable", "unexpected_response", "read_error"
+]
+
+
 class LiveAccountBalance(StrictModel):
-    """Latest balance of the live BloFin account, as BloFin reported it (read-only)."""
+    """Latest balance of the live BloFin account, as BloFin reported it (read-only).
+
+    ``captured_at`` is the last good read. ``read_status`` is the outcome of the latest
+    attempt (``never`` before any). ``stale`` is true once ``captured_at`` is older than
+    ``stale_after_seconds`` (two live-journal intervals); the figures are then old.
+    """
 
     available: bool
     captured_at: datetime | None = None
     total_equity_usd: str | None = None
     balances: list[LiveBalanceRow] = Field(default_factory=list)
+    read_status: Literal["ok", "failed", "never"] = "never"
+    stale: bool = False
+    stale_after_seconds: int
+    last_attempt_at: datetime | None = None
+    last_failure_at: datetime | None = None
+    last_error: LiveBalanceErrorToken | None = None
