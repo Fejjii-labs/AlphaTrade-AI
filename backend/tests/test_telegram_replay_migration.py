@@ -179,7 +179,9 @@ def test_upgrade_backfills_conservatively_and_downgrade_restores_uniqueness(
 
 def _conversation_rows(engine: Engine) -> int:
     with engine.connect() as conn:
-        return int(conn.execute(text("SELECT count(*) FROM telegram_conversation_state")).scalar_one())
+        return int(
+            conn.execute(text("SELECT count(*) FROM telegram_conversation_state")).scalar_one()
+        )
 
 
 def test_memory_upgrade_clears_legacy_chat_memory_including_pending(schema: Engine) -> None:
@@ -191,7 +193,7 @@ def test_memory_upgrade_clears_legacy_chat_memory_including_pending(schema: Engi
                 "INSERT INTO telegram_conversation_state (id, organization_id, bot_id, chat_id, "
                 "last_update_id, recent_update_ids, turns, pending, pending_expires_at, "
                 "created_at, updated_at) VALUES (:id, :org, 'bot', '42', 7, '[7]', "
-                "'[{\"role\": \"user\", \"text\": \"buy\"}]', '{\"kind\": \"confirm\"}', "
+                '\'[{"role": "user", "text": "buy"}]\', \'{"kind": "confirm"}\', '
                 "now() + interval '1 hour', now(), now())"
             ),
             {"id": uuid4(), "org": org},
