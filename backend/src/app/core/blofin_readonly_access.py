@@ -56,6 +56,22 @@ _LIST_PATHS = frozenset(
 )
 
 
+_ALGO_PENDING_PATH = "/api/v1/trade/orders-algo-pending"
+# Every algo kind BloFin lists on that path (docs.blofin.com, GET Active Algo Orders:
+# ``orderType`` is required, ``trigger`` or ``trailing_stop``). TP/SL has its own path.
+_ALGO_ORDER_TYPES = frozenset({"trigger", "trailing_stop"})
+
+
+def _valid_cursor(value: Any) -> bool:
+    """A BloFin ``after`` cursor: the last orderId/algoId/tpslId of the previous page."""
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= 128
+        and value.isascii()
+        and all(c.isalnum() or c in "-_." for c in value)
+    )
+
+
 class BloFinReadOnlyClient(BloFinClient):
     """Transport with no order, withdrawal or transfer capability."""
 
@@ -76,9 +92,14 @@ class BloFinReadOnlyClient(BloFinClient):
         if path in _PENDING_PATHS and (
             not signed
             or not params
-            or set(params) - {"limit", "orderType"}
+            or set(params) - {"limit", "after", "orderType"}
             or params.get("limit") not in {str(n) for n in range(1, 101)}
-            or params.get("orderType", "trigger") != "trigger"
+            or ("after" in params and not _valid_cursor(params["after"]))
+            or (
+                params.get("orderType") not in _ALGO_ORDER_TYPES
+                if path == _ALGO_PENDING_PATH
+                else "orderType" in params
+            )
         ):
             raise ExchangeDemoInactiveError("BloFin pending-order reads are bounded signed GET.")
         if path in _HISTORY_PATHS:
@@ -103,13 +124,7 @@ class BloFinReadOnlyClient(BloFinClient):
                 )
             ):
                 raise ExchangeDemoInactiveError("BloFin history parameters are invalid.")
-            if "after" in params and (
-                not isinstance(params["after"], str)
-                or not params["after"]
-                or len(params["after"]) > 128
-                or not params["after"].isascii()
-                or any(not (c.isalnum() or c in "-_.") for c in params["after"])
-            ):
+            if "after" in params and not _valid_cursor(params["after"]):
                 raise ExchangeDemoInactiveError("BloFin history cursor is invalid.")
         data = super().request(method, path, params=params, signed=signed, before_send=before_send)
         if not isinstance(data, list | dict) or (
