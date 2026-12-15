@@ -3123,14 +3123,47 @@
         "cited_market_data": {
           "swing_low": "61,200",
           "swing_low_tests": "2",
-          "swing_low_age_days": "6"
+          "swing_low_age_days": "6",
+          "source": "docs/sfp_spotter.md, illustrative alert",
+          "level_price": 61200,
+          "candle_window": {
+            "execution_timeframe": "1h",
+            "sweep_open_at": "unavailable",
+            "sweep_extreme": "unavailable",
+            "reclaim_closed_at": "unavailable",
+            "reclaim_close_price": "unavailable",
+            "sweep_and_reclaim_ohlcv": "unavailable",
+            "level_touch_times": "unavailable",
+            "evidence_age_and_limit": "unavailable"
+          },
+          "confidence_source": "The alert is an example of the CONFIRMED scan state; no dated assessment or rule results are published."
         },
         "risk_parameters": {
           "entry": "61,250",
           "stop": "60,780",
           "take_profit": "62,600",
           "planned_r": "2.9",
-          "risk_per_trade": "0.25%"
+          "risk_per_trade": "0.25%",
+          "planned_targets": [
+            {
+              "role": "TP",
+              "price": 62600,
+              "allocation_pct": "unavailable"
+            }
+          ],
+          "realized_fills": "unavailable",
+          "atr14_at_reclaim": "unavailable",
+          "risk_policy": {
+            "name": "Illustrative governed demo alert",
+            "source": "docs/sfp_spotter.md",
+            "risk_budget_basis": "Minimum of GOVERNED_DEMO_SFP_RISK_PERCENT and normal risk per trade.",
+            "account_trade_cap": "unavailable",
+            "bot_trade_cap": "unavailable",
+            "account_size": "unavailable",
+            "leverage": "unavailable",
+            "quantity_and_maximum_loss": "unavailable",
+            "risk_verdict_or_check_receipt": "unavailable"
+          }
         },
         "confidence": "CONFIRMED (SFP scan state)"
       },
@@ -3446,14 +3479,47 @@
         "cited_market_data": {
           "swing_low": "61,200",
           "swing_low_tests": "2",
-          "swing_low_age_days": "6"
+          "swing_low_age_days": "6",
+          "source": "docs/sfp_spotter.md, illustrative alert",
+          "level_price": 61200,
+          "candle_window": {
+            "execution_timeframe": "1h",
+            "sweep_open_at": "unavailable",
+            "sweep_extreme": "unavailable",
+            "reclaim_closed_at": "unavailable",
+            "reclaim_close_price": "unavailable",
+            "sweep_and_reclaim_ohlcv": "unavailable",
+            "level_touch_times": "unavailable",
+            "evidence_age_and_limit": "unavailable"
+          },
+          "confidence_source": "The alert is an example of the CONFIRMED scan state; no dated assessment or rule results are published."
         },
         "risk_parameters": {
           "entry": "61,250",
           "stop": null,
           "take_profit": "62,600",
           "planned_r": null,
-          "risk_per_trade": "0.25%"
+          "risk_per_trade": "0.25%",
+          "planned_targets": [
+            {
+              "role": "TP",
+              "price": 62600,
+              "allocation_pct": "unavailable"
+            }
+          ],
+          "realized_fills": "unavailable",
+          "atr14_at_reclaim": "unavailable",
+          "risk_policy": {
+            "name": "Illustrative governed demo alert",
+            "source": "docs/sfp_spotter.md",
+            "risk_budget_basis": "Minimum of GOVERNED_DEMO_SFP_RISK_PERCENT and normal risk per trade.",
+            "account_trade_cap": "unavailable",
+            "bot_trade_cap": "unavailable",
+            "account_size": "unavailable",
+            "leverage": "unavailable",
+            "quantity_and_maximum_loss": "unavailable",
+            "risk_verdict_or_check_receipt": "unavailable"
+          }
         },
         "confidence": "CONFIRMED (SFP scan state)"
       },
