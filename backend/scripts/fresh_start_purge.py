@@ -30,17 +30,24 @@ empty afterwards, or a sanitize check fails.
 - live or resting venue orders the database knows about (resting ``orders`` /
   ``exchange_orders``, live execution projections, in-flight venue submit effects,
   armed Telegram triggers, a latest BloFin demo snapshot that still shows a position):
-  ``--allow-resting-venue-orders``. Database state only; nothing calls BloFin. Stop,
-  OCO and TP/SL orders are not stored as rows, so an open venue position is the signal;
+  ``--allow-resting-venue-orders``. Stop, OCO and TP/SL orders are not stored as rows;
+- resting orders, algo/TP-SL orders or positions on BloFin demo itself, read with the
+  app's GET-only demo client before any lock (``BLOFIN_READONLY_API_*`` and
+  ``BLOFIN_DEMO_REST_BASE_URL`` in the environment): ``--allow-resting-venue-orders``. If
+  BloFin demo cannot be read (no credentials, error, timeout), it FAILS CLOSED; only
+  ``--skip-venue-check`` (banner) proceeds, after checking BloFin demo by hand;
 - a same-day loss, daily lock, tripped equity stop or open breaker window that the
   purge cannot carry (paper ``risk_policy_breaker_*`` and ``daily_risk_states`` are
   recomputed from the wiped trade tables): ``--allow-same-day-risk-reset``. The demo
   risk ledger (``account_risk_accounting_states``) is always carried and is never
   reset by this flag;
 - a running trading worker, Telegram runtime, watcher, Binance coordinator, legacy
-  worker, or another session of this database role (the API writes no heartbeat; its
-  connection pool shows up here): ``--allow-running-processes``. A live process could
+  worker, or another session on this database of any role (the API writes no heartbeat;
+  its connection pool shows up here): ``--allow-running-processes``. A live process could
   send a queued Telegram alert or re-create rows mid-reset, so stop the API and workers.
+  Heartbeat windows follow each writer's slowest allowed interval (``LIVENESS_WINDOWS``,
+  up to 9 h for the supervised loop): a just-stopped worker still refuses until its
+  window passes, so verify it is stopped and override.
 
 Guest demo sandboxes hold sample rows only: they never block the purge.
 
@@ -60,7 +67,7 @@ connection-level seam the tests use against a disposable database.
     uv run python scripts/fresh_start_purge.py                 # dry-run
     uv run python scripts/fresh_start_purge.py --execute --confirm FRESH-START-2026-11-22
         [--allow-open-positions] [--allow-resting-venue-orders]
-        [--allow-same-day-risk-reset] [--allow-running-processes]
+        [--allow-same-day-risk-reset] [--allow-running-processes] [--skip-venue-check]
 """
 
 from __future__ import annotations
@@ -517,62 +524,135 @@ SAME_DAY_RESET_BANNER = (
 
 # ---------------------------------------------------------------- running processes
 
-# A heartbeat or lease this fresh means the process is (or was seconds ago) alive. The
-# stale windows the app itself uses are 90 s (worker heartbeat, watcher) and 30 to 90 s
-# (leases); 120 s covers them with margin.
-LIVENESS_WINDOW_SECONDS = 120
-_FRESH = f"now() - interval '{LIVENESS_WINDOW_SECONDS} seconds'"
+# A heartbeat newer than its window means the process may still be alive. Each window is
+# derived from the slowest interval its writer can have while alive (the largest value its
+# Settings field allows), so a slow but running process is never read as stopped. The
+# processes write no "stopped" row on shutdown, so after stopping them either wait out the
+# window or pass --allow-running-processes (receipted). Leases count while unexpired.
+#
+# Supervised loop (paper worker, exit monitor, watcher, Telegram runtime): one beat per
+# cycle, sleeping ``watcher_paper_poll_interval_seconds`` (le=3600) times the failure
+# backoff (``paper_worker._FAILURE_BACKOFF_MAX_MULTIPLIER`` = 8), plus the cycle itself,
+# which has no bound in the app; one hour of margin is assumed for it.
+POLL_INTERVAL_MAX_SECONDS = 3600
+FAILURE_BACKOFF_MAX = 8
+CYCLE_MARGIN_SECONDS = 3600
+SUPERVISED_LOOP_WINDOW_SECONDS = POLL_INTERVAL_MAX_SECONDS * FAILURE_BACKOFF_MAX + (
+    CYCLE_MARGIN_SECONDS
+)
+# Binance coordinator: own timer thread, ``binance_market_lease_heartbeat_seconds`` le=300.
+BINANCE_HEARTBEAT_WINDOW_SECONDS = 2 * 300
+# Legacy scan worker: ``worker_scan_interval_seconds`` le=86400, plus the cycle margin.
+LEGACY_SCAN_WINDOW_SECONDS = 86400 + CYCLE_MARGIN_SECONDS
+
+
+def _fresh(seconds: int) -> str:
+    return f"now() - interval '{seconds} seconds'"
+
+
+_LOOP = _fresh(SUPERVISED_LOOP_WINDOW_SECONDS)
+
+# label -> (window seconds, the writer it is derived from)
+LIVENESS_WINDOWS: dict[str, tuple[int, str]] = {
+    "trading worker / exit monitor / watcher heartbeat": (
+        SUPERVISED_LOOP_WINDOW_SECONDS,
+        "services/worker_heartbeat.py, workers/watcher_paper.py: one beat per supervised cycle",
+    ),
+    "Telegram runtime lease or heartbeat": (
+        SUPERVISED_LOOP_WINDOW_SECONDS,
+        "telegram_activation/runtime.py: beat per cycle; 30 s lease renewed per cycle",
+    ),
+    "paper worker runtime state": (
+        SUPERVISED_LOOP_WINDOW_SECONDS,
+        "persistence/worker_runtime_state.py: written with each worker/watcher cycle",
+    ),
+    "watcher worker lease": (
+        SUPERVISED_LOOP_WINDOW_SECONDS,
+        "watcher/orchestrator.py: lease per scan (TTL le=3600); counted while unexpired",
+    ),
+    "watcher heartbeat": (
+        SUPERVISED_LOOP_WINDOW_SECONDS,
+        "watcher/orchestrator.py: beats per scan; scans run inside the supervised cycle",
+    ),
+    "Binance REST coordinator lease": (
+        BINANCE_HEARTBEAT_WINDOW_SECONDS,
+        "workers/binance_gate_coordination.py: own thread, heartbeat le=300 s, TTL le=900 s",
+    ),
+    "legacy scan worker heartbeat": (
+        LEGACY_SCAN_WINDOW_SECONDS,
+        "workers/service.py: beat per scan, worker_scan_interval_seconds le=86400",
+    ),
+}
 
 # (label, table it reads, count of live signals). The API writes no heartbeat; its
-# connection pool shows up as another session of this database role.
+# connection pool shows up as another session of this database.
 LIVENESS_CHECKS: tuple[tuple[str, str, str], ...] = (
     (
         "trading worker / exit monitor / watcher heartbeat",
         "controlled_runtime_status",
         "SELECT count(*) FROM controlled_runtime_status WHERE component IN "
-        f"('paper_worker', 'paper_exit_monitor', 'watcher') AND heartbeat_at > {_FRESH}",
+        f"('paper_worker', 'paper_exit_monitor', 'watcher') AND heartbeat_at > {_LOOP}",
     ),
     (
         "Telegram runtime lease or heartbeat",
         "controlled_runtime_status",
         "SELECT count(*) FROM controlled_runtime_status WHERE component = 'telegram' "
-        f"AND (lease_expires_at > now() OR heartbeat_at > {_FRESH})",
+        f"AND (lease_expires_at > now() OR heartbeat_at > {_LOOP})",
     ),
     (
         "paper worker runtime state",
         "worker_runtime_state",
-        f"SELECT count(*) FROM worker_runtime_state WHERE heartbeat_at > {_FRESH}",
+        f"SELECT count(*) FROM worker_runtime_state WHERE heartbeat_at > {_LOOP}",
     ),
     (
         "watcher worker lease",
         "watcher_worker_leases",
-        "SELECT count(*) FROM watcher_worker_leases "
-        "WHERE owner_id IS NOT NULL AND expires_at > now()",
+        f"SELECT count(*) FROM watcher_worker_leases WHERE owner_id IS NOT NULL "
+        f"AND expires_at > {_LOOP}",
     ),
     (
         "watcher heartbeat",
         "watcher_heartbeats",
-        f"SELECT count(*) FROM watcher_heartbeats WHERE last_beat_at > {_FRESH}",
+        f"SELECT count(*) FROM watcher_heartbeats WHERE last_beat_at > {_LOOP}",
     ),
     (
         "Binance REST coordinator lease",
         "binance_rest_coordination",
-        "SELECT count(*) FROM binance_rest_coordination "
-        "WHERE lease_owner <> '' AND lease_expires_at > now()",
+        "SELECT count(*) FROM binance_rest_coordination WHERE lease_owner <> '' AND "
+        "(lease_expires_at > now() OR lease_heartbeat_at > "
+        f"{_fresh(BINANCE_HEARTBEAT_WINDOW_SECONDS)})",
     ),
     (
         "legacy scan worker heartbeat",
         "worker_heartbeats",
-        f"SELECT count(*) FROM worker_heartbeats WHERE last_beat_at > {_FRESH}",
+        "SELECT count(*) FROM worker_heartbeats WHERE last_beat_at > "
+        f"{_fresh(LEGACY_SCAN_WINDOW_SECONDS)}",
     ),
 )
 
-OTHER_SESSIONS_LABEL = "other sessions of this database role (API, workers, shells)"
+# Every client session on this database, of ANY role (the API, workers, shells, a pooler
+# logging in as another user). A role without superuser or pg_read_all_stats still sees
+# the database and role name of other roles' sessions, but not their backend_type: those
+# rows are counted too (a little conservative), and the dry run prints a warning.
+OTHER_SESSIONS_LABEL = "other sessions on this database, any role (API, workers, shells)"
 OTHER_SESSIONS_SQL = (
     "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
-    "AND pid <> pg_backend_pid() AND usename = current_user "
-    "AND backend_type = 'client backend'"
+    "AND pid <> pg_backend_pid() AND (backend_type = 'client backend' "
+    "OR (backend_type IS NULL AND usename IS NOT NULL))"
 )
+FULL_VISIBILITY_SQL = (
+    "SELECT coalesce((SELECT rolsuper FROM pg_roles WHERE rolname = current_user), false) "
+    "OR pg_has_role(current_user, 'pg_read_all_stats', 'USAGE')"
+)
+
+
+def other_sessions_note(*, full_visibility: bool) -> str:
+    if full_visibility:
+        return "database sessions: every role visible"
+    return (
+        "WARNING: this role cannot read other roles' session details (no superuser or "
+        "pg_read_all_stats); every session of this database with a role name is counted"
+    )
 
 
 def liveness_errors(counts: Mapping[str, int], *, allow: bool) -> list[str]:
@@ -1118,9 +1198,12 @@ def purge_transaction(
             if table in live:
                 liveness[label] = liveness.get(label, 0) + _scalar(conn, sql)
         liveness[OTHER_SESSIONS_LABEL] = _scalar(conn, OTHER_SESSIONS_SQL)
+        out(other_sessions_note(full_visibility=bool(_scalar(conn, FULL_VISIBILITY_SQL))))
         guards["running_processes"] = liveness
         out(
-            f"running processes (fresh within {LIVENESS_WINDOW_SECONDS}s): "
+            "running processes (windows per signal: "
+            + ", ".join(f"{label} {w}s" for label, (w, _) in LIVENESS_WINDOWS.items())
+            + "): "
             + " ".join(f"[{label}]={n}" for label, n in liveness.items())
             + (_OVERRIDE_PROCESSES if options.allow_running_processes else "")
         )
