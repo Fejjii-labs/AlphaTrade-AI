@@ -2,6 +2,7 @@
 
 Status: PLAN FOR REVIEW. No code, settings or deploys changed. Owner decision of 9 Dec 2026:
 option 1 (each person deploys and pays for their own copy). Option 2 (shared SaaS) is out of scope.
+Paths and facts re-checked against `main` at `ee6a110d` (#710) on 15 Dec 2026; later changes are not covered.
 
 ## Summary (10 lines)
 
@@ -42,11 +43,13 @@ option 1 (each person deploys and pays for their own copy). Option 2 (shared Saa
 | N3 | Prompts speak of "the owner" (good) but describe Sofien's bot setup | `backend/prompts/telegram_conversation.txt`, `telegram_trade_instruction.txt`, `research_idea_draft.txt` — check wording; any change bumps `# version` |
 | N4 | Research lab results shown in the app are Sofien's own runs, committed as a static file | `frontend/src/lib/research-lab/research-lab.json` (from `research/lab/`) — fine to ship as "examples", or hide in copies |
 | N5 | Knowledge starter pack | `backend/scripts/fixtures/knowledge_seed.json` (via `reingest_knowledge_base.py`) — review for personal content before shipping |
-| N6 | One-off owner scripts that must never run on a copy | `backend/scripts/fresh_start_purge.py`, `scripts/*-staging.sh`, `scripts/reset-staging-bootstrap-password.sh` — label them "Sofien's server only" |
+| N6 | One-off owner scripts that must never run on a copy | `backend/scripts/fresh_start_purge.py`, `scripts/*-staging.sh`, `scripts/reset-staging-bootstrap-password.sh` — label them "Sofien's server only". The purge (#710) already refuses any database host other than Sofien's staging Postgres and needs a dated confirm phrase, so it cannot run on a copy as written. A copy that wants a reset needs its own reviewed tool, not this script |
 | N7 | Guest demo ("Try the demo") | `GUEST_DEMO_ENABLED` (off by default), `docs/guest_demo.md`. Copies should leave it OFF: it costs AI tokens and is a public door |
 | N8 | Demo seed data | `DEMO_SEED_ENABLED=true` in `render.yaml`; `services/demo_seed_service.py`. Copies should start with it off |
 | N9 | Hundreds of docs with Sofien's dated evidence, CV/interview docs | `docs/` (e.g. `cv_project_entry.md`, `interview_pitch.md`, `linkedin_project_post.md`) — leave out of a packaged release |
 | N10 | Agent process files (Notion reports, iCloud handoff sync) | `AGENTS.md`, `.cursor/rules/70-handoff.mdc`, `80-mobile-sync.mdc` — Sofien's workflow, not the product |
+| N11 | LLM tracing (self-hosted Langfuse, #682) | `LANGFUSE_ENABLED` (off by default, `core/config.py`), `deploy/langfuse/`, `docs/observability.md`. The Langfuse stack is a local Docker Compose bound to `127.0.0.1`, and `backend/Dockerfile` does not install the `tracing` extra, so it is not part of a Render copy. Copies leave it OFF; it is not in the cost table |
+| N12 | Decision-record judge (#679, #706, #708) | `backend/src/app/decision_judge/`, `evaluation/evaluate_decision_judge.py`, `docs/evaluation.md`. A developer gate (offline replay in `scripts/ci-local.sh`), not used by the running app; the live eval is opt-in and spends AI credit (`JUDGE_MODEL`). Its golden set and replay (`evaluation/datasets/decision_golden_set.json`, `decision_judge_replay.json`) are Sofien's own trade decisions: review before shipping, like N4 and N9 |
 
 Not part of a copy: the nightly research loop (`research/lab/AGENT_LOOP.md`) runs from Claude Code
 sessions, not from the app. A copy works without it.
@@ -113,7 +116,10 @@ sessions, not from the app. A copy works without it.
 - Template repo is worse for updates (no link back); private zip releases are harder for non-technical users.
 - **Migrations** run automatically on deploy. Rule for releases: only additive, backward-safe migrations
   (already enforced for destructive ones by `backend/tests/test_migration_safety.py`); a release that needs
-  data changes ships with a note and a dry-run step.
+  data changes ships with a note and a dry-run step. Main already has such migrations: `c9tgreplay001`
+  refuses the upgrade if a Telegram instruction from the last 7 days cannot be tied to exactly one chat, and
+  `c10tgmemory001` clears the Telegram chat memory (`docs/telegram_conversation.md`). A new copy starts with
+  empty tables and is not affected, but release notes must name any migration like these.
 - **Do not break a live demo bot:** release notes list any new flag; new features ship OFF by default;
   the worker finishes its cycle before shutting down (`maxShutdownDelaySeconds: 60` exists); a release
   is tested first on Sofien's own staging for a few days. A "check my setup" page after update shows
