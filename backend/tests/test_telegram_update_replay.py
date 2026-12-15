@@ -62,6 +62,13 @@ purge = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = purge  # dataclasses resolve annotations through it
 _spec.loader.exec_module(purge)
 
+# The purge needs an operator with --execute and a BloFin demo reader (fake: flat account).
+_EXECUTE = purge.PurgeOptions(execute=True, operator="test-operator")
+
+
+def _flat_venue() -> Any:
+    return purge.VenueState(open_orders=0, algo_orders=0, tpsl_orders=0, positions=0)
+
 
 # ---------------------------------------------------------------- in-memory contract
 
@@ -227,7 +234,7 @@ class PgWorld:
         lines: list[str] = []
         with self.engine.connect() as conn:
             outcome = purge.purge_transaction(
-                conn, purge.PurgeOptions(execute=True), out=lines.append
+                conn, _EXECUTE, out=lines.append, venue_reader=_flat_venue
             )
         assert outcome.code == 0, lines
         return outcome
@@ -615,7 +622,9 @@ def test_sanitize_verification_failure_rolls_back(
     monkeypatch.setitem(purge.SANITIZE_SQL, "telegram_conversation_state", "SELECT 1")
     lines: list[str] = []
     with pg.engine.connect() as conn:
-        outcome = purge.purge_transaction(conn, purge.PurgeOptions(execute=True), out=lines.append)
+        outcome = purge.purge_transaction(
+            conn, _EXECUTE, out=lines.append, venue_reader=_flat_venue
+        )
     assert outcome.code == 3
     assert any("still holds pending or unverifiable turns" in line for line in lines)
     with pg.factory() as session:
@@ -636,7 +645,9 @@ def test_purge_refuses_without_the_replay_ledger(pg: PgWorld) -> None:
         conn.execute(text("DROP TABLE telegram_update_replay_ledger"))
     lines: list[str] = []
     with pg.engine.connect() as conn:
-        outcome = purge.purge_transaction(conn, purge.PurgeOptions(execute=True), out=lines.append)
+        outcome = purge.purge_transaction(
+            conn, _EXECUTE, out=lines.append, venue_reader=_flat_venue
+        )
     assert outcome.code == 2
     assert any("telegram_update_replay_ledger" in line for line in lines)
 
