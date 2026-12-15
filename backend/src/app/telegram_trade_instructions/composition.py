@@ -116,6 +116,7 @@ def build_trade_instruction_inbound(
         catalog = BloFinCoinCatalog(ttl_seconds=settings.telegram_trade_coin_catalog_ttl_seconds)
     replier = BotApiReplier(settings, chat_id=chat_id)
     from app.telegram_trade_instructions.alert_hook import build_alert_hook
+    from app.telegram_trade_instructions.replay import DbReplayLedger
 
     inbound = TradeInstructionInbound(
         settings=settings,
@@ -130,6 +131,8 @@ def build_trade_instruction_inbound(
             organization_id=organization_id, user_id=user_id, bot_id=bot_id, chat_id=chat_id
         ),
         executor=executor,
+        # Durable, kept through the fresh-start purge; both message paths claim here.
+        ledger=DbReplayLedger(session_factory),
     )
     inbound.attach_control(
         control=control_commands, strategy=strategy_control, trade_control=trade_control
@@ -198,7 +201,11 @@ def _attach_conversation(
             brain=brain,
             registry=registry,
             store=DbConversationStore(
-                session_factory, organization_id=organization_id, bot_id=bot_id, chat_id=chat_id
+                session_factory,
+                organization_id=organization_id,
+                user_id=user_id,
+                bot_id=bot_id,
+                chat_id=chat_id,
             ),
             snapshots=snapshots,
         )

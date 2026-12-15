@@ -1,4 +1,5 @@
-"""Durable instruction rows. Idempotency is the unique (bot, update id) row.
+"""Durable instruction rows. A row's id is reserved by the update replay ledger
+(``replay.py``). The bot/update constraint also guards inserts after ledger pruning.
 
 Each method opens and commits its own short session; none holds a lock across
 venue or Telegram IO.
@@ -22,6 +23,7 @@ from app.db.telegram_trade_instructions import (
     STATE_ARMED,
     STATE_RECEIVED,
     STATE_TRIGGERED,
+    UPDATE_UNIQUE_CONSTRAINT,
     TelegramTradeInstructionRow,
 )
 from app.telegram_trade_instructions.messages import InstructionView
@@ -62,6 +64,7 @@ class InstructionStore:
     def claim_update(
         self,
         *,
+        instruction_id: UUID,
         organization_id: UUID,
         user_id: UUID,
         bot_id: str,
@@ -71,9 +74,11 @@ class InstructionStore:
         raw_text: str,
         parser: str = "grammar",
     ) -> UUID | None:
-        """Insert the row for this update; ``None`` when it was already claimed (replay)."""
+        """Insert under the reserved id. Return ``None`` if the reservation or bot/update
+        pair already has an instruction."""
 
         row = TelegramTradeInstructionRow(
+            id=instruction_id,
             organization_id=organization_id,
             user_id=user_id,
             bot_id=bot_id,
@@ -90,19 +95,19 @@ class InstructionStore:
             session.add(row)
             try:
                 session.commit()
-            except IntegrityError:
+            except IntegrityError as exc:
                 session.rollback()
-                # Only the unique (bot, update) row is a replay; any other
-                # constraint failure is a real error and must not be hidden.
-                replay = session.scalar(
-                    select(TelegramTradeInstructionRow.id).where(
-                        TelegramTradeInstructionRow.bot_id == bot_id,
-                        TelegramTradeInstructionRow.telegram_update_id == update_id,
-                    )
-                )
-                if replay is None:
-                    raise
-                return None
+                constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+                if constraint in {"pk_telegram_trade_instructions", UPDATE_UNIQUE_CONSTRAINT}:
+                    return None
+                # SQLite reports the columns of the violated constraint.
+                if str(exc.orig) in {
+                    "UNIQUE constraint failed: telegram_trade_instructions.id",
+                    "UNIQUE constraint failed: telegram_trade_instructions.bot_id, "
+                    "telegram_trade_instructions.telegram_update_id",
+                }:
+                    return None
+                raise
             return row.id
 
     def record(self, instruction_id: UUID, **fields: Any) -> None:

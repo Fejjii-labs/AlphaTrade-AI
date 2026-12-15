@@ -378,6 +378,8 @@ def handle_trade(ctx: IntentContext, args: TradeArgs) -> IntentOutcome:
         text=ctx.text,
         stages=ctx.stages,
         prompt=ctx.prompt,
+        claim=ctx.claim,
+        refs=ctx.refs,
         note=note,
     )
     return IntentOutcome(kind="done", sent=True, reply=reply)
@@ -531,6 +533,8 @@ def handle_cancel(ctx: IntentContext, args: CancelArgs) -> IntentOutcome:
         text=ctx.text,
         stages=ctx.stages,
         prompt=ctx.prompt,
+        claim=ctx.claim,
+        refs=ctx.refs,
     )
     return IntentOutcome(kind="done", sent=True, reply=reply)
 
@@ -543,6 +547,8 @@ def handle_list(ctx: IntentContext, args: ListArgs) -> IntentOutcome:
         text=ctx.text,
         stages=ctx.stages,
         prompt=ctx.prompt,
+        claim=ctx.claim,
+        refs=ctx.refs,
     )
     return IntentOutcome(kind="done", sent=True, reply=reply)
 

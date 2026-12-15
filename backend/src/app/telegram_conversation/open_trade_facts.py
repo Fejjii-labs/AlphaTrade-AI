@@ -112,6 +112,9 @@ def live_facts(position: OpenPosition, *, coin: str, now: datetime) -> dict[str,
     return facts
 
 
+REF_KEY = "_journal_trade_id"
+
+
 def read_open_trades(
     session: Session, settings: Settings, *, organization_id: UUID, now: datetime
 ) -> list[dict[str, Any]]:
@@ -162,6 +165,7 @@ def read_open_trades(
     for row in rows:
         coin = row.symbol.split("-")[0].split("/")[0].removesuffix("USDT")
         trade: dict[str, Any] = {
+            REF_KEY: row.id,  # server-side only: the snapshot moves it out of the model data
             "coin": coin,
             "side": getattr(row.direction, "value", str(row.direction)),
             "entry": None if row.entry_price is None else _plain(row.entry_price),

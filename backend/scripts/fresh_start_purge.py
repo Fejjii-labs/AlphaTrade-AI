@@ -2,30 +2,65 @@
 
 Owner approval: Sofien, 2026-11-22 (erase all trade history; keep users/orgs/auth,
 strategy definitions and versions, bot/autonomy/risk settings, exchange
-connections, schema, configuration and reference data).
+connections, schema, configuration and reference data). Safety additions approved
+by Sofien on 2026-12-14 (risk carry-over, process/order guards, chat memory
+sanitizing).
 
-Dry-run by default: prints exact row counts for every PURGE and KEEP table in a
-read-only transaction, plus any live table this script does not classify.
-``--execute --confirm FRESH-START-2026-11-22`` truncates the PURGE tables in a
-single transaction (one ``TRUNCATE ... RESTRICT``, never ``CASCADE``). KEEP
-tables are locked ``IN SHARE MODE`` first. The transaction rolls back if any
-KEEP count changes or any PURGE table is not empty afterwards.
+Every live table has exactly one disposition, each with a one-line reason:
 
-``--execute`` also refuses while ``positions`` or ``journal_trades`` (where
-BloFin demo trades are marked open) has an open row, unless
-``--allow-open-positions`` is given. Dry-run prints those counts.
+- ``PURGE``: truncated (one ``TRUNCATE ... RESTRICT``, never ``CASCADE``).
+- ``KEEP``: untouched; locked ``IN SHARE MODE``; its row count must not change.
+- ``CARRY``: risk state that must survive a same-day reset. Not truncated; after the
+  truncate the rows are sanitized in the same transaction (reservations held by wiped
+  commands are released) and today's realised loss, lock and equity-stop baseline stay.
+- ``SANITIZE``: rows kept but cleaned after the truncate in the same transaction
+  (owner chat memory: pending cleared, turns citing erased or unverifiable trades dropped).
+
+Dry-run by default: prints exact row counts for every table in a read-only
+transaction, every guard below, plus any live table this script does not classify.
+``--execute --confirm FRESH-START-2026-11-22`` runs the whole reset in a single
+transaction; it rolls back if a KEEP or CARRY count changes, a PURGE table is not
+empty afterwards, or a sanitize check fails.
+
+``--execute`` refuses (exit 2), each with its own override:
+
+- open rows in ``positions`` / ``journal_trades``: ``--allow-open-positions``. The
+  override never keeps an open trade's chat: Telegram threads, messages and memory turns
+  about it are purged like any other (owner decision, 2026-12-15);
+- live or resting venue orders the database knows about (resting ``orders`` /
+  ``exchange_orders``, live execution projections, in-flight venue submit effects,
+  armed Telegram triggers, a latest BloFin demo snapshot that still shows a position):
+  ``--allow-resting-venue-orders``. Database state only; nothing calls BloFin. Stop,
+  OCO and TP/SL orders are not stored as rows, so an open venue position is the signal;
+- a same-day loss, daily lock, tripped equity stop or open breaker window that the
+  purge cannot carry (paper ``risk_policy_breaker_*`` and ``daily_risk_states`` are
+  recomputed from the wiped trade tables): ``--allow-same-day-risk-reset``. The demo
+  risk ledger (``account_risk_accounting_states``) is always carried and is never
+  reset by this flag;
+- a running trading worker, Telegram runtime, watcher, Binance coordinator, legacy
+  worker, or another session of this database role (the API writes no heartbeat; its
+  connection pool shows up here): ``--allow-running-processes``. A live process could
+  send a queued Telegram alert or re-create rows mid-reset, so stop the API and workers.
+
+Guest demo sandboxes hold sample rows only: they never block the purge.
+
+Run the migrations to head first (``c10tgmemory001``): the update replay ledger
+(``telegram_update_replay_ledger``, KEEP) must exist, or ``--execute`` refuses, because an
+update re-delivered after the wipe is recognised only by it. ``SOFT_REFERENCES`` lists the
+kept rows that hold ids of purged rows without a foreign key (dry-run prints them).
 
 TRUNCATE bypasses the row-level append-only DELETE guards on canonical
 candidates, plan revisions and demo lifecycle resolutions. That is
-intentional for this one owner-approved reset. Stop the API and workers before
-``--execute``.
+intentional for this one owner-approved reset.
 
 Reads the URL from ``ALPHATRADE_STAGING_PG_URL`` and never prints it. Refuses
-any host other than the staging database.
+any host other than the staging database. ``purge_transaction`` is the
+connection-level seam the tests use against a disposable database.
 
     uv run python scripts/fresh_start_purge.py                 # dry-run
     uv run python scripts/fresh_start_purge.py --execute --confirm FRESH-START-2026-11-22
-        [--allow-open-positions]
+        [--allow-open-positions] [--allow-resting-venue-orders]
+        [--allow-same-day-risk-reset] [--allow-running-processes]
 """
 
 from __future__ import annotations
@@ -33,7 +68,9 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
 
 URL_ENV = "ALPHATRADE_STAGING_PG_URL"
 STAGING_HOST = "dpg-d8fuok57vvec739lm0u0-a"
@@ -125,8 +162,6 @@ PURGE_TABLES: dict[str, str] = {
     "blofin_demo_sync_snapshots": "BloFin demo account/position snapshots",
     "action_eligibility_evaluations": "eligibility verdicts on old candidates",
     "daily_risk_states": "daily P&L plus lock flag",
-    "account_risk_accounting_states": "exposure ledger, demo equity baseline",
-    "account_safety_epochs": "account safety epochs",
     "risk_policy_breaker_states": "drawdown/loss breaker latches",
     "risk_policy_breaker_intervals": "breaker window history",
     "risk_policy_breaker_resets": "human breaker resets",
@@ -141,7 +176,6 @@ PURGE_TABLES: dict[str, str] = {
     "telegram_security_outbox": "Telegram delivery outbox",
     "telegram_paper_threads": "Telegram threads about old trades",
     "telegram_paper_notifications": "Telegram trade alert notifications",
-    "telegram_conversation_state": "owner chat memory (turns may cite erased trades)",
     "paper_evaluation_observations": "per-candidate evaluation outcomes and P&L",
     "canonical_candidates": "old trade candidates",
     "action_eligibility_identity_bindings": "eligibility identity bindings",
@@ -176,6 +210,7 @@ KEEP_TABLES: dict[str, str] = {
     "telegram_security_audit_events": "Telegram security audit",
     "telegram_activation_send_ledger": "Telegram activation idempotency",
     "telegram_activation_inbound_cursors": "Telegram update cursor",
+    "telegram_update_replay_ledger": "owner update replay claims (no trade ids; pruned by age)",
     "setup_definitions": "setup definitions",
     "global_setup_templates": "setup templates",
     "compiled_setup_definitions": "compiled strategy artifacts",
@@ -230,6 +265,7 @@ KEEP_TABLES: dict[str, str] = {
     "agent_saved_entries": "user notes",
     "agent_capture_sources": "capture dedupe",
     "voice_session_reservations": "voice quota",
+    "account_safety_epochs": "kill-switch safety epoch per account (no trade ids)",
     # Trade-derived, but kept by owner decision (2026-11-22): audit, import
     # cursors, research and chat.
     "audit_logs": "audit trail includes old trade audit rows",
@@ -244,6 +280,31 @@ KEEP_TABLES: dict[str, str] = {
     "conversations": "agent chat",
     "conversation_messages": "agent chat",
     "agent_chat_attachments": "agent chat attachments (unbound uploads pruned after 24h)",
+}
+# Risk state that must survive a same-day reset (see the module docstring).
+CARRY_TABLES: dict[str, str] = {
+    "account_risk_accounting_states": (
+        "demo risk ledger: today's realised loss, lock and equity-stop baseline carried; "
+        "reservations of wiped commands released"
+    ),
+}
+
+# Rows kept but cleaned after the truncate, in the same transaction.
+SANITIZE_TABLES: dict[str, str] = {
+    "telegram_conversation_state": (
+        "owner chat memory: pending cleared; turns citing erased or unverifiable trades dropped"
+    ),
+}
+
+# Must exist before --execute: without the replay ledger, an update re-delivered after the
+# wipe would no longer be recognised (the instruction rows that fenced it are purged).
+REQUIRED_TABLES: tuple[str, ...] = ("telegram_update_replay_ledger",)
+
+DISPOSITIONS: dict[str, dict[str, str]] = {
+    "PURGE": PURGE_TABLES,
+    "KEEP": KEEP_TABLES,
+    "CARRY": CARRY_TABLES,
+    "SANITIZE": SANITIZE_TABLES,
 }
 
 # PURGE tables that track open paper/demo positions. Enums are stored by name.
@@ -264,9 +325,27 @@ SELECT table_name FROM information_schema.tables
 WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
 """
 
+_TODAY = "(now() AT TIME ZONE 'UTC')::date"
+
 
 class PurgeRefusedError(RuntimeError):
     """A guard refused the run. The message never contains the URL."""
+
+
+def dispositions_of(table: str) -> list[str]:
+    """Every disposition that lists ``table`` (exactly one when classified correctly)."""
+    return [name for name, tables in DISPOSITIONS.items() if table in tables]
+
+
+def reason_of(table: str) -> str:
+    for tables in DISPOSITIONS.values():
+        if table in tables:
+            return tables[table]
+    return ""
+
+
+def classified() -> set[str]:
+    return {t for tables in DISPOSITIONS.values() for t in tables}
 
 
 def check_staging_url(raw_url: str | None) -> str:
@@ -292,25 +371,39 @@ def classification_errors(
 ) -> list[str]:
     """Problems that make ``--execute`` unsafe. Empty means safe to truncate."""
     errors: list[str] = []
-    overlap = sorted(set(PURGE_TABLES) & set(KEEP_TABLES))
-    if overlap:
-        errors.append(f"tables in both PURGE and KEEP: {overlap}")
+    every = [t for tables in DISPOSITIONS.values() for t in tables]
+    doubled = sorted({t for t in every if every.count(t) > 1})
+    if doubled:
+        errors.append(
+            "tables in more than one disposition: "
+            + ", ".join(f"{t} ({'/'.join(dispositions_of(t))})" for t in doubled)
+        )
     live = set(live_tables)
-    unknown = sorted(live - set(PURGE_TABLES) - set(KEEP_TABLES))
+    unknown = sorted(live - classified())
     if unknown:
         errors.append(f"unclassified live tables: {unknown}")
     missing = sorted(set(PURGE_TABLES) - live)
     if missing:
         errors.append(f"PURGE tables missing from database: {missing}")
+    required = sorted(set(REQUIRED_TABLES) - live)
+    if required:
+        errors.append(f"required tables missing (run the migrations first): {required}")
+    for queue in OUTBOUND_QUEUE_TABLES:
+        if queue not in PURGE_TABLES:
+            errors.append(f"outbound queue {queue} must be PURGE (emptied with the trades)")
     for child, parent in sorted(set(fk_edges)):
         if parent in PURGE_TABLES and child not in PURGE_TABLES:
             errors.append(f"KEEP/unclassified table {child} references PURGE table {parent}")
     return errors
 
 
+def _safe_name(name: str) -> bool:
+    return name.replace("_", "").isalnum()
+
+
 def truncate_sql(tables: Sequence[str]) -> str:
     for name in tables:
-        if name not in PURGE_TABLES or not name.replace("_", "").isalnum():
+        if name not in PURGE_TABLES or not _safe_name(name):
             raise PurgeRefusedError(f"refusing to truncate non-PURGE table {name!r}")
     return "TRUNCATE TABLE " + ", ".join(f'"{t}"' for t in tables) + " RESTRICT"
 
@@ -318,9 +411,17 @@ def truncate_sql(tables: Sequence[str]) -> str:
 def lock_keep_sql(tables: Sequence[str]) -> str:
     """Block writes to KEEP tables so the before/after comparison is exact."""
     for name in tables:
-        if name not in KEEP_TABLES or not name.replace("_", "").isalnum():
+        if name not in KEEP_TABLES or not _safe_name(name):
             raise PurgeRefusedError(f"refusing to lock non-KEEP table {name!r}")
     return "LOCK TABLE " + ", ".join(f'"{t}"' for t in tables) + " IN SHARE MODE"
+
+
+def lock_rewrite_sql(tables: Sequence[str]) -> str:
+    """CARRY and SANITIZE tables are rewritten in place: block every other writer."""
+    for name in tables:
+        if (name not in CARRY_TABLES and name not in SANITIZE_TABLES) or not _safe_name(name):
+            raise PurgeRefusedError(f"refusing to lock non-CARRY/SANITIZE table {name!r}")
+    return "LOCK TABLE " + ", ".join(f'"{t}"' for t in tables) + " IN EXCLUSIVE MODE"
 
 
 _GUEST_ROW = (
@@ -333,13 +434,16 @@ GUEST_FLAG_SQL = (
 GUEST_SANDBOX_COUNT_SQL = "SELECT count(*) FROM organizations WHERE is_guest_sandbox"
 
 
+def _scope(guest: bool | None) -> str:
+    return "" if guest is None else f" AND {'' if guest else 'NOT '}{_GUEST_ROW}"
+
+
 def open_positions_sql(table: str, *, guest: bool | None = None) -> str:
     """Count open rows. ``guest=False``: real organizations only; ``guest=True``: guest demo
     sandboxes only (sample rows); ``None``: every row (database without the guest flag)."""
     if table not in OPEN_POSITION_TABLES:
         raise PurgeRefusedError(f"not an open-position table: {table!r}")
-    scope = "" if guest is None else f" AND {'' if guest else 'NOT '}{_GUEST_ROW}"
-    return f"SELECT count(*) FROM \"{table}\" t WHERE upper(t.status::text) = 'OPEN'{scope}"
+    return f"SELECT count(*) FROM \"{table}\" t WHERE upper(t.status::text) = 'OPEN'{_scope(guest)}"
 
 
 def open_position_errors(open_counts: Mapping[str, int], *, allow: bool) -> list[str]:
@@ -351,6 +455,392 @@ def open_position_errors(open_counts: Mapping[str, int], *, allow: bool) -> list
         for t, n in open_counts.items()
         if n
     ]
+
+
+# ---------------------------------------------------------------- same-day risk (part 1)
+
+# Same-day risk state the purge cannot carry: the paper equity stop and the daily P&L
+# cache are recomputed from the wiped trade tables, so a reset would hand the bot a
+# fresh allowance. ``day`` in daily_risk_states is the user's local day: one day either
+# side of the UTC day covers every timezone.
+SAME_DAY_RISK_CHECKS: dict[str, str] = {
+    "daily_risk_states": (
+        "SELECT count(*) FROM daily_risk_states t "
+        f"WHERE t.day BETWEEN {_TODAY} - 1 AND {_TODAY} + 1 "
+        "AND (t.realized_pnl < 0 OR t.locked)"
+    ),
+    "risk_policy_breaker_states": (
+        "SELECT count(*) FROM risk_policy_breaker_states t WHERE t.drawdown_latched "
+        "OR t.daily_paused_until > now() OR t.consecutive_paused_until > now() "
+        f"OR t.equity_stop_tripped_on >= {_TODAY} "
+        f"OR (t.day_start_on = {_TODAY} AND t.last_equity < t.day_start_equity)"
+    ),
+    "risk_policy_breaker_intervals": (
+        "SELECT count(*) FROM risk_policy_breaker_intervals t WHERE t.phase = 'open' "
+        "AND NOT EXISTS (SELECT 1 FROM risk_policy_breaker_intervals c "
+        "WHERE c.organization_id = t.organization_id AND c.account_id = t.account_id "
+        "AND c.kind = t.kind AND c.phase = 'close' AND c.occurred_at >= t.occurred_at)"
+    ),
+}
+
+
+def same_day_risk_sql(table: str, *, guest: bool | None = None) -> str:
+    if table not in SAME_DAY_RISK_CHECKS:
+        raise PurgeRefusedError(f"not a same-day risk table: {table!r}")
+    head, _, condition = SAME_DAY_RISK_CHECKS[table].partition(" WHERE ")
+    return f"{head} WHERE ({condition}){_scope(guest)}"
+
+
+def same_day_risk_errors(counts: Mapping[str, int], *, allow: bool) -> list[str]:
+    if allow:
+        return []
+    return [
+        f"{t} has {n} row(s) with a same-day loss, lock, trip or open breaker that the "
+        "purge cannot carry; wait for the next UTC day or pass --allow-same-day-risk-reset"
+        for t, n in counts.items()
+        if n
+    ]
+
+
+_OVERRIDE_RISK = " (override: --allow-same-day-risk-reset)"
+_OVERRIDE_ORDERS = " (override: --allow-resting-venue-orders)"
+_OVERRIDE_PROCESSES = " (override: --allow-running-processes)"
+
+SAME_DAY_RESET_BANNER = (
+    "!!! --allow-same-day-risk-reset: today's paper loss, daily lock and breaker state "
+    "will be WIPED. The paper bot gets a fresh daily allowance for the rest of the UTC "
+    "day. The demo risk ledger is still carried. !!!"
+)
+
+
+# ---------------------------------------------------------------- running processes
+
+# A heartbeat or lease this fresh means the process is (or was seconds ago) alive. The
+# stale windows the app itself uses are 90 s (worker heartbeat, watcher) and 30 to 90 s
+# (leases); 120 s covers them with margin.
+LIVENESS_WINDOW_SECONDS = 120
+_FRESH = f"now() - interval '{LIVENESS_WINDOW_SECONDS} seconds'"
+
+# (label, table it reads, count of live signals). The API writes no heartbeat; its
+# connection pool shows up as another session of this database role.
+LIVENESS_CHECKS: tuple[tuple[str, str, str], ...] = (
+    (
+        "trading worker / exit monitor / watcher heartbeat",
+        "controlled_runtime_status",
+        "SELECT count(*) FROM controlled_runtime_status WHERE component IN "
+        f"('paper_worker', 'paper_exit_monitor', 'watcher') AND heartbeat_at > {_FRESH}",
+    ),
+    (
+        "Telegram runtime lease or heartbeat",
+        "controlled_runtime_status",
+        "SELECT count(*) FROM controlled_runtime_status WHERE component = 'telegram' "
+        f"AND (lease_expires_at > now() OR heartbeat_at > {_FRESH})",
+    ),
+    (
+        "paper worker runtime state",
+        "worker_runtime_state",
+        f"SELECT count(*) FROM worker_runtime_state WHERE heartbeat_at > {_FRESH}",
+    ),
+    (
+        "watcher worker lease",
+        "watcher_worker_leases",
+        "SELECT count(*) FROM watcher_worker_leases "
+        "WHERE owner_id IS NOT NULL AND expires_at > now()",
+    ),
+    (
+        "watcher heartbeat",
+        "watcher_heartbeats",
+        f"SELECT count(*) FROM watcher_heartbeats WHERE last_beat_at > {_FRESH}",
+    ),
+    (
+        "Binance REST coordinator lease",
+        "binance_rest_coordination",
+        "SELECT count(*) FROM binance_rest_coordination "
+        "WHERE lease_owner <> '' AND lease_expires_at > now()",
+    ),
+    (
+        "legacy scan worker heartbeat",
+        "worker_heartbeats",
+        f"SELECT count(*) FROM worker_heartbeats WHERE last_beat_at > {_FRESH}",
+    ),
+)
+
+OTHER_SESSIONS_LABEL = "other sessions of this database role (API, workers, shells)"
+OTHER_SESSIONS_SQL = (
+    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+    "AND pid <> pg_backend_pid() AND usename = current_user "
+    "AND backend_type = 'client backend'"
+)
+
+
+def liveness_errors(counts: Mapping[str, int], *, allow: bool) -> list[str]:
+    if allow:
+        return []
+    return [
+        f"{label}: {n} live; stop the API and workers or pass --allow-running-processes"
+        for label, n in counts.items()
+        if n
+    ]
+
+
+RUNNING_PROCESSES_BANNER = (
+    "!!! --allow-running-processes: a live API or worker can send a queued Telegram "
+    "alert from memory or write new trade rows while the reset runs. !!!"
+)
+
+# ---------------------------------------------------------------- resting venue orders
+
+# Orders the database still shows as live or resting on BloFin. Stop, OCO and TP/SL algo
+# orders are not stored as rows (the exit code reads them from the venue), so the latest
+# demo snapshot still showing a position is the signal for those. ``ACKNOWLEDGED`` with
+# nothing remaining is a filled order; ``SEND_ATTEMPTED`` is a normal sent effect.
+RESTING_ORDER_CHECKS: dict[str, str] = {
+    "orders": (
+        "SELECT count(*) FROM orders t "
+        "WHERE upper(t.status::text) IN ('PENDING', 'OPEN', 'PARTIALLY_FILLED')"
+    ),
+    "exchange_orders": (
+        "SELECT count(*) FROM exchange_orders t WHERE lower(t.status) "
+        "IN ('live', 'partially_filled', 'submitted', 'new', 'open', 'pending')"
+    ),
+    "execution_projections": (
+        "SELECT count(*) FROM execution_projections t WHERE t.state IN ('SUBMITTING', "
+        "'PARTIALLY_FILLED', 'RECONCILIATION_REQUIRED', 'ABSENCE_PENDING', "
+        "'RESUBMIT_AUTHORIZED', 'OPERATOR_HOLD') "
+        "OR (t.state = 'ACKNOWLEDGED' AND t.remaining_quantity > 0)"
+    ),
+    "venue_submit_effects": (
+        "SELECT count(*) FROM venue_submit_effects t WHERE t.state IN "
+        "('CREATED', 'LEASED', 'DISPATCH_AUTHORIZED', 'SEND_AMBIGUOUS', 'RECONCILING')"
+    ),
+    "telegram_trade_instructions": (
+        "SELECT count(*) FROM telegram_trade_instructions t WHERE t.state IN "
+        "('armed', 'triggered') AND (t.venue_algo_id IS NOT NULL "
+        "OR (t.plan::jsonb ->> 'route') = 'venue')"
+    ),
+    "blofin_demo_sync_snapshots": (
+        "SELECT count(*) FROM (SELECT DISTINCT ON (s.organization_id, s.user_id) "
+        "s.organization_id, s.position_count FROM blofin_demo_sync_snapshots s "
+        "ORDER BY s.organization_id, s.user_id, s.synced_at DESC, s.id DESC) t "
+        "WHERE t.position_count > 0"
+    ),
+}
+# These rows carry no organization id: they cannot be guest-scoped (no guest seed
+# writes them).
+_UNSCOPED_ORDER_TABLES = frozenset({"execution_projections", "venue_submit_effects"})
+
+
+def resting_orders_sql(table: str, *, guest: bool | None = None) -> str:
+    if table not in RESTING_ORDER_CHECKS:
+        raise PurgeRefusedError(f"not a venue order table: {table!r}")
+    if table in _UNSCOPED_ORDER_TABLES:
+        guest = None
+    head, _, condition = RESTING_ORDER_CHECKS[table].rpartition(" WHERE ")
+    return f"{head} WHERE ({condition}){_scope(guest)}"
+
+
+def resting_order_errors(counts: Mapping[str, int], *, allow: bool) -> list[str]:
+    if allow:
+        return []
+    return [
+        f"{t} shows {n} live or resting venue order(s)/position(s); cancel or close them "
+        "on BloFin demo, or pass --allow-resting-venue-orders"
+        for t, n in counts.items()
+        if n
+    ]
+
+
+# ---------------------------------------------------------------- outbound queues
+
+# Every durable queue that can still deliver a Telegram alert or notification about a
+# trade. They must be PURGE so they are emptied by the same TRUNCATE as the trades they
+# describe. In-memory send queues (``services/safety_alerts.py``) live only while a
+# process runs: the running-process guard covers them.
+OUTBOUND_QUEUE_TABLES: tuple[str, ...] = (
+    "telegram_security_outbox",
+    "telegram_paper_notifications",
+    "paper_validation_alerts",
+)
+
+
+# ---------------------------------------------------------------- soft references
+
+
+# Ids of PURGE rows held by kept rows WITHOUT a foreign key. After the purge they point
+# at nothing. Each is kept on purpose (owner decision 2026-11-22: audit, research and chat
+# survive); readers must treat a missing target as "erased". ``count_sql`` counts kept
+# rows holding such an id (reported in dry-run); JSON paths are documented only.
+@dataclass(frozen=True)
+class SoftReference:
+    table: str
+    location: str
+    target: str
+    note: str
+    count_sql: str | None = None
+
+
+SOFT_REFERENCES: tuple[SoftReference, ...] = (
+    SoftReference(
+        "sfp_spotter_decisions",
+        "setup_id",
+        "strategy_brain_setups",
+        "owner Take/Skip research labels",
+        "SELECT count(*) FROM sfp_spotter_decisions",
+    ),
+    SoftReference(
+        "sfp_spotter_decisions",
+        "candidate_id",
+        "canonical_candidates",
+        "owner Take/Skip research labels",
+        "SELECT count(*) FROM sfp_spotter_decisions WHERE candidate_id IS NOT NULL",
+    ),
+    SoftReference(
+        "audit_logs",
+        "resource_id / trace_id (by resource_type)",
+        "journal_trades, positions, execution_commands, risk_reservations, ...",
+        "audit trail of old trades",
+        "SELECT count(*) FROM audit_logs WHERE resource_type IN ('journal_trade', 'position', "
+        "'manual_demo_test', 'experiment_execution', 'setup_lifetime_pin', "
+        "'paper_validation_alert', 'blofin_demo_sync_snapshot', 'risk_reservation', "
+        "'lesson_candidate')",
+    ),
+    SoftReference(
+        "telegram_security_action_nonces",
+        "resource_id",
+        "canonical_candidates",
+        "Telegram replay protection",
+        "SELECT count(*) FROM telegram_security_action_nonces WHERE resource_type = 'candidate'",
+    ),
+    SoftReference(
+        "telegram_security_authorization_intents",
+        "resource_id",
+        "canonical_candidates",
+        "Telegram authorization history",
+        "SELECT count(*) FROM telegram_security_authorization_intents",
+    ),
+    SoftReference(
+        "experiment_samples",
+        "source_record_id, proof.ownership_command_id",
+        "execution_commands",
+        "experiment evidence",
+        "SELECT count(*) FROM experiment_samples",
+    ),
+    SoftReference("agent_saved_entries", "sources.trade_id (JSON)", "journal_trades", "user notes"),
+    SoftReference(
+        "conversation_messages",
+        "payload.interactive_agent / payload.paper_execution ids (JSON)",
+        "journal_trades, execution_commands, trade_plan_revisions, canonical_candidates",
+        "agent chat",
+    ),
+    SoftReference(
+        "strategy_conversation_proposals",
+        "context_refs governed_learning / governed_validation_001 ids (JSON)",
+        "journal_trades, journal_trade_observations, paper_validation_runs",
+        "strategy rule drafts",
+    ),
+    SoftReference(
+        "strategy_lifecycle_events",
+        "evidence_snapshot.paper_validation_run_id (JSON)",
+        "paper_validation_runs",
+        "strategy approval history",
+    ),
+    SoftReference(
+        "telegram_activation_send_ledger",
+        "idempotency_key (natural key of outbox rows)",
+        "telegram_security_outbox",
+        "a re-created alert with the same key is treated as already sent (suppressed)",
+    ),
+)
+
+
+# ---------------------------------------------------------------- sanitize (chat memory)
+
+# A turn survives only if it carries a ``trade_ids`` array and every reference still
+# exists after the truncate, in the row's organization (instructions: also the row's
+# owner). ``[]`` (an independent turn) survives; a legacy turn without ``trade_ids`` or a
+# malformed one is dropped. Pending is always cleared. The app's read path applies the
+# same rule (``app/telegram_conversation/trade_refs.py`` + ``state.py``).
+_TURN_SURVIVES = """
+json_typeof(e.t -> 'trade_ids') = 'array'
+AND NOT EXISTS (
+  SELECT 1 FROM json_array_elements(e.t -> 'trade_ids') AS r(ref)
+  WHERE NOT (
+    (r.ref ->> 'kind' = 'journal_trade' AND EXISTS (
+      SELECT 1 FROM journal_trades j
+      WHERE j.id::text = r.ref ->> 'id' AND j.organization_id = s.organization_id))
+    OR (r.ref ->> 'kind' = 'telegram_instruction' AND EXISTS (
+      SELECT 1 FROM telegram_trade_instructions x
+      WHERE x.id::text = r.ref ->> 'id' AND x.organization_id = s.organization_id
+        AND x.user_id = s.user_id))
+  )
+)
+"""
+
+SANITIZE_SQL: dict[str, str] = {
+    "telegram_conversation_state": (
+        "UPDATE telegram_conversation_state s SET pending = NULL, pending_expires_at = NULL, "
+        "turns = COALESCE((SELECT json_agg(e.t ORDER BY e.i) "
+        "FROM json_array_elements(s.turns) WITH ORDINALITY AS e(t, i) "
+        f"WHERE {_TURN_SURVIVES}), '[]'::json), "
+        "version = version + 1, updated_at = now()"
+    ),
+}
+
+SANITIZE_CHECK_SQL: dict[str, str] = {
+    "telegram_conversation_state": (
+        "SELECT count(*) FROM telegram_conversation_state s WHERE s.pending IS NOT NULL "
+        "OR s.pending_expires_at IS NOT NULL OR EXISTS (SELECT 1 FROM "
+        "json_array_elements(s.turns) AS e(t) WHERE NOT (" + _TURN_SURVIVES + "))"
+    ),
+}
+
+# Dry-run prediction: every reference kind points at a PURGE table, so after the wipe
+# only turns with ``trade_ids = []`` can survive.
+SANITIZE_REPORT_SQL = (
+    "SELECT count(*) FILTER (WHERE s.pending IS NOT NULL), "
+    "coalesce(sum(json_array_length(s.turns)), 0), "
+    "coalesce(sum((SELECT count(*) FROM json_array_elements(s.turns) AS e(t) "
+    "WHERE json_typeof(e.t -> 'trade_ids') IS DISTINCT FROM 'array')), 0), "
+    "coalesce(sum((SELECT count(*) FROM json_array_elements(s.turns) AS e(t) "
+    "WHERE json_typeof(e.t -> 'trade_ids') = 'array' "
+    "AND json_array_length(e.t -> 'trade_ids') = 0)), 0) "
+    "FROM telegram_conversation_state s"
+)
+
+
+# ---------------------------------------------------------------- carry (part 1)
+
+
+def carry_sql(*, release_actual_exposure: bool) -> list[str]:
+    """Sanitize the demo risk ledger after the truncate (same transaction).
+
+    Kept: ``actual_daily_loss`` and ``demo_loss_utc_date`` (the demo daily-loss budget,
+    ``demo_risk_v2.demo_v2_claim_refusal``), the demo equity-stop baseline, last reading
+    and trip day (``enforce_demo_equity_stop``), ``daily_locked``, trade-slot counts and the
+    limits. Released: reservations whose ``risk_reservations`` rows are wiped (nothing could
+    release them later). Open exposure (``actual_notional``) is released only when no open
+    position or resting order was found; under an override it stays charged.
+    """
+    exposure = ", actual_notional = 0, symbol_actual = '{}'" if release_actual_exposure else ""
+    return [
+        "UPDATE account_risk_accounting_states SET reserved_notional = 0, "
+        "reserved_daily_loss = 0, reserved_trade_slots = 0, symbol_reserved = '{}', "
+        f"demo_reserved_daily_loss = 0{exposure}, version = version + 1, updated_at = now()"
+    ]
+
+
+CARRY_CHECK_SQL = (
+    "SELECT count(*) FROM account_risk_accounting_states WHERE reserved_notional <> 0 "
+    "OR reserved_daily_loss <> 0 OR reserved_trade_slots <> 0 OR demo_reserved_daily_loss <> 0"
+)
+
+CARRY_REPORT_SQL = (
+    "SELECT count(*) FILTER (WHERE demo_loss_utc_date = "
+    f"{_TODAY} AND actual_daily_loss > 0), "
+    f"count(*) FILTER (WHERE demo_equity_baseline_date = {_TODAY}), "
+    f"count(*) FILTER (WHERE demo_equity_stop_tripped_on = {_TODAY} OR daily_locked) "
+    "FROM account_risk_accounting_states"
+)
 
 
 def count_errors(
@@ -365,119 +855,283 @@ def count_errors(
     return errors
 
 
-def _counts(conn, tables: Sequence[str]) -> dict[str, int]:  # type: ignore[no-untyped-def]
+def _counts(conn: Any, tables: Sequence[str]) -> dict[str, int]:
     from sqlalchemy import text
 
     return {t: int(conn.execute(text(f'SELECT count(*) FROM "{t}"')).scalar_one()) for t in tables}
 
 
-def _print_counts(label: str, tables: Sequence[str], before, after=None) -> None:  # type: ignore[no-untyped-def]
+def _print_counts(
+    label: str,
+    tables: Sequence[str],
+    before: Mapping[str, int],
+    after: Mapping[str, int] | None = None,
+) -> None:
     total = 0
     print(f"== {label} ({len(tables)} tables) ==")
     for t in tables:
         total += before[t]
-        reason = PURGE_TABLES.get(t) or KEEP_TABLES.get(t, "")
         tail = f" after={after[t]}" if after is not None else ""
-        print(f"{t:<42} rows={before[t]:>9}{tail}  # {reason}")
+        print(f"{t:<42} rows={before[t]:>9}{tail}  # {reason_of(t)}")
     print(f"{label} total rows={total}")
 
 
-def run(*, execute: bool, allow_open_positions: bool = False) -> int:
-    from sqlalchemy import create_engine, text
+@dataclass(frozen=True)
+class PurgeOptions:
+    execute: bool = False
+    allow_open_positions: bool = False
+    allow_resting_venue_orders: bool = False
+    allow_same_day_risk_reset: bool = False
+    allow_running_processes: bool = False
+
+
+@dataclass
+class PurgeOutcome:
+    """What ``purge_transaction`` did. ``code``: 0 ok, 1 dry-run with guard errors,
+    2 refused, 3 verification failed and rolled back."""
+
+    code: int
+    errors: list[str] = field(default_factory=list)
+    guards: dict[str, dict[str, int]] = field(default_factory=dict)
+
+
+def _scalar(conn: Any, sql: str) -> int:
+    from sqlalchemy import text
+
+    return int(conn.execute(text(sql)).scalar_one())
+
+
+def purge_transaction(
+    conn: Any, options: PurgeOptions, *, out: Callable[[str], None] = print
+) -> PurgeOutcome:
+    """The whole reset on one open connection, inside one transaction it begins and ends.
+
+    Commits only with ``options.execute`` and when every guard and check passes; otherwise
+    rolls back. Tests call this against a disposable database; ``run`` calls it against
+    staging after the host guard.
+    """
+    from sqlalchemy import text
+
+    with conn.begin() as tx:
+        out(f"database={conn.execute(text('SELECT current_database()')).scalar_one()}")
+        out(f"mode={'EXECUTE' if options.execute else 'DRY-RUN (read-only transaction)'}")
+        live = [r[0] for r in conn.execute(text(_TABLES_SQL))]
+        edges = [(r[0], r[1]) for r in conn.execute(text(_FK_SQL))]
+        errors = classification_errors(live, edges)
+        purge = [t for t in PURGE_TABLES if t in live]
+        keep = [t for t in KEEP_TABLES if t in live]
+        rewrite = [t for t in [*CARRY_TABLES, *SANITIZE_TABLES] if t in live]
+        unknown = sorted(set(live) - classified())
+        absent_keep = sorted((set(KEEP_TABLES) | set(rewrite)) - set(live))
+        if options.execute and not errors:
+            conn.execute(text(lock_keep_sql(keep)))
+            if rewrite:
+                conn.execute(text(lock_rewrite_sql(rewrite)))
+        before = _counts(conn, purge + keep + rewrite + unknown)
+        flagged = bool(_scalar(conn, GUEST_FLAG_SQL))
+        scope: bool | None = False if flagged else None
+        guards: dict[str, dict[str, int]] = {}
+
+        def open_rows(guest: bool | None) -> dict[str, int]:
+            return {
+                t: _scalar(conn, open_positions_sql(t, guest=guest))
+                for t in OPEN_POSITION_TABLES
+                if t in live
+            }
+
+        # Guest demo sandboxes hold sample rows only: they never block the purge.
+        guards["open_positions"] = open_counts = open_rows(scope)
+        out(
+            "open positions: "
+            + (" ".join(f"{t}={n}" for t, n in open_counts.items()) or "none tracked")
+            + (" (override: --allow-open-positions)" if options.allow_open_positions else "")
+        )
+        guards["same_day_risk"] = risk_counts = {
+            t: _scalar(conn, same_day_risk_sql(t, guest=scope))
+            for t in SAME_DAY_RISK_CHECKS
+            if t in live
+        }
+        out(
+            "same-day risk state not carried: "
+            + (" ".join(f"{t}={n}" for t, n in risk_counts.items()) or "none tracked")
+            + (_OVERRIDE_RISK if options.allow_same_day_risk_reset else "")
+        )
+        guards["resting_venue_orders"] = order_counts = {
+            t: _scalar(conn, resting_orders_sql(t, guest=scope))
+            for t in RESTING_ORDER_CHECKS
+            if t in live
+        }
+        out(
+            "live or resting venue orders (database only): "
+            + (" ".join(f"{t}={n}" for t, n in order_counts.items()) or "none tracked")
+            + (_OVERRIDE_ORDERS if options.allow_resting_venue_orders else "")
+        )
+        liveness: dict[str, int] = {}
+        for label, table, sql in LIVENESS_CHECKS:
+            if table in live:
+                liveness[label] = liveness.get(label, 0) + _scalar(conn, sql)
+        liveness[OTHER_SESSIONS_LABEL] = _scalar(conn, OTHER_SESSIONS_SQL)
+        guards["running_processes"] = liveness
+        out(
+            f"running processes (fresh within {LIVENESS_WINDOW_SECONDS}s): "
+            + " ".join(f"[{label}]={n}" for label, n in liveness.items())
+            + (_OVERRIDE_PROCESSES if options.allow_running_processes else "")
+        )
+        for ref in SOFT_REFERENCES:
+            held = _scalar(conn, ref.count_sql) if ref.count_sql and ref.table in live else None
+            out(
+                f"soft reference kept: {ref.table}.{ref.location} -> {ref.target}"
+                + ("" if held is None else f" rows={held}")
+                + f"  # {ref.note}"
+            )
+        if "telegram_conversation_state" in live:
+            pending, turns, legacy, independent = conn.execute(text(SANITIZE_REPORT_SQL)).one()
+            out(
+                f"chat memory sanitize: rows with pending={pending} turns={turns} "
+                f"legacy turns without trade ids={legacy}; predicted surviving "
+                f"(independent) turns={independent}"
+            )
+        if "account_risk_accounting_states" in live:
+            loss, baseline, locked = conn.execute(text(CARRY_REPORT_SQL)).one()
+            out(
+                f"carried demo risk ledger: accounts with a loss today={loss} "
+                f"baseline set today={baseline} tripped or locked={locked}"
+            )
+        if flagged:
+            sandboxes = _scalar(conn, GUEST_SANDBOX_COUNT_SQL)
+            sample = " ".join(f"{t}={n}" for t, n in open_rows(True).items())
+            out(
+                f"guest demo sandboxes: {sandboxes} (sample data). Their rows are included "
+                f"in the table counts below; open sample rows, not counted above: "
+                f"{sample or 'none tracked'}"
+            )
+        if not options.execute:
+            _print_dry_run(purge, keep, rewrite, unknown, absent_keep, before)
+            out("guard errors:" if errors else "guard errors: none")
+            for e in errors:
+                out(f"  - {e}")
+            tx.rollback()
+            return PurgeOutcome(1 if errors else 0, errors, guards)
+        errors += open_position_errors(open_counts, allow=options.allow_open_positions)
+        errors += same_day_risk_errors(risk_counts, allow=options.allow_same_day_risk_reset)
+        errors += resting_order_errors(order_counts, allow=options.allow_resting_venue_orders)
+        errors += liveness_errors(liveness, allow=options.allow_running_processes)
+        if errors:
+            for e in errors:
+                out(f"REFUSED: {e}")
+            tx.rollback()
+            return PurgeOutcome(2, errors, guards)
+        if options.allow_same_day_risk_reset and any(risk_counts.values()):
+            out(SAME_DAY_RESET_BANNER)
+        if options.allow_running_processes and any(liveness.values()):
+            out(RUNNING_PROCESSES_BANNER)
+        conn.execute(text(truncate_sql(purge)))
+        exposure_clear = not any(open_counts.values()) and not any(order_counts.values())
+        if "account_risk_accounting_states" in rewrite:
+            for sql in carry_sql(release_actual_exposure=exposure_clear):
+                conn.execute(text(sql))
+            if not exposure_clear:
+                out(
+                    "WARNING: open positions or resting orders were overridden; the demo ledger "
+                    "keeps their exposure charged (actual_notional) until reconciled by hand"
+                )
+        for table, sql in SANITIZE_SQL.items():
+            if table in rewrite:
+                conn.execute(text(sql))
+        after = _counts(conn, purge + keep + rewrite)
+        problems = count_errors(before, after, keep + rewrite)
+        if "account_risk_accounting_states" in rewrite and _scalar(conn, CARRY_CHECK_SQL):
+            problems.append("account_risk_accounting_states still holds reservations")
+        for table, sql in SANITIZE_CHECK_SQL.items():
+            if table in rewrite and _scalar(conn, sql):
+                problems.append(f"{table} still holds pending or unverifiable turns")
+        _print_counts("PURGE", purge, before, after)
+        _print_counts("KEEP", keep, before, after)
+        if rewrite:
+            _print_counts("CARRY/SANITIZE", rewrite, before, after)
+        if problems:
+            for p in problems:
+                out(f"REFUSED: {p}")
+            tx.rollback()
+            out("rolled back; nothing changed")
+            return PurgeOutcome(3, problems, guards)
+    out("committed")
+    return PurgeOutcome(0, [], guards)
+
+
+def _print_dry_run(
+    purge: Sequence[str],
+    keep: Sequence[str],
+    rewrite: Sequence[str],
+    unknown: Sequence[str],
+    absent_keep: Sequence[str],
+    before: Mapping[str, int],
+) -> None:
+    _print_counts("PURGE", purge, before)
+    _print_counts("KEEP", keep, before)
+    if rewrite:
+        _print_counts("CARRY/SANITIZE", rewrite, before)
+    if unknown:
+        _print_counts("UNCLASSIFIED", unknown, before)
+    if absent_keep:
+        print(f"KEEP/CARRY/SANITIZE tables not present in database: {list(absent_keep)}")
+
+
+def run(options: PurgeOptions) -> int:
+    from sqlalchemy import create_engine
 
     url = check_staging_url(os.environ.get(URL_ENV))
-    options = "-c statement_timeout=300000 -c lock_timeout=10000"
-    if not execute:
-        options += " -c default_transaction_read_only=on"
-    engine = create_engine(url, connect_args={"options": options}, pool_pre_ping=False)
+    pg_options = "-c statement_timeout=300000 -c lock_timeout=10000"
+    if not options.execute:
+        pg_options += " -c default_transaction_read_only=on"
+    engine = create_engine(url, connect_args={"options": pg_options}, pool_pre_ping=False)
     with engine.connect() as conn:
-        with conn.begin() as tx:
-            print(f"database={conn.execute(text('SELECT current_database()')).scalar_one()}")
-            print(f"mode={'EXECUTE' if execute else 'DRY-RUN (read-only transaction)'}")
-            live = [r[0] for r in conn.execute(text(_TABLES_SQL))]
-            edges = [(r[0], r[1]) for r in conn.execute(text(_FK_SQL))]
-            errors = classification_errors(live, edges)
-            purge = [t for t in PURGE_TABLES if t in live]
-            keep = [t for t in KEEP_TABLES if t in live]
-            unknown = sorted(set(live) - set(PURGE_TABLES) - set(KEEP_TABLES))
-            absent_keep = sorted(set(KEEP_TABLES) - set(live))
-            if execute and not errors:
-                conn.execute(text(lock_keep_sql(keep)))
-            before = _counts(conn, purge + keep + unknown)
-            flagged = bool(conn.execute(text(GUEST_FLAG_SQL)).scalar_one())
-
-            def open_rows(guest: bool | None) -> dict[str, int]:
-                return {
-                    t: int(conn.execute(text(open_positions_sql(t, guest=guest))).scalar_one())
-                    for t in OPEN_POSITION_TABLES
-                    if t in live
-                }
-
-            # Guest demo sandboxes hold sample rows only: they never block the purge.
-            open_counts = open_rows(False if flagged else None)
-            print(
-                "open positions: "
-                + (" ".join(f"{t}={n}" for t, n in open_counts.items()) or "none tracked")
-                + (" (override: --allow-open-positions)" if allow_open_positions else "")
-            )
-            if flagged:
-                sandboxes = int(conn.execute(text(GUEST_SANDBOX_COUNT_SQL)).scalar_one())
-                sample = " ".join(f"{t}={n}" for t, n in open_rows(True).items())
-                print(
-                    f"guest demo sandboxes: {sandboxes} (sample data). Their rows are included "
-                    f"in the table counts below; open sample rows, not counted above: "
-                    f"{sample or 'none tracked'}"
-                )
-            if not execute:
-                _print_counts("PURGE", purge, before)
-                _print_counts("KEEP", keep, before)
-                if unknown:
-                    _print_counts("UNCLASSIFIED", unknown, before)
-                if absent_keep:
-                    print(f"KEEP tables not present in database: {absent_keep}")
-                print("guard errors:" if errors else "guard errors: none")
-                for e in errors:
-                    print(f"  - {e}")
-                tx.rollback()
-                return 1 if errors else 0
-            errors += open_position_errors(open_counts, allow=allow_open_positions)
-            if errors:
-                for e in errors:
-                    print(f"REFUSED: {e}")
-                tx.rollback()
-                return 2
-            conn.execute(text(truncate_sql(purge)))
-            after = _counts(conn, purge + keep)
-            problems = count_errors(before, after, keep)
-            _print_counts("PURGE", purge, before, after)
-            _print_counts("KEEP", keep, before, after)
-            if problems:
-                for p in problems:
-                    print(f"REFUSED: {p}")
-                tx.rollback()
-                print("rolled back; nothing changed")
-                return 3
-        print("committed")
-    return 0
+        return purge_transaction(conn, options).code
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="count rows only (default)")
-    mode.add_argument("--execute", action="store_true", help="truncate PURGE tables")
+    mode.add_argument("--execute", action="store_true", help="run the reset")
     parser.add_argument("--confirm", default="", help=f"must equal {CONFIRM_TOKEN} with --execute")
     parser.add_argument(
         "--allow-open-positions",
         action="store_true",
         help="with --execute, truncate even if positions/journal_trades have open rows",
     )
+    parser.add_argument(
+        "--allow-same-day-risk-reset",
+        action="store_true",
+        help="with --execute, wipe today's paper loss/lock/breaker state (printed loudly)",
+    )
+    parser.add_argument(
+        "--allow-resting-venue-orders",
+        action="store_true",
+        help="with --execute, truncate even if the database shows live/resting venue orders",
+    )
+    parser.add_argument(
+        "--allow-running-processes",
+        action="store_true",
+        help="with --execute, run while a worker/runtime/API looks alive (printed loudly)",
+    )
     args = parser.parse_args(argv)
     if args.execute and args.confirm != CONFIRM_TOKEN:
         print(f"REFUSED: --execute requires --confirm {CONFIRM_TOKEN}")
         return 2
+    options = PurgeOptions(
+        execute=args.execute,
+        allow_open_positions=args.allow_open_positions,
+        allow_same_day_risk_reset=args.allow_same_day_risk_reset,
+        allow_resting_venue_orders=args.allow_resting_venue_orders,
+        allow_running_processes=args.allow_running_processes,
+    )
+    if options.allow_same_day_risk_reset:
+        print(SAME_DAY_RESET_BANNER)
+    if options.allow_running_processes:
+        print(RUNNING_PROCESSES_BANNER)
     try:
-        return run(execute=args.execute, allow_open_positions=args.allow_open_positions)
+        return run(options)
     except PurgeRefusedError as exc:
         print(f"REFUSED: {exc}")
         return 2

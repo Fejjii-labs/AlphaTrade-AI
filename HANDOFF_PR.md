@@ -1,5 +1,81 @@
 ## Handoff
 
+### PR #710, branch `claude/fresh-start-safety`: fresh-start purge safety + Telegram memory
+
+Based on `f216a6f1` (main `993198de` + draft PR #709). Approved by Sofien on 2026-12-14. No staging access, no purge run against any real database. Telegram, BloFin and the model are fakes in every test.
+
+#### 2026-12-15 round: merge of main + Sofien's three decisions (local commits, **not pushed**)
+
+| Step | Commit | What changed |
+|---|---|---|
+| Merge `origin/main` `3a874cd5` (#709) | `df20d2b7` | Merge commit (task-authorized, no rebase). Conflicts: `HANDOFF_PR.md` and `test_guest_demo.py` (took main's new voice WebSocket test). **Semantic conflict:** #709 re-added `telegram_conversation_state` to `PURGE_TABLES` while this branch has it in `SANITIZE_TABLES`. Kept SANITIZE only, because a table must have exactly one disposition. `ci.yml` and the guest gate merged cleanly (already in via `47a15469`). |
+| a. Chat memory cleared on deploy | `ffd2d8d2` | `c10tgmemory001` upgrade now runs `DELETE FROM telegram_conversation_state` after adding `version`/`user_id` (`# destructive-ok`). `c9tgreplay001` backfills the ledger from `recent_update_ids` first, so the backfill still runs before the wipe. Downgrade also clears rows before dropping the columns, so memory saved under owner rules never reaches code that doesn't check owners. Rows saved at head have an empty legacy window, so nothing is lost for replay. Tests in `test_telegram_replay_migration.py` (3 red first). Docs: `docs/telegram_conversation.md`, `AGENTS.md`, model comment. |
+| b. Open-trade chat threads purged | `fee5530c` | No code change: the existing classification already purges them. New tests in `test_fresh_start_purge_postgres.py`: the `telegram_paper_*` tables and `positions`/`journal_trades` are PURGE, and SANITIZE is only `telegram_conversation_state`. On Postgres, an open journal trade, its thread, its message and a memory turn citing it are all gone after `--allow-open-positions`, and an independent turn survives. These passed on the first run because the behaviour already existed; a mutant that moves threads to KEEP fails both tests. Docs: `AGENTS.md`, script docstring. |
+| c. PR237 rollback quota-block path | `dcb46a62` | `organization_is_guest`: when `Organization` has no `is_guest_sandbox` attribute (the reviewed base), the flag is read from the table, so a guest stays a guest. Only when the column is missing too (a pre-guest schema, where no guest can exist) is the answer "not guest". The PR237 boot probe now calls `check_feature` → `_block` for a normal and a guest org on the overlay and on the forward head. Red first, with `AttributeError: type object 'Organization' has no attribute 'is_guest_sandbox'`. New `tests/test_guest_sandbox_rollback_compat.py` (SQLite, both fallback branches, red first). |
+| style | `b792c700` | ruff format of the replay migration test. |
+
+Checks for this round: see the end of this section ("Checks, 2026-12-15").
+
+| Part | Commit | What changed |
+|---|---|---|
+| 1 Risk carry-over | `11903d22` | New **CARRY** disposition. `account_risk_accounting_states` is no longer truncated: in the same transaction, reservations of wiped commands are released, while today's `actual_daily_loss`/`demo_loss_utc_date`, the demo equity-stop baseline/trip day, `daily_locked` and slot counts are kept. These are the columns `demo_v2_claim_refusal` and `enforce_demo_equity_stop` read. `account_safety_epochs` → KEEP. Paper breaker state and `daily_risk_states` are recomputed from the wiped trade tables, so they can't be carried faithfully: `--execute` refuses on a same-day loss/lock/trip/open breaker window unless `--allow-same-day-risk-reset` is given. New seam: `purge_transaction(conn, PurgeOptions)`. |
+| 2 Processes, queues, orders | `d4cc6583` | Refuses while any heartbeat or lease is fresh (<120 s): paper worker, exit monitor, watcher, Telegram runtime lease, worker runtime state, watcher leases/heartbeats, Binance lease, legacy worker. Also refuses while another session of the DB role is connected; the API writes no heartbeat, so its pool is the signal. Override: `--allow-running-processes`. Outbox, notifications and `paper_validation_alerts` must be PURGE (guard) and are truncated in the same transaction; the in-memory safety-alert sender only lives in a running process, which the process guard covers. Resting venue orders (DB only): resting `orders`/`exchange_orders`, live `execution_projections`, in-flight `venue_submit_effects`, armed Telegram venue triggers, and a latest `blofin_demo_sync_snapshots` row with a position. Override: `--allow-resting-venue-orders`. |
+| 3 CI classification | `725c6734` | `tests/test_fresh_start_purge_migration_classification.py` (focused CI on any migration/models change, no DB). Every metadata table, plus every table the Alembic chain creates at head (static walk), must be in exactly one disposition with a one-line reason. A Postgres test upgrades to head and runs the script's guard. `SOFT_REFERENCES` in the script, plus a Postgres integration test: no kept row has a dangling FK; the surviving soft references are exactly the documented ones. |
+| 4 Telegram memory | `2f8c7282` | D: `telegram_update_replay_ledger` (KEEP), claimed before any effect on both paths, 7-day age prune in leased runtime housekeeping, backfill. Save race: `version` + row lock + atomic pending consume. C: typed server-side `trade_ids`, read-time validation, owner binding, purge SANITIZE. |
+| Docs | `00553b37` | `AGENTS.md`, `CLAUDE.md`, `docs/telegram_conversation.md`, script docstring. |
+
+**New flags:** `--allow-resting-venue-orders`, `--allow-same-day-risk-reset`, `--allow-running-processes` (the last two print a banner). The existing `--allow-open-positions` is unchanged.
+
+**Migrations:** `c9tgreplay001` adds and backfills the ledger. It keeps the existing `uq_telegram_trade_instructions_update` constraint and its index (Sofien, 2026-12-15). If a replay reaches the instruction insert after ledger pruning, the constraint suppresses a second instruction and the handler skips the action and reply. Downgrade drops the ledger only. `c10tgmemory001` adds `telegram_conversation_state.version` and `.user_id` and clears old chat memory. Head is `c10tgmemory001`.
+
+**Soft references kept by decision (dangling after a purge):** `sfp_spotter_decisions.setup_id`/`candidate_id`, `audit_logs.resource_id`, `telegram_security_action_nonces.resource_id`, `telegram_security_authorization_intents.resource_id`, `experiment_samples.source_record_id`, plus JSON ids in `agent_saved_entries.sources`, `conversation_messages.payload`, `strategy_conversation_proposals.context_refs` and `strategy_lifecycle_events.evidence_snapshot`. In `telegram_activation_send_ledger`, a re-created alert with the same deterministic outbox key is **suppressed** as already sent.
+
+#### Checks (targeted, `Full-Backend: false`, disposable PostgreSQL 16.2 on 127.0.0.1:55611, TZ=UTC)
+
+```sh
+uv run --no-sync pytest -o addopts= tests/test_fresh_start_purge.py tests/test_fresh_start_purge_postgres.py tests/test_fresh_start_purge_migration_classification.py   # 104 passed (before part 4)
+uv run --no-sync pytest -o addopts= tests/test_telegram_conversation.py tests/test_telegram_conversation_guards.py tests/test_telegram_trade_instructions_inbound.py         # 162 passed
+uv run --no-sync pytest -o addopts= <10 other telegram conversation/control/instruction files>                                                                           # 380 passed
+uv run --no-sync pytest -o addopts= tests/test_telegram_update_replay.py                                                                                                  # 22 passed
+uv run --no-sync pytest -o addopts= <store/alerts/card PG, migration_safety, 3 purge files, replay migration, 5 runtime neighbours>                                       # 249 passed
+uv run --no-sync pytest -o addopts= <all 50+ tests/*migration*|*alembic* files> tests/test_paper_worker_supervisor.py tests/test_frontier_remediation.py                    # 119 passed, 5 skipped (env names)
+same 5 skipped files with EXPERIMENT_/BLOFIN_ACTIVITY_/KNOWLEDGE_POSTGRES_URL set                                                                                          # 9 passed
+uv run --no-sync ruff check . && uv run --no-sync ruff format --check .   # clean
+uv run --no-sync mypy                                                    # no issues, 79 files
+```
+
+Mutants (applied, run, restored): router skips the ledger, legacy claims after its effects, whole-array save, consume ignores revision, sanitize keeps legacy turns. All were KILLED.
+
+#### Not done / open decisions for Sofien
+
+- Not run locally: the full backend suite (CI `backend-full` is the gate). The `PR237_ROLLBACK_POSTGRES_URL` tests now run locally (2026-12-15).
+- `c9tgreplay001` preflight **fails the upgrade** if a Telegram instruction from the last 7 days can't be attributed to exactly one chat. Check staging before deploying (read-only count), or decide to relax it.
+- Paper same-day risk is refused, not rebased. A rebase (carrying the equity distance across the wipe) is possible but duplicates risk logic in the script.
+- `--allow-open-positions` / `--allow-resting-venue-orders` keep `actual_notional` charged in the carried ledger until it is reconciled by hand.
+- ~~Existing chat memory is dropped on deploy~~ Decided (Sofien, 2026-12-15): `c10tgmemory001` clears it, see above.
+- Decided (Sofien, 2026-12-15): a fresh start purges open-trade chat threads too. There is no keep-active-trade-thread exception.
+- Journal-trade refs are checked by organization only; instruction refs by organization and owner.
+- The script's sanitize SQL and the app resolver implement the same rule separately (the script has no app imports).
+- `run_backend_focused.py` doesn't select `tests/test_fresh_start_purge*.py` on a change to `backend/scripts/fresh_start_purge.py` alone. The migration-named classification test does run on every schema change.
+- 8 pre-existing mypy errors in `telegram_conversation/` (outside the strict set) are untouched.
+- Open after the 2026-12-15 round: `organization_is_guest` without the model attribute calls the inspector once per quota block (rollback target only, negligible). `not_guest_organization` (worker scans) still needs the attribute; it isn't shipped in the rollback overlay, so the old package never calls it.
+- The merge keeps `telegram_conversation_state` as SANITIZE (this branch's approved design), not #709's interim PURGE. Flip it only on Sofien's word.
+
+#### Checks, 2026-12-15 (targeted, `Full-Backend: false`, throwaway PostgreSQL 16 on 127.0.0.1:55710, server TZ=UTC)
+
+`AT028_POSTGRES_URL`, `EXPERIMENT_TEST_POSTGRES_URL`, `BLOFIN_ACTIVITY_TEST_POSTGRES_URL` and `PR237_ROLLBACK_POSTGRES_URL` all point at the same throwaway DB. Run from `backend/`, one pytest process at a time:
+
+```sh
+uv run --no-sync pytest -o addopts= --timeout=300 --timeout-method=thread <24 files: 3 fresh_start_purge*, telegram_conversation* (4), telegram_trade_instructions* (10), telegram_update_replay, telegram_replay_migration, migration_safety, pr237_migration_aware_rollback, guest_sandbox_rollback_compat, guest_cleanup_trigger_exemption_postgres, agent_voice_hands_free, decision_judge>   # 738 passed, 0 skipped
+uv run --no-sync pytest -o addopts= tests/test_guest_demo.py tests/test_blofin_demo_snapshot_worker.py tests/test_guest_sandbox_rollback_compat.py   # 207 passed
+uv run --no-sync pytest -o addopts= <the other 17 tests/*migration*|*alembic* files>                                                                  # 64 passed
+uv run --no-sync ruff check <37 .py files changed vs origin/main> && uv run --no-sync ruff format --check <same>                                       # clean
+uv run --no-sync mypy                                                                                                                                 # no issues, 79 files
+```
+
+Red first: 2a 3 failed → pass; 2c the PR237 test failed with the `AttributeError` → pass, and the SQLite tests 2 failed → pass. 2b passed on the first run (the behaviour already existed); the KEEP mutant fails both 2b tests.
+
+
 ### PR #709: the 153 pre-existing full-backend failures on `main`
 
 Based on `main` `993198de`. The failures are listed in `main-failed.txt` and the run is `r5-full.log` (CI `backend-full`, postgres:16). All 153 reproduced locally: 153 failed, 231 passed across the 18 files. After the fix, the same 18 files give **384 passed, 0 failed**.
@@ -49,7 +125,7 @@ Local environment notes. These are not code issues, but they explain false failu
 #### Not done / next
 
 - I did not run the full 11k suite locally. CI `backend-full` is the gate (`Full-Backend: true` once it is green).
-- Latent, not fixed: in the PR237 rollback package, `organization_is_guest` would raise on the old `Organization` model, which has no `is_guest_sandbox` attribute. That happens only on the quota-block path, which the boot probe does not exercise. Decide whether that rollback package is still a supported target.
+- ~~Latent: `organization_is_guest` raises on the PR237 rollback package.~~ Fixed on PR #710 (`dcb46a62`); Sofien confirmed the rollback target is still supported.
 
 ### PR #706: judge follow-ups (pending)
 
@@ -141,6 +217,13 @@ uv run --no-sync mypy tests/test_langfuse_tracing.py  # no issues in 1 source fi
 ```
 
 From the repo root: `make eval-judge`: `Decision judge gate (replay): PASS`.
+
+The neighbouring files are every test file that imports or uses `experiment_fixtures`, `phase7_postgres`, `postgres_persistence`, `guest_sandbox_delete_guard`, `historical_immutability`, `security.guest`, `agent_voice`, `websocket_connect`, `blofin_sync_service`, `BloFinDemoManualMirror`, `fresh_start_purge` or `create_app(`, minus the 18 files above.
+
+Local environment notes. These are not code issues, but they explain false failures seen along the way:
+
+- The Postgres server timezone must be UTC, as in the CI container. With a CET server, 4 `agent_capture`/`agent_realtime_persistence` tests compare `+01:00` with `Z` and fail.
+- Never run two pytest processes against the same server: both use worker id `master`. One process's session cleanup drops `at_tpl_master_*` and can leave `alphatrade_test` dropped for the other.
 
 #### Not done / next
 

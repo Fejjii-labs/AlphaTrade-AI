@@ -10,6 +10,7 @@ from __future__ import annotations
 import signal
 import threading
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from types import FrameType
 from uuid import UUID, uuid4
 
@@ -57,6 +58,8 @@ from app.telegram_security.transport import TransportSendResult
 logger = structlog.get_logger("telegram_activation.runtime")
 
 _LEASE_TTL_SECONDS = 30
+# Replay-ledger age pruning runs at most this often (lease holder only).
+_PRUNE_EVERY = timedelta(hours=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +130,7 @@ class TelegramPaperRuntime:
         self._bot_id = bot_id.strip() or settings.telegram_bot_id.strip()
         self._startup_error = startup_error
         self._stop = threading.Event()
+        self._replay_pruned_at: datetime | None = None
         self._poll_seconds = float(settings.watcher_paper_poll_interval_seconds)
         # Long-poll inbound lane (docs/plans/2026-12-06-telegram-trade-instructions.md,
         # route R1). It polls only while the last cycle held the lease and saw no
@@ -297,6 +301,8 @@ class TelegramPaperRuntime:
             delivered, applied, rejected, last_error = self._projection_pass()
         elif self._posture == "enrollment":
             applied, rejected, last_error = self._enrollment_pass()
+        if held:
+            self._prune_replay_ledger(now)
         cycle = TelegramRuntimeCycle(
             posture=self._posture,
             delivered=delivered,
@@ -308,6 +314,23 @@ class TelegramPaperRuntime:
         )
         self._publish(cycle)
         return cycle
+
+    def _prune_replay_ledger(self, now: datetime) -> None:
+        """Lease-holder housekeeping, whatever the conversation flag says: drop replay
+        claims older than ``REPLAY_RETENTION`` (age only, bounded batch, at most hourly)."""
+
+        if self._replay_pruned_at is not None and now - self._replay_pruned_at < _PRUNE_EVERY:
+            return
+        self._replay_pruned_at = now
+        from app.telegram_trade_instructions.replay import DbReplayLedger, prune_replay_ledger
+
+        try:
+            removed = prune_replay_ledger(DbReplayLedger(self._session_factory), now=now)
+        except Exception:
+            logger.warning("telegram_replay_ledger_prune_failed", worker_id=self._worker_id)
+            return
+        if removed:
+            logger.info("telegram_replay_ledger_pruned", removed=removed)
 
     def _projection_pass(self) -> tuple[int, int, int, str]:
         assert self._controller is not None

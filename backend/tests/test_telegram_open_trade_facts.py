@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -29,7 +30,9 @@ from app.telegram_conversation.open_trade_facts import (
     read_open_trades,
     time_in_trade,
 )
-from app.telegram_conversation.snapshot import Snapshot
+from app.telegram_conversation.services import ConversationServices
+from app.telegram_conversation.snapshot import Snapshot, SnapshotBuilder
+from app.telegram_conversation.trade_refs import journal_trade
 from tests.test_dashboard_open_positions import _bot_trade, _exit, _feed
 from tests.test_demo_close_requests_api import ACCOUNT
 from tests.test_guest_demo import SOFIEN_ORG, SOFIEN_USER, Env, _make_env
@@ -58,12 +61,19 @@ def _only(env: Env) -> dict[str, Any]:
     return trade
 
 
-def _snapshot(trade: dict[str, Any]) -> Snapshot:
-    return Snapshot({"armed": [], "open_trades": [trade]})
+def _snapshot(env: Env) -> Snapshot:
+    services = Mock(spec=ConversationServices, coins=frozenset())
+    services.open_views.return_value = []
+    services.reference_price.return_value = None
+    return SnapshotBuilder(
+        services=services,
+        clock=lambda: NOW,
+        positions=lambda: _read(env),
+    ).build(set())
 
 
-def _grounded_reply_is_rejected(reply: str, trade: dict[str, Any]) -> bool:
-    return ungrounded_numbers(reply, json.dumps(_snapshot(trade).data), "")
+def _grounded_reply_is_rejected(reply: str, snapshot: Snapshot) -> bool:
+    return ungrounded_numbers(reply, json.dumps(snapshot.data), "")
 
 
 # ------------------------------------------------------------------ the new fields
@@ -296,17 +306,20 @@ def test_summary_line_carries_pnl_and_r_or_the_reason() -> None:
 def test_a_reply_quoting_the_live_pnl_and_r_passes_the_grounding_check(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    command_id, _ = _bot_trade(env)
+    command_id, trade_id = _bot_trade(env)
     fill = {"event_kind": "fill", "fill_kind": "target"}
     _exit(env, command_id, "f1", 30, **fill, leg_order=1, quantity=D("0.3"), price=D("110"))
     _feed(monkeypatch, "104")
-    trade = _only(env)
+    snapshot = _snapshot(env)
+    [trade] = snapshot.data["open_trades"]
+    assert snapshot.refs == (journal_trade(trade_id),)
+    assert str(trade_id) not in json.dumps(snapshot.data)
     for reply in (
         "Yes, your SOL long is winning: up $2.80, which is 0.56R, 4.00% above your entry.",
         "SOL is at 104 and the trade is +2.80 (+0.56R). TP1 is filled and 0.7 is still open.",
         f"It has been open {trade['time_in_trade']}; the stop is at 95.",
     ):
-        assert not _grounded_reply_is_rejected(reply, trade), reply
+        assert not _grounded_reply_is_rejected(reply, snapshot), reply
 
 
 def test_a_reply_with_an_invented_pnl_fails_the_grounding_check(
@@ -314,14 +327,16 @@ def test_a_reply_with_an_invented_pnl_fails_the_grounding_check(
 ) -> None:
     _bot_trade(env)
     _feed(monkeypatch, "104")
-    trade = _only(env)
+    snapshot = _snapshot(env)
+    [trade] = snapshot.data["open_trades"]
     assert trade["unrealized_pnl_usd"] == "+4.00"
-    assert _grounded_reply_is_rejected("Your SOL trade is up $945.12 right now.", trade)
-    assert _grounded_reply_is_rejected("You are at +1.50R on SOL.", trade)
-    assert not _grounded_reply_is_rejected("Your SOL trade is up $4.00 (0.80R).", trade)
+    assert _grounded_reply_is_rejected("Your SOL trade is up $945.12 right now.", snapshot)
+    assert _grounded_reply_is_rejected("You are at +1.50R on SOL.", snapshot)
+    assert not _grounded_reply_is_rejected("Your SOL trade is up $4.00 (0.80R).", snapshot)
 
 
 def test_unsigned_and_signed_pnl_quotes_both_match() -> None:
     trade = {"coin": "ETH", "unrealized_pnl_usd": "+945.12", "r_so_far": "-0.42"}
+    snapshot = Snapshot({"armed": [], "open_trades": [trade]})
     for reply in ("You're up 945.12", "P&L is +945.12", "down 0.42R", "-0.42R so far"):
-        assert not _grounded_reply_is_rejected(reply, trade), reply
+        assert not _grounded_reply_is_rejected(reply, snapshot), reply

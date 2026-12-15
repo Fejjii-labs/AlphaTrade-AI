@@ -409,7 +409,8 @@ def test_card_keeps_trades_and_alerts_in_their_own_limits_and_expires_stale_rows
     for i in range(2):
         w.update += 1
         row_id = store.claim_update(
-            organization_id=w.org, user_id=w.user, bot_id="bot", update_id=5000 + i,
+            instruction_id=uuid4(), organization_id=w.org, user_id=w.user, bot_id="bot",
+            update_id=5000 + i,
             message_id="m", received_at=NOW - timedelta(days=1),
             raw_text=f"long ETH now sl {3100 + i}",
             parser="grammar",

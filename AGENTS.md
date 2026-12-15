@@ -57,6 +57,38 @@ The ids of those items are pinned in the baseline (`risk_fail_items`) and in
 Sofien's word removes one from the pin. The offline reference grader does not check
 `rationale_supported`; only a live run gives evidence on it.
 
+## Fresh-start purge (staging reset)
+
+`backend/scripts/fresh_start_purge.py` is the only sanctioned way to erase trade history on
+staging; its docstring is the runbook. Every table has exactly one disposition with a one-line
+reason: `PURGE` (truncated), `KEEP`, `CARRY` (risk state kept through a same-day reset: the
+demo risk ledger keeps today's realised loss, lock and equity-stop baseline) or `SANITIZE`
+(kept, cleaned in the same transaction: Telegram chat memory loses pending questions and turns
+citing erased trades). Chat threads of open trades are purged too: there is no
+keep-the-active-trade-thread exception, even under `--allow-open-positions` (Sofien,
+2026-12-15). A new table fails
+`backend/tests/test_fresh_start_purge_migration_classification.py` (focused CI, any migration
+change) until it is classified there.
+
+`--execute` refuses, each with its own loudly printed override, on: open positions
+(`--allow-open-positions`), live or resting venue orders the database shows
+(`--allow-resting-venue-orders`), a same-day paper loss/lock/breaker it cannot carry
+(`--allow-same-day-risk-reset`), and a running worker, Telegram runtime or other session of
+the database role, which includes the API (`--allow-running-processes`). Never run it against
+any database without Sofien's explicit OK in his own message; tests use the
+`purge_transaction` seam on a disposable Postgres only.
+
+Telegram chat memory is cleared on deploy: `c10tgmemory001` deletes every
+`telegram_conversation_state` row (upgrade and downgrade) after `c9tgreplay001` has copied the
+legacy replay window into the ledger (Sofien, 2026-12-15).
+
+Owner Telegram updates are claimed once in `telegram_update_replay_ledger` (KEEP, age-pruned
+after 7 days) before any reply, model call or order, on both the conversational and the legacy
+path. The instruction table also keeps `uq_telegram_trade_instructions_update` on
+`(bot_id, telegram_update_id)` so a replay cannot create another instruction while the original
+row still exists after ledger pruning (Sofien, 2026-12-15).
+Chat-memory turns carry typed server-side `trade_ids`; never take ids from model output.
+
 ## Agent Reports
 
 After completing ANY task, prompt, or investigation — including a stop for

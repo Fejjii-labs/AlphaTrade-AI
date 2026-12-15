@@ -68,14 +68,47 @@ in the conversation is replaced by the plain facts.
 
 ## Conversation state
 
-`telegram_conversation_state` (one row per bot and chat, additive migration
-`c6tgconversation001`): the last 10 turns, one pending clarification (the intent, the
-arguments understood so far, the owner's words they came from, expiring after 15
-minutes) and a window of the last 200 update ids handled, so a re-delivered update is
-a no-op even when ids arrive out of order. A pending question is dropped when the owner
-starts a new request (a different side or coin), on any turn that is not an answer to
-it, or when it expires; it counts only while it is the bot's last message. "1467" as a reply completes the pending trade because the
+`telegram_conversation_state` (one row per bot and chat, migrations
+`c6tgconversation001` and `c10tgmemory001`): the last 10 turns, one pending
+clarification (the intent, the arguments understood so far, the owner's words they came
+from, expiring after 15 minutes), the owner (`user_id`) and a revision (`version`). A
+pending question is dropped when the owner starts a new request (a different side or
+coin), on any turn that is not an answer to it, or when it expires; it counts only while
+it is the bot's last message. "1467" as a reply completes the pending trade because the
 brain gets the pending question and the earlier words are still valid grounding.
+
+Deploy: `c10tgmemory001` **clears** every existing row (turns, pending, legacy replay
+window) instead of migrating it; owner decision, Sofien 2026-12-15. Legacy rows have no
+owner and no `trade_ids`, so they could never be shown anyway. `c9tgreplay001` runs first
+and copies the legacy replay window into the ledger. The downgrade clears the rows as well
+before dropping `version` and `user_id`.
+
+Replays: every owner update, on the conversational and the legacy instruction path, is
+first claimed in `telegram_update_replay_ledger` (`c9tgreplay001`; key bot, chat, update
+id; insert-only; `INSERT ... ON CONFLICT DO NOTHING`). A duplicate gets no reply, no model
+call and no action. The claim reserves the instruction id an instruction row for that
+update must use. The ledger survives the fresh-start purge and is pruned by age only
+(claims older than 7 days, by the Telegram runtime lease holder, whatever the
+conversation flag says). The old `recent_update_ids` window is no longer read.
+The instruction table retains `uq_telegram_trade_instructions_update` on
+`(bot_id, telegram_update_id)`. If a replay reaches the instruction insert while its
+original row still exists, including after ledger pruning, the handler skips the reply
+and trade action.
+
+Concurrent saves: a save appends only the turns of its own update to the stored tail,
+under a row lock, and bumps the revision; a save from a stale load keeps its turns but
+clears pending. A message that answers a pending question by acting consumes it
+atomically first, so two messages can never both act on one question (the second is
+asked to restate).
+
+Trade references: each turn stores `trade_ids`, typed server ids
+(`{"kind": "journal_trade" | "telegram_instruction", "id": ...}`) from instruction rows,
+snapshot facts and trade-control results, never from model output; `[]` marks an
+independent turn. On every read, a turn whose references no longer exist in the owner's
+organization (instructions: and owner), or a legacy turn without `trade_ids`, is left
+out. A chat re-linked to another user starts with an empty memory. The fresh-start
+purge sanitizes this table in the same transaction (pending cleared, legacy and
+erased-trade turns dropped), see `backend/scripts/fresh_start_purge.py`.
 
 ## Snapshot
 
