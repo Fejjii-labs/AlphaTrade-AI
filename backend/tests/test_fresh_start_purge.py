@@ -343,7 +343,9 @@ DEMO_HOST = "https://demo-trading-openapi.blofin.com"
 
 
 def _venue(**counts: int):  # type: ignore[no-untyped-def]
-    return purge.VenueState(**{"open_orders": 0, "algo_orders": 0, "tpsl_orders": 0, **counts})
+    return purge.VenueState(
+        **{"open_orders": 0, "algo_orders": 0, "tpsl_orders": 0, "positions": 0, **counts}
+    )
 
 
 def test_venue_state_refuses_unless_allowed() -> None:
@@ -530,9 +532,9 @@ def test_every_liveness_signal_has_a_window_derived_from_its_writer() -> None:
     assert labels == set(purge.LIVENESS_WINDOWS)
     for label, (seconds, writer) in purge.LIVENESS_WINDOWS.items():
         assert seconds > 0 and writer, label
-        assert (
-            f"{seconds} seconds" in dict((lb, sql) for lb, _, sql in purge.LIVENESS_CHECKS)[label]
-        ), label
+        assert f"{seconds} seconds" in {lb: sql for lb, _, sql in purge.LIVENESS_CHECKS}[label], (
+            label
+        )
 
 
 def test_liveness_windows_cover_the_slowest_configurable_writer() -> None:
@@ -541,7 +543,7 @@ def test_liveness_windows_cover_the_slowest_configurable_writer() -> None:
     from app.workers.paper_worker import _FAILURE_BACKOFF_MAX_MULTIPLIER
 
     loop = _le("watcher_paper_poll_interval_seconds") * _FAILURE_BACKOFF_MAX_MULTIPLIER
-    assert purge.SUPERVISED_LOOP_WINDOW_SECONDS > loop
+    assert loop < purge.SUPERVISED_LOOP_WINDOW_SECONDS
     for label in (
         "trading worker / exit monitor / watcher heartbeat",
         "Telegram runtime lease or heartbeat",

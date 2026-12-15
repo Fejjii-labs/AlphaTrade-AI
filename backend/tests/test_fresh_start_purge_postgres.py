@@ -906,7 +906,7 @@ def _other_role_url(world: World) -> str:
             conn.execute(text("DROP ROLE IF EXISTS fsp_other_role"))
             conn.execute(text("CREATE ROLE fsp_other_role LOGIN PASSWORD 'fsp-other'"))
             conn.commit()
-        except Exception as exc:  # noqa: BLE001 - needs CREATEROLE on the disposable server
+        except Exception as exc:
             pytest.skip(f"cannot create a second role on the test server: {type(exc).__name__}")
     return (
         make_url(str(world.engine.url.render_as_string(hide_password=False)))

@@ -68,8 +68,10 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from decimal import Decimal
 from typing import Any
 
 URL_ENV = "ALPHATRADE_STAGING_PG_URL"
@@ -650,6 +652,127 @@ def resting_order_errors(counts: Mapping[str, int], *, allow: bool) -> list[str]
     ]
 
 
+# ---------------------------------------------------------------- BloFin demo venue (C2)
+
+# The database cannot see everything resting on BloFin demo (stop, OCO and TP/SL algo
+# orders are not stored as rows), so ``--execute`` also asks the venue, read-only, through
+# the app's GET-only ``BloFinReadOnlyClient`` (demo host asserted on every request; it has
+# no order, cancel or live capability). Anything resting there refuses unless
+# ``--allow-resting-venue-orders``. If the venue cannot be asked (no credentials, live or
+# missing host, an error, a timeout, a possibly truncated page) the purge FAILS CLOSED;
+# only ``--skip-venue-check`` (printed as a banner, receipted) proceeds without it.
+VENUE_TIMEOUT_SECONDS = 60
+VENUE_POSITIONS_PATH = "/api/v1/account/positions"
+VENUE_PENDING_PATHS: dict[str, str] = {
+    "open_orders": "/api/v1/trade/orders-pending",
+    "algo_orders": "/api/v1/trade/orders-algo-pending",
+    "tpsl_orders": "/api/v1/trade/orders-tpsl-pending",
+}
+_VENUE_PARAMS: dict[str, dict[str, str]] = {
+    "open_orders": {"limit": "100"},
+    "algo_orders": {"orderType": "trigger", "limit": "100"},
+    "tpsl_orders": {"limit": "100"},
+}
+
+
+@dataclass(frozen=True)
+class VenueState:
+    """What BloFin demo shows right now (non-flat positions, every resting order kind)."""
+
+    open_orders: int
+    algo_orders: int
+    tpsl_orders: int
+    positions: int
+
+    def counts(self) -> dict[str, int]:
+        return asdict(self)
+
+
+VenueReader = Callable[[], VenueState]
+
+SKIP_VENUE_CHECK_BANNER = (
+    "!!! --skip-venue-check: BloFin demo was NOT asked for open orders, algo/TP-SL orders "
+    "or positions. Anything resting there survives the wipe with no database record; "
+    "check BloFin demo by hand. !!!"
+)
+_VENUE_FIX = (
+    "fix the BloFin demo read-only credentials (BLOFIN_READONLY_API_*, "
+    "BLOFIN_DEMO_REST_BASE_URL) or the network and retry, or check BloFin demo by hand "
+    "and pass --skip-venue-check"
+)
+
+
+def query_venue(
+    reader: VenueReader | None, *, timeout_seconds: float = VENUE_TIMEOUT_SECONDS
+) -> tuple[VenueState | None, str]:
+    """``(state, "")`` or ``(None, refusal)``. Never raises; never echoes the exception text
+    (client errors can carry hosts or key material)."""
+
+    if reader is None:
+        return None, f"BloFin demo could not be queried (no venue reader); {_VENUE_FIX}"
+    box: dict[str, Any] = {}
+
+    def call() -> None:
+        try:
+            box["state"] = reader()
+        except BaseException as exc:  # reported by type only
+            box["error"] = type(exc).__name__
+
+    worker = threading.Thread(target=call, name="fresh-start-venue-check", daemon=True)
+    worker.start()
+    worker.join(timeout_seconds)
+    if worker.is_alive():
+        return None, (
+            f"BloFin demo could not be queried (timed out after {timeout_seconds:g}s); "
+            + _VENUE_FIX
+        )
+    if "error" in box:
+        return None, f"BloFin demo could not be queried ({box['error']}); {_VENUE_FIX}"
+    state = box.get("state")
+    if not isinstance(state, VenueState):
+        return None, f"BloFin demo could not be queried (unexpected answer); {_VENUE_FIX}"
+    return state, ""
+
+
+def venue_errors(state: VenueState, *, allow: bool) -> list[str]:
+    if allow:
+        return []
+    return [
+        f"BloFin demo shows {n} {kind.replace('_', ' ')}; cancel or close them on BloFin "
+        "demo, or pass --allow-resting-venue-orders"
+        for kind, n in state.counts().items()
+        if n
+    ]
+
+
+def blofin_demo_venue_state(*, settings: Any = None, transport: Any = None) -> VenueState:
+    """Read BloFin demo with the app's GET-only demo client. Raises when it cannot prove
+    the account state (the caller fails closed)."""
+
+    from app.core.blofin_readonly_access import get_readonly_client
+    from app.core.config import Settings
+    from app.providers.exchange.governed_blofin import demo_account_rows
+
+    client = get_readonly_client(
+        settings if settings is not None else Settings(),
+        transport=transport,
+        activity_history=True,  # the dedicated read-only key, without the sync flag
+    )
+
+    def rows(path: str, params: dict[str, str] | None = None) -> list[dict[str, Any]]:
+        # A full (100-row) or malformed page cannot prove absence: it raises.
+        return demo_account_rows(client.request("GET", path, params=params, signed=True))
+
+    positions = sum(
+        1 for row in rows(VENUE_POSITIONS_PATH) if Decimal(str(row.get("positions"))) != 0
+    )
+    pending = {
+        kind: len(rows(path, dict(_VENUE_PARAMS[kind])))
+        for kind, path in VENUE_PENDING_PATHS.items()
+    }
+    return VenueState(positions=positions, **pending)
+
+
 # ---------------------------------------------------------------- outbound queues
 
 # Every durable queue that can still deliver a Telegram alert or notification about a
@@ -883,6 +1006,7 @@ class PurgeOptions:
     allow_resting_venue_orders: bool = False
     allow_same_day_risk_reset: bool = False
     allow_running_processes: bool = False
+    skip_venue_check: bool = False
 
 
 @dataclass
@@ -902,15 +1026,37 @@ def _scalar(conn: Any, sql: str) -> int:
 
 
 def purge_transaction(
-    conn: Any, options: PurgeOptions, *, out: Callable[[str], None] = print
+    conn: Any,
+    options: PurgeOptions,
+    *,
+    out: Callable[[str], None] = print,
+    venue_reader: VenueReader | None = None,
 ) -> PurgeOutcome:
     """The whole reset on one open connection, inside one transaction it begins and ends.
 
     Commits only with ``options.execute`` and when every guard and check passes; otherwise
-    rolls back. Tests call this against a disposable database; ``run`` calls it against
-    staging after the host guard.
+    rolls back. Tests call this against a disposable database with a fake ``venue_reader``;
+    ``run`` calls it against staging after the host guard with the BloFin demo reader.
+    Without a reader, ``--execute`` refuses unless ``--skip-venue-check``.
     """
     from sqlalchemy import text
+
+    # Ask the venue before any lock is taken: a slow venue must not hold staging locks.
+    venue_state: VenueState | None = None
+    venue_error = ""
+    if options.skip_venue_check:
+        out("BloFin demo venue: NOT QUERIED (--skip-venue-check)")
+    elif options.execute or venue_reader is not None:
+        venue_state, venue_error = query_venue(venue_reader)
+        out(
+            "BloFin demo venue: "
+            + (
+                " ".join(f"{k}={n}" for k, n in venue_state.counts().items())
+                if venue_state is not None
+                else f"NOT QUERIED: {venue_error}"
+            )
+            + (_OVERRIDE_ORDERS if options.allow_resting_venue_orders else "")
+        )
 
     with conn.begin() as tx:
         out(f"database={conn.execute(text('SELECT current_database()')).scalar_one()}")
@@ -931,6 +1077,7 @@ def purge_transaction(
         flagged = bool(_scalar(conn, GUEST_FLAG_SQL))
         scope: bool | None = False if flagged else None
         guards: dict[str, dict[str, int]] = {}
+        guards["venue"] = venue_state.counts() if venue_state is not None else {}
 
         def open_rows(guest: bool | None) -> dict[str, int]:
             return {
@@ -1016,6 +1163,11 @@ def purge_transaction(
         errors += same_day_risk_errors(risk_counts, allow=options.allow_same_day_risk_reset)
         errors += resting_order_errors(order_counts, allow=options.allow_resting_venue_orders)
         errors += liveness_errors(liveness, allow=options.allow_running_processes)
+        if not options.skip_venue_check:
+            if venue_state is None:
+                errors.append(venue_error)  # fail closed; --allow-resting-venue-orders can't
+            else:
+                errors += venue_errors(venue_state, allow=options.allow_resting_venue_orders)
         if errors:
             for e in errors:
                 out(f"REFUSED: {e}")
@@ -1025,15 +1177,24 @@ def purge_transaction(
             out(SAME_DAY_RESET_BANNER)
         if options.allow_running_processes and any(liveness.values()):
             out(RUNNING_PROCESSES_BANNER)
+        if options.skip_venue_check:
+            out(SKIP_VENUE_CHECK_BANNER)
         conn.execute(text(truncate_sql(purge)))
-        exposure_clear = not any(open_counts.values()) and not any(order_counts.values())
+        # Unknown venue state (skipped) is not "clear": keep the exposure charged.
+        exposure_clear = (
+            not any(open_counts.values())
+            and not any(order_counts.values())
+            and venue_state is not None
+            and not any(venue_state.counts().values())
+        )
         if "account_risk_accounting_states" in rewrite:
             for sql in carry_sql(release_actual_exposure=exposure_clear):
                 conn.execute(text(sql))
             if not exposure_clear:
                 out(
-                    "WARNING: open positions or resting orders were overridden; the demo ledger "
-                    "keeps their exposure charged (actual_notional) until reconciled by hand"
+                    "WARNING: open positions or resting orders were overridden (or the venue was "
+                    "not checked); the demo ledger keeps their exposure charged "
+                    "(actual_notional) until reconciled by hand"
                 )
         for table, sql in SANITIZE_SQL.items():
             if table in rewrite:
@@ -1086,7 +1247,7 @@ def run(options: PurgeOptions) -> int:
         pg_options += " -c default_transaction_read_only=on"
     engine = create_engine(url, connect_args={"options": pg_options}, pool_pre_ping=False)
     with engine.connect() as conn:
-        return purge_transaction(conn, options).code
+        return purge_transaction(conn, options, venue_reader=blofin_demo_venue_state).code
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1115,6 +1276,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="with --execute, run while a worker/runtime/API looks alive (printed loudly)",
     )
+    parser.add_argument(
+        "--skip-venue-check",
+        action="store_true",
+        help="with --execute, do not ask BloFin demo for resting orders/positions (loud; "
+        "only when it cannot be queried and you checked it by hand)",
+    )
     args = parser.parse_args(argv)
     if args.execute and args.confirm != CONFIRM_TOKEN:
         print(f"REFUSED: --execute requires --confirm {CONFIRM_TOKEN}")
@@ -1125,11 +1292,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         allow_same_day_risk_reset=args.allow_same_day_risk_reset,
         allow_resting_venue_orders=args.allow_resting_venue_orders,
         allow_running_processes=args.allow_running_processes,
+        skip_venue_check=args.skip_venue_check,
     )
     if options.allow_same_day_risk_reset:
         print(SAME_DAY_RESET_BANNER)
     if options.allow_running_processes:
         print(RUNNING_PROCESSES_BANNER)
+    if options.skip_venue_check:
+        print(SKIP_VENUE_CHECK_BANNER)
     try:
         return run(options)
     except PurgeRefusedError as exc:

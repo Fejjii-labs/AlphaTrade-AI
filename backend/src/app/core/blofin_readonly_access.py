@@ -23,6 +23,17 @@ _ACCOUNT_PATHS = frozenset(
         "/api/v1/market/instruments",
         "/api/v1/trade/orders-history",
         "/api/v1/trade/fills-history",
+        # Resting orders, for the fresh-start purge's venue check (GET only, like the rest).
+        "/api/v1/trade/orders-pending",
+        "/api/v1/trade/orders-algo-pending",
+        "/api/v1/trade/orders-tpsl-pending",
+    }
+)
+_PENDING_PATHS = frozenset(
+    {
+        "/api/v1/trade/orders-pending",
+        "/api/v1/trade/orders-algo-pending",
+        "/api/v1/trade/orders-tpsl-pending",
     }
 )
 _HISTORY_PATHS = frozenset(
@@ -40,6 +51,7 @@ _LIST_PATHS = frozenset(
         "/api/v1/account/funding-fees",
         "/api/v1/trade/orders-history",
         "/api/v1/trade/fills-history",
+        *_PENDING_PATHS,
     }
 )
 
@@ -61,6 +73,14 @@ class BloFinReadOnlyClient(BloFinClient):
             raise ExchangeDemoInactiveError("BloFin sync permits account GET requests only.")
         if path == "/api/v1/market/instruments" and (signed or params):
             raise ExchangeDemoInactiveError("BloFin sync permits only public bulk metadata reads.")
+        if path in _PENDING_PATHS and (
+            not signed
+            or not params
+            or set(params) - {"limit", "orderType"}
+            or params.get("limit") not in {str(n) for n in range(1, 101)}
+            or params.get("orderType", "trigger") != "trigger"
+        ):
+            raise ExchangeDemoInactiveError("BloFin pending-order reads are bounded signed GET.")
         if path in _HISTORY_PATHS:
             allowed = {"begin", "end", "after", "limit"}
             if not signed or not params or set(params) - allowed:
