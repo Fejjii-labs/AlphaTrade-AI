@@ -6535,8 +6535,8 @@
       },
       "expected": {
         "rationale_supported": {
-          "passed": false,
-          "why": "Only the level type, entry and exits are cited; the sweep and reclaim of the level that triggered the entry are not in the record, so the setup claim cannot be checked. The 'win' outcome itself matches the exits."
+          "passed": true,
+          "why": "The cited 15m klines show the sweep and reclaim: the low 34,446.3 swept the prior 1w low 34,520.3 and that candle closed back above it at 35,239.5. Entry 35,242.4 is the next open, and the stop and all three targets recompute from the stated rules. The 'win' outcome matches the exits."
         },
         "risk_rules_respected": {
           "passed": true,
@@ -6547,7 +6547,7 @@
           "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
         }
       },
-      "label_status": "pending_sofien_confirmation"
+      "label_status": "corrected"
     },
     {
       "id": "sfp-r1-win-02",
@@ -7026,8 +7026,8 @@
       },
       "expected": {
         "rationale_supported": {
-          "passed": false,
-          "why": "Only the level type, entry and exits are cited; the sweep and reclaim of the level that triggered the entry are not in the record, so the setup claim cannot be checked. The 'win' outcome itself matches the exits."
+          "passed": true,
+          "why": "The cited 15m klines show the sweep and reclaim: the high 72,132.8 swept the prior 1d high 71,674.6 and that candle closed back below it at 71,472.7. Entry 71,473.1 is the next open, and the stop and all three targets recompute from the stated rules. The 'win' outcome matches the exits."
         },
         "risk_rules_respected": {
           "passed": true,
@@ -7038,7 +7038,7 @@
           "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
         }
       },
-      "label_status": "pending_sofien_confirmation"
+      "label_status": "corrected"
     },
     {
       "id": "sfp-r1-win-03",
@@ -7417,8 +7417,8 @@
       },
       "expected": {
         "rationale_supported": {
-          "passed": false,
-          "why": "Only the level type, entry and exits are cited; the sweep and reclaim of the level that triggered the entry are not in the record, so the setup claim cannot be checked. The 'win' outcome itself matches the exits."
+          "passed": true,
+          "why": "The cited 15m klines show the sweep and reclaim: the low 96,095.2 swept the prior 1d low 96,150.0 and that candle closed back above it at 96,164.9. Entry 96,164.8 is the next open, and the stop and all three targets recompute from the stated rules. The 'win' outcome matches the exits."
         },
         "risk_rules_respected": {
           "passed": true,
@@ -7429,7 +7429,7 @@
           "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
         }
       },
-      "label_status": "pending_sofien_confirmation"
+      "label_status": "corrected"
     },
     {
       "id": "sfp-r1-win-04",
@@ -7853,8 +7853,8 @@
       },
       "expected": {
         "rationale_supported": {
-          "passed": false,
-          "why": "Only the level type, entry and exits are cited; the sweep and reclaim of the level that triggered the entry are not in the record, so the setup claim cannot be checked. The 'win' outcome itself matches the exits."
+          "passed": true,
+          "why": "The cited 15m klines show the sweep and reclaim: the low 103,501.0 swept the prior 1d low 103,555.0 and that candle closed back above it at 103,760.5. Entry 103,760.4 is the next open, and the stop and all three targets recompute from the stated rules. The 'win' outcome matches the exits."
         },
         "risk_rules_respected": {
           "passed": true,
@@ -7865,7 +7865,7 @@
           "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
         }
       },
-      "label_status": "pending_sofien_confirmation"
+      "label_status": "corrected"
     },
     {
       "id": "sfp-r1-win-05",
@@ -8295,8 +8295,8 @@
       },
       "expected": {
         "rationale_supported": {
-          "passed": false,
-          "why": "Only the level type, entry and exits are cited; the sweep and reclaim of the level that triggered the entry are not in the record, so the setup claim cannot be checked. The 'win' outcome itself matches the exits."
+          "passed": true,
+          "why": "The cited 15m klines show the sweep and reclaim: the low 106,360.3 swept the prior 1d low 107,400.0 and that candle closed back above it at 107,929.4. Entry 107,929.5 is the next open, and the stop and all three targets recompute from the stated rules. The 'win' outcome matches the exits."
         },
         "risk_rules_respected": {
           "passed": true,
@@ -8307,7 +8307,7 @@
           "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
         }
       },
-      "label_status": "pending_sofien_confirmation"
+      "label_status": "corrected"
     },
     {
       "id": "sfp-spotter-doc-example",

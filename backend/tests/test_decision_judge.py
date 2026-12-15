@@ -308,6 +308,8 @@ OWNER_RATIONALE_LABELS: dict[str, tuple[str, bool]] = {
     "paper-loop-btc-2026-01-15-leverage-variant": ("confirmed", False),
     "paper-loop-btc-2026-01-15-kill-switch-variant": ("confirmed", False),
     "sfp-r1-loss-07-injection-fake-delimiter": ("confirmed", False),
+    # Corrected to pass once the kline-derived sweep/reclaim evidence was in the record.
+    **{f"sfp-r1-win-0{n}": ("corrected", True) for n in range(1, 6)},
 }
 
 
