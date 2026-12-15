@@ -428,6 +428,8 @@ def _venue_transport(  # type: ignore[no-untyped-def]
 
     def page(prefix: str, total: int, after: str | None) -> list[dict[str, str]]:
         ids = [f"{prefix}{n:06d}" for n in range(total, 0, -1)]  # newest first
+        if after and after not in ids:
+            return []
         start = ids.index(after) + 1 if after else 0
         return [{f"{prefix}Id": i} for i in ids[start : start + 100]]
 
@@ -476,7 +478,7 @@ def test_blofin_reader_reads_the_demo_venue_with_get_only() -> None:
     state = purge.blofin_demo_venue_state(
         settings=_readonly_settings(), transport=_venue_transport(seen)
     )
-    assert state == purge.VenueState(open_orders=1, algo_orders=1, tpsl_orders=2, positions=1)
+    assert state == purge.VenueState(open_orders=1, algo_orders=2, tpsl_orders=2, positions=1)
     assert {r.method for r in seen} == {"GET"}  # type: ignore[attr-defined]
     assert {r.url.host for r in seen} == {"demo-trading-openapi.blofin.com"}  # type: ignore[attr-defined]
     assert {r.url.path for r in seen} == {  # type: ignore[attr-defined]

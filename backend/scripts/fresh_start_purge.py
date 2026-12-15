@@ -34,8 +34,11 @@ empty afterwards, or a sanitize check fails.
 - resting orders, algo/TP-SL orders or positions on BloFin demo itself, read with the
   app's GET-only demo client before any lock (``BLOFIN_READONLY_API_*`` and
   ``BLOFIN_DEMO_REST_BASE_URL`` in the environment): ``--allow-resting-venue-orders``. If
-  BloFin demo cannot be read (no credentials, error, timeout), it FAILS CLOSED; only
-  ``--skip-venue-check`` (banner) proceeds, after checking BloFin demo by hand;
+  BloFin demo cannot be read (no credentials, HTTP error, nonzero BloFin code, timeout,
+  more than ``VENUE_MAX_PAGES`` pages), it FAILS CLOSED. ``--skip-venue-check`` (banner,
+  receipted) proceeds only when the read was attempted in the same run and FAILED, with
+  ``--manual-venue-check CHECKED-BLOFIN-DEMO-BY-HAND`` and ``--skip-venue-reason``; a
+  venue that answered is never skipped;
 - a same-day loss, daily lock, tripped equity stop or open breaker window that the
   purge cannot carry (paper ``risk_policy_breaker_*`` and ``daily_risk_states`` are
   recomputed from the wiped trade tables; a losing close in ``positions`` /
@@ -51,9 +54,11 @@ empty afterwards, or a sanitize check fails.
   up to 9 h for the supervised loop): a just-stopped worker still refuses until its
   window passes, so verify it is stopped and override.
 
-A reset that commits under any override flag writes one ``audit_logs`` row (KEEP; action
-``FRESH_START_PURGE_OVERRIDE``, metadata: the flags and every guard count) in the same
-transaction and prints ``OVERRIDE RECEIPT: audit_logs id=...``. Refused runs leave none.
+``--execute`` requires ``--operator <name>``. A reset that commits under any override flag
+writes one ``audit_logs`` row (KEEP; action ``FRESH_START_PURGE_OVERRIDE``, metadata: the
+flags, every guard count, the operator and OS user, and for a skip the reason, the failed
+read's error and timestamp) in the same transaction and prints ``OVERRIDE RECEIPT:
+audit_logs id=...``. Refused runs leave none.
 
 Guest demo sandboxes hold sample rows only: they never block the purge.
 
@@ -72,8 +77,11 @@ connection-level seam the tests use against a disposable database.
 
     uv run python scripts/fresh_start_purge.py                 # dry-run
     uv run python scripts/fresh_start_purge.py --execute --confirm FRESH-START-2026-11-22
+        --operator <name>
         [--allow-open-positions] [--allow-resting-venue-orders]
-        [--allow-same-day-risk-reset] [--allow-running-processes] [--skip-venue-check]
+        [--allow-same-day-risk-reset] [--allow-running-processes]
+        [--skip-venue-check --manual-venue-check CHECKED-BLOFIN-DEMO-BY-HAND
+         --skip-venue-reason "<why the read failed; what the manual check showed>"]
 """
 
 from __future__ import annotations
@@ -86,6 +94,7 @@ import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -769,8 +778,9 @@ def resting_order_errors(counts: Mapping[str, int], *, allow: bool) -> list[str]
 # the app's GET-only ``BloFinReadOnlyClient`` (demo host asserted on every request; it has
 # no order, cancel or live capability). Anything resting there refuses unless
 # ``--allow-resting-venue-orders``. If the venue cannot be asked (no credentials, live or
-# missing host, an error, a timeout, a possibly truncated page) the purge FAILS CLOSED;
-# only ``--skip-venue-check`` (printed as a banner, receipted) proceeds without it.
+# missing host, an HTTP error or nonzero BloFin code, a timeout, the page cap) the purge
+# FAILS CLOSED; only ``--skip-venue-check`` proceeds without it, and only after that read
+# failed in the same run, with the manual-check confirmation and a reason (receipted).
 VENUE_TIMEOUT_SECONDS = 60
 VENUE_POSITIONS_PATH = "/api/v1/account/positions"
 VENUE_PENDING_PATHS: dict[str, str] = {
@@ -778,11 +788,20 @@ VENUE_PENDING_PATHS: dict[str, str] = {
     "algo_orders": "/api/v1/trade/orders-algo-pending",
     "tpsl_orders": "/api/v1/trade/orders-tpsl-pending",
 }
-_VENUE_PARAMS: dict[str, dict[str, str]] = {
-    "open_orders": {"limit": "100"},
-    "algo_orders": {"orderType": "trigger", "limit": "100"},
-    "tpsl_orders": {"limit": "100"},
+# BloFin lists algo orders per ``orderType`` (docs.blofin.com, GET Active Algo Orders:
+# required, ``trigger`` or ``trailing_stop``); each kind is read. TP/SL has its own path.
+VENUE_ALGO_ORDER_TYPES: tuple[str, ...] = ("trigger", "trailing_stop")
+# kind -> (cursor field, one params set per read). Lists page with ``after`` = the last id
+# (newest first, at most 100 per page, BloFin's default is 20 so ``limit`` is always sent).
+_VENUE_READS: dict[str, tuple[str, tuple[dict[str, str], ...]]] = {
+    "open_orders": ("orderId", ({},)),
+    "algo_orders": ("algoId", tuple({"orderType": t} for t in VENUE_ALGO_ORDER_TYPES)),
+    "tpsl_orders": ("tpslId", ({},)),
 }
+# Hard page cap per read: more than this many resting rows cannot be proven complete, so
+# the read FAILS CLOSED instead of reading a truncated list as the whole account.
+VENUE_PAGE_SIZE = 100
+VENUE_MAX_PAGES = 10
 
 
 @dataclass(frozen=True)
@@ -801,14 +820,21 @@ class VenueState:
 VenueReader = Callable[[], VenueState]
 
 SKIP_VENUE_CHECK_BANNER = (
-    "!!! --skip-venue-check: BloFin demo was NOT asked for open orders, algo/TP-SL orders "
-    "or positions. Anything resting there survives the wipe with no database record; "
-    "check BloFin demo by hand. !!!"
+    "!!! --skip-venue-check: honoured only if the BloFin demo read FAILS in this run. Open "
+    "orders, algo/TP-SL orders and positions are then NOT verified by this script; the "
+    "operator confirmed a manual check of BloFin demo. Anything resting there survives the "
+    "wipe with no database record. !!!"
 )
+# ``--skip-venue-check`` needs ``--manual-venue-check`` with exactly this text and a
+# ``--skip-venue-reason``; both are written to the override receipt.
+MANUAL_VENUE_CHECK_TOKEN = "CHECKED-BLOFIN-DEMO-BY-HAND"
+_MAX_REASON = 200
+_MAX_OPERATOR = 80
 _VENUE_FIX = (
     "fix the BloFin demo read-only credentials (BLOFIN_READONLY_API_*, "
     "BLOFIN_DEMO_REST_BASE_URL) or the network and retry, or check BloFin demo by hand "
-    "and pass --skip-venue-check"
+    f"and pass --skip-venue-check --manual-venue-check {MANUAL_VENUE_CHECK_TOKEN} "
+    "--skip-venue-reason '...'"
 )
 
 
@@ -869,18 +895,89 @@ def blofin_demo_venue_state(*, settings: Any = None, transport: Any = None) -> V
         activity_history=True,  # the dedicated read-only key, without the sync flag
     )
 
-    def rows(path: str, params: dict[str, str] | None = None) -> list[dict[str, Any]]:
-        # A full (100-row) or malformed page cannot prove absence: it raises.
-        return demo_account_rows(client.request("GET", path, params=params, signed=True))
-
-    positions = sum(
-        1 for row in rows(VENUE_POSITIONS_PATH) if Decimal(str(row.get("positions"))) != 0
-    )
+    # ``/account/positions`` takes no cursor: 100 rows or more (or a malformed list) cannot
+    # prove completeness and raises.
+    position_rows = demo_account_rows(client.request("GET", VENUE_POSITIONS_PATH, signed=True))
+    positions = sum(1 for row in position_rows if Decimal(str(row.get("positions"))) != 0)
     pending = {
-        kind: len(rows(path, dict(_VENUE_PARAMS[kind])))
-        for kind, path in VENUE_PENDING_PATHS.items()
+        kind: sum(
+            len(venue_pages(client, VENUE_PENDING_PATHS[kind], cursor=cursor, params=params))
+            for params in reads
+        )
+        for kind, (cursor, reads) in _VENUE_READS.items()
     }
     return VenueState(positions=positions, **pending)
+
+
+def venue_pages(
+    client: Any, path: str, *, cursor: str, params: Mapping[str, str]
+) -> list[dict[str, Any]]:
+    """Every row of one BloFin demo list, page by page (``after`` = the last id).
+
+    A full page asks for the next one. A malformed page, a row without a usable cursor,
+    a repeated id or more than ``VENUE_MAX_PAGES`` pages raises: none of them proves the
+    account holds nothing more."""
+
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    query = {**params, "limit": str(VENUE_PAGE_SIZE)}
+    for _ in range(VENUE_MAX_PAGES):
+        page = client.request("GET", path, params=query, signed=True)
+        if (
+            not isinstance(page, list)
+            or len(page) > VENUE_PAGE_SIZE
+            or any(not isinstance(row, dict) for row in page)
+        ):
+            raise ValueError("BloFin demo page malformed")
+        for row in page:
+            key = row.get(cursor)
+            if not isinstance(key, str) or not key or key in seen:
+                raise ValueError("BloFin demo page cursor missing or repeated")
+            seen.add(key)
+            rows.append(row)
+        if len(page) < VENUE_PAGE_SIZE:
+            return rows
+        query = {**query, "after": page[-1][cursor]}
+    raise ValueError("BloFin demo page cap reached")
+
+
+def skip_option_errors(options: Any) -> list[str]:
+    """``--skip-venue-check`` needs the manual-check confirmation and a reason; neither
+    means anything without it."""
+
+    manual = options.manual_venue_check
+    reason = options.skip_venue_reason
+    if not options.skip_venue_check:
+        if manual or reason:
+            return [
+                "--manual-venue-check / --skip-venue-reason are only valid with --skip-venue-check"
+            ]
+        return []
+    errors = []
+    if manual != MANUAL_VENUE_CHECK_TOKEN:
+        errors.append(
+            f"--skip-venue-check requires --manual-venue-check {MANUAL_VENUE_CHECK_TOKEN} "
+            "(you checked BloFin demo by hand: no open orders, algo/TP-SL orders or positions)"
+        )
+    if not _clean_text(reason, _MAX_REASON):
+        errors.append(
+            f"--skip-venue-check requires --skip-venue-reason (printable, 1-{_MAX_REASON} "
+            "chars): why the read failed and what the manual check showed"
+        )
+    return errors
+
+
+def operator_errors(options: Any) -> list[str]:
+    if not options.execute or _clean_text(options.operator, _MAX_OPERATOR):
+        return []
+    return [
+        f"--execute requires --operator <name> (printable, 1-{_MAX_OPERATOR} chars): the "
+        "person running the reset, recorded in the override receipt"
+    ]
+
+
+def _clean_text(value: str, limit: int) -> bool:
+    return bool(value.strip()) and len(value) <= limit and value.isprintable()
 
 
 # ---------------------------------------------------------------- override receipts (C5)
@@ -908,11 +1005,21 @@ def overrides_used(options: Any) -> list[str]:
     return [flag for name, flag in OVERRIDE_FLAGS.items() if getattr(options, name)]
 
 
-def _operator() -> str:
+def _os_user() -> str:
     try:
-        return getpass.getuser()[:80]
+        return getpass.getuser()[:_MAX_OPERATOR]
     except Exception:  # no login name in this environment
         return "unknown"
+
+
+def receipt_identity(operator: str) -> dict[str, str]:
+    """Who ran it: the explicit ``--operator`` and the OS login (neither authenticated)."""
+    return {"operator": operator, "os_user": _os_user()}
+
+
+def receipt_actor(operator: str) -> str:
+    who = receipt_identity(operator)
+    return f"fresh_start_purge:{who['operator']} (os:{who['os_user']})"[:128]
 
 
 # ---------------------------------------------------------------- outbound queues
@@ -1149,6 +1256,9 @@ class PurgeOptions:
     allow_same_day_risk_reset: bool = False
     allow_running_processes: bool = False
     skip_venue_check: bool = False
+    operator: str = ""
+    manual_venue_check: str = ""
+    skip_venue_reason: str = ""
 
 
 @dataclass
@@ -1179,23 +1289,30 @@ def purge_transaction(
     Commits only with ``options.execute`` and when every guard and check passes; otherwise
     rolls back. Tests call this against a disposable database with a fake ``venue_reader``;
     ``run`` calls it against staging after the host guard with the BloFin demo reader.
-    Without a reader, ``--execute`` refuses unless ``--skip-venue-check``.
+    Without a reader, ``--execute`` refuses. ``--skip-venue-check`` is honoured only when
+    the reader was called in this run and failed (and the manual-check confirmation and a
+    reason are given); a venue that answered is never skipped.
     """
     from sqlalchemy import text
 
     # Ask the venue before any lock is taken: a slow venue must not hold staging locks.
+    # The read is attempted even under --skip-venue-check: the skip needs a failed read.
     venue_state: VenueState | None = None
     venue_error = ""
-    if options.skip_venue_check:
-        out("BloFin demo venue: NOT QUERIED (--skip-venue-check)")
-    elif options.execute or venue_reader is not None:
+    venue_read_at = ""
+    if options.execute or venue_reader is not None or options.skip_venue_check:
         venue_state, venue_error = query_venue(venue_reader)
+        venue_read_at = datetime.now(UTC).isoformat()
         out(
             "BloFin demo venue: "
             + (
                 " ".join(f"{k}={n}" for k, n in venue_state.counts().items())
                 if venue_state is not None
-                else f"NOT QUERIED: {venue_error}"
+                else (
+                    f"READ FAILED at {venue_read_at}: {venue_error}"
+                    if venue_reader is not None
+                    else f"NOT QUERIED: {venue_error}"
+                )
             )
             + (_OVERRIDE_ORDERS if options.allow_resting_venue_orders else "")
         )
@@ -1312,11 +1429,22 @@ def purge_transaction(
         errors += same_day_risk_errors(risk_counts, allow=options.allow_same_day_risk_reset)
         errors += resting_order_errors(order_counts, allow=options.allow_resting_venue_orders)
         errors += liveness_errors(liveness, allow=options.allow_running_processes)
-        if not options.skip_venue_check:
-            if venue_state is None:
-                errors.append(venue_error)  # fail closed; --allow-resting-venue-orders can't
-            else:
-                errors += venue_errors(venue_state, allow=options.allow_resting_venue_orders)
+        errors += operator_errors(options)
+        errors += skip_option_errors(options)
+        if venue_state is not None:
+            errors += venue_errors(venue_state, allow=options.allow_resting_venue_orders)
+            if options.skip_venue_check:
+                errors.append(
+                    "--skip-venue-check refused: BloFin demo was read successfully in this run, "
+                    "so it is not skipped; drop the flag and resolve what the venue shows"
+                )
+        elif not options.skip_venue_check:
+            errors.append(venue_error)  # fail closed; --allow-resting-venue-orders can't
+        elif venue_reader is None:
+            errors.append(
+                "--skip-venue-check refused: no BloFin demo read was attempted in this run; "
+                "the skip is only for a read that was tried and failed"
+            )
         overrides = overrides_used(options)
         if overrides and "audit_logs" not in keep:
             errors.append("audit_logs is missing: an override cannot be receipted")
@@ -1370,15 +1498,23 @@ def purge_transaction(
             return PurgeOutcome(3, problems, guards)
         receipt = None
         if overrides:
-            metadata = {
+            metadata: dict[str, Any] = {
                 "overrides": overrides,
                 "guards": guards,
-                "venue_checked": bool(venue_state),
+                "venue_checked": venue_state is not None,
+                **receipt_identity(options.operator),
             }
+            if options.skip_venue_check:
+                metadata["venue_skip"] = {
+                    "reason": options.skip_venue_reason,
+                    "failed_read_error": venue_error,
+                    "failed_read_at": venue_read_at,
+                    "manual_check_confirmation": options.manual_venue_check,
+                }
             receipt = conn.execute(
                 text(RECEIPT_SQL),
                 {
-                    "actor": f"fresh_start_purge:{_operator()}",
+                    "actor": receipt_actor(options.operator),
                     "action": RECEIPT_ACTION,
                     "resource_id": CONFIRM_TOKEN,
                     "metadata": json.dumps(metadata, sort_keys=True),
@@ -1452,8 +1588,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--skip-venue-check",
         action="store_true",
-        help="with --execute, do not ask BloFin demo for resting orders/positions (loud; "
-        "only when it cannot be queried and you checked it by hand)",
+        help="with --execute, proceed when the BloFin demo read FAILS in this run (refused if "
+        "the read succeeds); needs --manual-venue-check and --skip-venue-reason (loud)",
+    )
+    parser.add_argument(
+        "--manual-venue-check",
+        default="",
+        metavar="TEXT",
+        help=f"with --skip-venue-check: exactly {MANUAL_VENUE_CHECK_TOKEN}, confirming you "
+        "checked BloFin demo by hand (receipted)",
+    )
+    parser.add_argument(
+        "--skip-venue-reason",
+        default="",
+        metavar="TEXT",
+        help="with --skip-venue-check: why the read failed and what the manual check showed "
+        "(receipted)",
+    )
+    parser.add_argument(
+        "--operator",
+        default="",
+        metavar="NAME",
+        help="required with --execute: who runs the reset (receipted with the OS user)",
     )
     args = parser.parse_args(argv)
     if args.execute and args.confirm != CONFIRM_TOKEN:
@@ -1466,7 +1622,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         allow_resting_venue_orders=args.allow_resting_venue_orders,
         allow_running_processes=args.allow_running_processes,
         skip_venue_check=args.skip_venue_check,
+        operator=args.operator,
+        manual_venue_check=args.manual_venue_check,
+        skip_venue_reason=args.skip_venue_reason,
     )
+    option_errors = operator_errors(options) + skip_option_errors(options)
+    if option_errors:
+        for e in option_errors:
+            print(f"REFUSED: {e}")
+        return 2
     if options.allow_same_day_risk_reset:
         print(SAME_DAY_RESET_BANNER)
     if options.allow_running_processes:
