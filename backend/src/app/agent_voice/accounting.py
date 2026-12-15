@@ -17,6 +17,7 @@ from app.agent_voice.config import VoiceLimits, VoiceUnavailableError
 from app.agent_voice.live_config import LiveLimits
 from app.agent_voice.reservations_sweep import release_expired_voice_holds
 from app.core.config import Settings
+from app.core.guest_sandbox import ensure_not_guest
 from app.db.models import Organization, OrganizationQuota, UsageEvent
 from app.db.voice_realtime import VoiceSessionReservation
 from app.repositories.usage import UsageRepository
@@ -48,6 +49,7 @@ class VoiceLedger:
         from app.security.rbac import MUTATION_ROLES
 
         tenant = AuthService(session, self.settings).resolve_tenant(self.token)
+        ensure_not_guest(tenant)
         if tenant.membership_role not in MUTATION_ROLES:
             raise VoiceUnavailableError("voice_permission_denied")
         if str(tenant.organization_id) != self.limits.organization_id:

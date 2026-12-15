@@ -49,7 +49,7 @@ Mutants (applied, run, restored): router skips the ledger, legacy claims after i
 - 8 pre-existing mypy errors in `telegram_conversation/` (outside the strict set) are untouched.
 
 
-### Branch `claude/fix-main-153`: the 153 pre-existing full-backend failures on `main` (local only, not pushed)
+### PR #709: the 153 pre-existing full-backend failures on `main`
 
 Based on `main` `993198de`. The failures are listed in `main-failed.txt` and the run is `r5-full.log` (CI `backend-full`, postgres:16). All 153 reproduced locally: 153 failed, 231 passed across the 18 files. After the fix, the same 18 files give **384 passed, 0 failed**.
 
@@ -66,6 +66,8 @@ There are no migration changes: Alembic order is correct. `execution_receipts` i
 | 7 | `test_pr237_migration_aware_rollback` (1): `No module named app.core.guest_sandbox` | The rollback overlay copies the current `quota_service.py` into the reviewed-base tree, and it now imports `app.core.guest_sandbox`. | `QUOTA_COMPATIBILITY` also ships `src/app/core/guest_sandbox.py`, which needs only `app.core.errors` at import time. | `49f1bdd4` |
 
 Total: 103 + 2 + 40 + 4 + 2 + 1 + 1 = 153.
+
+Griller C1: Both voice WebSocket routes now reject guest tokens from the first JSON message through the shared voice ledger, before budget admission or provider contact. Regression tests cover guest refusal and regular-user admission without an Authorization header.
 
 #### Checks (targeted, `Full-Backend: false`)
 
@@ -96,7 +98,6 @@ Local environment notes. These are not code issues, but they explain false failu
 #### Not done / next
 
 - I did not run the full 11k suite locally. CI `backend-full` is the gate (`Full-Backend: true` once it is green).
-- Not pushed and no PR. `src/app/security/guest.py` and `guest_sandbox_delete_guard.py` are not on the hot-file list, and there are no migration, lockfile or CI changes.
 - Latent, not fixed: in the PR237 rollback package, `organization_is_guest` would raise on the old `Organization` model, which has no `is_guest_sandbox` attribute. That happens only on the quota-block path, which the boot probe does not exercise. Decide whether that rollback package is still a supported target.
 
 ### PR #706: judge follow-ups (pending)

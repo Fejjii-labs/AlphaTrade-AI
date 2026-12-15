@@ -542,6 +542,9 @@ _AUDITED_EXECUTION_REACHABLE = frozenset(
     {
         "app.agent_capture.service",
         "app.core.config",
+        # Voice uses only the tenant flag guard. The helper module's settings
+        # dependency is used by its indexing guard.
+        "app.core.guest_sandbox",
         "app.db.session",
         "app.interactive_agent.turn_runtime",
         "app.interactive_agent.vector_adapter",
