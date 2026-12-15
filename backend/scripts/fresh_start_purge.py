@@ -44,7 +44,7 @@ empty afterwards, or a sanitize check fails.
 
 Guest demo sandboxes hold sample rows only: they never block the purge.
 
-Run the migrations to head first (``c10tgmemory001``): the update replay ledger
+Run the migrations to head first (at least ``c10tgmemory001``): the update replay ledger
 (``telegram_update_replay_ledger``, KEEP) must exist, or ``--execute`` refuses, because an
 update re-delivered after the wipe is recognised only by it. ``SOFT_REFERENCES`` lists the
 kept rows that hold ids of purged rows without a foreign key (dry-run prints them).

@@ -4,7 +4,7 @@ One new table; no existing table changes. One row per owner, overwritten by the
 live journal cycle with BloFin's own balance figures (strings).
 
 Revision ID: a40blofinlivebal001
-Revises: a39agentattach001
+Revises: c10tgmemory001
 Create Date: 2026-12-01 18:00:00
 """
 
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "a40blofinlivebal001"
-down_revision: str | None = "a39agentattach001"
+down_revision: str | None = "c10tgmemory001"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
