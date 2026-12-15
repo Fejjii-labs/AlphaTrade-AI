@@ -16,6 +16,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings
+from app.core.errors import ServiceUnavailableError
 from app.core.prompt_registry import prompt_sha256
 from app.decision_judge.gate import (
     Baseline,
@@ -739,28 +740,48 @@ def live_record_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[
     return replay, baseline
 
 
-def test_cli_live_provider_error_aborts_recording(
+@pytest.mark.parametrize(
+    ("error", "category"),
+    [
+        (TimeoutError(), "timeout"),
+        (ServiceUnavailableError("provider unavailable"), "provider_unavailable"),
+    ],
+)
+def test_cli_live_records_failure_and_continues(
     monkeypatch: pytest.MonkeyPatch,
     live_record_paths: tuple[Path, Path],
     capsys: pytest.CaptureFixture[str],
+    error: Exception,
+    category: str,
 ) -> None:
-    class FailsOnSecondItem(_FakeLLM):
+    class FailsOnFirstItem(_FakeLLM):
         def complete(self, request: LLMCompletionRequest) -> LLMCompletionResult:
-            if self.requests:
-                self.content = None
+            if not self.requests:
+                self.requests.append(request)
+                raise error
             return super().complete(request)
 
-    llm = FailsOnSecondItem(json.dumps(_output()))
+    llm = FailsOnFirstItem(json.dumps(_output()))
     monkeypatch.setattr(llm_providers, "OpenAILLMProvider", lambda **kwargs: llm)
 
+    replay_path, baseline_path = live_record_paths
+    golden = load_golden_set(GOLDEN)
+    failed, succeeded = golden.items[:2]
+    replay_path.write_text(REPLAY.read_text(encoding="utf-8"), encoding="utf-8")
     with pytest.raises(SystemExit) as exit_info:
         runpy.run_path(str(SCRIPT), run_name="__main__")
 
     assert exit_info.value.code == 1
     assert len(llm.requests) == 2
-    failed_item = load_golden_set(GOLDEN).items[1].id
-    assert f"FAIL live judge for {failed_item}" in capsys.readouterr().err
-    assert all(not path.exists() for path in live_record_paths)
+    assert f"FAIL live judge for {failed.id}: {category}." in capsys.readouterr().err
+    cache = load_replay(replay_path)
+    assert cache.failures == {failed.id: category}
+    assert failed.id not in cache.entries
+    assert cache.entries[succeeded.id].provenance.producer == "model"
+    assert cache.entries[golden.items[2].id] == load_replay(REPLAY).entries[golden.items[2].id]
+    assert not baseline_path.exists()
+    with pytest.raises(StaleReplayError, match=f"{failed.id}: missing replay entry"):
+        replay_verdicts(golden, cache)
 
 
 def test_cli_live_success_records_model_verdicts(

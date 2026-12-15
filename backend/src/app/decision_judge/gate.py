@@ -110,6 +110,8 @@ class ReplayCache(_Frozen):
     schema_version: Literal["decision-judge-replay/v1"]
     note: str = ""
     entries: dict[str, ReplayEntry]
+    # Last recording attempt for selected items that produced no verdict.
+    failures: dict[str, str] = Field(default_factory=dict)
 
 
 class Tolerance(_Frozen):
@@ -178,7 +180,9 @@ def replay_verdicts(golden: GoldenSet, cache: ReplayCache) -> dict[str, JudgeVer
     for item in golden.items:
         entry = cache.entries.get(item.id)
         if entry is None:
-            problems.append(f"{item.id}: no replay entry")
+            failure = cache.failures.get(item.id)
+            detail = f" (last live attempt: {failure})" if failure else ""
+            problems.append(f"{item.id}: missing replay entry{detail}")
             continue
         if entry.record_sha256 != item.record.sha256():
             problems.append(f"{item.id}: record changed since the verdict was recorded")
@@ -191,7 +195,11 @@ def replay_verdicts(golden: GoldenSet, cache: ReplayCache) -> dict[str, JudgeVer
             continue
         verdicts[item.id] = JudgeVerdict(output=entry.output, provenance=source)
     if problems:
-        raise StaleReplayError("; ".join(problems))
+        details = "\n  ".join(problems)
+        raise StaleReplayError(
+            "Replay verdicts are missing or stale. Record fresh verdicts for the current "
+            f"records and prompt before updating the baseline.\n  {details}"
+        )
     return verdicts
 
 
