@@ -1,5 +1,20 @@
 ## Handoff
 
+### Branch `claude/fresh-start-guard-followups`: #710 review follow-ups (Griller round 1, 2026-12-15)
+
+Off main `ee6a110d`. Local commits, **not pushed**. TDD: the red tests were committed first (`99d27b79`). Nothing ran against a real database or BloFin.
+
+| Item | Commit | What changed |
+|---|---|---|
+| C2 venue check (Griller C3, finding 2) | `e6cf1f0f` | Before any lock, `--execute` reads BloFin demo (positions, `orders-pending`, `orders-algo-pending`, `orders-tpsl-pending`) with the app's GET-only `BloFinReadOnlyClient` (dedicated `BLOFIN_READONLY_API_*` key). Anything resting refuses unless `--allow-resting-venue-orders`. No credentials, a non-demo host, an error, a 60 s timeout or a full 100-row page **fails closed**; only the new `--skip-venue-check` (banner) proceeds. The read-only client now allows those three pending GETs (signed, `limit` 1-100, `orderType=trigger`). |
+| C3 liveness (Griller C4, finding 3) | `83ac855c` | Per-signal windows from each writer's slowest allowed interval (`LIVENESS_WINDOWS`): supervised loop 32 400 s (3600 s poll × 8 backoff + 1 h cycle), Binance 600 s, legacy scan 90 000 s, pinned to the `Settings` bounds by a test. Session check counts **any role**; without superuser/`pg_read_all_stats` other roles' rows are still counted and a warning prints. |
+| C4 paper loss (finding 1) | `54214a4a` | Was a real gap (test red): a losing close missing from `daily_risk_states`/breakers passed. Now a losing closed/liquidated `positions` row or closed `journal_trades` row in the ±1 day window refuses too. |
+| C5 receipts (finding 5) | `963ec321`, `07684e1b` | A committed run under any override inserts one `audit_logs` row (`FRESH_START_PURGE_OVERRIDE`, WARNING/HIGH, flags + guard counts) in the same transaction and prints `OVERRIDE RECEIPT: audit_logs id=…`. Refused runs leave none. `07684e1b` fixes a syntax error a docstring edit introduced in `963ec321`. |
+
+Checks: `pytest tests/test_fresh_start_purge.py tests/test_fresh_start_purge_postgres.py tests/test_fresh_start_purge_migration_classification.py` → 152 passed, 0 skipped (disposable PG 16.2, TZ=UTC). 5 BloFin client neighbour files: 421 passed. ruff check/format, mypy clean. 5 mutants killed.
+
+Open: a just-stopped worker blocks for up to 9 h unless overridden (there is no "stopped" row); the venue check covers the one demo account of the configured read-only key; the paper loss check does not net winners (conservative).
+
 ### PR #710, branch `claude/fresh-start-safety`: fresh-start purge safety + Telegram memory
 
 Based on `f216a6f1` (main `993198de` + draft PR #709). Approved by Sofien on 2026-12-14. No staging access, no purge run against any real database. Telegram, BloFin and the model are fakes in every test.

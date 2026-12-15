@@ -71,12 +71,16 @@ keep-the-active-trade-thread exception, even under `--allow-open-positions` (Sof
 change) until it is classified there.
 
 `--execute` refuses, each with its own loudly printed override, on: open positions
-(`--allow-open-positions`), live or resting venue orders the database shows
-(`--allow-resting-venue-orders`), a same-day paper loss/lock/breaker it cannot carry
-(`--allow-same-day-risk-reset`), and a running worker, Telegram runtime or other session of
-the database role, which includes the API (`--allow-running-processes`). Never run it against
-any database without Sofien's explicit OK in his own message; tests use the
-`purge_transaction` seam on a disposable Postgres only.
+(`--allow-open-positions`), live or resting orders or positions the database or BloFin demo
+itself shows (`--allow-resting-venue-orders`), a same-day paper loss/lock/breaker it cannot
+carry, including a losing close only the trade rows show (`--allow-same-day-risk-reset`), and a
+running worker, Telegram runtime or other session on the database of any role, which includes
+the API (`--allow-running-processes`; heartbeat windows follow each writer's slowest allowed
+interval, up to 9 h). BloFin demo is read with the GET-only `BloFinReadOnlyClient`; if it can't
+be read the run fails closed unless `--skip-venue-check`. A committed run under any override
+writes one `audit_logs` receipt (`FRESH_START_PURGE_OVERRIDE`) in the same transaction. Never
+run it against any database without Sofien's explicit OK in his own message; tests use the
+`purge_transaction` seam (fake venue reader) on a disposable Postgres only.
 
 Telegram chat memory is cleared on deploy: `c10tgmemory001` deletes every
 `telegram_conversation_state` row (upgrade and downgrade) after `c9tgreplay001` has copied the
