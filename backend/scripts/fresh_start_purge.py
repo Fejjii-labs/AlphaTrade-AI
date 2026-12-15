@@ -1228,11 +1228,7 @@ def purge_transaction(
                 if t in live
             }
 
-        # A reset that commits under any override flag writes one ``audit_logs`` row (KEEP; action
-``FRESH_START_PURGE_OVERRIDE``, metadata: the flags and every guard count) in the same
-transaction and prints ``OVERRIDE RECEIPT: audit_logs id=...``. Refused runs leave none.
-
-Guest demo sandboxes hold sample rows only: they never block the purge.
+        # Guest demo sandboxes hold sample rows only: they never block the purge.
         guards["open_positions"] = open_counts = open_rows(scope)
         out(
             "open positions: "
