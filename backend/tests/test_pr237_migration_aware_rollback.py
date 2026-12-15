@@ -390,6 +390,20 @@ def _seed_feature_retention(engine):
         return org
 
 
+def _seed_blocked_guest_org(engine):
+    """A guest sandbox organization whose token quota is zero: any check hits the block."""
+    org = uuid4()
+    with engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO organizations (id, name, is_guest_sandbox) VALUES (:id, 'g', true)"),
+            {"id": org},
+        )
+    with Session(engine) as session:
+        QuotaService(session).update_quota(org, OrganizationQuotaUpdate(monthly_token_limit=0))
+        session.commit()
+    return org
+
+
 BOOT_PROBE = """
 import faulthandler
 import json
@@ -438,6 +452,17 @@ with get_session_factory()() as session:
         assert status.hard_limit_reached
         assert status.usage.monthly_cost_reserved == 1
         assert status.usage.monthly_tokens_reserved == 100
+        # The quota-block path looks up the guest flag. The reviewed base's Organization model
+        # has no is_guest_sandbox attribute, so the lookup must still work there (#710).
+        from app.core.guest_sandbox import GUEST_DEMO_LIMIT_MESSAGE
+        blocked = QuotaService(session).check_feature(
+            UUID(os.environ['ROLLBACK_RESERVATION_ORG']), 'chat'
+        )
+        assert blocked.hard_blocked and blocked.message != GUEST_DEMO_LIMIT_MESSAGE
+        guest = QuotaService(session).check_feature(UUID(os.environ['ROLLBACK_GUEST_ORG']), 'chat')
+        assert guest.hard_blocked and guest.message == GUEST_DEMO_LIMIT_MESSAGE
+        session.rollback()
+        print('rollback_probe_quota_block_complete', flush=True)
 # The worker's disarmed boot role is specifically a staging posture. The API
 # above uses local/mock settings; neither modifies deployed operator settings.
 os.environ.update({
@@ -505,6 +530,7 @@ def test_migration_aware_rollback_retains_documents_jobs_and_native_history(tmp_
         command.upgrade(config, "head")
         _seed(engine)
         retained_org = _seed_feature_retention(engine)
+        guest_org = _seed_blocked_guest_org(engine)
         retained = _snapshot(engine)
         assert len(retained["trendpulse_screening_runs"]) == 3
         assert len(retained["experiment_versions"]) == 2
@@ -547,6 +573,7 @@ def test_migration_aware_rollback_retains_documents_jobs_and_native_history(tmp_
             "MARKET_DATA_CACHE_USE_REDIS": "false",
             "ROLLBACK_EXPECTED_HEAD": head,
             "ROLLBACK_RESERVATION_ORG": str(retained_org),
+            "ROLLBACK_GUEST_ORG": str(guest_org),
         }
         for label, revision in (
             ("plain-b165", BASELINE),
