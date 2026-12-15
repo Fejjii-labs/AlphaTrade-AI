@@ -90,6 +90,10 @@ call and no action. The claim reserves the instruction id an instruction row for
 update must use. The ledger survives the fresh-start purge and is pruned by age only
 (claims older than 7 days, by the Telegram runtime lease holder, whatever the
 conversation flag says). The old `recent_update_ids` window is no longer read.
+The instruction table retains `uq_telegram_trade_instructions_update` on
+`(bot_id, telegram_update_id)`. If a replay reaches the instruction insert while its
+original row still exists, including after ledger pruning, the handler skips the reply
+and trade action.
 
 Concurrent saves: a save appends only the turns of its own update to the stored tail,
 under a row lock, and bumps the revision; a save from a stale load keeps its turns but

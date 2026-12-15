@@ -81,16 +81,13 @@ def test_state_side_and_user_are_constrained(world: SimpleNamespace) -> None:
         )
 
 
-def test_a_reserved_instruction_id_creates_one_row(world: SimpleNamespace) -> None:
-    """Replay protection is the ledger claim; the row only refuses a reused reservation.
-    The update id is provenance: it no longer has to be unique."""
-
+def test_instruction_claim_rejects_reused_reservations_and_updates(world: SimpleNamespace) -> None:
     reserved = uuid4()
     assert _claim(world, 11, reserved) == reserved
-    assert _claim(world, 11, reserved) is None
-    assert _claim(world, 11) is not None
+    assert _claim(world, 12, reserved) is None  # primary key alone
+    assert _claim(world, 11) is None  # bot/update pair with a new reservation
     with world.factory() as session:
-        assert len(session.scalars(select(TelegramTradeInstructionRow)).all()) == 2
+        assert session.scalars(select(TelegramTradeInstructionRow.id)).all() == [reserved]
 
 
 def test_transition_is_compare_and_set(world: SimpleNamespace) -> None:

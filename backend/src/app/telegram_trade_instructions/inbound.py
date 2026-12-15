@@ -422,7 +422,7 @@ class TradeInstructionInbound:
         """Run an already-read outcome through the same validators and executor as a typed
         instruction (the conversational router calls this; it never builds a command from
         model text). ``claim`` is the router's replay-ledger claim for this update. Sends
-        the reply and returns its text; None when the claim's reservation was used already.
+        the reply and returns its text, or None if the instruction already exists.
         The trades the reply is about are appended to ``refs`` (server ids only)."""
 
         return self._execute_reply(

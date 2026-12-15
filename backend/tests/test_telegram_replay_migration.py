@@ -1,4 +1,4 @@
-"""Postgres upgrade, backfill, preflight and guarded downgrade of the replay ledger and the
+"""Postgres upgrade, backfill, preflight and downgrade of the replay ledger and the
 conversation version/owner columns (c9tgreplay001, c10tgmemory001)."""
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine, create_engine, inspect, make_url, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import NullPool
 
 from tests.support.alembic_heads import alembic_script_directory, assert_down_revision_chain
@@ -135,7 +136,7 @@ def _unique_names(engine: Engine) -> set[str]:
     }
 
 
-def test_upgrade_backfills_conservatively_and_downgrade_restores_uniqueness(
+def test_upgrade_backfills_conservatively_and_downgrade_keeps_uniqueness(
     schema: Engine,
 ) -> None:
     org, user = _owner(schema)
@@ -160,7 +161,7 @@ def test_upgrade_backfills_conservatively_and_downgrade_restores_uniqueness(
     assert ledger[11] == ("42", from_binding)
     assert 12 not in ledger
     assert {20, 21} <= set(ledger) and 500 not in ledger  # no range read from the high water
-    assert "uq_telegram_trade_instructions_update" not in _unique_names(schema)
+    assert "uq_telegram_trade_instructions_update" in _unique_names(schema)
 
     command.upgrade(_config(), _MEMORY)
     columns = {c["name"] for c in inspect(schema).get_columns("telegram_conversation_state")}
@@ -232,10 +233,13 @@ def test_preflight_refuses_an_unattributable_recent_instruction(schema: Engine) 
     assert "telegram_update_replay_ledger" not in inspect(schema).get_table_names()
 
 
-def test_downgrade_refuses_when_update_ids_repeat(schema: Engine) -> None:
-    command.upgrade(_config(), _LEDGER)
+def test_head_rejects_duplicate_instruction_update_ids(schema: Engine) -> None:
+    command.upgrade(_config(), "head")
     org, user = _owner(schema)
     _instruction(schema, org, user, 77)
-    _instruction(schema, org, user, 77)  # allowed once the ledger owns replay
-    with pytest.raises(RuntimeError, match="downgrade refused"):
-        command.downgrade(_config(), _BEFORE)
+    with pytest.raises(IntegrityError, match="uq_telegram_trade_instructions_update"):
+        _instruction(schema, org, user, 77)
+    assert "uq_telegram_trade_instructions_update" in _unique_names(schema)
+    assert "ix_telegram_trade_instructions_update" not in {
+        index["name"] for index in inspect(schema).get_indexes("telegram_trade_instructions")
+    }

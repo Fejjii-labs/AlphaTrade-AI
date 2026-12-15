@@ -4,7 +4,8 @@ One row per Telegram update the instruction handler claims: the raw text, the
 parsed instruction, the armed plan and its lifecycle. Replay protection lives in
 ``telegram_update_replay_ledger`` (claimed before any effect, kept through the
 fresh-start purge); the row's id is the instruction id reserved by that claim, so a
-reservation cannot create two rows. ``telegram_update_id`` stays as provenance.
+reservation cannot create two rows. The bot/update unique constraint also prevents
+duplicate rows while the original instruction remains after ledger pruning.
 Plan: docs/plans/2026-12-06-telegram-trade-instructions.md.
 """
 
@@ -25,6 +26,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -61,6 +63,7 @@ STATES = (
     *TERMINAL_STATES,
 )
 OUTCOMES = ("pending", "instruction", "list", "cancel", "needs_input")
+UPDATE_UNIQUE_CONSTRAINT = "uq_telegram_trade_instructions_update"
 STATE_CHECK = "state IN (" + ", ".join(f"'{s}'" for s in STATES) + ")"
 OUTCOME_CHECK = "outcome IN (" + ", ".join(f"'{o}'" for o in OUTCOMES) + ")"
 
@@ -80,7 +83,7 @@ class TelegramTradeInstructionRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(
             "parser IN ('grammar', 'llm')", name="ck_telegram_trade_instructions_parser"
         ),
-        Index("ix_telegram_trade_instructions_update", "bot_id", "telegram_update_id"),
+        UniqueConstraint("bot_id", "telegram_update_id", name=UPDATE_UNIQUE_CONSTRAINT),
         Index("ix_telegram_trade_instructions_org_state", "organization_id", "state"),
         Index("ix_telegram_trade_instructions_state_expiry", "state", "expires_at"),
     )

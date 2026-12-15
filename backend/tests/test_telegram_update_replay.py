@@ -12,7 +12,7 @@ import json
 import sys
 import threading
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -398,6 +398,25 @@ def test_replay_ledger_age_pruning_and_purge_keeps_it(pg: PgWorld) -> None:
     assert ledger.claimed(bot_id="bot", chat_id="42", update_id=2) is not None
 
 
+@requires_postgres
+def test_instruction_replay_after_ledger_prune_has_no_effect(pg: PgWorld) -> None:
+    first = Handler(pg, conversation=False, model=FakeModel())
+    assert first.send(7, _LEGACY_TEXT)
+    assert len(first.executor.armed) == len(first.replier.sent) == 1
+    ledger = DbReplayLedger(pg.factory)
+    original = ledger.claimed(bot_id="bot", chat_id="42", update_id=7)
+    assert original is not None
+    assert prune_replay_ledger(ledger, now=datetime.now(UTC) + timedelta(days=8)) == 1
+
+    rebuilt = Handler(pg, conversation=False, model=FakeModel())
+    assert rebuilt.send(7, _LEGACY_TEXT)
+    assert rebuilt.executor.armed == []
+    assert rebuilt.replier.sent == []
+    fresh_claim = ledger.claimed(bot_id="bot", chat_id="42", update_id=7)
+    assert fresh_claim is not None and fresh_claim != original
+    assert pg.count("telegram_trade_instructions") == 1
+
+
 def _concurrently(*actions: Callable[[], object]) -> list[object]:
     barrier = threading.Barrier(len(actions))
     results: list[object] = [None] * len(actions)
@@ -625,4 +644,4 @@ def test_purge_refuses_without_the_replay_ledger(pg: PgWorld) -> None:
 def test_ledger_model_is_keep_and_has_no_foreign_keys() -> None:
     assert purge.dispositions_of("telegram_update_replay_ledger") == ["KEEP"]
     assert purge.dispositions_of("telegram_conversation_state") == ["SANITIZE"]
-    assert not TelegramUpdateReplayRow.__table__.foreign_keys  # type: ignore[attr-defined]
+    assert not TelegramUpdateReplayRow.__table__.foreign_keys

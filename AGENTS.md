@@ -84,7 +84,10 @@ legacy replay window into the ledger (Sofien, 2026-12-15).
 
 Owner Telegram updates are claimed once in `telegram_update_replay_ledger` (KEEP, age-pruned
 after 7 days) before any reply, model call or order, on both the conversational and the legacy
-path. Chat-memory turns carry typed server-side `trade_ids`; never take ids from model output.
+path. The instruction table also keeps `uq_telegram_trade_instructions_update` on
+`(bot_id, telegram_update_id)` so a replay cannot create another instruction while the original
+row still exists after ledger pruning (Sofien, 2026-12-15).
+Chat-memory turns carry typed server-side `trade_ids`; never take ids from model output.
 
 ## Agent Reports
 
