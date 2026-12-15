@@ -186,6 +186,22 @@ def test_judge_fails_closed_when_the_provider_is_down() -> None:
     assert len(llm.requests) == 1
 
 
+@pytest.mark.parametrize("confidence", [None, " "])
+def test_judge_cannot_infer_confidence_from_execution_or_filter_status(
+    confidence: str | None,
+) -> None:
+    record = _record(
+        confidence=confidence,
+        state="executed",
+        cited_market_data={"retrospective_vwap_filters": {"F1": "taken"}},
+    )
+    verdict = DecisionJudge(_FakeLLM(json.dumps(_output())), Settings()).judge(record)
+
+    assert verdict.output.confidence_justified.score == 1
+    assert not verdict.overall_passed
+    assert verdict.output.risk_rules_respected.score == 4
+
+
 def test_judge_rejects_a_malformed_reply() -> None:
     with pytest.raises(JudgeOutputError):
         DecisionJudge(_FakeLLM('{"score": 5}'), Settings()).judge(_record())
