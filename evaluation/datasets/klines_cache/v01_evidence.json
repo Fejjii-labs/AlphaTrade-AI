@@ -41,7 +41,8 @@
    "life_start_utc": "2023-10-30T00:00+00:00",
    "life_end_utc": "2023-11-06T00:00+00:00"
   },
-  "sweep_index": 970,
+  "sweep_index": 971,
+  "pattern_start_index": 970,
   "reclaim_index": 971,
   "entry_index": 972,
   "reclaim": "same",
@@ -49,17 +50,26 @@
    {
     "tag": "1d high",
     "price": 35734.0,
-    "sweep_index": 970
+    "sweep_index": 970,
+    "sweep_candle": {
+     "open_utc": "2023-11-02T02:30+00:00",
+     "close_utc": "2023-11-02T02:45+00:00",
+     "open": 35600.1,
+     "high": 35888.0,
+     "low": 35592.7,
+     "close": 35749.2,
+     "volume": 9982.332
+    }
    }
   ],
   "sweep_candle": {
-   "open_utc": "2023-11-02T02:30+00:00",
-   "close_utc": "2023-11-02T02:45+00:00",
-   "open": 35600.1,
-   "high": 35888.0,
-   "low": 35592.7,
-   "close": 35749.2,
-   "volume": 9982.332
+   "open_utc": "2023-11-02T02:45+00:00",
+   "close_utc": "2023-11-02T03:00+00:00",
+   "open": 35749.3,
+   "high": 35999.9,
+   "low": 35684.0,
+   "close": 35692.5,
+   "volume": 17192.469
   },
   "reclaim_candle": {
    "open_utc": "2023-11-02T02:45+00:00",
@@ -76,22 +86,13 @@
   },
   "pattern_extreme": 35999.9,
   "sweep_depth_pct": 0.05,
-  "volume_ratio": 4.35,
+  "volume_ratio": 4.06,
   "pre_sweep": {
    "scan_start_utc": "2023-10-30T00:00+00:00",
-   "bars_before_sweep_in_level_life": 298,
-   "extreme_before_sweep": 35734.0,
+   "bars_before_sweep_in_level_life": 299,
+   "extreme_before_sweep": 35888.0,
    "first_sweep_of_level": true,
    "last_bars": [
-    {
-     "open_utc": "2023-11-02T01:30+00:00",
-     "close_utc": "2023-11-02T01:45+00:00",
-     "open": 35582.3,
-     "high": 35638.9,
-     "low": 35474.0,
-     "close": 35633.2,
-     "volume": 3109.059
-    },
     {
      "open_utc": "2023-11-02T01:45+00:00",
      "close_utc": "2023-11-02T02:00+00:00",
@@ -118,6 +119,15 @@
      "low": 35530.0,
      "close": 35600.2,
      "volume": 5118.086
+    },
+    {
+     "open_utc": "2023-11-02T02:30+00:00",
+     "close_utc": "2023-11-02T02:45+00:00",
+     "open": 35600.1,
+     "high": 35888.0,
+     "low": 35592.7,
+     "close": 35749.2,
+     "volume": 9982.332
     }
    ]
   },
@@ -342,6 +352,7 @@
    "life_end_utc": "2023-11-14T00:00+00:00"
   },
   "sweep_index": 401,
+  "pattern_start_index": 401,
   "reclaim_index": 401,
   "entry_index": 402,
   "reclaim": "same",
@@ -527,6 +538,7 @@
    "life_end_utc": "2023-11-27T00:00+00:00"
   },
   "sweep_index": 1098,
+  "pattern_start_index": 1098,
   "reclaim_index": 1098,
   "entry_index": 1099,
   "reclaim": "same",
@@ -803,6 +815,7 @@
    "life_end_utc": "2024-01-29T00:00+00:00"
   },
   "sweep_index": 401,
+  "pattern_start_index": 401,
   "reclaim_index": 401,
   "entry_index": 402,
   "reclaim": "same",
@@ -1058,6 +1071,7 @@
    "life_end_utc": "2024-03-08T00:00+00:00"
   },
   "sweep_index": 401,
+  "pattern_start_index": 401,
   "reclaim_index": 401,
   "entry_index": 402,
   "reclaim": "same",
@@ -1351,6 +1365,7 @@
    "life_end_utc": "2024-08-03T00:00+00:00"
   },
   "sweep_index": 401,
+  "pattern_start_index": 401,
   "reclaim_index": 401,
   "entry_index": 402,
   "reclaim": "same",
@@ -1609,6 +1624,7 @@
    "life_end_utc": "2024-08-22T00:00+00:00"
   },
   "sweep_index": 401,
+  "pattern_start_index": 401,
   "reclaim_index": 401,
   "entry_index": 402,
   "reclaim": "same",
@@ -1860,6 +1876,7 @@
    "life_end_utc": "2024-11-30T00:00+00:00"
   },
   "sweep_index": 401,
+  "pattern_start_index": 401,
   "reclaim_index": 401,
   "entry_index": 402,
   "reclaim": "same",
@@ -2129,6 +2146,7 @@
    "life_end_utc": "2025-01-29T00:00+00:00"
   },
   "sweep_index": 401,
+  "pattern_start_index": 401,
   "reclaim_index": 401,
   "entry_index": 402,
   "reclaim": "same",
@@ -2369,6 +2387,7 @@
    "life_end_utc": "2025-04-23T00:00+00:00"
   },
   "sweep_index": 401,
+  "pattern_start_index": 401,
   "reclaim_index": 401,
   "entry_index": 402,
   "reclaim": "same",
@@ -2652,6 +2671,7 @@
    "life_end_utc": "2025-08-28T00:00+00:00"
   },
   "sweep_index": 401,
+  "pattern_start_index": 401,
   "reclaim_index": 401,
   "entry_index": 402,
   "reclaim": "same",
@@ -2839,6 +2859,7 @@
    "life_end_utc": "2025-10-17T00:00+00:00"
   },
   "sweep_index": 401,
+  "pattern_start_index": 401,
   "reclaim_index": 401,
   "entry_index": 402,
   "reclaim": "same",
@@ -3089,6 +3110,7 @@
    "life_end_utc": "2025-11-03T00:00+00:00"
   },
   "sweep_index": 1038,
+  "pattern_start_index": 1038,
   "reclaim_index": 1038,
   "entry_index": 1039,
   "reclaim": "same",
@@ -3371,6 +3393,7 @@
    "life_end_utc": "2023-11-20T00:00+00:00"
   },
   "sweep_index": 843,
+  "pattern_start_index": 843,
   "reclaim_index": 843,
   "entry_index": 844,
   "reclaim": "same",
@@ -3621,6 +3644,7 @@
    "life_end_utc": "2024-05-22T00:00+00:00"
   },
   "sweep_index": 401,
+  "pattern_start_index": 401,
   "reclaim_index": 401,
   "entry_index": 402,
   "reclaim": "same",
@@ -3926,6 +3950,7 @@
    "life_end_utc": "2024-12-02T00:00+00:00"
   },
   "sweep_index": 401,
+  "pattern_start_index": 401,
   "reclaim_index": 401,
   "entry_index": 402,
   "reclaim": "same",
@@ -4111,6 +4136,7 @@
    "life_end_utc": "2025-06-01T00:00+00:00"
   },
   "sweep_index": 401,
+  "pattern_start_index": 401,
   "reclaim_index": 401,
   "entry_index": 402,
   "reclaim": "same",
@@ -4354,6 +4380,7 @@
    "life_end_utc": "2025-10-23T00:00+00:00"
   },
   "sweep_index": 401,
+  "pattern_start_index": 401,
   "reclaim_index": 401,
   "entry_index": 402,
   "reclaim": "same",

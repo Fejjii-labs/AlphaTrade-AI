@@ -358,8 +358,15 @@ def compute(slice_: dict) -> dict:
         other = level_candidates(days, weeks, other_tag, t_sweep)
         osig = find_signal(m15, other, entry_ms)
         if osig is not None:
-            others.append({"tag": other_tag, "price": other["price"], "sweep_index": osig["i"]})
-            i = min(i, osig["i"])
+            others.append(
+                {
+                    "tag": other_tag,
+                    "price": other["price"],
+                    "sweep_index": osig["i"],
+                    "sweep_candle": _bar_dict(m15[osig["i"]]),
+                }
+            )
+            i = min(i, osig["i"])  # merged pattern start (extreme only)
             break
     ext = min(b[3] for b in m15[i : r + 1]) if sign > 0 else max(b[2] for b in m15[i : r + 1])
     atr = atr_series(m15)[r]
@@ -369,8 +376,10 @@ def compute(slice_: dict) -> dict:
     tp1 = round((entry + sign * TP1_R * risk) / TICK) * TICK
     targets, target_prov = target_levels(days, weeks, m15, sign, entry_ms, entry)
     lad = ladder_for(sign, entry, stop, tp1, targets, [], TICK)
-    pre = m15[sig["first_scan_index"] : i]
-    vol_base = [b[5] for b in m15[i - VOL_WINDOW : i]]
+    k = sig["i"]  # the kept level's own sweep candle
+    own_ext = min(b[3] for b in m15[k : r + 1]) if sign > 0 else max(b[2] for b in m15[k : r + 1])
+    pre = m15[sig["first_scan_index"] : k]
+    vol_base = [b[5] for b in m15[k - VOL_WINDOW : k]]
     lc = level["candle"]
     span = DAY if level["tf"] == "1d" else 7 * DAY
     return {
@@ -385,18 +394,19 @@ def compute(slice_: dict) -> dict:
             "life_start_utc": iso(level["life_start"]),
             "life_end_utc": iso(level["life_end"]),
         },
-        "sweep_index": i,
+        "sweep_index": k,
+        "pattern_start_index": i,
         "reclaim_index": r,
         "entry_index": j,
         "reclaim": "same" if sig["i"] == r else "next",
         "merged_levels_same_reclaim": others,
-        "sweep_candle": _bar_dict(m15[i]),
+        "sweep_candle": _bar_dict(m15[k]),
         "reclaim_candle": _bar_dict(m15[r]),
         "entry_candle_open": {"open_utc": iso(m15[j][0]), "open": entry},
         "pattern_extreme": ext,
-        "sweep_depth_pct": round(abs(ext - level["price"]) / level["price"] * 100, 3),
+        "sweep_depth_pct": round(abs(own_ext - level["price"]) / level["price"] * 100, 3),
         "volume_ratio": round(
-            max(m15[i][5], m15[r][5]) / max(sum(vol_base) / VOL_WINDOW, 1e-12), 2
+            max(m15[k][5], m15[r][5]) / max(sum(vol_base) / VOL_WINDOW, 1e-12), 2
         ),
         "pre_sweep": {
             "scan_start_utc": iso(m15[sig["first_scan_index"]][0]),
@@ -407,7 +417,7 @@ def compute(slice_: dict) -> dict:
             "first_sweep_of_level": all(
                 (b[3] >= level["price"]) if sign > 0 else (b[2] <= level["price"]) for b in pre
             ),
-            "last_bars": [_bar_dict(b) for b in m15[max(0, i - PRE_SWEEP_SHOWN) : i]],
+            "last_bars": [_bar_dict(b) for b in m15[max(0, k - PRE_SWEEP_SHOWN) : k]],
         },
         "atr14_at_reclaim": atr,
         "atr_input": {
@@ -725,10 +735,11 @@ def apply_item(item: dict, ev: dict, *, variant_of: str | None = None) -> list[d
             {
                 "level": m["tag"],
                 "price": m["price"],
+                "its_first_sweep_candle": _ohlcv(m["sweep_candle"]),
                 "engine_resolution": "merged into one signal; V01 kept "
                 + cmd["level"]
-                + " (signals.find_signals: best confluence, then higher timeframe); extreme taken "
-                "over both",
+                + " (signals.find_signals: best confluence, then higher timeframe); the "
+                "pattern extreme runs from the earlier sweep candle to the reclaim",
             }
             for m in ev["merged_levels_same_reclaim"]
         ],

@@ -102,6 +102,10 @@ def test_slice_reproduces_record_and_published_values(path: Path) -> None:
     sweep = cw["sweep_and_reclaim_ohlcv"]["sweep_candle"]
     assert sweep["open_utc"] == ev["sweep_candle"]["open_utc"]
     assert sweep["close"] == ev["sweep_candle"]["close"]
+    if ev["reclaim"] == "same":
+        assert cw["sweep_and_reclaim_ohlcv"]["reclaim_candle"] == "same candle as sweep_candle"
+        assert sweep["close"] == ev["reclaim_candle"]["close"]
+        assert sweep["high" if rec["direction"] == "short" else "low"] == cmd["sweep_extreme"]
     assert cw["pre_sweep_history"]["first_sweep_of_level"] is True
     assert abs(_num(cw["reclaim_close_price"]) - ev["reclaim_candle"]["close"]) <= tol
     assert cmd["level_source_window"]["candle_open_utc"] == ev["level"]["candle_open_utc"]
