@@ -1,6 +1,6 @@
 {
   "source": "research/lab/leaderboard.csv",
-  "updated": "2026-12-13T23:04:40Z",
+  "updated": "2026-12-14T22:12:48Z",
   "passRule": {
     "primarySlippageBps": 3,
     "slippageBps": [
@@ -38,6 +38,34 @@
     "baselineVersion": 2
   },
   "runs": [
+    {
+      "key": "80:limit-opposing-1h-level-2r:dev",
+      "timestamp": "2026-12-14T22:12:48Z",
+      "title": "Limit opposing 1h level 2r",
+      "hypothesis": "Nested enters with the resting limit at the signal close, and no trade is taken when the nearest confirmed 1h swing level ahead of the entry is closer than 2R: on dev, Nested trades with a 1h level in their way inside 2R lost in both years, while those with no level or a level 2R or more away made money, so price stalling at that level should be what kills these entries.",
+      "set": "dev",
+      "setVersion": 2,
+      "baselineVersion": 2,
+      "slippageBps": 3,
+      "trades": 791,
+      "tradesTaken": 260,
+      "rPerTradeBase": 0.00536,
+      "rPerTradeCandidate": 0.03619,
+      "diff": 0.03083,
+      "ciLow": -0.05054,
+      "ciHigh": 0.11219,
+      "losersFixed": 495,
+      "winnersBroken": 189,
+      "periodsBetter": 1,
+      "periodsTotal": 2,
+      "passed": false,
+      "fingerprint": "b12cac70",
+      "ideaIds": [],
+      "detail": {
+        "file": "0af7f3a4a40c_dev.json",
+        "trades": true
+      }
+    },
     {
       "key": "79:limit-skip-30m-n1h-trend:holdout",
       "timestamp": "2026-12-13T23:04:40Z",

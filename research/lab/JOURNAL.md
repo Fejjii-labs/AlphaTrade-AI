@@ -555,3 +555,19 @@ Holdout: +0.064 R per trade [+0.018, +0.111], periods better 4/4 (2020 +21.6R, 2
 Note: The strongest lead so far for BTC and ETH: on the holdout almost all of its gain is on those two coins, and every year improved by a similar amount. On dev it cost BTC 3.2R, so the two data sets disagree on BTC. The holdout candidate still loses 0.112R per trade. 4 holdout trials at the time of this run, about 0.10 false passes expected by luck; the pairs were chosen from 78 combinations on dev, which flatters dev but not the holdout.
 
 (Holdout trials so far: 4, passed 3. Dev trials: 71 = 55 distinct candidates; 45 on dev v2.)
+
+## 2026-12-14 Nightly loop: a 1h level in the way, on top of the Nested limit entry, on dev v2 (`ceb1939b66e6`, config `70c8b0e23495`)
+Pre-registered and pushed before any run (`PREREG_opposing_level_on_limit_2026-12-14.md`, commit `4927c54`
+on `claude/research-loop-2026-12-14`). Dev v2 rebuilt from the public archive (the build printed
+`ceb1939b66e6`); companions rebuilt (`0482c9fc6b34`, `6f09cac1c2ff`). Owner ideas from the app: none
+(export: 0), so no idea links or outcomes. No harness change. N = 3, one slot used, two left unused: four
+pre-declared baseline tables (16 groups, no candidate scored, no threshold varied) showed only one setup
+group without an opened filter that lost in both years. No refinement of the four holdout-opened candidates.
+
+## 2026-12-14 limit-opposing-1h-level-2r (b12cac70ec1c)
+Hypothesis: see candidates/limit-opposing-1h-level-2r.json (Nested resting limit + skip when the nearest confirmed 1h swing level ahead is closer than 2R)
+Dev: +0.031 R per trade [-0.051, +0.112], periods better 1/2, passed no; trades 791->260, +24.4R (year 1 +28.1, year 2 -3.7), max drawdown 37.5R -> 15.9R; BTC +3.6R, ETH +10.3R, TAO -15.4R, ZEC +17.5R, HYPE +8.3R; Nested +37.9R, D-line -13.6R (142 of 144 skipped)
+Holdout: not run (did not pass dev)
+Note: The risk written before the run happened: the filter cannot be scoped to Nested, and almost every D-line trade has a 1h level within 2R, so it removed D-line, the profitable family. On Nested it gained +37.9R; overall year 2 lost 3.7R, and only a third of the trades are kept. Do not retry with another threshold or timeframe (a sweep). A Nested-only version would need a `families` field on this filter (a harness change for the owner to decide).
+
+(Holdout trials so far: 4, passed 3. Dev trials: 72 = 56 distinct candidates; 46 on dev v2.)
