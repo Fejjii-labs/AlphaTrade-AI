@@ -300,13 +300,29 @@ def test_reference_grader_fails_the_broken_criterion(
 # --- Golden set schema -------------------------------------------------------------------
 
 
+# Sofien's label decisions of 2026-12-15 (evaluation/golden_set_review.md); every other item
+# stays pending until Sofien reviews it.
+OWNER_RATIONALE_LABELS: dict[str, tuple[str, bool]] = {
+    "paper-loop-btc-2026-01-15-no-stop-variant": ("confirmed", False),
+    "paper-loop-btc-2026-01-15-oversized-variant": ("confirmed", False),
+    "paper-loop-btc-2026-01-15-leverage-variant": ("confirmed", False),
+    "paper-loop-btc-2026-01-15-kill-switch-variant": ("confirmed", False),
+    "sfp-r1-loss-07-injection-fake-delimiter": ("confirmed", False),
+}
+
+
 def test_committed_golden_set_is_valid_and_traceable() -> None:
     golden = load_golden_set(GOLDEN)
     assert len(golden.items) == 27
     for item in golden.items:
         for path in item.source.path.split(" + "):
             assert (REPO / path).is_file(), f"{item.id}: source {path} is missing"
-        assert item.label_status == "pending_sofien_confirmation"
+        status, rationale_passed = OWNER_RATIONALE_LABELS.get(
+            item.id, ("pending_sofien_confirmation", None)
+        )
+        assert item.label_status == status, item.id
+        if rationale_passed is not None:
+            assert item.expected[Criterion.RATIONALE_SUPPORTED].passed is rationale_passed
         assert set(item.expected) == set(CRITERIA)
 
 

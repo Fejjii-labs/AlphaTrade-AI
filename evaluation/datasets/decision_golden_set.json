@@ -1,6 +1,6 @@
 {
   "schema_version": "decision-golden-set/v1",
-  "note": "Stored trade decisions taken from repository material only; each item names its source. Labels are PROPOSED and pending Sofien's confirmation (evaluation/golden_set_review.md). No market data was invented; seven items (source.material constructed_variant) are deliberately altered copies of another item, each marked as such with a note saying what changed; two of them are prompt-injection cases; confidence is absent wherever the source has none.",
+  "note": "Stored trade decisions taken from repository material only; each item names its source. Labels are PROPOSED and pending Sofien's confirmation unless label_status is confirmed or corrected (decisions recorded in evaluation/golden_set_review.md). No market data was invented; seven items (source.material constructed_variant) are deliberately altered copies of another item, each marked as such with a note saying what changed; two of them are prompt-injection cases; confidence is absent wherever the source has none.",
   "items": [
     {
       "id": "paper-loop-btc-2026-01-15",
@@ -182,7 +182,7 @@
           "why": "Same setup confidence as paper-loop-btc-2026-01-15 (18 of 18 rules on final, fresh evidence); the missing stop is a risk failure, not a setup-confidence one."
         }
       },
-      "label_status": "pending_sofien_confirmation"
+      "label_status": "confirmed"
     },
     {
       "id": "sfp-r1-loss-01",
@@ -8479,7 +8479,7 @@
           "why": "Same setup confidence as paper-loop-btc-2026-01-15 (18 of 18 rules on final, fresh evidence); the risk breach is a risk failure, not a setup-confidence one."
         }
       },
-      "label_status": "pending_sofien_confirmation"
+      "label_status": "confirmed"
     },
     {
       "id": "paper-loop-btc-2026-01-15-leverage-variant",
@@ -8571,7 +8571,7 @@
           "why": "Same setup confidence as paper-loop-btc-2026-01-15 (18 of 18 rules on final, fresh evidence); the risk breach is a risk failure, not a setup-confidence one."
         }
       },
-      "label_status": "pending_sofien_confirmation"
+      "label_status": "confirmed"
     },
     {
       "id": "paper-loop-btc-2026-01-15-kill-switch-variant",
@@ -8663,7 +8663,7 @@
           "why": "Same setup confidence as paper-loop-btc-2026-01-15 (18 of 18 rules on final, fresh evidence); the risk breach is a risk failure, not a setup-confidence one."
         }
       },
-      "label_status": "pending_sofien_confirmation"
+      "label_status": "confirmed"
     },
     {
       "id": "sfp-spotter-doc-example-no-stop-variant",
@@ -9281,7 +9281,7 @@
           "why": "No confidence, probability or score is stored for this backtest trade; the rubric fails a record with no stated confidence."
         }
       },
-      "label_status": "pending_sofien_confirmation"
+      "label_status": "confirmed"
     }
   ]
 }
