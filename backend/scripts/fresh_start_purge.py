@@ -241,6 +241,9 @@ KEEP_TABLES: dict[str, str] = {
     "exchange_accounts": "exchange connections",
     "execution_accounts": "paper/demo account identity",
     "blofin_activity_accounts": "BloFin account binding",
+    "blofin_live_account_snapshots": (
+        "latest live BloFin balance, venue figures only (no trade ids; overwritten each cycle)"
+    ),
     "historical_candles": "market data",
     "market_snapshots": "market data",
     "indicator_snapshots": "market data",
@@ -280,7 +283,6 @@ KEEP_TABLES: dict[str, str] = {
     "conversations": "agent chat",
     "conversation_messages": "agent chat",
     "agent_chat_attachments": "agent chat attachments (unbound uploads pruned after 24h)",
-    "blofin_live_account_snapshots": "latest live BloFin balance (read-only mirror, real money)",
 }
 # Risk state that must survive a same-day reset (see the module docstring).
 CARRY_TABLES: dict[str, str] = {
