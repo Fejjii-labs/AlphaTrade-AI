@@ -68,7 +68,7 @@ in the conversation is replaced by the plain facts.
 
 ## Conversation state
 
-`telegram_conversation_state` (one row per bot and chat, additive migrations
+`telegram_conversation_state` (one row per bot and chat, migrations
 `c6tgconversation001` and `c10tgmemory001`): the last 10 turns, one pending
 clarification (the intent, the arguments understood so far, the owner's words they came
 from, expiring after 15 minutes), the owner (`user_id`) and a revision (`version`). A
@@ -76,6 +76,12 @@ pending question is dropped when the owner starts a new request (a different sid
 coin), on any turn that is not an answer to it, or when it expires; it counts only while
 it is the bot's last message. "1467" as a reply completes the pending trade because the
 brain gets the pending question and the earlier words are still valid grounding.
+
+Deploy: `c10tgmemory001` **clears** every existing row (turns, pending, legacy replay
+window) instead of migrating it; owner decision, Sofien 2026-12-15. Legacy rows have no
+owner and no `trade_ids`, so they could never be shown anyway. `c9tgreplay001` runs first
+and copies the legacy replay window into the ledger. The downgrade clears the rows as well
+before dropping `version` and `user_id`.
 
 Replays: every owner update, on the conversational and the legacy instruction path, is
 first claimed in `telegram_update_replay_ledger` (`c9tgreplay001`; key bot, chat, update

@@ -165,10 +165,59 @@ def test_upgrade_backfills_conservatively_and_downgrade_restores_uniqueness(
     command.upgrade(_config(), _MEMORY)
     columns = {c["name"] for c in inspect(schema).get_columns("telegram_conversation_state")}
     assert {"version", "user_id"} <= columns
+    # Owner decision (Sofien, 2026-12-15): legacy chat memory is cleared on deploy, after
+    # c9tgreplay001 has copied its replay window into the ledger.
+    assert _conversation_rows(schema) == 0
+    assert {20, 21} <= set(_ledger(schema))
 
     command.downgrade(_config(), _BEFORE)
     assert "uq_telegram_trade_instructions_update" in _unique_names(schema)
     assert "telegram_update_replay_ledger" not in inspect(schema).get_table_names()
+    columns = {c["name"] for c in inspect(schema).get_columns("telegram_conversation_state")}
+    assert not {"version", "user_id"} & columns
+
+
+def _conversation_rows(engine: Engine) -> int:
+    with engine.connect() as conn:
+        return int(conn.execute(text("SELECT count(*) FROM telegram_conversation_state")).scalar_one())
+
+
+def test_memory_upgrade_clears_legacy_chat_memory_including_pending(schema: Engine) -> None:
+    org, _ = _owner(schema)
+    command.upgrade(_config(), _LEDGER)
+    with schema.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO telegram_conversation_state (id, organization_id, bot_id, chat_id, "
+                "last_update_id, recent_update_ids, turns, pending, pending_expires_at, "
+                "created_at, updated_at) VALUES (:id, :org, 'bot', '42', 7, '[7]', "
+                "'[{\"role\": \"user\", \"text\": \"buy\"}]', '{\"kind\": \"confirm\"}', "
+                "now() + interval '1 hour', now(), now())"
+            ),
+            {"id": uuid4(), "org": org},
+        )
+    assert _conversation_rows(schema) == 1
+
+    command.upgrade(_config(), _MEMORY)
+    assert _conversation_rows(schema) == 0
+
+
+def test_memory_downgrade_clears_owner_bound_memory(schema: Engine) -> None:
+    """Memory saved under owner/version rules does not leak to code that has neither."""
+    org, user = _owner(schema)
+    command.upgrade(_config(), _MEMORY)
+    with schema.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO telegram_conversation_state (id, organization_id, user_id, bot_id, "
+                "chat_id, last_update_id, recent_update_ids, turns, version, created_at, "
+                "updated_at) VALUES (:id, :org, :user, 'bot', '42', 7, '[]', '[]', 3, now(), now())"
+            ),
+            {"id": uuid4(), "org": org, "user": user},
+        )
+
+    command.downgrade(_config(), _LEDGER)
+    assert _conversation_rows(schema) == 0
     columns = {c["name"] for c in inspect(schema).get_columns("telegram_conversation_state")}
     assert not {"version", "user_id"} & columns
 

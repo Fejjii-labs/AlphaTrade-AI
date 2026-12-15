@@ -40,7 +40,8 @@ class TelegramConversationStateRow(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     # Bumped by every save and pending consumption (row-locked).
     version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
-    # The app user whose chat this is. NULL: a legacy row, never shown to the model.
+    # The app user whose chat this is. NULL: not yet bound, never shown to the model
+    # (legacy rows were deleted by c10tgmemory001).
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=True
     )

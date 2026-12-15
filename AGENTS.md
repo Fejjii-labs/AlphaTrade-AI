@@ -76,6 +76,10 @@ the database role, which includes the API (`--allow-running-processes`). Never r
 any database without Sofien's explicit OK in his own message; tests use the
 `purge_transaction` seam on a disposable Postgres only.
 
+Telegram chat memory is cleared on deploy: `c10tgmemory001` deletes every
+`telegram_conversation_state` row (upgrade and downgrade) after `c9tgreplay001` has copied the
+legacy replay window into the ledger (Sofien, 2026-12-15).
+
 Owner Telegram updates are claimed once in `telegram_update_replay_ledger` (KEEP, age-pruned
 after 7 days) before any reply, model call or order, on both the conversational and the legacy
 path. Chat-memory turns carry typed server-side `trade_ids`; never take ids from model output.
