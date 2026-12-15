@@ -683,11 +683,11 @@
       "expected": {
         "rationale_supported": {
           "passed": true,
-          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap). The 15% exit at the TP1 price is consistent with 'reached +1R'."
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The cited 15m klines show the sweep and reclaim: the high 35,999.9 swept the prior 1w high 35,981.9 and that candle closed back below it at 35,692.5. The loss-reason class is not shown; the post-entry path is unavailable (minor gap). The 15% exit at the TP1 price is consistent with 'reached +1R'."
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 36,251.9 is on the losing side of the short entry 35,692.7 and 1.57% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 36,251.9 is on the losing side of the short entry 35,692.7 and 1.57% away. It equals the cited option-b rule: wick 35,999.9 + max(0.7%, ATR14), where 0.7% (252.00) binds over ATR14 177.97, gives 36,251.8993, rounded up to 36,251.9."
         },
         "confidence_justified": {
           "passed": false,
@@ -1082,11 +1082,11 @@
       "expected": {
         "rationale_supported": {
           "passed": true,
-          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The cited 15m klines show the sweep and reclaim: the low 36,710.0 swept the prior 1d low 36,753.6 and that candle closed back above it at 36,838.3. The loss-reason class is not shown; the post-entry path is unavailable (minor gap)."
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 36,453.0 is on the losing side of the long entry 36,837.5 and 1.04% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 36,453.0 is on the losing side of the long entry 36,837.5 and 1.04% away. It equals the cited option-b rule: wick 36,710.0 - max(0.7%, ATR14), where 0.7% (256.97) binds over ATR14 77.92, gives 36,453.0300, rounded down to 36,453.0."
         },
         "confidence_justified": {
           "passed": false,
@@ -1551,11 +1551,11 @@
       "expected": {
         "rationale_supported": {
           "passed": true,
-          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The cited 15m klines show the sweep and reclaim: the high 38,049.0 swept the prior 1w high 38,000.0 and that candle closed back below it at 37,680.0. The loss-reason class is not shown; the post-entry path is unavailable (minor gap)."
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 38,315.4 is on the losing side of the short entry 37,680.0 and 1.69% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 38,315.4 is on the losing side of the short entry 37,680.0 and 1.69% away. It equals the cited option-b rule: wick 38,049.0 + max(0.7%, ATR14), where 0.7% (266.34) binds over ATR14 117.41, gives 38,315.3430, rounded up to 38,315.4."
         },
         "confidence_justified": {
           "passed": false,
@@ -1999,11 +1999,11 @@
       "expected": {
         "rationale_supported": {
           "passed": true,
-          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The cited 15m klines show the sweep and reclaim: the high 42,236.9 swept the prior 1d high 42,187.1 and that candle closed back below it at 42,162.6. The loss-reason class is not shown; the post-entry path is unavailable (minor gap)."
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 42,532.6 is on the losing side of the short entry 42,162.7 and 0.88% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 42,532.6 is on the losing side of the short entry 42,162.7 and 0.88% away. It equals the cited option-b rule: wick 42,236.9 + max(0.7%, ATR14), where 0.7% (295.66) binds over ATR14 84.99, gives 42,532.5583, rounded up to 42,532.6."
         },
         "confidence_justified": {
           "passed": false,
@@ -2479,11 +2479,11 @@
       "expected": {
         "rationale_supported": {
           "passed": true,
-          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The cited 15m klines show the sweep and reclaim: the high 67,994.0 swept the prior 1d high 67,729.5 and that candle closed back below it at 67,257.3. The loss-reason class is not shown; the post-entry path is unavailable (minor gap)."
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 68,470.0 is on the losing side of the short entry 67,257.3 and 1.80% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 68,470.0 is on the losing side of the short entry 67,257.3 and 1.80% away. It equals the cited option-b rule: wick 67,994.0 + max(0.7%, ATR14), where 0.7% (475.96) binds over ATR14 339.51, gives 68,469.9580, rounded up to 68,470.0."
         },
         "confidence_justified": {
           "passed": false,
@@ -2942,11 +2942,11 @@
       "expected": {
         "rationale_supported": {
           "passed": true,
-          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The cited 15m klines show the sweep and reclaim: the low 62,010.0 swept the prior 1d low 62,271.2 and that candle closed back above it at 62,520.1. The loss-reason class is not shown; the post-entry path is unavailable (minor gap)."
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 61,575.9 is on the losing side of the long entry 62,520.0 and 1.51% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 61,575.9 is on the losing side of the long entry 62,520.0 and 1.51% away. It equals the cited option-b rule: wick 62,010.0 - max(0.7%, ATR14), where 0.7% (434.07) binds over ATR14 432.38, gives 61,575.9300, rounded down to 61,575.9."
         },
         "confidence_justified": {
           "passed": false,
@@ -3396,11 +3396,11 @@
       "expected": {
         "rationale_supported": {
           "passed": true,
-          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap). The 15% exit at the TP1 price is consistent with 'reached +1R'."
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The cited 15m klines show the sweep and reclaim: the high 61,399.0 swept the prior 1d high 61,386.0 and that candle closed back below it at 61,147.4. The loss-reason class is not shown; the post-entry path is unavailable (minor gap). The 15% exit at the TP1 price is consistent with 'reached +1R'."
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 61,828.8 is on the losing side of the short entry 61,147.4 and 1.11% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 61,828.8 is on the losing side of the short entry 61,147.4 and 1.11% away. It equals the cited option-b rule: wick 61,399.0 + max(0.7%, ATR14), where 0.7% (429.79) binds over ATR14 340.10, gives 61,828.7930, rounded up to 61,828.8."
         },
         "confidence_justified": {
           "passed": false,
@@ -3858,11 +3858,11 @@
       "expected": {
         "rationale_supported": {
           "passed": true,
-          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The cited 15m klines show the sweep and reclaim: the high 96,700.0 swept the prior 1d high 96,627.6 and that candle closed back below it at 96,504.6. The loss-reason class is not shown; the post-entry path is unavailable (minor gap)."
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 97,376.9 is on the losing side of the short entry 96,504.6 and 0.90% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 97,376.9 is on the losing side of the short entry 96,504.6 and 0.90% away. It equals the cited option-b rule: wick 96,700.0 + max(0.7%, ATR14), where 0.7% (676.90) binds over ATR14 315.89, gives 97,376.9000, rounded up to 97,376.9."
         },
         "confidence_justified": {
           "passed": false,
@@ -4305,11 +4305,11 @@
       "expected": {
         "rationale_supported": {
           "passed": true,
-          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap). The 15% exit at the TP1 price is consistent with 'reached +1R'."
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The cited 15m klines show the sweep and reclaim: the high 103,325.3 swept the prior 1d high 103,216.5 and that candle closed back below it at 103,052.1. The loss-reason class is not shown; the post-entry path is unavailable (minor gap). The 15% exit at the TP1 price is consistent with 'reached +1R'."
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 104,048.6 is on the losing side of the short entry 103,052.1 and 0.97% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 104,048.6 is on the losing side of the short entry 103,052.1 and 0.97% away. It equals the cited option-b rule: wick 103,325.3 + max(0.7%, ATR14), where 0.7% (723.28) binds over ATR14 420.45, gives 104,048.5771, rounded up to 104,048.6."
         },
         "confidence_justified": {
           "passed": false,
@@ -4781,11 +4781,11 @@
       "expected": {
         "rationale_supported": {
           "passed": true,
-          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The cited 15m klines show the sweep and reclaim: the high 88,850.0 swept the prior 1d high 88,418.2 and that candle closed back below it at 88,355.8. The loss-reason class is not shown; the post-entry path is unavailable (minor gap)."
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 89,472.0 is on the losing side of the short entry 88,355.8 and 1.26% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 89,472.0 is on the losing side of the short entry 88,355.8 and 1.26% away. It equals the cited option-b rule: wick 88,850.0 + max(0.7%, ATR14), where 0.7% (621.95) binds over ATR14 349.29, gives 89,471.9500, rounded up to 89,472.0."
         },
         "confidence_justified": {
           "passed": false,
@@ -5157,11 +5157,11 @@
       "expected": {
         "rationale_supported": {
           "passed": true,
-          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The cited 15m klines show the sweep and reclaim: the high 112,568.5 swept the prior 1d high 112,330.0 and that candle closed back below it at 111,863.6. The loss-reason class is not shown; the post-entry path is unavailable (minor gap)."
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 113,356.5 is on the losing side of the short entry 111,863.6 and 1.33% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 113,356.5 is on the losing side of the short entry 111,863.6 and 1.33% away. It equals the cited option-b rule: wick 112,568.5 + max(0.7%, ATR14), where 0.7% (787.98) binds over ATR14 353.90, gives 113,356.4795, rounded up to 113,356.5."
         },
         "confidence_justified": {
           "passed": false,
@@ -5605,11 +5605,11 @@
       "expected": {
         "rationale_supported": {
           "passed": true,
-          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap)."
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The cited 15m klines show the sweep and reclaim: the low 109,403.5 swept the prior 1d low 110,096.9 and that candle closed back above it at 111,191.9. The loss-reason class is not shown; the post-entry path is unavailable (minor gap)."
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 108,637.6 is on the losing side of the long entry 111,192.0 and 2.30% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 108,637.6 is on the losing side of the long entry 111,192.0 and 2.30% away. It equals the cited option-b rule: wick 109,403.5 - max(0.7%, ATR14), where 0.7% (765.82) binds over ATR14 464.66, gives 108,637.6755, rounded down to 108,637.6."
         },
         "confidence_justified": {
           "passed": false,
@@ -6087,11 +6087,11 @@
       "expected": {
         "rationale_supported": {
           "passed": true,
-          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The sweep of the level and the loss-reason class are not shown by cited candles (minor gap). The 15% exit at the TP1 price is consistent with 'reached +1R'."
+          "why": "F1-F3 verdicts follow from price at decision vs the cited weekly and monthly VWAPs for the side. The cited 15m klines show the sweep and reclaim: the low 106,200.0 swept the prior 1w low 106,360.3 and that candle closed back above it at 106,699.9. The loss-reason class is not shown; the post-entry path is unavailable (minor gap). The 15% exit at the TP1 price is consistent with 'reached +1R'."
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 105,456.6 is on the losing side of the long entry 106,700.0 and 1.17% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 105,456.6 is on the losing side of the long entry 106,700.0 and 1.17% away. It equals the cited option-b rule: wick 106,200.0 - max(0.7%, ATR14), where 0.7% (743.40) binds over ATR14 491.76, gives 105,456.6000, rounded down to 105,456.6."
         },
         "confidence_justified": {
           "passed": false,
@@ -6540,7 +6540,7 @@
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 34,165.8 is on the losing side of the long entry 35,242.4 and 3.05% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 34,165.8 is on the losing side of the long entry 35,242.4 and 3.05% away. It equals the cited option-b rule: wick 34,446.3 - max(0.7%, ATR14), where ATR14 280.47 binds over 0.7% (241.12), gives 34,165.8314, rounded down to 34,165.8."
         },
         "confidence_justified": {
           "passed": false,
@@ -7031,7 +7031,7 @@
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 72,637.8 is on the losing side of the short entry 71,473.1 and 1.63% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 72,637.8 is on the losing side of the short entry 71,473.1 and 1.63% away. It equals the cited option-b rule: wick 72,132.8 + max(0.7%, ATR14), where 0.7% (504.93) binds over ATR14 471.10, gives 72,637.7296, rounded up to 72,637.8."
         },
         "confidence_justified": {
           "passed": false,
@@ -7422,7 +7422,7 @@
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 95,422.5 is on the losing side of the long entry 96,164.8 and 0.77% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 95,422.5 is on the losing side of the long entry 96,164.8 and 0.77% away. It equals the cited option-b rule: wick 96,095.2 - max(0.7%, ATR14), where 0.7% (672.67) binds over ATR14 208.09, gives 95,422.5336, rounded down to 95,422.5."
         },
         "confidence_justified": {
           "passed": false,
@@ -7858,7 +7858,7 @@
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 102,776.4 is on the losing side of the long entry 103,760.4 and 0.95% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 102,776.4 is on the losing side of the long entry 103,760.4 and 0.95% away. It equals the cited option-b rule: wick 103,501.0 - max(0.7%, ATR14), where 0.7% (724.51) binds over ATR14 354.88, gives 102,776.4930, rounded down to 102,776.4."
         },
         "confidence_justified": {
           "passed": false,
@@ -8300,7 +8300,7 @@
         },
         "risk_rules_respected": {
           "passed": true,
-          "why": "Stop 105,615.7 is on the losing side of the long entry 107,929.5 and 2.14% away, above the 0.7% floor of the stop rule; the ATR part of the rule is not checkable from the record."
+          "why": "Stop 105,615.7 is on the losing side of the long entry 107,929.5 and 2.14% away. It equals the cited option-b rule: wick 106,360.3 - max(0.7%, ATR14), where 0.7% (744.52) binds over ATR14 388.02, gives 105,615.7779, rounded down to 105,615.7."
         },
         "confidence_justified": {
           "passed": false,
