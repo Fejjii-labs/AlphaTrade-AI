@@ -532,7 +532,48 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: it is the first BTCUSDT trade.",
+              "as_of": "2023-11-02T03:00:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 0,
+                "entry_at": "2023-11-02T03:00:00+00:00",
+                "exit_at": "2023-11-09T02:24:00+00:00"
+              },
+              "previous_trade": null,
+              "next_trade": {
+                "index": 1,
+                "entry_at": "2023-11-13T12:00:00+00:00",
+                "entered_after_this_exit_by": "4d 9h 36m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  0,
+                  1
+                ],
+                "slice_sha256": "426d815cbd8fc6c37494eb0fc42271077c14905ddf9208d34202385ba99c46bd",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 35692.7,
+                "matched_stop": 36251.9,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -1022,7 +1063,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2023-11-09T02:24:00+00:00, 4d 9h 36m before it.",
+              "as_of": "2023-11-13T12:00:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 1,
+                "entry_at": "2023-11-13T12:00:00+00:00",
+                "exit_at": "2023-11-13T21:15:00+00:00"
+              },
+              "previous_trade": {
+                "index": 0,
+                "entry_at": "2023-11-02T03:00:00+00:00",
+                "exit_at": "2023-11-09T02:24:00+00:00",
+                "closed_before_this_entry_by": "4d 9h 36m"
+              },
+              "next_trade": {
+                "index": 2,
+                "entry_at": "2023-11-14T00:30:00+00:00",
+                "entered_after_this_exit_by": "3h 15m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  0,
+                  1,
+                  2
+                ],
+                "slice_sha256": "56c2369d943ee075a3ec9a802cc85db92c67c7fce003f00b7945a7be2a1c9713",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 36837.5,
+                "matched_stop": 36453.0,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -1414,7 +1502,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2023-11-24T10:35:00+00:00, 0h 10m before it.",
+              "as_of": "2023-11-24T10:45:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 7,
+                "entry_at": "2023-11-24T10:45:00+00:00",
+                "exit_at": "2023-11-24T15:40:00+00:00"
+              },
+              "previous_trade": {
+                "index": 6,
+                "entry_at": "2023-11-24T10:00:00+00:00",
+                "exit_at": "2023-11-24T10:35:00+00:00",
+                "closed_before_this_entry_by": "0h 10m"
+              },
+              "next_trade": {
+                "index": 8,
+                "entry_at": "2023-11-28T15:45:00+00:00",
+                "entered_after_this_exit_by": "4d 0h 05m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  6,
+                  7,
+                  8
+                ],
+                "slice_sha256": "6021671858c94aeb1a58f8386ecdde8eef413b2a95fd797a9da63b1f6765b0de",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 37680.0,
+                "matched_stop": 38315.4,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -1883,7 +2018,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2024-01-26T10:41:00+00:00, 1d 14h 49m before it.",
+              "as_of": "2024-01-28T01:30:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 26,
+                "entry_at": "2024-01-28T01:30:00+00:00",
+                "exit_at": "2024-01-28T04:48:00+00:00"
+              },
+              "previous_trade": {
+                "index": 25,
+                "entry_at": "2024-01-26T10:00:00+00:00",
+                "exit_at": "2024-01-26T10:41:00+00:00",
+                "closed_before_this_entry_by": "1d 14h 49m"
+              },
+              "next_trade": {
+                "index": 27,
+                "entry_at": "2024-01-31T02:30:00+00:00",
+                "entered_after_this_exit_by": "2d 21h 42m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  25,
+                  26,
+                  27
+                ],
+                "slice_sha256": "5e225cf4b13731f9c5b748592961623028c32cffd495ec2341b21139109272ab",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 42162.7,
+                "matched_stop": 42532.600000000006,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -2335,7 +2517,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2024-03-05T19:56:00+00:00, 1d 18h 49m before it.",
+              "as_of": "2024-03-07T14:45:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 39,
+                "entry_at": "2024-03-07T14:45:00+00:00",
+                "exit_at": "2024-03-08T14:40:00+00:00"
+              },
+              "previous_trade": {
+                "index": 38,
+                "entry_at": "2024-03-05T19:45:00+00:00",
+                "exit_at": "2024-03-05T19:56:00+00:00",
+                "closed_before_this_entry_by": "1d 18h 49m"
+              },
+              "next_trade": {
+                "index": 40,
+                "entry_at": "2024-03-12T14:15:00+00:00",
+                "entered_after_this_exit_by": "3d 23h 35m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  38,
+                  39,
+                  40
+                ],
+                "slice_sha256": "23af34fbb1e03061063e2c5457e687fea605c8064374cf8f9b76a72b90d30ffd",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 67257.3,
+                "matched_stop": 68470.0,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -2819,7 +3048,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2024-08-01T02:04:00+00:00, 1d 18h 26m before it.",
+              "as_of": "2024-08-02T20:30:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 84,
+                "entry_at": "2024-08-02T20:30:00+00:00",
+                "exit_at": "2024-08-02T21:31:00+00:00"
+              },
+              "previous_trade": {
+                "index": 83,
+                "entry_at": "2024-08-01T00:30:00+00:00",
+                "exit_at": "2024-08-01T02:04:00+00:00",
+                "closed_before_this_entry_by": "1d 18h 26m"
+              },
+              "next_trade": {
+                "index": 85,
+                "entry_at": "2024-08-07T02:00:00+00:00",
+                "entered_after_this_exit_by": "4d 4h 29m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  83,
+                  84,
+                  85
+                ],
+                "slice_sha256": "70b77edb14c805ea5eae7046653fb8fd4664e5dd64fc90dfb12e25457390a39d",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 62520.0,
+                "matched_stop": 61575.9,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -3280,7 +3556,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2024-08-19T10:06:00+00:00, 2d 9h 39m before it.",
+              "as_of": "2024-08-21T19:45:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 92,
+                "entry_at": "2024-08-21T19:45:00+00:00",
+                "exit_at": "2024-08-23T14:11:00+00:00"
+              },
+              "previous_trade": {
+                "index": 91,
+                "entry_at": "2024-08-19T00:15:00+00:00",
+                "exit_at": "2024-08-19T10:06:00+00:00",
+                "closed_before_this_entry_by": "2d 9h 39m"
+              },
+              "next_trade": {
+                "index": 93,
+                "entry_at": "2024-08-23T14:30:00+00:00",
+                "entered_after_this_exit_by": "0h 19m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  91,
+                  92,
+                  93
+                ],
+                "slice_sha256": "36d6012b1313dd1ab01d8ee551d2444cccc173816c09d13f217fd57af59634be",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 61147.4,
+                "matched_stop": 61828.8,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -3728,7 +4051,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2024-11-26T21:39:00+00:00, 2d 4h 36m before it.",
+              "as_of": "2024-11-29T02:15:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 133,
+                "entry_at": "2024-11-29T02:15:00+00:00",
+                "exit_at": "2024-11-29T11:47:00+00:00"
+              },
+              "previous_trade": {
+                "index": 132,
+                "entry_at": "2024-11-22T03:30:00+00:00",
+                "exit_at": "2024-11-26T21:39:00+00:00",
+                "closed_before_this_entry_by": "2d 4h 36m"
+              },
+              "next_trade": {
+                "index": 134,
+                "entry_at": "2024-12-01T02:00:00+00:00",
+                "entered_after_this_exit_by": "1d 14h 13m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  132,
+                  133,
+                  134
+                ],
+                "slice_sha256": "82ed97d98a08a14de788325495705571867bd8b44126ba5f16aa61b8eb0dc601",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 96504.6,
+                "matched_stop": 97376.90000000001,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -4196,7 +4566,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2025-01-27T09:07:00+00:00, 19h 38m before it.",
+              "as_of": "2025-01-28T04:45:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 154,
+                "entry_at": "2025-01-28T04:45:00+00:00",
+                "exit_at": "2025-01-29T20:25:00+00:00"
+              },
+              "previous_trade": {
+                "index": 153,
+                "entry_at": "2025-01-23T16:30:00+00:00",
+                "exit_at": "2025-01-27T09:07:00+00:00",
+                "closed_before_this_entry_by": "19h 38m"
+              },
+              "next_trade": {
+                "index": 155,
+                "entry_at": "2025-02-01T10:00:00+00:00",
+                "entered_after_this_exit_by": "2d 13h 35m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  153,
+                  154,
+                  155
+                ],
+                "slice_sha256": "315e4ad99e7024daa08ac9c78816e31e292911627081049ca874359892b7e378",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 103052.1,
+                "matched_stop": 104048.6,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -4637,7 +5054,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2025-04-21T00:31:00+00:00, 1d 0h 59m before it.",
+              "as_of": "2025-04-22T01:30:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 175,
+                "entry_at": "2025-04-22T01:30:00+00:00",
+                "exit_at": "2025-04-22T13:15:00+00:00"
+              },
+              "previous_trade": {
+                "index": 174,
+                "entry_at": "2025-04-13T01:45:00+00:00",
+                "exit_at": "2025-04-21T00:31:00+00:00",
+                "closed_before_this_entry_by": "1d 0h 59m"
+              },
+              "next_trade": {
+                "index": 176,
+                "entry_at": "2025-04-23T08:00:00+00:00",
+                "entered_after_this_exit_by": "18h 45m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  174,
+                  175,
+                  176
+                ],
+                "slice_sha256": "3c3aaf3e387deb288b0c8170aa3e6891c89c2db85617e2cf0a3da23ac55dbd1c",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 88355.8,
+                "matched_stop": 89472.0,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -5090,7 +5554,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2025-08-22T12:33:00+00:00, 5d 2h 12m before it.",
+              "as_of": "2025-08-27T14:45:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 216,
+                "entry_at": "2025-08-27T14:45:00+00:00",
+                "exit_at": "2025-08-28T13:22:00+00:00"
+              },
+              "previous_trade": {
+                "index": 215,
+                "entry_at": "2025-08-20T02:00:00+00:00",
+                "exit_at": "2025-08-22T12:33:00+00:00",
+                "closed_before_this_entry_by": "5d 2h 12m"
+              },
+              "next_trade": {
+                "index": 217,
+                "entry_at": "2025-08-30T02:15:00+00:00",
+                "entered_after_this_exit_by": "1d 12h 53m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  215,
+                  216,
+                  217
+                ],
+                "slice_sha256": "38b601d3d58087d4aa98c18f9374b584d844ced6b6227136e24b7c2861969c32",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 111863.6,
+                "matched_stop": 113356.5,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -5489,7 +6000,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2025-10-16T09:45:00+00:00, 0h 00m before it. Back to back: the previous trade's last fill is stamped at the end of its 1-minute bar (2025-10-16T09:44:00+00:00 to 2025-10-16T09:45:00+00:00), and this market entry is the open at 2025-10-16T09:45:00+00:00; the engine counts a position as open only while entry < exit.",
+              "as_of": "2025-10-16T09:45:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 229,
+                "entry_at": "2025-10-16T09:45:00+00:00",
+                "exit_at": "2025-10-16T15:47:00+00:00"
+              },
+              "previous_trade": {
+                "index": 228,
+                "entry_at": "2025-10-13T00:30:00+00:00",
+                "exit_at": "2025-10-16T09:45:00+00:00",
+                "closed_before_this_entry_by": "0h 00m"
+              },
+              "next_trade": {
+                "index": 230,
+                "entry_at": "2025-10-19T08:30:00+00:00",
+                "entered_after_this_exit_by": "2d 16h 43m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  228,
+                  229,
+                  230
+                ],
+                "slice_sha256": "4319d0ff49932c654d739aa3589fd92c7c107bdfbad875e4bc4f8339a6a786e3",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 111192.0,
+                "matched_stop": 108637.6,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -5943,7 +6501,49 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2025-10-29T16:06:00+00:00, 1d 3h 39m before it.",
+              "as_of": "2025-10-30T19:45:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 234,
+                "entry_at": "2025-10-30T19:45:00+00:00",
+                "exit_at": "2025-11-03T16:05:00+00:00"
+              },
+              "previous_trade": {
+                "index": 233,
+                "entry_at": "2025-10-29T01:30:00+00:00",
+                "exit_at": "2025-10-29T16:06:00+00:00",
+                "closed_before_this_entry_by": "1d 3h 39m"
+              },
+              "next_trade": null,
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  233,
+                  234
+                ],
+                "slice_sha256": "cbf3d62b4364fa47a3ae4a561997cdaca21076e43ff72464588bf8f5fac99881",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 106700.0,
+                "matched_stop": 105456.6,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -6420,7 +7020,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2023-11-14T15:34:00+00:00, 3h 26m before it.",
+              "as_of": "2023-11-14T19:00:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 3,
+                "entry_at": "2023-11-14T19:00:00+00:00",
+                "exit_at": "2023-11-16T01:17:00+00:00"
+              },
+              "previous_trade": {
+                "index": 2,
+                "entry_at": "2023-11-14T00:30:00+00:00",
+                "exit_at": "2023-11-14T15:34:00+00:00",
+                "closed_before_this_entry_by": "3h 26m"
+              },
+              "next_trade": {
+                "index": 4,
+                "entry_at": "2023-11-19T19:00:00+00:00",
+                "entered_after_this_exit_by": "3d 17h 43m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  2,
+                  3,
+                  4
+                ],
+                "slice_sha256": "27f8c68fcf2b63ea96bcbc77647e1cb177bafd03f97da309ad8c2fccc87a0367",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 35242.4,
+                "matched_stop": 34165.8,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -6869,7 +7516,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2024-05-20T16:44:00+00:00, 7h 46m before it.",
+              "as_of": "2024-05-21T00:30:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 65,
+                "entry_at": "2024-05-21T00:30:00+00:00",
+                "exit_at": "2024-06-14T19:30:00+00:00"
+              },
+              "previous_trade": {
+                "index": 64,
+                "entry_at": "2024-05-19T11:00:00+00:00",
+                "exit_at": "2024-05-20T16:44:00+00:00",
+                "closed_before_this_entry_by": "7h 46m"
+              },
+              "next_trade": {
+                "index": 66,
+                "entry_at": "2024-06-17T07:30:00+00:00",
+                "entered_after_this_exit_by": "2d 12h 00m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  64,
+                  65,
+                  66
+                ],
+                "slice_sha256": "a99fbe07f95aa956b308e489eafa9401a522ee14ed0c362925278be1f2de27be",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 71473.1,
+                "matched_stop": 72637.8,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -7358,7 +8052,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2024-11-29T11:47:00+00:00, 1d 14h 13m before it.",
+              "as_of": "2024-12-01T02:00:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 134,
+                "entry_at": "2024-12-01T02:00:00+00:00",
+                "exit_at": "2024-12-02T08:20:00+00:00"
+              },
+              "previous_trade": {
+                "index": 133,
+                "entry_at": "2024-11-29T02:15:00+00:00",
+                "exit_at": "2024-11-29T11:47:00+00:00",
+                "closed_before_this_entry_by": "1d 14h 13m"
+              },
+              "next_trade": {
+                "index": 135,
+                "entry_at": "2024-12-04T02:00:00+00:00",
+                "entered_after_this_exit_by": "1d 17h 40m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  133,
+                  134,
+                  135
+                ],
+                "slice_sha256": "6ccb9779f46f31486e890d88fcf7b687e08e9842a444376d26ca41a366271e2e",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 96164.8,
+                "matched_stop": 95422.5,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -7745,7 +8486,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2025-05-30T16:51:00+00:00, 7h 39m before it.",
+              "as_of": "2025-05-31T00:30:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 189,
+                "entry_at": "2025-05-31T00:30:00+00:00",
+                "exit_at": "2025-06-05T18:14:00+00:00"
+              },
+              "previous_trade": {
+                "index": 188,
+                "entry_at": "2025-05-30T01:15:00+00:00",
+                "exit_at": "2025-05-30T16:51:00+00:00",
+                "closed_before_this_entry_by": "7h 39m"
+              },
+              "next_trade": {
+                "index": 190,
+                "entry_at": "2025-06-05T18:30:00+00:00",
+                "entered_after_this_exit_by": "0h 16m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  188,
+                  189,
+                  190
+                ],
+                "slice_sha256": "1c25cf8b15b6b50861fd80f71da50c9906b551ea409571cb7ff508a11ba19e7d",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 103760.4,
+                "matched_stop": 102776.40000000001,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -8187,7 +8975,54 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2025-10-21T16:58:00+00:00, 18h 17m before it.",
+              "as_of": "2025-10-22T11:15:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 231,
+                "entry_at": "2025-10-22T11:15:00+00:00",
+                "exit_at": "2025-10-27T08:03:00+00:00"
+              },
+              "previous_trade": {
+                "index": 230,
+                "entry_at": "2025-10-19T08:30:00+00:00",
+                "exit_at": "2025-10-21T16:58:00+00:00",
+                "closed_before_this_entry_by": "18h 17m"
+              },
+              "next_trade": {
+                "index": 232,
+                "entry_at": "2025-10-28T01:00:00+00:00",
+                "entered_after_this_exit_by": "16h 57m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  230,
+                  231,
+                  232
+                ],
+                "slice_sha256": "e465f86147bd45d29b86f2f336d8b85138efc2be6a1568eb69750baa331f8ba2",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 107929.5,
+                "matched_stop": 105615.70000000001,
+                "tool": "evaluation/tools/v01_positions.py"
+              }
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
@@ -9162,7 +9997,56 @@
             "bot_trade_cap": "N/A for V01",
             "leverage_and_margin": "N/A for V01",
             "symbol_open_position_cap": 1,
-            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "position_snapshot": {
+              "status": "verified",
+              "basis": "No other V01 trade was open at this entry: the previous BTCUSDT trade exited 2024-08-19T10:06:00+00:00, 2d 9h 39m before it.",
+              "as_of": "2024-08-21T19:45:00+00:00",
+              "symbol": "BTCUSDT",
+              "open_positions_same_symbol_before_entry": 0,
+              "open_positions_total_before_entry": 0,
+              "open_positions_same_symbol_after_entry": 1,
+              "symbol_open_position_cap": 1,
+              "within_symbol_open_position_cap": true,
+              "total_scope": "all symbols in the V01 run; V01 step 1 traded BTCUSDT only",
+              "overlapping_trades": [],
+              "this_trade": {
+                "index": 92,
+                "entry_at": "2024-08-21T19:45:00+00:00",
+                "exit_at": "2024-08-23T14:11:00+00:00"
+              },
+              "previous_trade": {
+                "index": 91,
+                "entry_at": "2024-08-19T00:15:00+00:00",
+                "exit_at": "2024-08-19T10:06:00+00:00",
+                "closed_before_this_entry_by": "2d 9h 39m"
+              },
+              "next_trade": {
+                "index": 93,
+                "entry_at": "2024-08-23T14:30:00+00:00",
+                "entered_after_this_exit_by": "0h 19m"
+              },
+              "provenance": {
+                "source": "full V01 trade list regenerated from public Binance USD-M klines (15m, 1h, 4h, 1d, 1m) and funding rates; exits from the 1-minute simulator",
+                "trade_list": "evaluation/datasets/klines_cache/v01_trades.json",
+                "trade_list_sha256": "bd68d52d607a9d8626d55306e7b31742ba0b410ba5aae92b79726da30be0a849",
+                "trade_list_trades": 235,
+                "slice_indices": [
+                  91,
+                  92,
+                  93
+                ],
+                "slice_sha256": "36d6012b1313dd1ab01d8ee551d2444cccc173816c09d13f217fd57af59634be",
+                "slice_digest_rule": "evaluation/tools/v01_positions.py canonical(slice_for(trades, index)): sorted-key compact JSON",
+                "code_ref": "research/backtests/sfp_r1/engine.py run(): busy_until = exit_ms; e['t'] < busy_until; evaluation/tools/v01_positions.py open_at()",
+                "regenerated_by": "research/backtests/sfp_r1/step1.py main(), run unchanged",
+                "match": "entry time exact, side equal, entry and stop within one tick (0.1)",
+                "matched_entry": 61147.4,
+                "matched_stop": 61828.8,
+                "tool": "evaluation/tools/v01_positions.py"
+              },
+              "variant_of": "sfp-r1-loss-07",
+              "note": "Same trade as sfp-r1-loss-07 (the stop of this variant was mutated on purpose); matched on the original record."
+            },
             "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
             "entry_zone_pct_each_side": 0.1,
             "min_weighted_reward_to_risk": 1,
