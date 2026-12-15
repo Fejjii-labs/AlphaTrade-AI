@@ -436,6 +436,8 @@ class AuditEventType(StrEnum):
     RISK_POLICY_APPLIED = "risk_policy_applied"
     RISK_POLICY_APPLY_REFUSED = "risk_policy_apply_refused"
     RISK_POLICY_CONSECUTIVE_RESET = "risk_policy_consecutive_reset"
+    # scripts/fresh_start_purge.py: a reset that committed under an override flag.
+    FRESH_START_PURGE_OVERRIDE = "fresh_start_purge_override"
 
 
 # Backward-compatible alias used by earlier slices

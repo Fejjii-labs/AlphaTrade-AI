@@ -571,3 +571,16 @@ def test_loss_source_checks_read_the_purged_trade_tables_and_are_guest_scoped() 
         assert purge.dispositions_of(table) == ["PURGE"]
         sql = purge.same_day_risk_sql(table, guest=False, source=True)
         assert sql.endswith("AND NOT " + purge._GUEST_ROW) and "< 0" in sql
+
+
+def test_every_override_flag_is_receipted() -> None:
+    from dataclasses import fields
+
+    from app.schemas.common import AuditEventType
+
+    flags = {f.name for f in fields(purge.PurgeOptions)} - {"execute"}
+    assert flags == set(purge.OVERRIDE_FLAGS)
+    assert AuditEventType.FRESH_START_PURGE_OVERRIDE.name == purge.RECEIPT_ACTION
+    assert purge.dispositions_of("audit_logs") == ["KEEP"]
+    options = purge.PurgeOptions(execute=True, allow_open_positions=True, skip_venue_check=True)
+    assert purge.overrides_used(options) == ["--allow-open-positions", "--skip-venue-check"]

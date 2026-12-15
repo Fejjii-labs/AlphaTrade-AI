@@ -51,6 +51,10 @@ empty afterwards, or a sanitize check fails.
   up to 9 h for the supervised loop): a just-stopped worker still refuses until its
   window passes, so verify it is stopped and override.
 
+A reset that commits under any override flag writes one ``audit_logs`` row (KEEP; action
+``FRESH_START_PURGE_OVERRIDE``, metadata: the flags and every guard count) in the same
+transaction and prints ``OVERRIDE RECEIPT: audit_logs id=...``. Refused runs leave none.
+
 Guest demo sandboxes hold sample rows only: they never block the purge.
 
 Run the migrations to head first (``c10tgmemory001``): the update replay ledger
@@ -75,6 +79,8 @@ connection-level seam the tests use against a disposable database.
 from __future__ import annotations
 
 import argparse
+import getpass
+import json
 import os
 import sys
 import threading
@@ -877,6 +883,38 @@ def blofin_demo_venue_state(*, settings: Any = None, transport: Any = None) -> V
     return VenueState(positions=positions, **pending)
 
 
+# ---------------------------------------------------------------- override receipts (C5)
+
+# Every override flag. A reset that commits with any of them writes one ``audit_logs`` row
+# (KEEP) in the same transaction, after the KEEP counts were verified, and prints its id.
+# A refused or rolled-back run leaves none. Enum columns store member names.
+OVERRIDE_FLAGS: dict[str, str] = {
+    "allow_open_positions": "--allow-open-positions",
+    "allow_resting_venue_orders": "--allow-resting-venue-orders",
+    "allow_same_day_risk_reset": "--allow-same-day-risk-reset",
+    "allow_running_processes": "--allow-running-processes",
+    "skip_venue_check": "--skip-venue-check",
+}
+RECEIPT_ACTION = "FRESH_START_PURGE_OVERRIDE"  # AuditEventType.FRESH_START_PURGE_OVERRIDE
+RECEIPT_SQL = (
+    "INSERT INTO audit_logs (id, actor, actor_type, action, resource_type, resource_id, "
+    "result, severity, redacted_metadata, event_at) VALUES (gen_random_uuid(), :actor, "
+    "'SYSTEM', :action, 'fresh_start_purge', :resource_id, 'WARNING', 'HIGH', "
+    "CAST(:metadata AS json), now()) RETURNING id"
+)
+
+
+def overrides_used(options: Any) -> list[str]:
+    return [flag for name, flag in OVERRIDE_FLAGS.items() if getattr(options, name)]
+
+
+def _operator() -> str:
+    try:
+        return getpass.getuser()[:80]
+    except Exception:  # no login name in this environment
+        return "unknown"
+
+
 # ---------------------------------------------------------------- outbound queues
 
 # Every durable queue that can still deliver a Telegram alert or notification about a
@@ -1190,7 +1228,11 @@ def purge_transaction(
                 if t in live
             }
 
-        # Guest demo sandboxes hold sample rows only: they never block the purge.
+        # A reset that commits under any override flag writes one ``audit_logs`` row (KEEP; action
+``FRESH_START_PURGE_OVERRIDE``, metadata: the flags and every guard count) in the same
+transaction and prints ``OVERRIDE RECEIPT: audit_logs id=...``. Refused runs leave none.
+
+Guest demo sandboxes hold sample rows only: they never block the purge.
         guards["open_positions"] = open_counts = open_rows(scope)
         out(
             "open positions: "
@@ -1279,6 +1321,9 @@ def purge_transaction(
                 errors.append(venue_error)  # fail closed; --allow-resting-venue-orders can't
             else:
                 errors += venue_errors(venue_state, allow=options.allow_resting_venue_orders)
+        overrides = overrides_used(options)
+        if overrides and "audit_logs" not in keep:
+            errors.append("audit_logs is missing: an override cannot be receipted")
         if errors:
             for e in errors:
                 out(f"REFUSED: {e}")
@@ -1327,7 +1372,28 @@ def purge_transaction(
             tx.rollback()
             out("rolled back; nothing changed")
             return PurgeOutcome(3, problems, guards)
+        receipt = None
+        if overrides:
+            metadata = {
+                "overrides": overrides,
+                "guards": guards,
+                "venue_checked": bool(venue_state),
+            }
+            receipt = conn.execute(
+                text(RECEIPT_SQL),
+                {
+                    "actor": f"fresh_start_purge:{_operator()}",
+                    "action": RECEIPT_ACTION,
+                    "resource_id": CONFIRM_TOKEN,
+                    "metadata": json.dumps(metadata, sort_keys=True),
+                },
+            ).scalar_one()
     out("committed")
+    if receipt is not None:
+        out(
+            f"OVERRIDE RECEIPT: audit_logs id={receipt} action={RECEIPT_ACTION} "
+            f"overrides={' '.join(overrides)} (committed with the reset)"
+        )
     return PurgeOutcome(0, [], guards)
 
 
