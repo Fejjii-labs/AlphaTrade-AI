@@ -18,6 +18,7 @@ import {
   rememberAccountView,
   storedAccountView,
 } from "@/lib/journal-account";
+import { RealMoneyAccountCard } from "@/components/journal/RealMoneyAccountCard";
 import { PerformanceDashboard } from "./performance/PerformanceDashboard";
 import {
   DEFAULT_SCOPE,
@@ -231,6 +232,7 @@ export function TraderDashboardView({
             Hand trades on your live BloFin account, mirrored read-only. Separate from the bot and demo.
           </p>
           <LiveMirrorStatusLine />
+          <RealMoneyAccountCard />
           <PerformanceDashboard
             key={`performance-real-${accountContext}`}
             refreshKey={demoRefreshKey}

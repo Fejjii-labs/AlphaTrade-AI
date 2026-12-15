@@ -62,7 +62,7 @@ audit_logs id=...``. Refused runs leave none.
 
 Guest demo sandboxes hold sample rows only: they never block the purge.
 
-Run the migrations to head first (``c10tgmemory001``): the update replay ledger
+Run the migrations to head first (at least ``c10tgmemory001``): the update replay ledger
 (``telegram_update_replay_ledger``, KEEP) must exist, or ``--execute`` refuses, because an
 update re-delivered after the wipe is recognised only by it. ``SOFT_REFERENCES`` lists the
 kept rows that hold ids of purged rows without a foreign key (dry-run prints them).
@@ -267,6 +267,9 @@ KEEP_TABLES: dict[str, str] = {
     "exchange_accounts": "exchange connections",
     "execution_accounts": "paper/demo account identity",
     "blofin_activity_accounts": "BloFin account binding",
+    "blofin_live_account_snapshots": (
+        "latest live BloFin balance, venue figures only (no trade ids; overwritten each cycle)"
+    ),
     "historical_candles": "market data",
     "market_snapshots": "market data",
     "indicator_snapshots": "market data",

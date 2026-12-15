@@ -52,9 +52,10 @@ POSITIONS_HISTORY_PATH = "/api/v1/account/positions-history"
 FUNDING_PATH = "/api/v1/account/funding-fees"
 FILLS_PATH = "/api/v1/trade/fills-history"
 ORDERS_PATH = "/api/v1/trade/orders-history"
+BALANCE_PATH = "/api/v1/account/balance"
 
-# Every account/history read the mirror needs, and nothing else. No balance,
-# no order, no transfer, no withdrawal, no account-setting route.
+# Every account/history read the mirror needs, plus the balance read, and nothing
+# else. No order, no transfer, no withdrawal, no account-setting route.
 LIVE_ALLOWED_PATHS = frozenset(
     {
         KEY_INFO_PATH,
@@ -64,6 +65,7 @@ LIVE_ALLOWED_PATHS = frozenset(
         FUNDING_PATH,
         FILLS_PATH,
         ORDERS_PATH,
+        BALANCE_PATH,
     }
 )
 _HISTORY_PATHS = frozenset({POSITIONS_HISTORY_PATH, FUNDING_PATH, FILLS_PATH, ORDERS_PATH})

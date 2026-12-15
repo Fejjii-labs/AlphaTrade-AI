@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -625,3 +625,299 @@ def test_live_mirror_status_reads_the_live_marker_only(session: Session) -> None
         record_mirror_cycle(session, outcome=outcome, account=LIVE_ACCOUNT, **kwargs)
         status, updated = live_mirror_status(session, **kwargs)
         assert status == state and updated is not None
+
+
+# --- Live balance -------------------------------------------------------------------------
+
+BALANCE = {
+    "ts": "1700000000000",
+    "totalEquity": "1234.56",
+    "details": [
+        {
+            "currency": "USDT",
+            "equity": "1230.5",
+            "balance": "1200",
+            "available": "1100.25",
+            "frozen": "99.75",
+            "isolatedUnrealizedPnl": "30.5",
+        },
+        {"currency": "btc", "equity": "0.001", "balance": "0.001", "available": "x"},
+    ],
+}
+
+
+def test_live_balance_keeps_blofins_figures_and_never_invents_zero() -> None:
+    from app.services.blofin_live_account import LiveBalanceError, parse_live_balance
+
+    total, rows = parse_live_balance(BALANCE)
+    assert total == "1234.56"
+    assert rows[0] == {
+        "asset": "USDT",
+        "balance": "1200",
+        "available": "1100.25",
+        "equity": "1230.5",
+        "frozen": "99.75",
+        "unrealized_pnl": "30.5",
+    }
+    # A malformed figure is unknown (None), not zero; a missing one too.
+    assert rows[1]["asset"] == "BTC" and rows[1]["available"] is None
+    assert rows[1]["unrealized_pnl"] is None
+    assert parse_live_balance([BALANCE])[0] == "1234.56"
+    for bad in ({}, {"details": "x"}, {"details": [1]}, {"details": [{"equity": "1"}]}, None):
+        with pytest.raises(LiveBalanceError):
+            parse_live_balance(bad)
+
+
+class _BalanceClient(_LiveClient):
+    def __init__(self, bundle: Any, balance: Any) -> None:
+        super().__init__(bundle)
+        self.balance = balance
+
+    def request(self, method: str, path: str, **kwargs: Any) -> Any:
+        if path == "/api/v1/account/balance":
+            assert method == "GET" and kwargs.get("signed") is True
+            self.calls.append((method, path))
+            if isinstance(self.balance, Exception):
+                raise self.balance
+            return self.balance
+        return super().request(method, path, **kwargs)
+
+
+def test_worker_stores_the_live_balance_and_a_failure_does_not_touch_the_journal(
+    session: Session,
+) -> None:
+    from app.providers.exchange.errors import ExchangeUnavailableError
+    from app.services.blofin_live_account import latest_live_balance
+
+    _owner(session)
+    client = _BalanceClient(_paths(_FIXTURE["long"]), BALANCE)
+    cycle, clock = _cycle(session, client, blofin_live_journal_backfill_days=7)
+    assert cycle().status == "ok"
+    row = latest_live_balance(session, organization_id=ORG, user_id=USER)
+    assert row is not None and row.total_equity_usd == "1234.56"
+    assert row.balances[0]["available"] == "1100.25"
+    assert row.last_read_status == "ok" and row.last_error is None
+    assert row.last_failure_at is None
+    # Next cycle the balance read fails: the stored figures stay, the journal still works,
+    # and the row says the last read failed, when, and a fixed error token.
+    client.balance = ExchangeUnavailableError("down")
+    clock["now"] = NOW + timedelta(minutes=10)
+    assert cycle().status == "ok"
+    again = latest_live_balance(session, organization_id=ORG, user_id=USER)
+    assert again is not None and again.total_equity_usd == "1234.56"
+    assert _utc(again.captured_at) == NOW
+    assert again.last_read_status == "failed"
+    assert _utc(again.last_failure_at) == NOW + timedelta(minutes=10)
+    assert _utc(again.last_attempt_at) == NOW + timedelta(minutes=10)
+    assert again.last_error == "venue_unavailable"
+    assert len(_trades(session, JournalTradeSource.BLOFIN_LIVE_MANUAL)) == 1
+    # An exception's text never reaches the row: only a fixed token is stored.
+    client.balance = RuntimeError("secret-key-abc leaked")
+    clock["now"] = NOW + timedelta(minutes=20)
+    assert cycle().status == "ok"
+    leaked = latest_live_balance(session, organization_id=ORG, user_id=USER)
+    assert leaked is not None and leaked.last_error == "read_error"
+    # A good read clears the failed state and moves captured_at forward.
+    client.balance = BALANCE
+    clock["now"] = NOW + timedelta(minutes=30)
+    assert cycle().status == "ok"
+    healed = latest_live_balance(session, organization_id=ORG, user_id=USER)
+    assert healed is not None and healed.last_read_status == "ok"
+    assert healed.last_error is None
+    assert _utc(healed.captured_at) == NOW + timedelta(minutes=30)
+    assert _utc(healed.last_failure_at) == NOW + timedelta(minutes=20)
+
+
+def _utc(value: Any) -> Any:
+    from datetime import UTC
+
+    return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
+
+
+def test_a_first_balance_read_that_fails_is_recorded_without_figures(session: Session) -> None:
+    from app.services.blofin_live_account import latest_live_balance, live_balance_view
+
+    _owner(session)
+    client = _BalanceClient(_paths(_FIXTURE["long"]), {"unexpected": True})
+    cycle, _ = _cycle(session, client, blofin_live_journal_backfill_days=7)
+    assert cycle().status == "ok"
+    row = latest_live_balance(session, organization_id=ORG, user_id=USER)
+    assert row is not None and row.captured_at is None and row.balances == []
+    assert row.last_read_status == "failed" and row.last_error == "unexpected_response"
+    view = live_balance_view(row, now=NOW, interval_seconds=300)
+    assert view.available is False and view.read_status == "failed"
+    assert view.stale is False and view.total_equity_usd is None
+
+
+@pytest.mark.parametrize(
+    ("key", "error"),
+    [
+        ({"readOnly": 0}, "key_refused"),
+        (RuntimeError("venue down"), "key_refused"),
+    ],
+)
+def test_a_refused_key_marks_the_last_balance_read_failed_and_keeps_the_figures(
+    session: Session, key: Any, error: str
+) -> None:
+    from app.services.blofin_live_account import latest_live_balance
+    from app.workers.blofin_live_journal import BloFinLiveJournalCycle
+
+    _owner(session)
+    client = _BalanceClient(_paths(_FIXTURE["long"]), BALANCE)
+    good, _ = _cycle(session, client, blofin_live_journal_backfill_days=7)
+    assert good().status == "ok"
+
+    class _Refused(_BalanceClient):
+        def request(self, method: str, path: str, **kwargs: Any) -> Any:
+            if path == "/api/v1/user/query-apikey":
+                self.calls.append((method, path))
+                if isinstance(key, Exception):
+                    raise key
+                return key
+            return super().request(method, path, **kwargs)
+
+    refused = _Refused(_paths(_FIXTURE["long"]), BALANCE)
+    later = NOW + timedelta(hours=1)
+    cycle = BloFinLiveJournalCycle(
+        _settings(**LIVE_KEYS),
+        clock=lambda: later,
+        client_factory=lambda _s: refused,
+        session_factory=lambda: session,
+        alert=lambda *_a: None,
+    )
+    assert cycle().status == "degraded"
+    assert ("GET", "/api/v1/account/balance") not in refused.calls
+    row = latest_live_balance(session, organization_id=ORG, user_id=USER)
+    assert row is not None and row.total_equity_usd == "1234.56"
+    assert _utc(row.captured_at) == NOW
+    assert row.last_read_status == "failed" and row.last_error == error
+    assert _utc(row.last_failure_at) == later
+
+
+def test_a_transient_key_check_failure_marks_the_balance_venue_unavailable(
+    session: Session,
+) -> None:
+    from app.providers.exchange.errors import ExchangeUnavailableError
+    from app.services.blofin_live_account import latest_live_balance
+    from app.workers.blofin_live_journal import BloFinLiveJournalCycle
+
+    _owner(session)
+
+    class _Down(_BalanceClient):
+        def request(self, method: str, path: str, **kwargs: Any) -> Any:
+            self.calls.append((method, path))
+            raise ExchangeUnavailableError("503")
+
+    cycle = BloFinLiveJournalCycle(
+        _settings(**LIVE_KEYS),
+        clock=lambda: NOW,
+        client_factory=lambda _s: _Down(_paths(_FIXTURE["long"]), BALANCE),
+        session_factory=lambda: session,
+        alert=lambda *_a: pytest.fail("a transient failure must not page"),
+    )
+    session.close = lambda: None  # type: ignore[method-assign]
+    assert cycle().error == "key_check_unavailable"
+    row = latest_live_balance(session, organization_id=ORG, user_id=USER)
+    assert row is not None and row.captured_at is None
+    assert row.last_read_status == "failed" and row.last_error == "venue_unavailable"
+
+
+def _store(session: Session, *, captured_at: Any = NOW, user_id: uuid.UUID = USER) -> None:
+    from app.services.blofin_live_account import store_live_balance
+
+    store_live_balance(
+        session,
+        organization_id=ORG,
+        user_id=user_id,
+        captured_at=captured_at,
+        total_equity_usd="10",
+        balances=[
+            {
+                "asset": "USDT",
+                "balance": "10",
+                "available": "10",
+                "equity": "10",
+                "frozen": None,
+                "unrealized_pnl": None,
+            }
+        ],
+    )
+
+
+def test_live_account_route_is_owner_scoped_and_empty_before_a_read(session: Session) -> None:
+    from types import SimpleNamespace
+
+    from app.api.routes.journal import live_account_route
+
+    settings = _settings()
+    tenant = SimpleNamespace(organization_id=ORG, user_id=USER)
+    never = live_account_route(tenant, session, settings)  # type: ignore[arg-type]
+    assert never.available is False and never.read_status == "never"
+    assert never.stale is False and never.captured_at is None
+    _store(session, captured_at=datetime.now(UTC))
+    result = live_account_route(tenant, session, settings)  # type: ignore[arg-type]
+    assert result.available is True and result.total_equity_usd == "10"
+    assert result.read_status == "ok" and result.stale is False
+    assert result.stale_after_seconds == 2 * settings.blofin_live_journal_interval_seconds
+    assert result.balances[0].asset == "USDT"
+    other = SimpleNamespace(organization_id=ORG, user_id=uuid.uuid4())
+    assert live_account_route(other, session, settings).available is False  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("interval", [60, 300, 900])
+def test_figures_older_than_two_journal_intervals_are_stale(
+    session: Session, interval: int
+) -> None:
+    from app.services.blofin_live_account import latest_live_balance, live_balance_view
+
+    _store(session)
+    row = latest_live_balance(session, organization_id=ORG, user_id=USER)
+    limit = timedelta(seconds=2 * interval)
+    fresh = live_balance_view(row, now=NOW + limit, interval_seconds=interval)
+    assert fresh.stale is False and fresh.read_status == "ok"
+    old = live_balance_view(row, now=NOW + limit + timedelta(seconds=1), interval_seconds=interval)
+    assert old.stale is True and old.available is True
+    # The figures are still returned, labelled stale, never dropped or zeroed.
+    assert old.total_equity_usd == "10"
+    assert old.captured_at is not None and _utc(old.captured_at) == NOW
+
+
+def test_a_failed_read_after_a_good_one_reports_failed_with_the_last_good_time(
+    session: Session,
+) -> None:
+    from app.services.blofin_live_account import (
+        latest_live_balance,
+        live_balance_view,
+        record_live_balance_failure,
+    )
+
+    _store(session)
+    record_live_balance_failure(
+        session,
+        organization_id=ORG,
+        user_id=USER,
+        attempted_at=NOW + timedelta(minutes=5),
+        error="auth_rejected",
+    )
+    row = latest_live_balance(session, organization_id=ORG, user_id=USER)
+    view = live_balance_view(row, now=NOW + timedelta(minutes=5), interval_seconds=300)
+    assert view.read_status == "failed" and view.last_error == "auth_rejected"
+    assert view.stale is False and view.available is True
+    assert view.last_failure_at is not None
+    assert _utc(view.last_failure_at) == NOW + timedelta(minutes=5)
+    assert _utc(view.captured_at) == NOW
+
+
+def test_balance_error_tokens_are_a_fixed_vocabulary() -> None:
+    from app.providers.exchange.errors import (
+        ExchangeAuthError,
+        ExchangeRateLimitError,
+        ExchangeUnavailableError,
+    )
+    from app.services.blofin_live_account import LiveBalanceError, balance_error_token
+
+    assert balance_error_token(ExchangeAuthError("k")) == "auth_rejected"
+    assert balance_error_token(ExchangeRateLimitError("k")) == "venue_unavailable"
+    assert balance_error_token(ExchangeUnavailableError("k")) == "venue_unavailable"
+    assert balance_error_token(LiveBalanceError("k")) == "unexpected_response"
+    assert balance_error_token(KeyError("secret")) == "read_error"

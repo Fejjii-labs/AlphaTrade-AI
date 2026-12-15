@@ -26,6 +26,7 @@ import {
 
 import { AccountTabs, LiveMirrorStatusLine } from "./AccountPicker";
 import { BloFinFills, BloFinSyncLine } from "./BloFinSyncLine";
+import { RealMoneyAccountCard } from "./RealMoneyAccountCard";
 import { SavedEntryDetail } from "./JournalKnowledgeWorkspace";
 import { JournalReturnLink, journalReturnKey } from "./JournalReturnLink";
 import { JournalTradesTable } from "./JournalTradesTable";
@@ -172,7 +173,10 @@ function TradesContent() {
       ) : (
         <>
           {realMoney ? (
-            <LiveMirrorStatusLine />
+            <>
+              <LiveMirrorStatusLine />
+              <RealMoneyAccountCard compact />
+            </>
           ) : (
             <HideForGuest>
               <BloFinSyncLine onSynced={() => void reload()} />

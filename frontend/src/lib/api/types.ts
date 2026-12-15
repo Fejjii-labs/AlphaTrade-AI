@@ -4866,6 +4866,39 @@ export type JournalDashboardScope =
   | "imported"
   | "system";
 
+/** Fixed token for why the latest live balance read failed (never exception text). */
+export type LiveBalanceErrorToken =
+  | "key_refused"
+  | "auth_rejected"
+  | "venue_unavailable"
+  | "unexpected_response"
+  | "read_error";
+
+/**
+ * Latest balance of the read-only live BloFin account. Decimal strings; null = not reported.
+ * `captured_at` is the last good read; `read_status` the latest attempt's outcome;
+ * `stale` once `captured_at` is older than `stale_after_seconds` (two journal intervals).
+ */
+export type LiveAccountBalance = {
+  available: boolean;
+  captured_at: string | null;
+  total_equity_usd: string | null;
+  read_status: "ok" | "failed" | "never";
+  stale: boolean;
+  stale_after_seconds: number;
+  last_attempt_at: string | null;
+  last_failure_at: string | null;
+  last_error: LiveBalanceErrorToken | null;
+  balances: Array<{
+    asset: string;
+    balance: string | null;
+    available: string | null;
+    equity: string | null;
+    frozen: string | null;
+    unrealized_pnl: string | null;
+  }>;
+};
+
 /** Latest read state of the read-only live (real-money) journal mirror. */
 export type LiveMirrorStatus = {
   state: "ok" | "incomplete" | "failed" | "page_cap" | "never";

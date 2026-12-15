@@ -365,6 +365,7 @@ BLOCKED_REQUESTS: list[tuple[str, str]] = [
     ("POST", "/execution/paper"),
     # Read-only live (real-money) journal and the BloFin demo snapshot
     ("GET", "/journal/live-mirror-status"),
+    ("GET", "/journal/live-account"),
     ("GET", "/dashboard/demo-account"),
     ("POST", "/dashboard/demo-account/refresh"),
     ("POST", "/journal/trades/replay-excursions"),

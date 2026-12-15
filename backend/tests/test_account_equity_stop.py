@@ -500,7 +500,12 @@ def test_equity_stop_migration_is_the_single_head_after_demo_leverage() -> None:
     script = alembic_script_directory()
     # One head, whatever it is called today, with the equity stop migrations behind it.
     ancestry = alembic_ancestry(single_alembic_head(script))
-    assert {"a25equitystop001", "a26equitystop002", "a39agentattach001"} <= ancestry
+    assert {
+        "a25equitystop001",
+        "a26equitystop002",
+        "a39agentattach001",
+        "a40blofinlivebal001",
+    } <= ancestry
     assert script.get_revision("a39agentattach001").down_revision == "a38sfpspotterbot001"
     assert script.get_revision("a38sfpspotterbot001").down_revision == "a37agentmemory001"
     assert script.get_revision("a37agentmemory001").down_revision == "a36journalsfpdetails001"
