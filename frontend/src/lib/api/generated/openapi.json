@@ -4343,7 +4343,8 @@
           "risk_policy_proposed",
           "risk_policy_applied",
           "risk_policy_apply_refused",
-          "risk_policy_consecutive_reset"
+          "risk_policy_consecutive_reset",
+          "fresh_start_purge_override"
         ],
         "title": "AuditEventType",
         "type": "string"

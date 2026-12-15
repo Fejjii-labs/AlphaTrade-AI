@@ -28,4 +28,6 @@ changes, and pass the record's `id`/`version` on `ModelTaskRequest`.
 `backend/scripts/fresh_start_purge.py` classifies every table as PURGE, KEEP, CARRY or SANITIZE
 (see "Fresh-start purge (staging reset)" in `AGENTS.md`); classify any new table there or
 `tests/test_fresh_start_purge_migration_classification.py` fails. Never run the script against a
-real database; tests use `purge_transaction` on a disposable Postgres.
+real database; tests use `purge_transaction` on a disposable Postgres with a fake BloFin venue
+reader (no network). A new override flag must be in `OVERRIDE_FLAGS` so it is receipted in
+`audit_logs`.
