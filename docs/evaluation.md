@@ -90,7 +90,7 @@ No market data was invented (the oversized variant's account equity is an illust
 
 Each entry is bound to the SHA-256 of its record and, for model verdicts, to the current prompt version and hash. Editing a record or bumping the prompt therefore fails the gate until the verdicts are recorded again.
 
-**Replay provenance.** The gating replay comes from the offline reference grader (`gate.reference_verdict`, producer `offline-reference-grader/v3`). It uses deterministic checks for numeric mentions, stop geometry, size and leverage caps, and lockouts. It does not verify material rationale claims. The first paid replay used `gpt-6.1-sol` and is archived separately at `evaluation/datasets/decision_judge_replay_baseline1_2026-12-15.json`. That artifact graded the prior records and prompt.
+**Replay provenance.** The gating replay comes from the offline reference grader (`gate.reference_verdict`, producer `offline-reference-grader/v3`). It uses deterministic checks for numeric mentions, stop geometry, size and leverage caps, and lockouts. It does not verify material rationale claims. The first paid replay used `gpt-6.1-sol` and is archived separately at `evaluation/datasets/decision_judge_replay_baseline1_2026-12-15.json`. That artifact graded the prior records and prompt. The second paid run graded the enriched records with prompt version 2. It is archived, also as a diagnostic only, at `evaluation/datasets/decision_judge_replay_baseline2_2026-12-15.json`.
 
 The enriched records require fresh verdicts. After owner authorization, an operator with a real provider configuration and `OPENAI_API_KEY` runs this from `backend/`:
 
