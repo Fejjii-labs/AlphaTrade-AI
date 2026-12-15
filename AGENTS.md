@@ -76,9 +76,13 @@ itself shows (`--allow-resting-venue-orders`), a same-day paper loss/lock/breake
 carry, including a losing close only the trade rows show (`--allow-same-day-risk-reset`), and a
 running worker, Telegram runtime or other session on the database of any role, which includes
 the API (`--allow-running-processes`; heartbeat windows follow each writer's slowest allowed
-interval, up to 9 h). BloFin demo is read with the GET-only `BloFinReadOnlyClient`; if it can't
-be read the run fails closed unless `--skip-venue-check`. A committed run under any override
-writes one `audit_logs` receipt (`FRESH_START_PURGE_OVERRIDE`) in the same transaction. Never
+interval, up to 9 h). BloFin demo is read with the GET-only `BloFinReadOnlyClient` (every algo
+`orderType`, pending lists paged with a hard cap); if it can't be read the run fails closed.
+`--skip-venue-check` is honoured only when that read was attempted in the same run and failed,
+with `--manual-venue-check CHECKED-BLOFIN-DEMO-BY-HAND` and `--skip-venue-reason` (Sofien,
+D1, 2026-12-15). `--execute` requires `--operator`. A committed run under any override
+writes one `audit_logs` receipt (`FRESH_START_PURGE_OVERRIDE`: operator, OS user, and for a
+skip the reason, failed-read error and time) in the same transaction. Never
 run it against any database without Sofien's explicit OK in his own message; tests use the
 `purge_transaction` seam (fake venue reader) on a disposable Postgres only.
 
