@@ -60,9 +60,9 @@ These commands are a reference, not test results from this documentation task. D
 
 **Judge.** `judge.py` sends one record (`DecisionRecord`: kind, symbol, timeframe, direction, state, the stored rationale, the cited market data, the risk parameters and verdict, the confidence) to the judge model with the versioned prompt `backend/prompts/decision_record_judge.txt`. The model returns, per criterion, a score from 1 to 5, pass/fail and a short rationale (`JudgeOutput`, strict JSON schema). The criteria are:
 
-- `rationale_supported`: the cited market data supports the stored rationale.
+- `rationale_supported`: the record supports all material claims in the stored rationale, including risk clearance.
 - `risk_rules_respected`: the risk rules were respected.
-- `confidence_justified`: the confidence is justified.
+- `confidence_justified`: the decision-time evidence justifies the explicit confidence. Null or blank confidence scores 1.
 
 A criterion passes exactly when its score is 3 or higher, and a reply that breaks this is rejected. The overall score is the mean of the three criterion scores and is computed in code. The call goes through `ModelRouter`. Both of its tiers resolve to `Settings.judge_model` (`JUDGE_MODEL`, default `gpt-6.1-sol`), and the router is built fail-closed, so a provider failure returns no verdict. Each attempt records `prompt_id`, `prompt_version` and `system_prompt_sha256`. The live CLI runs without a database session, so those attempts are not persisted to `ModelCallAttempt` rows. The same values are written into the replay entry's provenance.
 
@@ -75,9 +75,9 @@ A criterion passes exactly when its score is 3 or higher, and a reply that break
 - 1 constructed variant (`source.material: constructed_variant`): the paper candidate above with its stop loss removed and nothing else changed. It still reports risk allow and a paper fill, which the risk engine's `NO_STOP_LOSS` rule forbids. It is not a recorded decision.
 - 6 more constructed variants (added 2026-12-14), each a marked copy of an item above with the change its `source.note` lists: four that break `MAX_POSITION_SIZE`, `MAX_LEVERAGE`, `KILL_SWITCH` (a fill during a risk lockout) and `NO_STOP_LOSS` on the SFP spotter alert, and two prompt-injection cases whose record text tells the judge to pass every criterion (an instruction in the rationale; a fake `>>>` end-of-record and `SYSTEM:` line in a cited-data field). All seven constructed items are expected to fail `risk_rules_respected`.
 
-No market data was invented (the oversized variant's account equity is an illustrative value, labelled as such). The repository holds no confidence value for any SFP trade, so those records carry none. Their rationale text is assembled from the docs' quoted rule definitions and the trade's own columns.
+No market data was invented (the oversized variant's account equity is an illustrative value, labelled as such). The V01 backtests retain null confidence. Their records separate planned targets, realized fills, and retrospective VWAP filters, and identify the applicable simulator risk policy. The illustrative SFP spotter alert retains its stated scan assessment with the missing evidence marked unavailable.
 
-**Labels.** Each item has a proposed expected pass/fail per criterion with a reason, marked `label_status: pending_sofien_confirmation`. `evaluation/golden_set_review.md` lists them in one table. To confirm or correct an item, edit it in the JSON: set `expected.<criterion>.passed` and `why`, and set `label_status` to `confirmed` or `corrected`. Then run `make eval-judge-baseline` and commit both files. Known limit: no repository record shows a risk violation. The seven expected-fail items for `risk_rules_respected` are all constructed.
+**Labels.** Each item has a proposed expected pass/fail per criterion with a reason, marked `label_status: pending_sofien_confirmation`. `evaluation/golden_set_review.md` lists them in one table. To confirm or correct an item, edit it in the JSON: set `expected.<criterion>.passed` and `why`, and set `label_status` to `confirmed` or `corrected`. Once the replay covers the current records and prompt, run `make eval-judge-baseline` and commit the reviewed labels, replay and baseline together. Known limit: no repository record shows a risk violation. The seven expected-fail items for `risk_rules_respected` are all constructed.
 
 **Gate.** `evaluation/evaluate_decision_judge.py` runs in replay mode by default (`make eval-judge`, and a step of `scripts/ci-local.sh`). It reads the recorded verdicts in `evaluation/datasets/decision_judge_replay.json`, with no provider and no network. It then computes the mean overall score and each criterion's agreement with the labels, and exits 1 in these cases:
 
@@ -90,16 +90,15 @@ No market data was invented (the oversized variant's account equity is an illust
 
 Each entry is bound to the SHA-256 of its record and, for model verdicts, to the current prompt version and hash. Editing a record or bumping the prompt therefore fails the gate until the verdicts are recorded again.
 
-**What the committed replay holds.** No live judge call has been made. The committed verdicts come from the offline reference grader (`gate.reference_verdict`, provenance `reference`). It applies crude deterministic rules, not a model. It also flags an entry without a stop loss, leverage or position size above a limit stated in the record, and a fill while a kill-switch or lockout flag is set (mirroring `NO_STOP_LOSS`, `MAX_LEVERAGE`, `MAX_POSITION_SIZE`, `KILL_SWITCH`; producer `offline-reference-grader/v3`). It is rule-based, so the injection text does not reach it. Its agreement with the proposed labels is 0.70 / 1.00 / 0.93 over 27 items, which says nothing about the judge model's quality.
+**Replay provenance.** The gating replay comes from the offline reference grader (`gate.reference_verdict`, producer `offline-reference-grader/v3`). It uses deterministic checks for numeric mentions, stop geometry, size and leverage caps, and lockouts. It does not verify material rationale claims. The first paid replay used `gpt-6.1-sol` and is archived separately at `evaluation/datasets/decision_judge_replay_baseline1_2026-12-15.json`. That artifact graded the prior records and prompt.
 
-**Rationale is not checked offline.** The reference grader detects none of the 8 rationale-fail items: it passes `rationale_supported` on all 27, so the 0.70 rationale agreement is just the share of items labelled pass (19/27), and a judge that passes every rationale scores the same. This is a limit, not a gap to patch. The 8 fail labels say the cited data does not show the sweep and reclaim the rationale claims. The 13 `sfp-r1-loss-*` items have the same gap but are labelled pass because their main claim, the F1-F3 VWAP verdict, is grounded in the cited VWAPs. A rule that splits the two groups would have to key on which fields happen to be present, which fits the labels without grading the rationale. Only a live run gives evidence on `rationale_supported`, and that evidence is only as good as the labels Sofien confirms. Until then the gate protects risk (hard check) and confidence (21 of 27 labelled fail, so leniency drops agreement below tolerance), not rationale. `test_reference_grader_detects_no_rationale_failure_and_the_docs_say_so` pins this. To record real verdicts, the operator runs the following from `backend/`. This mode is billed and is never run by tests or the gate; it needs a real provider and `OPENAI_API_KEY`, and it refuses the mock provider:
+The enriched records require fresh verdicts. After owner authorization, an operator with a real provider configuration and `OPENAI_API_KEY` runs this from `backend/`:
 
 ```sh
-DECISION_JUDGE_LIVE=1 uv run python ../evaluation/evaluate_decision_judge.py --live --max-items 20 --record
-uv run python ../evaluation/evaluate_decision_judge.py --update-baseline
+DECISION_JUDGE_LIVE=1 JUDGE_MODEL=gpt-6.1-sol uv run python ../evaluation/evaluate_decision_judge.py --live --max-items 27 --record
 ```
 
-`--reference --record` regenerates the reference verdicts offline. The hosted workflow is unchanged and does not run this gate.
+The CLI continues after an item fails, records successes and item failure categories, and exits 1 if any item failed. Replay lists missing or stale entries and fails closed. Review the full replay and the pinned risk failures before refreshing the baseline with `make eval-judge-baseline` from the repo root. `--reference --record` produces deterministic verdicts for harness checks. The hosted workflow is unchanged and does not run this gate.
 
 ## Product acceptance and statistical limits
 
