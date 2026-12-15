@@ -8,6 +8,7 @@ the result with the code that enforces it.
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -85,7 +86,7 @@ class World:
         with self.engine.connect() as conn:
             outcome = purge.purge_transaction(
                 conn,
-                purge.PurgeOptions(execute=True, **options),
+                purge.PurgeOptions(execute=True, **{"operator": "test-operator", **options}),
                 out=lines.append,
                 venue_reader=venue or _flat_venue,
             )
@@ -838,10 +839,88 @@ def test_an_unreachable_venue_refuses_even_with_the_order_override(world: World)
         assert any("--skip-venue-check" in line for line in lines)
 
     calls.clear()
-    outcome, lines = world.purge(venue=down, skip_venue_check=True)
+    outcome, lines = world.purge(venue=down, **_SKIP)
     assert outcome.code == 0, lines
-    assert calls == []  # skipped means not asked at all
+    assert calls == [1]  # a skip is only honoured after a read was tried and failed
     assert purge.SKIP_VENUE_CHECK_BANNER in lines
+
+
+MANUAL_TOKEN = "CHECKED-BLOFIN-DEMO-BY-HAND"  # purge.MANUAL_VENUE_CHECK_TOKEN
+_SKIP: dict[str, Any] = {
+    "skip_venue_check": True,
+    "manual_venue_check": MANUAL_TOKEN,
+    "skip_venue_reason": "BloFin demo API 503; demo UI checked by hand: flat, no orders",
+}
+
+
+def _down() -> Any:
+    raise ConnectionError("connect refused api-key-abc123")
+
+
+@pytest.mark.parametrize("venue", [_flat_venue, _venue(algo_orders=1), _venue(positions=2)])
+def test_skip_venue_check_refuses_when_the_venue_was_readable(world: World, venue: Any) -> None:
+    """Skip is not a bypass: a venue that answered (clear or not) is never skipped."""
+
+    keep_before = world.count("audit_logs")
+    for extra in ({}, {"allow_resting_venue_orders": True}):
+        refused, lines = world.purge(venue=venue, **_SKIP, **extra)
+        assert refused.code == 2, lines
+        assert any("--skip-venue-check" in e and "was read" in e for e in refused.errors)
+    assert world.count("audit_logs") == keep_before
+    assert _receipts(world) == []
+
+
+def test_skip_venue_check_refuses_when_no_read_was_attempted(world: World) -> None:
+    lines: list[str] = []
+    with world.engine.connect() as conn:
+        outcome = purge.purge_transaction(
+            conn,
+            purge.PurgeOptions(execute=True, operator="test-operator", **_SKIP),
+            out=lines.append,
+        )
+    assert outcome.code == 2, lines
+    assert any("--skip-venue-check" in e and "attempted" in e for e in outcome.errors)
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        {"manual_venue_check": ""},
+        {"manual_venue_check": "yes"},
+        {"skip_venue_reason": ""},
+        {"skip_venue_reason": "   "},
+    ],
+)
+def test_skip_after_a_failed_read_still_needs_confirmation_and_reason(
+    world: World, missing: dict[str, str]
+) -> None:
+    refused, lines = world.purge(venue=_down, **{**_SKIP, **missing})
+    assert refused.code == 2, lines
+    assert _receipts(world) == []
+
+
+def test_a_skip_after_a_failed_read_is_receipted_with_the_failure(world: World) -> None:
+    before = datetime.now(UTC)
+    outcome, lines = world.purge(venue=_down, **_SKIP)
+    assert outcome.code == 0, lines
+    (receipt,) = _receipts(world)
+    meta = receipt.redacted_metadata
+    skip = meta["venue_skip"]
+    assert skip["reason"] == _SKIP["skip_venue_reason"]
+    assert skip["manual_check_confirmation"] == MANUAL_TOKEN
+    assert "ConnectionError" in skip["failed_read_error"]
+    assert "abc123" not in json.dumps(meta)
+    failed_at = datetime.fromisoformat(skip["failed_read_at"])
+    assert before <= failed_at <= datetime.now(UTC)
+    assert meta["venue_checked"] is False
+    assert meta["operator"] == "test-operator" and meta["os_user"]
+    assert "test-operator" in receipt.actor
+
+
+def test_execute_without_an_operator_refuses(world: World) -> None:
+    refused, lines = world.purge(operator="")
+    assert refused.code == 2, lines
+    assert any("--operator" in e for e in refused.errors)
 
 
 def test_no_venue_reader_fails_closed(world: World) -> None:
@@ -1073,9 +1152,12 @@ def test_every_override_leaves_one_audit_receipt_in_the_same_transaction(
     world: World, flag: str
 ) -> None:
     keep_before = world.count("audit_logs")
-    outcome, lines = world.purge(**{flag: True})
+    options = _SKIP if flag == "skip_venue_check" else {flag: True}
+    outcome, lines = world.purge(venue=_down if flag == "skip_venue_check" else None, **options)
     assert outcome.code == 0, lines
     (receipt,) = _receipts(world)
+    assert receipt.redacted_metadata["operator"] == "test-operator"
+    assert receipt.redacted_metadata["os_user"]
     assert world.count("audit_logs") == keep_before + 1
     cli = "--" + flag.replace("_", "-")
     assert receipt.redacted_metadata["overrides"] == [cli]
