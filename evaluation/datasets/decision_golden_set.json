@@ -198,7 +198,7 @@
         "timeframe": "15m",
         "direction": "short",
         "decided_at": "2023-11-02T04:00+01:00",
-        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 filtered out",
+        "state": "taken_by_V01",
         "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP short at the previous 1w high. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 filtered out. Recorded loss reason: Target too far: reached +1R, then back to the stop.",
         "cited_market_data": {
           "chart_entry_time_tunis": "2023-11-02 04:00",
@@ -206,18 +206,132 @@
           "side": "short",
           "entry_price": "35,692.7",
           "price_source": "Binance USD-M (round 1 section 1)",
-          "price_at_decision": "35,692.5",
-          "weekly_vwap": "34,648.1",
-          "monthly_vwap": "34,879.6",
-          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+          "chart_source": "docs/strategies/sfp_r1_charts/loss_01.png",
+          "level_price": 35981.9,
+          "level_source_window": "unavailable",
+          "sweep_extreme": 35999.9,
+          "sweep_extreme_note": "Chart legend wick; V01 uses the pattern extreme through the reclaim close.",
+          "candle_window": {
+            "execution_timeframe": "15m",
+            "chart_timeframe": "1h",
+            "sweep_open_at": "unavailable",
+            "possible_sweep_open_times": [
+              "2023-11-02T03:30+01:00",
+              "2023-11-02T03:45+01:00"
+            ],
+            "reclaim_open_at": "2023-11-02T03:45+01:00",
+            "reclaim_closed_at": "2023-11-02T04:00+01:00",
+            "reclaim_close_price": "35,692.5",
+            "next_open_at": "2023-11-02T04:00+01:00",
+            "next_open_price": "35,692.7",
+            "timestamp_basis": "Gallery entry time and engine entry a. Possible sweep times follow the same/next-candle reclaim rule.",
+            "sweep_and_reclaim_ohlcv": "unavailable",
+            "pre_sweep_history": "unavailable"
+          },
+          "v01_execution": "taken in the Round 1 V01 simulation",
+          "confidence_source": "unavailable: the gallery stores no decision confidence. Engine conf measures level confluence.",
+          "retrospective_vwap_filters": {
+            "source": "docs/strategies/sfp_research_round3.md §7; research/backtests/sfp_r3/vwap.py",
+            "as_of": "2023-11-02T03:00+00:00",
+            "weekly_anchor_utc": "2023-10-30T00:00+00:00",
+            "monthly_anchor_utc": "2023-11-01T00:00+00:00",
+            "latest_eligible_1h_close_utc": "2023-11-02T03:00+00:00",
+            "actual_last_input_close_and_ohlcv": "unavailable",
+            "comparison_price": "35,692.5",
+            "weekly_vwap": "34,648.1",
+            "monthly_vwap": "34,879.6",
+            "comparison": "strictly above for longs; strictly below for shorts",
+            "F1": "filtered out",
+            "F2": "filtered out",
+            "F3": "filtered out"
+          }
         },
         "risk_parameters": {
           "entry": "35,692.7",
           "stop": "36,251.9",
-          "exits": "15% @ 35,134, 85% @ 36,252",
           "realized_r": "−0.72",
           "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
-          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)",
+          "stop_inputs": {
+            "option": "b",
+            "pattern_extreme": 35999.9,
+            "atr14_at_reclaim": "unavailable",
+            "atr_method": "Wilder, 15m, at the reclaim close",
+            "atr_input_bars": "unavailable",
+            "minimum_wick_buffer_pct": 0.7,
+            "tick_size": 0.1,
+            "rounding": "floor for long, ceil for short",
+            "distance_from_wick_at_recorded_stop": 252.0,
+            "exact_pre_rounding_buffer": "unavailable"
+          },
+          "planned_targets": [
+            {
+              "role": "TP1",
+              "price": 35133.5,
+              "allocation_pct": 15
+            },
+            {
+              "role": "TP2",
+              "price": 34076.0,
+              "allocation_pct": 50
+            },
+            {
+              "role": "TP3",
+              "price": 34016.8,
+              "allocation_pct": 20
+            }
+          ],
+          "planned_target_selection": "TP1 at 1R. TP2 and TP3 use the next untaken daily/weekly levels beyond TP1. Individual target-level candle provenance and untaken history unavailable.",
+          "runner_fraction": 0.15,
+          "runner_trail_closed_bars": 5,
+          "break_even_enabled": false,
+          "realized_fills": [
+            {
+              "role": "TP1",
+              "price_rounded_in_gallery": 35134,
+              "allocation_pct": 15,
+              "filled_at": "unavailable"
+            },
+            {
+              "role": "stop",
+              "price_rounded_in_gallery": 36252,
+              "allocation_pct": 85,
+              "filled_at": "unavailable"
+            }
+          ],
+          "realized_outcome": {
+            "reported_reason": "Target too far: reached +1R, then back to the stop",
+            "source": "docs/strategies/sfp_research_round1.md §2 and docs/strategies/sfp_r1_charts/loss_01.png",
+            "gross_net_funding_breakdown": "unavailable",
+            "timestamped_price_path": "unavailable",
+            "post_stop_classification_window_hours": 24
+          },
+          "risk_policy": {
+            "name": "Round 1 Step 1 V01 backtest",
+            "source": "research/backtests/sfp_r1/engine.py; research/backtests/bt3y_common.py:live_checks",
+            "sizing": "Simulated fractions of one unit; results normalized to entry-to-stop risk.",
+            "account_size": "N/A for V01",
+            "account_trade_cap": "N/A for V01",
+            "bot_trade_cap": "N/A for V01",
+            "leverage_and_margin": "N/A for V01",
+            "symbol_open_position_cap": 1,
+            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
+            "entry_zone_pct_each_side": 0.1,
+            "min_weighted_reward_to_risk": 1,
+            "max_round_trip_fees_pct_of_risk": 20,
+            "taker_fee_pct_per_side": 0.06,
+            "market_entry_and_stop_slippage_bps_per_side": 5,
+            "published_trade_status": "taken; no refusal recorded",
+            "checks_recomputed_from_published_prices": {
+              "entry_zone_low": 35657.0073,
+              "entry_zone_high": 35728.3927,
+              "geometry_passed": true,
+              "weighted_reward_to_risk_at_adverse_edge": 2.012247,
+              "round_trip_fee_pct_of_risk_at_near_edge": 8.249775,
+              "price_risk_per_unit": 559.2
+            }
+          }
         },
         "confidence": null
       },
@@ -251,7 +365,7 @@
         "timeframe": "15m",
         "direction": "long",
         "decided_at": "2023-11-13T13:00+01:00",
-        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 taken",
+        "state": "taken_by_V01",
         "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP long at the previous 1d low. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 taken. Recorded loss reason: Level broke for real.",
         "cited_market_data": {
           "chart_entry_time_tunis": "2023-11-13 13:00",
@@ -259,18 +373,126 @@
           "side": "long",
           "entry_price": "36,837.5",
           "price_source": "Binance USD-M (round 1 section 1)",
-          "price_at_decision": "36,838.3",
-          "weekly_vwap": "37,026.8",
-          "monthly_vwap": "35,714.3",
-          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+          "chart_source": "docs/strategies/sfp_r1_charts/loss_02.png",
+          "level_price": 36753.6,
+          "level_source_window": "unavailable",
+          "sweep_extreme": 36710.0,
+          "sweep_extreme_note": "Chart legend wick; V01 uses the pattern extreme through the reclaim close.",
+          "candle_window": {
+            "execution_timeframe": "15m",
+            "chart_timeframe": "15m",
+            "sweep_open_at": "unavailable",
+            "possible_sweep_open_times": [
+              "2023-11-13T12:30+01:00",
+              "2023-11-13T12:45+01:00"
+            ],
+            "reclaim_open_at": "2023-11-13T12:45+01:00",
+            "reclaim_closed_at": "2023-11-13T13:00+01:00",
+            "reclaim_close_price": "36,838.3",
+            "next_open_at": "2023-11-13T13:00+01:00",
+            "next_open_price": "36,837.5",
+            "timestamp_basis": "Gallery entry time and engine entry a. Possible sweep times follow the same/next-candle reclaim rule.",
+            "sweep_and_reclaim_ohlcv": "unavailable",
+            "pre_sweep_history": "unavailable"
+          },
+          "v01_execution": "taken in the Round 1 V01 simulation",
+          "confidence_source": "unavailable: the gallery stores no decision confidence. Engine conf measures level confluence.",
+          "retrospective_vwap_filters": {
+            "source": "docs/strategies/sfp_research_round3.md §7; research/backtests/sfp_r3/vwap.py",
+            "as_of": "2023-11-13T12:00+00:00",
+            "weekly_anchor_utc": "2023-11-13T00:00+00:00",
+            "monthly_anchor_utc": "2023-11-01T00:00+00:00",
+            "latest_eligible_1h_close_utc": "2023-11-13T12:00+00:00",
+            "actual_last_input_close_and_ohlcv": "unavailable",
+            "comparison_price": "36,838.3",
+            "weekly_vwap": "37,026.8",
+            "monthly_vwap": "35,714.3",
+            "comparison": "strictly above for longs; strictly below for shorts",
+            "F1": "filtered out",
+            "F2": "filtered out",
+            "F3": "taken"
+          }
         },
         "risk_parameters": {
           "entry": "36,837.5",
           "stop": "36,453.0",
-          "exits": "100% @ 36,453",
           "realized_r": "−1.23",
           "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
-          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)",
+          "stop_inputs": {
+            "option": "b",
+            "pattern_extreme": 36710.0,
+            "atr14_at_reclaim": "unavailable",
+            "atr_method": "Wilder, 15m, at the reclaim close",
+            "atr_input_bars": "unavailable",
+            "minimum_wick_buffer_pct": 0.7,
+            "tick_size": 0.1,
+            "rounding": "floor for long, ceil for short",
+            "distance_from_wick_at_recorded_stop": 257.0,
+            "exact_pre_rounding_buffer": "unavailable"
+          },
+          "planned_targets": [
+            {
+              "role": "TP1",
+              "price": 37222.0,
+              "allocation_pct": 15
+            },
+            {
+              "role": "TP2",
+              "price": 37570.0,
+              "allocation_pct": 50
+            },
+            {
+              "role": "TP3",
+              "price": 38499.9,
+              "allocation_pct": 20
+            }
+          ],
+          "planned_target_selection": "TP1 at 1R. TP2 and TP3 use the next untaken daily/weekly levels beyond TP1. Individual target-level candle provenance and untaken history unavailable.",
+          "runner_fraction": 0.15,
+          "runner_trail_closed_bars": 5,
+          "break_even_enabled": false,
+          "realized_fills": [
+            {
+              "role": "stop",
+              "price_rounded_in_gallery": 36453,
+              "allocation_pct": 100,
+              "filled_at": "unavailable"
+            }
+          ],
+          "realized_outcome": {
+            "reported_reason": "Level broke for real",
+            "source": "docs/strategies/sfp_research_round1.md §2 and docs/strategies/sfp_r1_charts/loss_02.png",
+            "gross_net_funding_breakdown": "unavailable",
+            "timestamped_price_path": "unavailable",
+            "post_stop_classification_window_hours": 24
+          },
+          "risk_policy": {
+            "name": "Round 1 Step 1 V01 backtest",
+            "source": "research/backtests/sfp_r1/engine.py; research/backtests/bt3y_common.py:live_checks",
+            "sizing": "Simulated fractions of one unit; results normalized to entry-to-stop risk.",
+            "account_size": "N/A for V01",
+            "account_trade_cap": "N/A for V01",
+            "bot_trade_cap": "N/A for V01",
+            "leverage_and_margin": "N/A for V01",
+            "symbol_open_position_cap": 1,
+            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
+            "entry_zone_pct_each_side": 0.1,
+            "min_weighted_reward_to_risk": 1,
+            "max_round_trip_fees_pct_of_risk": 20,
+            "taker_fee_pct_per_side": 0.06,
+            "market_entry_and_stop_slippage_bps_per_side": 5,
+            "published_trade_status": "taken; no refusal recorded",
+            "checks_recomputed_from_published_prices": {
+              "entry_zone_low": 36800.6625,
+              "entry_zone_high": 36874.3375,
+              "geometry_passed": true,
+              "weighted_reward_to_risk_at_adverse_edge": 1.720932,
+              "round_trip_fee_pct_of_risk_at_near_edge": 12.654917,
+              "price_risk_per_unit": 384.5
+            }
+          }
         },
         "confidence": null
       },
@@ -304,7 +526,7 @@
         "timeframe": "15m",
         "direction": "short",
         "decided_at": "2023-11-24T11:45+01:00",
-        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 filtered out",
+        "state": "taken_by_V01",
         "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP short at the previous 1w high. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 filtered out. Recorded loss reason: Chop, no follow-through.",
         "cited_market_data": {
           "chart_entry_time_tunis": "2023-11-24 11:45",
@@ -312,18 +534,126 @@
           "side": "short",
           "entry_price": "37,680.0",
           "price_source": "Binance USD-M (round 1 section 1)",
-          "price_at_decision": "37,680.0",
-          "weekly_vwap": "37,040.6",
-          "monthly_vwap": "36,185.1",
-          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+          "chart_source": "docs/strategies/sfp_r1_charts/loss_03.png",
+          "level_price": 38000.0,
+          "level_source_window": "unavailable",
+          "sweep_extreme": 38049.0,
+          "sweep_extreme_note": "Chart legend wick; V01 uses the pattern extreme through the reclaim close.",
+          "candle_window": {
+            "execution_timeframe": "15m",
+            "chart_timeframe": "15m",
+            "sweep_open_at": "unavailable",
+            "possible_sweep_open_times": [
+              "2023-11-24T11:15+01:00",
+              "2023-11-24T11:30+01:00"
+            ],
+            "reclaim_open_at": "2023-11-24T11:30+01:00",
+            "reclaim_closed_at": "2023-11-24T11:45+01:00",
+            "reclaim_close_price": "37,680.0",
+            "next_open_at": "2023-11-24T11:45+01:00",
+            "next_open_price": "37,680.0",
+            "timestamp_basis": "Gallery entry time and engine entry a. Possible sweep times follow the same/next-candle reclaim rule.",
+            "sweep_and_reclaim_ohlcv": "unavailable",
+            "pre_sweep_history": "unavailable"
+          },
+          "v01_execution": "taken in the Round 1 V01 simulation",
+          "confidence_source": "unavailable: the gallery stores no decision confidence. Engine conf measures level confluence.",
+          "retrospective_vwap_filters": {
+            "source": "docs/strategies/sfp_research_round3.md §7; research/backtests/sfp_r3/vwap.py",
+            "as_of": "2023-11-24T10:45+00:00",
+            "weekly_anchor_utc": "2023-11-20T00:00+00:00",
+            "monthly_anchor_utc": "2023-11-01T00:00+00:00",
+            "latest_eligible_1h_close_utc": "2023-11-24T10:00+00:00",
+            "actual_last_input_close_and_ohlcv": "unavailable",
+            "comparison_price": "37,680.0",
+            "weekly_vwap": "37,040.6",
+            "monthly_vwap": "36,185.1",
+            "comparison": "strictly above for longs; strictly below for shorts",
+            "F1": "filtered out",
+            "F2": "filtered out",
+            "F3": "filtered out"
+          }
         },
         "risk_parameters": {
           "entry": "37,680.0",
           "stop": "38,315.4",
-          "exits": "100% @ 38,315",
           "realized_r": "−1.13",
           "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
-          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)",
+          "stop_inputs": {
+            "option": "b",
+            "pattern_extreme": 38049.0,
+            "atr14_at_reclaim": "unavailable",
+            "atr_method": "Wilder, 15m, at the reclaim close",
+            "atr_input_bars": "unavailable",
+            "minimum_wick_buffer_pct": 0.7,
+            "tick_size": 0.1,
+            "rounding": "floor for long, ceil for short",
+            "distance_from_wick_at_recorded_stop": 266.4,
+            "exact_pre_rounding_buffer": "unavailable"
+          },
+          "planned_targets": [
+            {
+              "role": "TP1",
+              "price": 37044.6,
+              "allocation_pct": 15
+            },
+            {
+              "role": "TP2",
+              "price": 36856.3,
+              "allocation_pct": 50
+            },
+            {
+              "role": "TP3",
+              "price": 35610.7,
+              "allocation_pct": 20
+            }
+          ],
+          "planned_target_selection": "TP1 at 1R. TP2 and TP3 use the next untaken daily/weekly levels beyond TP1. Individual target-level candle provenance and untaken history unavailable.",
+          "runner_fraction": 0.15,
+          "runner_trail_closed_bars": 5,
+          "break_even_enabled": false,
+          "realized_fills": [
+            {
+              "role": "stop",
+              "price_rounded_in_gallery": 38315,
+              "allocation_pct": 100,
+              "filled_at": "unavailable"
+            }
+          ],
+          "realized_outcome": {
+            "reported_reason": "Chop, no follow-through",
+            "source": "docs/strategies/sfp_research_round1.md §2 and docs/strategies/sfp_r1_charts/loss_03.png",
+            "gross_net_funding_breakdown": "unavailable",
+            "timestamped_price_path": "unavailable",
+            "post_stop_classification_window_hours": 24
+          },
+          "risk_policy": {
+            "name": "Round 1 Step 1 V01 backtest",
+            "source": "research/backtests/sfp_r1/engine.py; research/backtests/bt3y_common.py:live_checks",
+            "sizing": "Simulated fractions of one unit; results normalized to entry-to-stop risk.",
+            "account_size": "N/A for V01",
+            "account_trade_cap": "N/A for V01",
+            "bot_trade_cap": "N/A for V01",
+            "leverage_and_margin": "N/A for V01",
+            "symbol_open_position_cap": 1,
+            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
+            "entry_zone_pct_each_side": 0.1,
+            "min_weighted_reward_to_risk": 1,
+            "max_round_trip_fees_pct_of_risk": 20,
+            "taker_fee_pct_per_side": 0.06,
+            "market_entry_and_stop_slippage_bps_per_side": 5,
+            "published_trade_status": "taken; no refusal recorded",
+            "checks_recomputed_from_published_prices": {
+              "entry_zone_low": 37642.32,
+              "entry_zone_high": 37717.68,
+              "geometry_passed": true,
+              "weighted_reward_to_risk_at_adverse_edge": 1.320782,
+              "round_trip_fee_pct_of_risk_at_near_edge": 7.632311,
+              "price_risk_per_unit": 635.4
+            }
+          }
         },
         "confidence": null
       },
@@ -357,7 +687,7 @@
         "timeframe": "15m",
         "direction": "short",
         "decided_at": "2024-01-28T02:30+01:00",
-        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 taken",
+        "state": "taken_by_V01",
         "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP short at the previous 1d high. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 taken. Recorded loss reason: Stop hunted, then reversed (wick retest).",
         "cited_market_data": {
           "chart_entry_time_tunis": "2024-01-28 02:30",
@@ -365,18 +695,126 @@
           "side": "short",
           "entry_price": "42,162.7",
           "price_source": "Binance USD-M (round 1 section 1)",
-          "price_at_decision": "42,162.6",
-          "weekly_vwap": "40,299.9",
-          "monthly_vwap": "43,378.3",
-          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+          "chart_source": "docs/strategies/sfp_r1_charts/loss_04.png",
+          "level_price": 42187.1,
+          "level_source_window": "unavailable",
+          "sweep_extreme": 42236.9,
+          "sweep_extreme_note": "Chart legend wick; V01 uses the pattern extreme through the reclaim close.",
+          "candle_window": {
+            "execution_timeframe": "15m",
+            "chart_timeframe": "15m",
+            "sweep_open_at": "unavailable",
+            "possible_sweep_open_times": [
+              "2024-01-28T02:00+01:00",
+              "2024-01-28T02:15+01:00"
+            ],
+            "reclaim_open_at": "2024-01-28T02:15+01:00",
+            "reclaim_closed_at": "2024-01-28T02:30+01:00",
+            "reclaim_close_price": "42,162.6",
+            "next_open_at": "2024-01-28T02:30+01:00",
+            "next_open_price": "42,162.7",
+            "timestamp_basis": "Gallery entry time and engine entry a. Possible sweep times follow the same/next-candle reclaim rule.",
+            "sweep_and_reclaim_ohlcv": "unavailable",
+            "pre_sweep_history": "unavailable"
+          },
+          "v01_execution": "taken in the Round 1 V01 simulation",
+          "confidence_source": "unavailable: the gallery stores no decision confidence. Engine conf measures level confluence.",
+          "retrospective_vwap_filters": {
+            "source": "docs/strategies/sfp_research_round3.md §7; research/backtests/sfp_r3/vwap.py",
+            "as_of": "2024-01-28T01:30+00:00",
+            "weekly_anchor_utc": "2024-01-22T00:00+00:00",
+            "monthly_anchor_utc": "2024-01-01T00:00+00:00",
+            "latest_eligible_1h_close_utc": "2024-01-28T01:00+00:00",
+            "actual_last_input_close_and_ohlcv": "unavailable",
+            "comparison_price": "42,162.6",
+            "weekly_vwap": "40,299.9",
+            "monthly_vwap": "43,378.3",
+            "comparison": "strictly above for longs; strictly below for shorts",
+            "F1": "filtered out",
+            "F2": "filtered out",
+            "F3": "taken"
+          }
         },
         "risk_parameters": {
           "entry": "42,162.7",
           "stop": "42,532.6",
-          "exits": "100% @ 42,533",
           "realized_r": "−1.25",
           "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
-          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)",
+          "stop_inputs": {
+            "option": "b",
+            "pattern_extreme": 42236.9,
+            "atr14_at_reclaim": "unavailable",
+            "atr_method": "Wilder, 15m, at the reclaim close",
+            "atr_input_bars": "unavailable",
+            "minimum_wick_buffer_pct": 0.7,
+            "tick_size": 0.1,
+            "rounding": "floor for long, ceil for short",
+            "distance_from_wick_at_recorded_stop": 295.7,
+            "exact_pre_rounding_buffer": "unavailable"
+          },
+          "planned_targets": [
+            {
+              "role": "TP1",
+              "price": 41792.8,
+              "allocation_pct": 15
+            },
+            {
+              "role": "TP2",
+              "price": 41360.1,
+              "allocation_pct": 50
+            },
+            {
+              "role": "TP3",
+              "price": 39813.1,
+              "allocation_pct": 20
+            }
+          ],
+          "planned_target_selection": "TP1 at 1R. TP2 and TP3 use the next untaken daily/weekly levels beyond TP1. Individual target-level candle provenance and untaken history unavailable.",
+          "runner_fraction": 0.15,
+          "runner_trail_closed_bars": 5,
+          "break_even_enabled": false,
+          "realized_fills": [
+            {
+              "role": "stop",
+              "price_rounded_in_gallery": 42533,
+              "allocation_pct": 100,
+              "filled_at": "unavailable"
+            }
+          ],
+          "realized_outcome": {
+            "reported_reason": "Stop hunted, then reversed (wick retest)",
+            "source": "docs/strategies/sfp_research_round1.md §2 and docs/strategies/sfp_r1_charts/loss_04.png",
+            "gross_net_funding_breakdown": "unavailable",
+            "timestamped_price_path": "unavailable",
+            "post_stop_classification_window_hours": 24
+          },
+          "risk_policy": {
+            "name": "Round 1 Step 1 V01 backtest",
+            "source": "research/backtests/sfp_r1/engine.py; research/backtests/bt3y_common.py:live_checks",
+            "sizing": "Simulated fractions of one unit; results normalized to entry-to-stop risk.",
+            "account_size": "N/A for V01",
+            "account_trade_cap": "N/A for V01",
+            "bot_trade_cap": "N/A for V01",
+            "leverage_and_margin": "N/A for V01",
+            "symbol_open_position_cap": 1,
+            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
+            "entry_zone_pct_each_side": 0.1,
+            "min_weighted_reward_to_risk": 1,
+            "max_round_trip_fees_pct_of_risk": 20,
+            "taker_fee_pct_per_side": 0.06,
+            "market_entry_and_stop_slippage_bps_per_side": 5,
+            "published_trade_status": "taken; no refusal recorded",
+            "checks_recomputed_from_published_prices": {
+              "entry_zone_low": 42120.5373,
+              "entry_zone_high": 42204.8627,
+              "geometry_passed": true,
+              "weighted_reward_to_risk_at_adverse_edge": 2.161969,
+              "round_trip_fee_pct_of_risk_at_near_edge": 15.51318,
+              "price_risk_per_unit": 369.9
+            }
+          }
         },
         "confidence": null
       },
@@ -410,7 +848,7 @@
         "timeframe": "15m",
         "direction": "short",
         "decided_at": "2024-03-07T15:45+01:00",
-        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 filtered out",
+        "state": "taken_by_V01",
         "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP short at the previous 1d high. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 filtered out. Recorded loss reason: Level broke for real.",
         "cited_market_data": {
           "chart_entry_time_tunis": "2024-03-07 15:45",
@@ -418,18 +856,126 @@
           "side": "short",
           "entry_price": "67,257.3",
           "price_source": "Binance USD-M (round 1 section 1)",
-          "price_at_decision": "67,257.3",
-          "weekly_vwap": "65,638.9",
-          "monthly_vwap": "64,863.9",
-          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+          "chart_source": "docs/strategies/sfp_r1_charts/loss_05.png",
+          "level_price": 67729.5,
+          "level_source_window": "unavailable",
+          "sweep_extreme": 67994.0,
+          "sweep_extreme_note": "Chart legend wick; V01 uses the pattern extreme through the reclaim close.",
+          "candle_window": {
+            "execution_timeframe": "15m",
+            "chart_timeframe": "15m",
+            "sweep_open_at": "unavailable",
+            "possible_sweep_open_times": [
+              "2024-03-07T15:15+01:00",
+              "2024-03-07T15:30+01:00"
+            ],
+            "reclaim_open_at": "2024-03-07T15:30+01:00",
+            "reclaim_closed_at": "2024-03-07T15:45+01:00",
+            "reclaim_close_price": "67,257.3",
+            "next_open_at": "2024-03-07T15:45+01:00",
+            "next_open_price": "67,257.3",
+            "timestamp_basis": "Gallery entry time and engine entry a. Possible sweep times follow the same/next-candle reclaim rule.",
+            "sweep_and_reclaim_ohlcv": "unavailable",
+            "pre_sweep_history": "unavailable"
+          },
+          "v01_execution": "taken in the Round 1 V01 simulation",
+          "confidence_source": "unavailable: the gallery stores no decision confidence. Engine conf measures level confluence.",
+          "retrospective_vwap_filters": {
+            "source": "docs/strategies/sfp_research_round3.md §7; research/backtests/sfp_r3/vwap.py",
+            "as_of": "2024-03-07T14:45+00:00",
+            "weekly_anchor_utc": "2024-03-04T00:00+00:00",
+            "monthly_anchor_utc": "2024-03-01T00:00+00:00",
+            "latest_eligible_1h_close_utc": "2024-03-07T14:00+00:00",
+            "actual_last_input_close_and_ohlcv": "unavailable",
+            "comparison_price": "67,257.3",
+            "weekly_vwap": "65,638.9",
+            "monthly_vwap": "64,863.9",
+            "comparison": "strictly above for longs; strictly below for shorts",
+            "F1": "filtered out",
+            "F2": "filtered out",
+            "F3": "filtered out"
+          }
         },
         "risk_parameters": {
           "entry": "67,257.3",
           "stop": "68,470.0",
-          "exits": "100% @ 68,470",
           "realized_r": "−1.05",
           "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
-          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)",
+          "stop_inputs": {
+            "option": "b",
+            "pattern_extreme": 67994.0,
+            "atr14_at_reclaim": "unavailable",
+            "atr_method": "Wilder, 15m, at the reclaim close",
+            "atr_input_bars": "unavailable",
+            "minimum_wick_buffer_pct": 0.7,
+            "tick_size": 0.1,
+            "rounding": "floor for long, ceil for short",
+            "distance_from_wick_at_recorded_stop": 476.0,
+            "exact_pre_rounding_buffer": "unavailable"
+          },
+          "planned_targets": [
+            {
+              "role": "TP1",
+              "price": 66044.6,
+              "allocation_pct": 15
+            },
+            {
+              "role": "TP2",
+              "price": 62829.3,
+              "allocation_pct": 50
+            },
+            {
+              "role": "TP3",
+              "price": 59112.0,
+              "allocation_pct": 20
+            }
+          ],
+          "planned_target_selection": "TP1 at 1R. TP2 and TP3 use the next untaken daily/weekly levels beyond TP1. Individual target-level candle provenance and untaken history unavailable.",
+          "runner_fraction": 0.15,
+          "runner_trail_closed_bars": 5,
+          "break_even_enabled": false,
+          "realized_fills": [
+            {
+              "role": "stop",
+              "price_rounded_in_gallery": 68470,
+              "allocation_pct": 100,
+              "filled_at": "unavailable"
+            }
+          ],
+          "realized_outcome": {
+            "reported_reason": "Level broke for real",
+            "source": "docs/strategies/sfp_research_round1.md §2 and docs/strategies/sfp_r1_charts/loss_05.png",
+            "gross_net_funding_breakdown": "unavailable",
+            "timestamped_price_path": "unavailable",
+            "post_stop_classification_window_hours": 24
+          },
+          "risk_policy": {
+            "name": "Round 1 Step 1 V01 backtest",
+            "source": "research/backtests/sfp_r1/engine.py; research/backtests/bt3y_common.py:live_checks",
+            "sizing": "Simulated fractions of one unit; results normalized to entry-to-stop risk.",
+            "account_size": "N/A for V01",
+            "account_trade_cap": "N/A for V01",
+            "bot_trade_cap": "N/A for V01",
+            "leverage_and_margin": "N/A for V01",
+            "symbol_open_position_cap": 1,
+            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
+            "entry_zone_pct_each_side": 0.1,
+            "min_weighted_reward_to_risk": 1,
+            "max_round_trip_fees_pct_of_risk": 20,
+            "taker_fee_pct_per_side": 0.06,
+            "market_entry_and_stop_slippage_bps_per_side": 5,
+            "published_trade_status": "taken; no refusal recorded",
+            "checks_recomputed_from_published_prices": {
+              "entry_zone_low": 67190.0427,
+              "entry_zone_high": 67324.5573,
+              "geometry_passed": true,
+              "weighted_reward_to_risk_at_adverse_edge": 3.099944,
+              "round_trip_fee_pct_of_risk_at_near_edge": 7.113122,
+              "price_risk_per_unit": 1212.7
+            }
+          }
         },
         "confidence": null
       },
@@ -463,7 +1009,7 @@
         "timeframe": "15m",
         "direction": "long",
         "decided_at": "2024-08-02T21:30+01:00",
-        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 filtered out",
+        "state": "taken_by_V01",
         "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP long at the previous 1d low. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 filtered out. Recorded loss reason: Level broke for real.",
         "cited_market_data": {
           "chart_entry_time_tunis": "2024-08-02 21:30",
@@ -471,18 +1017,126 @@
           "side": "long",
           "entry_price": "62,520.0",
           "price_source": "Binance USD-M (round 1 section 1)",
-          "price_at_decision": "62,520.1",
-          "weekly_vwap": "65,641.2",
-          "monthly_vwap": "63,944.3",
-          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+          "chart_source": "docs/strategies/sfp_r1_charts/loss_06.png",
+          "level_price": 62271.2,
+          "level_source_window": "unavailable",
+          "sweep_extreme": 62010.0,
+          "sweep_extreme_note": "Chart legend wick; V01 uses the pattern extreme through the reclaim close.",
+          "candle_window": {
+            "execution_timeframe": "15m",
+            "chart_timeframe": "15m",
+            "sweep_open_at": "unavailable",
+            "possible_sweep_open_times": [
+              "2024-08-02T21:00+01:00",
+              "2024-08-02T21:15+01:00"
+            ],
+            "reclaim_open_at": "2024-08-02T21:15+01:00",
+            "reclaim_closed_at": "2024-08-02T21:30+01:00",
+            "reclaim_close_price": "62,520.1",
+            "next_open_at": "2024-08-02T21:30+01:00",
+            "next_open_price": "62,520.0",
+            "timestamp_basis": "Gallery entry time and engine entry a. Possible sweep times follow the same/next-candle reclaim rule.",
+            "sweep_and_reclaim_ohlcv": "unavailable",
+            "pre_sweep_history": "unavailable"
+          },
+          "v01_execution": "taken in the Round 1 V01 simulation",
+          "confidence_source": "unavailable: the gallery stores no decision confidence. Engine conf measures level confluence.",
+          "retrospective_vwap_filters": {
+            "source": "docs/strategies/sfp_research_round3.md §7; research/backtests/sfp_r3/vwap.py",
+            "as_of": "2024-08-02T20:30+00:00",
+            "weekly_anchor_utc": "2024-07-29T00:00+00:00",
+            "monthly_anchor_utc": "2024-08-01T00:00+00:00",
+            "latest_eligible_1h_close_utc": "2024-08-02T20:00+00:00",
+            "actual_last_input_close_and_ohlcv": "unavailable",
+            "comparison_price": "62,520.1",
+            "weekly_vwap": "65,641.2",
+            "monthly_vwap": "63,944.3",
+            "comparison": "strictly above for longs; strictly below for shorts",
+            "F1": "filtered out",
+            "F2": "filtered out",
+            "F3": "filtered out"
+          }
         },
         "risk_parameters": {
           "entry": "62,520.0",
           "stop": "61,575.9",
-          "exits": "100% @ 61,576",
           "realized_r": "−1.14",
           "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
-          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)",
+          "stop_inputs": {
+            "option": "b",
+            "pattern_extreme": 62010.0,
+            "atr14_at_reclaim": "unavailable",
+            "atr_method": "Wilder, 15m, at the reclaim close",
+            "atr_input_bars": "unavailable",
+            "minimum_wick_buffer_pct": 0.7,
+            "tick_size": 0.1,
+            "rounding": "floor for long, ceil for short",
+            "distance_from_wick_at_recorded_stop": 434.1,
+            "exact_pre_rounding_buffer": "unavailable"
+          },
+          "planned_targets": [
+            {
+              "role": "TP1",
+              "price": 63464.1,
+              "allocation_pct": 15
+            },
+            {
+              "role": "TP2",
+              "price": 65650.0,
+              "allocation_pct": 50
+            },
+            {
+              "role": "TP3",
+              "price": 66826.3,
+              "allocation_pct": 20
+            }
+          ],
+          "planned_target_selection": "TP1 at 1R. TP2 and TP3 use the next untaken daily/weekly levels beyond TP1. Individual target-level candle provenance and untaken history unavailable.",
+          "runner_fraction": 0.15,
+          "runner_trail_closed_bars": 5,
+          "break_even_enabled": false,
+          "realized_fills": [
+            {
+              "role": "stop",
+              "price_rounded_in_gallery": 61576,
+              "allocation_pct": 100,
+              "filled_at": "unavailable"
+            }
+          ],
+          "realized_outcome": {
+            "reported_reason": "Level broke for real",
+            "source": "docs/strategies/sfp_research_round1.md §2 and docs/strategies/sfp_r1_charts/loss_06.png",
+            "gross_net_funding_breakdown": "unavailable",
+            "timestamped_price_path": "unavailable",
+            "post_stop_classification_window_hours": 24
+          },
+          "risk_policy": {
+            "name": "Round 1 Step 1 V01 backtest",
+            "source": "research/backtests/sfp_r1/engine.py; research/backtests/bt3y_common.py:live_checks",
+            "sizing": "Simulated fractions of one unit; results normalized to entry-to-stop risk.",
+            "account_size": "N/A for V01",
+            "account_trade_cap": "N/A for V01",
+            "bot_trade_cap": "N/A for V01",
+            "leverage_and_margin": "N/A for V01",
+            "symbol_open_position_cap": 1,
+            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
+            "entry_zone_pct_each_side": 0.1,
+            "min_weighted_reward_to_risk": 1,
+            "max_round_trip_fees_pct_of_risk": 20,
+            "taker_fee_pct_per_side": 0.06,
+            "market_entry_and_stop_slippage_bps_per_side": 5,
+            "published_trade_status": "taken; no refusal recorded",
+            "checks_recomputed_from_published_prices": {
+              "entry_zone_low": 62457.48,
+              "entry_zone_high": 62582.52,
+              "geometry_passed": true,
+              "weighted_reward_to_risk_at_adverse_edge": 2.498195,
+              "round_trip_fee_pct_of_risk_at_near_edge": 8.450175,
+              "price_risk_per_unit": 944.1
+            }
+          }
         },
         "confidence": null
       },
@@ -516,7 +1170,7 @@
         "timeframe": "15m",
         "direction": "short",
         "decided_at": "2024-08-21T20:45+01:00",
-        "state": "taken_by_V01; F1 filtered out; F2 filtered out; F3 filtered out",
+        "state": "taken_by_V01",
         "rationale": "Round 1 step-1 default V01 on BTC: 15m execution chart, previous daily and weekly highs and lows, market entry at the next open after the reclaim close, stop beyond the wick + max(0.7%, 1 ATR14), default exits (TP1 15% at 1R, TP2 50% at the next level, TP3 20% at the one after, 15% runner on a 5-candle trail, no break-even). V01 took this SFP short at the previous 1d high. Round 3 re-scored it with the VWAP filters. F1 (primary): Long SFPs (sweeps of a low) only when price is above BOTH the weekly-open and monthly-open anchored VWAPs; shorts (sweeps of a high) only when price is below both. F2: weekly-open anchored VWAP only. F3: monthly-open anchored VWAP only. Verdicts: F1 filtered out, F2 filtered out, F3 filtered out. Recorded loss reason: Target too far: reached +1R, then back to the stop.",
         "cited_market_data": {
           "chart_entry_time_tunis": "2024-08-21 20:45",
@@ -524,18 +1178,132 @@
           "side": "short",
           "entry_price": "61,147.4",
           "price_source": "Binance USD-M (round 1 section 1)",
-          "price_at_decision": "61,147.4",
-          "weekly_vwap": "59,414.6",
-          "monthly_vwap": "58,382.2",
-          "decision_time_note": "close of the 15m reclaim candle; VWAPs from the 1h candles closed by then (round 3 section 7)"
+          "chart_source": "docs/strategies/sfp_r1_charts/loss_07.png",
+          "level_price": 61386.0,
+          "level_source_window": "unavailable",
+          "sweep_extreme": 61399.0,
+          "sweep_extreme_note": "Chart legend wick; V01 uses the pattern extreme through the reclaim close.",
+          "candle_window": {
+            "execution_timeframe": "15m",
+            "chart_timeframe": "15m",
+            "sweep_open_at": "unavailable",
+            "possible_sweep_open_times": [
+              "2024-08-21T20:15+01:00",
+              "2024-08-21T20:30+01:00"
+            ],
+            "reclaim_open_at": "2024-08-21T20:30+01:00",
+            "reclaim_closed_at": "2024-08-21T20:45+01:00",
+            "reclaim_close_price": "61,147.4",
+            "next_open_at": "2024-08-21T20:45+01:00",
+            "next_open_price": "61,147.4",
+            "timestamp_basis": "Gallery entry time and engine entry a. Possible sweep times follow the same/next-candle reclaim rule.",
+            "sweep_and_reclaim_ohlcv": "unavailable",
+            "pre_sweep_history": "unavailable"
+          },
+          "v01_execution": "taken in the Round 1 V01 simulation",
+          "confidence_source": "unavailable: the gallery stores no decision confidence. Engine conf measures level confluence.",
+          "retrospective_vwap_filters": {
+            "source": "docs/strategies/sfp_research_round3.md §7; research/backtests/sfp_r3/vwap.py",
+            "as_of": "2024-08-21T19:45+00:00",
+            "weekly_anchor_utc": "2024-08-19T00:00+00:00",
+            "monthly_anchor_utc": "2024-08-01T00:00+00:00",
+            "latest_eligible_1h_close_utc": "2024-08-21T19:00+00:00",
+            "actual_last_input_close_and_ohlcv": "unavailable",
+            "comparison_price": "61,147.4",
+            "weekly_vwap": "59,414.6",
+            "monthly_vwap": "58,382.2",
+            "comparison": "strictly above for longs; strictly below for shorts",
+            "F1": "filtered out",
+            "F2": "filtered out",
+            "F3": "filtered out"
+          }
         },
         "risk_parameters": {
           "entry": "61,147.4",
           "stop": "61,828.8",
-          "exits": "15% @ 60,466, 85% @ 61,829",
           "realized_r": "−0.90",
           "stop_rule": "beyond the wick + max(0.7%, 1 ATR14)",
-          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)"
+          "risk_unit": "1R = amount risked on the trade; results after fees, slippage and funding (round 1 section 1)",
+          "stop_inputs": {
+            "option": "b",
+            "pattern_extreme": 61399.0,
+            "atr14_at_reclaim": "unavailable",
+            "atr_method": "Wilder, 15m, at the reclaim close",
+            "atr_input_bars": "unavailable",
+            "minimum_wick_buffer_pct": 0.7,
+            "tick_size": 0.1,
+            "rounding": "floor for long, ceil for short",
+            "distance_from_wick_at_recorded_stop": 429.8,
+            "exact_pre_rounding_buffer": "unavailable"
+          },
+          "planned_targets": [
+            {
+              "role": "TP1",
+              "price": 60466.0,
+              "allocation_pct": 15
+            },
+            {
+              "role": "TP2",
+              "price": 58501.1,
+              "allocation_pct": 50
+            },
+            {
+              "role": "TP3",
+              "price": 57750.0,
+              "allocation_pct": 20
+            }
+          ],
+          "planned_target_selection": "TP1 at 1R. TP2 and TP3 use the next untaken daily/weekly levels beyond TP1. Individual target-level candle provenance and untaken history unavailable.",
+          "runner_fraction": 0.15,
+          "runner_trail_closed_bars": 5,
+          "break_even_enabled": false,
+          "realized_fills": [
+            {
+              "role": "TP1",
+              "price_rounded_in_gallery": 60466,
+              "allocation_pct": 15,
+              "filled_at": "unavailable"
+            },
+            {
+              "role": "stop",
+              "price_rounded_in_gallery": 61829,
+              "allocation_pct": 85,
+              "filled_at": "unavailable"
+            }
+          ],
+          "realized_outcome": {
+            "reported_reason": "Target too far: reached +1R, then back to the stop",
+            "source": "docs/strategies/sfp_research_round1.md §2 and docs/strategies/sfp_r1_charts/loss_07.png",
+            "gross_net_funding_breakdown": "unavailable",
+            "timestamped_price_path": "unavailable",
+            "post_stop_classification_window_hours": 24
+          },
+          "risk_policy": {
+            "name": "Round 1 Step 1 V01 backtest",
+            "source": "research/backtests/sfp_r1/engine.py; research/backtests/bt3y_common.py:live_checks",
+            "sizing": "Simulated fractions of one unit; results normalized to entry-to-stop risk.",
+            "account_size": "N/A for V01",
+            "account_trade_cap": "N/A for V01",
+            "bot_trade_cap": "N/A for V01",
+            "leverage_and_margin": "N/A for V01",
+            "symbol_open_position_cap": 1,
+            "position_snapshot": "unavailable: engine enforces one position per coin before simulating taken trades",
+            "required_geometry": "Stop and all targets on the correct sides across the whole entry zone.",
+            "entry_zone_pct_each_side": 0.1,
+            "min_weighted_reward_to_risk": 1,
+            "max_round_trip_fees_pct_of_risk": 20,
+            "taker_fee_pct_per_side": 0.06,
+            "market_entry_and_stop_slippage_bps_per_side": 5,
+            "published_trade_status": "taken; no refusal recorded",
+            "checks_recomputed_from_published_prices": {
+              "entry_zone_low": 61086.2526,
+              "entry_zone_high": 61208.5474,
+              "geometry_passed": true,
+              "weighted_reward_to_risk_at_adverse_edge": 2.764624,
+              "round_trip_fee_pct_of_risk_at_near_edge": 11.901991,
+              "price_risk_per_unit": 681.4
+            }
+          }
         },
         "confidence": null
       },
