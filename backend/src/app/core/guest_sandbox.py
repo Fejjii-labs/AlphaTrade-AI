@@ -202,6 +202,7 @@ GUEST_ALLOWED_PREFIXES: tuple[str, ...] = (
 _GUEST_BLOCKED_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     # Read-only live (real-money) journal mirror and BloFin demo account snapshot.
     ("*", re.compile(r"^/journal/live-mirror-status")),
+    ("*", re.compile(r"^/journal/live-account")),
     ("*", re.compile(r"^/dashboard/demo-account")),
     # Realtime voice is a paid, long-lived model session.
     ("*", re.compile(r"^/agent/voice")),

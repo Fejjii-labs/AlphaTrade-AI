@@ -408,6 +408,7 @@ def list_journal_trades(
     "/live-account",
     response_model=LiveAccountBalance,
     summary="Latest balance of the read-only live (real-money) BloFin account",
+    dependencies=[Depends(forbid_guest_sandbox)],
 )
 def live_account_route(tenant: ReaderDep, session: SessionDep) -> LiveAccountBalance:
     """BloFin's own figures from the last live-journal cycle; ``available`` false before one."""
