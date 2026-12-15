@@ -30,17 +30,35 @@ empty afterwards, or a sanitize check fails.
 - live or resting venue orders the database knows about (resting ``orders`` /
   ``exchange_orders``, live execution projections, in-flight venue submit effects,
   armed Telegram triggers, a latest BloFin demo snapshot that still shows a position):
-  ``--allow-resting-venue-orders``. Database state only; nothing calls BloFin. Stop,
-  OCO and TP/SL orders are not stored as rows, so an open venue position is the signal;
+  ``--allow-resting-venue-orders``. Stop, OCO and TP/SL orders are not stored as rows;
+- resting orders, algo/TP-SL orders or positions on BloFin demo itself, read with the
+  app's GET-only demo client before any lock (``BLOFIN_READONLY_API_*`` and
+  ``BLOFIN_DEMO_REST_BASE_URL`` in the environment): ``--allow-resting-venue-orders``. If
+  BloFin demo cannot be read (no credentials, HTTP error, nonzero BloFin code, timeout,
+  more than ``VENUE_MAX_PAGES`` pages), it FAILS CLOSED. ``--skip-venue-check`` (banner,
+  receipted) proceeds only when the read was attempted in the same run and FAILED, with
+  ``--manual-venue-check CHECKED-BLOFIN-DEMO-BY-HAND`` and ``--skip-venue-reason``; a
+  venue that answered is never skipped;
 - a same-day loss, daily lock, tripped equity stop or open breaker window that the
   purge cannot carry (paper ``risk_policy_breaker_*`` and ``daily_risk_states`` are
-  recomputed from the wiped trade tables): ``--allow-same-day-risk-reset``. The demo
+  recomputed from the wiped trade tables; a losing close in ``positions`` /
+  ``journal_trades`` refuses too, even if no derived row shows it):
+  ``--allow-same-day-risk-reset``. The demo
   risk ledger (``account_risk_accounting_states``) is always carried and is never
   reset by this flag;
 - a running trading worker, Telegram runtime, watcher, Binance coordinator, legacy
-  worker, or another session of this database role (the API writes no heartbeat; its
-  connection pool shows up here): ``--allow-running-processes``. A live process could
+  worker, or another session on this database of any role (the API writes no heartbeat;
+  its connection pool shows up here): ``--allow-running-processes``. A live process could
   send a queued Telegram alert or re-create rows mid-reset, so stop the API and workers.
+  Heartbeat windows follow each writer's slowest allowed interval (``LIVENESS_WINDOWS``,
+  up to 9 h for the supervised loop): a just-stopped worker still refuses until its
+  window passes, so verify it is stopped and override.
+
+``--execute`` requires ``--operator <name>``. A reset that commits under any override flag
+writes one ``audit_logs`` row (KEEP; action ``FRESH_START_PURGE_OVERRIDE``, metadata: the
+flags, every guard count, the operator and OS user, and for a skip the reason, the failed
+read's error and timestamp) in the same transaction and prints ``OVERRIDE RECEIPT:
+audit_logs id=...``. Refused runs leave none.
 
 Guest demo sandboxes hold sample rows only: they never block the purge.
 
@@ -59,17 +77,25 @@ connection-level seam the tests use against a disposable database.
 
     uv run python scripts/fresh_start_purge.py                 # dry-run
     uv run python scripts/fresh_start_purge.py --execute --confirm FRESH-START-2026-11-22
+        --operator <name>
         [--allow-open-positions] [--allow-resting-venue-orders]
         [--allow-same-day-risk-reset] [--allow-running-processes]
+        [--skip-venue-check --manual-venue-check CHECKED-BLOFIN-DEMO-BY-HAND
+         --skip-venue-reason "<why the read failed; what the manual check showed>"]
 """
 
 from __future__ import annotations
 
 import argparse
+import getpass
+import json
 import os
 import sys
+import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 URL_ENV = "ALPHATRADE_STAGING_PG_URL"
@@ -487,10 +513,32 @@ SAME_DAY_RISK_CHECKS: dict[str, str] = {
 }
 
 
-def same_day_risk_sql(table: str, *, guest: bool | None = None) -> str:
-    if table not in SAME_DAY_RISK_CHECKS:
+# The same loss read from the trade rows themselves (C4): the derived rows above are only
+# written by ``record_after_position_close`` and the breaker sweep, so a close that never
+# reached them would slip past. These are the rows the paper equity stop and daily P&L sum
+# (``DailyRiskAccounting``: ``positions.realized_pnl`` of closed/liquidated positions and
+# ``journal_trades.net_pnl`` of closed trades). Any losing close in the same +/-1 day window
+# refuses (conservative: winners are not netted against it).
+_CLOSED_NEAR_TODAY = f"::date BETWEEN {_TODAY} - 1 AND {_TODAY} + 1"
+SAME_DAY_LOSS_SOURCE_CHECKS: dict[str, str] = {
+    "positions": (
+        "SELECT count(*) FROM positions t WHERE upper(t.status::text) IN "
+        "('CLOSED', 'LIQUIDATED') AND t.realized_pnl < 0 "
+        f"AND (t.closed_at AT TIME ZONE 'UTC'){_CLOSED_NEAR_TODAY}"
+    ),
+    "journal_trades": (
+        "SELECT count(*) FROM journal_trades t WHERE upper(t.status::text) = 'CLOSED' "
+        f"AND t.net_pnl < 0 AND (t.exit_time AT TIME ZONE 'UTC'){_CLOSED_NEAR_TODAY}"
+    ),
+}
+LOSS_SOURCE_SUFFIX = " (closed at a loss)"
+
+
+def same_day_risk_sql(table: str, *, guest: bool | None = None, source: bool = False) -> str:
+    checks = SAME_DAY_LOSS_SOURCE_CHECKS if source else SAME_DAY_RISK_CHECKS
+    if table not in checks:
         raise PurgeRefusedError(f"not a same-day risk table: {table!r}")
-    head, _, condition = SAME_DAY_RISK_CHECKS[table].partition(" WHERE ")
+    head, _, condition = checks[table].partition(" WHERE ")
     return f"{head} WHERE ({condition}){_scope(guest)}"
 
 
@@ -518,62 +566,135 @@ SAME_DAY_RESET_BANNER = (
 
 # ---------------------------------------------------------------- running processes
 
-# A heartbeat or lease this fresh means the process is (or was seconds ago) alive. The
-# stale windows the app itself uses are 90 s (worker heartbeat, watcher) and 30 to 90 s
-# (leases); 120 s covers them with margin.
-LIVENESS_WINDOW_SECONDS = 120
-_FRESH = f"now() - interval '{LIVENESS_WINDOW_SECONDS} seconds'"
+# A heartbeat newer than its window means the process may still be alive. Each window is
+# derived from the slowest interval its writer can have while alive (the largest value its
+# Settings field allows), so a slow but running process is never read as stopped. The
+# processes write no "stopped" row on shutdown, so after stopping them either wait out the
+# window or pass --allow-running-processes (receipted). Leases count while unexpired.
+#
+# Supervised loop (paper worker, exit monitor, watcher, Telegram runtime): one beat per
+# cycle, sleeping ``watcher_paper_poll_interval_seconds`` (le=3600) times the failure
+# backoff (``paper_worker._FAILURE_BACKOFF_MAX_MULTIPLIER`` = 8), plus the cycle itself,
+# which has no bound in the app; one hour of margin is assumed for it.
+POLL_INTERVAL_MAX_SECONDS = 3600
+FAILURE_BACKOFF_MAX = 8
+CYCLE_MARGIN_SECONDS = 3600
+SUPERVISED_LOOP_WINDOW_SECONDS = POLL_INTERVAL_MAX_SECONDS * FAILURE_BACKOFF_MAX + (
+    CYCLE_MARGIN_SECONDS
+)
+# Binance coordinator: own timer thread, ``binance_market_lease_heartbeat_seconds`` le=300.
+BINANCE_HEARTBEAT_WINDOW_SECONDS = 2 * 300
+# Legacy scan worker: ``worker_scan_interval_seconds`` le=86400, plus the cycle margin.
+LEGACY_SCAN_WINDOW_SECONDS = 86400 + CYCLE_MARGIN_SECONDS
+
+
+def _fresh(seconds: int) -> str:
+    return f"now() - interval '{seconds} seconds'"
+
+
+_LOOP = _fresh(SUPERVISED_LOOP_WINDOW_SECONDS)
+
+# label -> (window seconds, the writer it is derived from)
+LIVENESS_WINDOWS: dict[str, tuple[int, str]] = {
+    "trading worker / exit monitor / watcher heartbeat": (
+        SUPERVISED_LOOP_WINDOW_SECONDS,
+        "services/worker_heartbeat.py, workers/watcher_paper.py: one beat per supervised cycle",
+    ),
+    "Telegram runtime lease or heartbeat": (
+        SUPERVISED_LOOP_WINDOW_SECONDS,
+        "telegram_activation/runtime.py: beat per cycle; 30 s lease renewed per cycle",
+    ),
+    "paper worker runtime state": (
+        SUPERVISED_LOOP_WINDOW_SECONDS,
+        "persistence/worker_runtime_state.py: written with each worker/watcher cycle",
+    ),
+    "watcher worker lease": (
+        SUPERVISED_LOOP_WINDOW_SECONDS,
+        "watcher/orchestrator.py: lease per scan (TTL le=3600); counted while unexpired",
+    ),
+    "watcher heartbeat": (
+        SUPERVISED_LOOP_WINDOW_SECONDS,
+        "watcher/orchestrator.py: beats per scan; scans run inside the supervised cycle",
+    ),
+    "Binance REST coordinator lease": (
+        BINANCE_HEARTBEAT_WINDOW_SECONDS,
+        "workers/binance_gate_coordination.py: own thread, heartbeat le=300 s, TTL le=900 s",
+    ),
+    "legacy scan worker heartbeat": (
+        LEGACY_SCAN_WINDOW_SECONDS,
+        "workers/service.py: beat per scan, worker_scan_interval_seconds le=86400",
+    ),
+}
 
 # (label, table it reads, count of live signals). The API writes no heartbeat; its
-# connection pool shows up as another session of this database role.
+# connection pool shows up as another session of this database.
 LIVENESS_CHECKS: tuple[tuple[str, str, str], ...] = (
     (
         "trading worker / exit monitor / watcher heartbeat",
         "controlled_runtime_status",
         "SELECT count(*) FROM controlled_runtime_status WHERE component IN "
-        f"('paper_worker', 'paper_exit_monitor', 'watcher') AND heartbeat_at > {_FRESH}",
+        f"('paper_worker', 'paper_exit_monitor', 'watcher') AND heartbeat_at > {_LOOP}",
     ),
     (
         "Telegram runtime lease or heartbeat",
         "controlled_runtime_status",
         "SELECT count(*) FROM controlled_runtime_status WHERE component = 'telegram' "
-        f"AND (lease_expires_at > now() OR heartbeat_at > {_FRESH})",
+        f"AND (lease_expires_at > now() OR heartbeat_at > {_LOOP})",
     ),
     (
         "paper worker runtime state",
         "worker_runtime_state",
-        f"SELECT count(*) FROM worker_runtime_state WHERE heartbeat_at > {_FRESH}",
+        f"SELECT count(*) FROM worker_runtime_state WHERE heartbeat_at > {_LOOP}",
     ),
     (
         "watcher worker lease",
         "watcher_worker_leases",
-        "SELECT count(*) FROM watcher_worker_leases "
-        "WHERE owner_id IS NOT NULL AND expires_at > now()",
+        f"SELECT count(*) FROM watcher_worker_leases WHERE owner_id IS NOT NULL "
+        f"AND expires_at > {_LOOP}",
     ),
     (
         "watcher heartbeat",
         "watcher_heartbeats",
-        f"SELECT count(*) FROM watcher_heartbeats WHERE last_beat_at > {_FRESH}",
+        f"SELECT count(*) FROM watcher_heartbeats WHERE last_beat_at > {_LOOP}",
     ),
     (
         "Binance REST coordinator lease",
         "binance_rest_coordination",
-        "SELECT count(*) FROM binance_rest_coordination "
-        "WHERE lease_owner <> '' AND lease_expires_at > now()",
+        "SELECT count(*) FROM binance_rest_coordination WHERE lease_owner <> '' AND "
+        "(lease_expires_at > now() OR lease_heartbeat_at > "
+        f"{_fresh(BINANCE_HEARTBEAT_WINDOW_SECONDS)})",
     ),
     (
         "legacy scan worker heartbeat",
         "worker_heartbeats",
-        f"SELECT count(*) FROM worker_heartbeats WHERE last_beat_at > {_FRESH}",
+        "SELECT count(*) FROM worker_heartbeats WHERE last_beat_at > "
+        f"{_fresh(LEGACY_SCAN_WINDOW_SECONDS)}",
     ),
 )
 
-OTHER_SESSIONS_LABEL = "other sessions of this database role (API, workers, shells)"
+# Every client session on this database, of ANY role (the API, workers, shells, a pooler
+# logging in as another user). A role without superuser or pg_read_all_stats still sees
+# the database and role name of other roles' sessions, but not their backend_type: those
+# rows are counted too (a little conservative), and the dry run prints a warning.
+OTHER_SESSIONS_LABEL = "other sessions on this database, any role (API, workers, shells)"
 OTHER_SESSIONS_SQL = (
     "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
-    "AND pid <> pg_backend_pid() AND usename = current_user "
-    "AND backend_type = 'client backend'"
+    "AND pid <> pg_backend_pid() AND (backend_type = 'client backend' "
+    "OR (backend_type IS NULL AND usename IS NOT NULL))"
 )
+FULL_VISIBILITY_SQL = (
+    "SELECT coalesce((SELECT rolsuper FROM pg_roles WHERE rolname = current_user), false) "
+    "OR pg_has_role(current_user, 'pg_read_all_stats', 'USAGE')"
+)
+
+
+def other_sessions_note(*, full_visibility: bool) -> str:
+    if full_visibility:
+        return "database sessions: every role visible"
+    return (
+        "WARNING: this role cannot read other roles' session details (no superuser or "
+        "pg_read_all_stats); every session of this database with a role name is counted"
+    )
 
 
 def liveness_errors(counts: Mapping[str, int], *, allow: bool) -> list[str]:
@@ -651,6 +772,257 @@ def resting_order_errors(counts: Mapping[str, int], *, allow: bool) -> list[str]
         for t, n in counts.items()
         if n
     ]
+
+
+# ---------------------------------------------------------------- BloFin demo venue (C2)
+
+# The database cannot see everything resting on BloFin demo (stop, OCO and TP/SL algo
+# orders are not stored as rows), so ``--execute`` also asks the venue, read-only, through
+# the app's GET-only ``BloFinReadOnlyClient`` (demo host asserted on every request; it has
+# no order, cancel or live capability). Anything resting there refuses unless
+# ``--allow-resting-venue-orders``. If the venue cannot be asked (no credentials, live or
+# missing host, an HTTP error or nonzero BloFin code, a timeout, the page cap) the purge
+# FAILS CLOSED; only ``--skip-venue-check`` proceeds without it, and only after that read
+# failed in the same run, with the manual-check confirmation and a reason (receipted).
+VENUE_TIMEOUT_SECONDS = 60
+VENUE_POSITIONS_PATH = "/api/v1/account/positions"
+VENUE_PENDING_PATHS: dict[str, str] = {
+    "open_orders": "/api/v1/trade/orders-pending",
+    "algo_orders": "/api/v1/trade/orders-algo-pending",
+    "tpsl_orders": "/api/v1/trade/orders-tpsl-pending",
+}
+# BloFin lists algo orders per ``orderType`` (docs.blofin.com, GET Active Algo Orders:
+# required, ``trigger`` or ``trailing_stop``); each kind is read. TP/SL has its own path.
+VENUE_ALGO_ORDER_TYPES: tuple[str, ...] = ("trigger", "trailing_stop")
+# kind -> (cursor field, one params set per read). Lists page with ``after`` = the last id
+# (newest first, at most 100 per page, BloFin's default is 20 so ``limit`` is always sent).
+_VENUE_READS: dict[str, tuple[str, tuple[dict[str, str], ...]]] = {
+    "open_orders": ("orderId", ({},)),
+    "algo_orders": ("algoId", tuple({"orderType": t} for t in VENUE_ALGO_ORDER_TYPES)),
+    "tpsl_orders": ("tpslId", ({},)),
+}
+# Hard page cap per read: more than this many resting rows cannot be proven complete, so
+# the read FAILS CLOSED instead of reading a truncated list as the whole account.
+VENUE_PAGE_SIZE = 100
+VENUE_MAX_PAGES = 10
+
+
+@dataclass(frozen=True)
+class VenueState:
+    """What BloFin demo shows right now (non-flat positions, every resting order kind)."""
+
+    open_orders: int
+    algo_orders: int
+    tpsl_orders: int
+    positions: int
+
+    def counts(self) -> dict[str, int]:
+        return asdict(self)
+
+
+VenueReader = Callable[[], VenueState]
+
+SKIP_VENUE_CHECK_BANNER = (
+    "!!! --skip-venue-check: honoured only if the BloFin demo read FAILS in this run. Open "
+    "orders, algo/TP-SL orders and positions are then NOT verified by this script; the "
+    "operator confirmed a manual check of BloFin demo. Anything resting there survives the "
+    "wipe with no database record. !!!"
+)
+# ``--skip-venue-check`` needs ``--manual-venue-check`` with exactly this text and a
+# ``--skip-venue-reason``; both are written to the override receipt.
+MANUAL_VENUE_CHECK_TOKEN = "CHECKED-BLOFIN-DEMO-BY-HAND"
+_MAX_REASON = 200
+_MAX_OPERATOR = 80
+_VENUE_FIX = (
+    "fix the BloFin demo read-only credentials (BLOFIN_READONLY_API_*, "
+    "BLOFIN_DEMO_REST_BASE_URL) or the network and retry, or check BloFin demo by hand "
+    f"and pass --skip-venue-check --manual-venue-check {MANUAL_VENUE_CHECK_TOKEN} "
+    "--skip-venue-reason '...'"
+)
+
+
+def query_venue(
+    reader: VenueReader | None, *, timeout_seconds: float = VENUE_TIMEOUT_SECONDS
+) -> tuple[VenueState | None, str]:
+    """``(state, "")`` or ``(None, refusal)``. Never raises; never echoes the exception text
+    (client errors can carry hosts or key material)."""
+
+    if reader is None:
+        return None, f"BloFin demo could not be queried (no venue reader); {_VENUE_FIX}"
+    box: dict[str, Any] = {}
+
+    def call() -> None:
+        try:
+            box["state"] = reader()
+        except BaseException as exc:  # reported by type only
+            box["error"] = type(exc).__name__
+
+    worker = threading.Thread(target=call, name="fresh-start-venue-check", daemon=True)
+    worker.start()
+    worker.join(timeout_seconds)
+    if worker.is_alive():
+        return None, (
+            f"BloFin demo could not be queried (timed out after {timeout_seconds:g}s); "
+            + _VENUE_FIX
+        )
+    if "error" in box:
+        return None, f"BloFin demo could not be queried ({box['error']}); {_VENUE_FIX}"
+    state = box.get("state")
+    if not isinstance(state, VenueState):
+        return None, f"BloFin demo could not be queried (unexpected answer); {_VENUE_FIX}"
+    return state, ""
+
+
+def venue_errors(state: VenueState, *, allow: bool) -> list[str]:
+    if allow:
+        return []
+    return [
+        f"BloFin demo shows {n} {kind.replace('_', ' ')}; cancel or close them on BloFin "
+        "demo, or pass --allow-resting-venue-orders"
+        for kind, n in state.counts().items()
+        if n
+    ]
+
+
+def blofin_demo_venue_state(*, settings: Any = None, transport: Any = None) -> VenueState:
+    """Read BloFin demo with the app's GET-only demo client. Raises when it cannot prove
+    the account state (the caller fails closed)."""
+
+    from app.core.blofin_readonly_access import get_readonly_client
+    from app.core.config import Settings
+    from app.providers.exchange.governed_blofin import demo_account_rows
+
+    client = get_readonly_client(
+        settings if settings is not None else Settings(),
+        transport=transport,
+        activity_history=True,  # the dedicated read-only key, without the sync flag
+    )
+
+    # ``/account/positions`` takes no cursor: 100 rows or more (or a malformed list) cannot
+    # prove completeness and raises.
+    position_rows = demo_account_rows(client.request("GET", VENUE_POSITIONS_PATH, signed=True))
+    positions = sum(1 for row in position_rows if Decimal(str(row.get("positions"))) != 0)
+    pending = {
+        kind: sum(
+            len(venue_pages(client, VENUE_PENDING_PATHS[kind], cursor=cursor, params=params))
+            for params in reads
+        )
+        for kind, (cursor, reads) in _VENUE_READS.items()
+    }
+    return VenueState(positions=positions, **pending)
+
+
+def venue_pages(
+    client: Any, path: str, *, cursor: str, params: Mapping[str, str]
+) -> list[dict[str, Any]]:
+    """Every row of one BloFin demo list, page by page (``after`` = the last id).
+
+    A full page asks for the next one. A malformed page, a row without a usable cursor,
+    a repeated id or more than ``VENUE_MAX_PAGES`` pages raises: none of them proves the
+    account holds nothing more."""
+
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    query = {**params, "limit": str(VENUE_PAGE_SIZE)}
+    for _ in range(VENUE_MAX_PAGES):
+        page = client.request("GET", path, params=query, signed=True)
+        if (
+            not isinstance(page, list)
+            or len(page) > VENUE_PAGE_SIZE
+            or any(not isinstance(row, dict) for row in page)
+        ):
+            raise ValueError("BloFin demo page malformed")
+        for row in page:
+            key = row.get(cursor)
+            if not isinstance(key, str) or not key or key in seen:
+                raise ValueError("BloFin demo page cursor missing or repeated")
+            seen.add(key)
+            rows.append(row)
+        if len(page) < VENUE_PAGE_SIZE:
+            return rows
+        query = {**query, "after": page[-1][cursor]}
+    raise ValueError("BloFin demo page cap reached")
+
+
+def skip_option_errors(options: Any) -> list[str]:
+    """``--skip-venue-check`` needs the manual-check confirmation and a reason; neither
+    means anything without it."""
+
+    manual = options.manual_venue_check
+    reason = options.skip_venue_reason
+    if not options.skip_venue_check:
+        if manual or reason:
+            return [
+                "--manual-venue-check / --skip-venue-reason are only valid with --skip-venue-check"
+            ]
+        return []
+    errors = []
+    if manual != MANUAL_VENUE_CHECK_TOKEN:
+        errors.append(
+            f"--skip-venue-check requires --manual-venue-check {MANUAL_VENUE_CHECK_TOKEN} "
+            "(you checked BloFin demo by hand: no open orders, algo/TP-SL orders or positions)"
+        )
+    if not _clean_text(reason, _MAX_REASON):
+        errors.append(
+            f"--skip-venue-check requires --skip-venue-reason (printable, 1-{_MAX_REASON} "
+            "chars): why the read failed and what the manual check showed"
+        )
+    return errors
+
+
+def operator_errors(options: Any) -> list[str]:
+    if not options.execute or _clean_text(options.operator, _MAX_OPERATOR):
+        return []
+    return [
+        f"--execute requires --operator <name> (printable, 1-{_MAX_OPERATOR} chars): the "
+        "person running the reset, recorded in the override receipt"
+    ]
+
+
+def _clean_text(value: str, limit: int) -> bool:
+    return bool(value.strip()) and len(value) <= limit and value.isprintable()
+
+
+# ---------------------------------------------------------------- override receipts (C5)
+
+# Every override flag. A reset that commits with any of them writes one ``audit_logs`` row
+# (KEEP) in the same transaction, after the KEEP counts were verified, and prints its id.
+# A refused or rolled-back run leaves none. Enum columns store member names.
+OVERRIDE_FLAGS: dict[str, str] = {
+    "allow_open_positions": "--allow-open-positions",
+    "allow_resting_venue_orders": "--allow-resting-venue-orders",
+    "allow_same_day_risk_reset": "--allow-same-day-risk-reset",
+    "allow_running_processes": "--allow-running-processes",
+    "skip_venue_check": "--skip-venue-check",
+}
+RECEIPT_ACTION = "FRESH_START_PURGE_OVERRIDE"  # AuditEventType.FRESH_START_PURGE_OVERRIDE
+RECEIPT_SQL = (
+    "INSERT INTO audit_logs (id, actor, actor_type, action, resource_type, resource_id, "
+    "result, severity, redacted_metadata, event_at) VALUES (gen_random_uuid(), :actor, "
+    "'SYSTEM', :action, 'fresh_start_purge', :resource_id, 'WARNING', 'HIGH', "
+    "CAST(:metadata AS json), now()) RETURNING id"
+)
+
+
+def overrides_used(options: Any) -> list[str]:
+    return [flag for name, flag in OVERRIDE_FLAGS.items() if getattr(options, name)]
+
+
+def _os_user() -> str:
+    try:
+        return getpass.getuser()[:_MAX_OPERATOR]
+    except Exception:  # no login name in this environment
+        return "unknown"
+
+
+def receipt_identity(operator: str) -> dict[str, str]:
+    """Who ran it: the explicit ``--operator`` and the OS login (neither authenticated)."""
+    return {"operator": operator, "os_user": _os_user()}
+
+
+def receipt_actor(operator: str) -> str:
+    who = receipt_identity(operator)
+    return f"fresh_start_purge:{who['operator']} (os:{who['os_user']})"[:128]
 
 
 # ---------------------------------------------------------------- outbound queues
@@ -886,6 +1258,10 @@ class PurgeOptions:
     allow_resting_venue_orders: bool = False
     allow_same_day_risk_reset: bool = False
     allow_running_processes: bool = False
+    skip_venue_check: bool = False
+    operator: str = ""
+    manual_venue_check: str = ""
+    skip_venue_reason: str = ""
 
 
 @dataclass
@@ -905,15 +1281,44 @@ def _scalar(conn: Any, sql: str) -> int:
 
 
 def purge_transaction(
-    conn: Any, options: PurgeOptions, *, out: Callable[[str], None] = print
+    conn: Any,
+    options: PurgeOptions,
+    *,
+    out: Callable[[str], None] = print,
+    venue_reader: VenueReader | None = None,
 ) -> PurgeOutcome:
     """The whole reset on one open connection, inside one transaction it begins and ends.
 
     Commits only with ``options.execute`` and when every guard and check passes; otherwise
-    rolls back. Tests call this against a disposable database; ``run`` calls it against
-    staging after the host guard.
+    rolls back. Tests call this against a disposable database with a fake ``venue_reader``;
+    ``run`` calls it against staging after the host guard with the BloFin demo reader.
+    Without a reader, ``--execute`` refuses. ``--skip-venue-check`` is honoured only when
+    the reader was called in this run and failed (and the manual-check confirmation and a
+    reason are given); a venue that answered is never skipped.
     """
     from sqlalchemy import text
+
+    # Ask the venue before any lock is taken: a slow venue must not hold staging locks.
+    # The read is attempted even under --skip-venue-check: the skip needs a failed read.
+    venue_state: VenueState | None = None
+    venue_error = ""
+    venue_read_at = ""
+    if options.execute or venue_reader is not None or options.skip_venue_check:
+        venue_state, venue_error = query_venue(venue_reader)
+        venue_read_at = datetime.now(UTC).isoformat()
+        out(
+            "BloFin demo venue: "
+            + (
+                " ".join(f"{k}={n}" for k, n in venue_state.counts().items())
+                if venue_state is not None
+                else (
+                    f"READ FAILED at {venue_read_at}: {venue_error}"
+                    if venue_reader is not None
+                    else f"NOT QUERIED: {venue_error}"
+                )
+            )
+            + (_OVERRIDE_ORDERS if options.allow_resting_venue_orders else "")
+        )
 
     with conn.begin() as tx:
         out(f"database={conn.execute(text('SELECT current_database()')).scalar_one()}")
@@ -934,6 +1339,7 @@ def purge_transaction(
         flagged = bool(_scalar(conn, GUEST_FLAG_SQL))
         scope: bool | None = False if flagged else None
         guards: dict[str, dict[str, int]] = {}
+        guards["venue"] = venue_state.counts() if venue_state is not None else {}
 
         def open_rows(guest: bool | None) -> dict[str, int]:
             return {
@@ -952,6 +1358,10 @@ def purge_transaction(
         guards["same_day_risk"] = risk_counts = {
             t: _scalar(conn, same_day_risk_sql(t, guest=scope))
             for t in SAME_DAY_RISK_CHECKS
+            if t in live
+        } | {
+            t + LOSS_SOURCE_SUFFIX: _scalar(conn, same_day_risk_sql(t, guest=scope, source=True))
+            for t in SAME_DAY_LOSS_SOURCE_CHECKS
             if t in live
         }
         out(
@@ -974,9 +1384,12 @@ def purge_transaction(
             if table in live:
                 liveness[label] = liveness.get(label, 0) + _scalar(conn, sql)
         liveness[OTHER_SESSIONS_LABEL] = _scalar(conn, OTHER_SESSIONS_SQL)
+        out(other_sessions_note(full_visibility=bool(_scalar(conn, FULL_VISIBILITY_SQL))))
         guards["running_processes"] = liveness
         out(
-            f"running processes (fresh within {LIVENESS_WINDOW_SECONDS}s): "
+            "running processes (windows per signal: "
+            + ", ".join(f"{label} {w}s" for label, (w, _) in LIVENESS_WINDOWS.items())
+            + "): "
             + " ".join(f"[{label}]={n}" for label, n in liveness.items())
             + (_OVERRIDE_PROCESSES if options.allow_running_processes else "")
         )
@@ -1019,6 +1432,25 @@ def purge_transaction(
         errors += same_day_risk_errors(risk_counts, allow=options.allow_same_day_risk_reset)
         errors += resting_order_errors(order_counts, allow=options.allow_resting_venue_orders)
         errors += liveness_errors(liveness, allow=options.allow_running_processes)
+        errors += operator_errors(options)
+        errors += skip_option_errors(options)
+        if venue_state is not None:
+            errors += venue_errors(venue_state, allow=options.allow_resting_venue_orders)
+            if options.skip_venue_check:
+                errors.append(
+                    "--skip-venue-check refused: BloFin demo was read successfully in this run, "
+                    "so it is not skipped; drop the flag and resolve what the venue shows"
+                )
+        elif not options.skip_venue_check:
+            errors.append(venue_error)  # fail closed; --allow-resting-venue-orders can't
+        elif venue_reader is None:
+            errors.append(
+                "--skip-venue-check refused: no BloFin demo read was attempted in this run; "
+                "the skip is only for a read that was tried and failed"
+            )
+        overrides = overrides_used(options)
+        if overrides and "audit_logs" not in keep:
+            errors.append("audit_logs is missing: an override cannot be receipted")
         if errors:
             for e in errors:
                 out(f"REFUSED: {e}")
@@ -1028,15 +1460,24 @@ def purge_transaction(
             out(SAME_DAY_RESET_BANNER)
         if options.allow_running_processes and any(liveness.values()):
             out(RUNNING_PROCESSES_BANNER)
+        if options.skip_venue_check:
+            out(SKIP_VENUE_CHECK_BANNER)
         conn.execute(text(truncate_sql(purge)))
-        exposure_clear = not any(open_counts.values()) and not any(order_counts.values())
+        # Unknown venue state (skipped) is not "clear": keep the exposure charged.
+        exposure_clear = (
+            not any(open_counts.values())
+            and not any(order_counts.values())
+            and venue_state is not None
+            and not any(venue_state.counts().values())
+        )
         if "account_risk_accounting_states" in rewrite:
             for sql in carry_sql(release_actual_exposure=exposure_clear):
                 conn.execute(text(sql))
             if not exposure_clear:
                 out(
-                    "WARNING: open positions or resting orders were overridden; the demo ledger "
-                    "keeps their exposure charged (actual_notional) until reconciled by hand"
+                    "WARNING: open positions or resting orders were overridden (or the venue was "
+                    "not checked); the demo ledger keeps their exposure charged "
+                    "(actual_notional) until reconciled by hand"
                 )
         for table, sql in SANITIZE_SQL.items():
             if table in rewrite:
@@ -1058,7 +1499,36 @@ def purge_transaction(
             tx.rollback()
             out("rolled back; nothing changed")
             return PurgeOutcome(3, problems, guards)
+        receipt = None
+        if overrides:
+            metadata: dict[str, Any] = {
+                "overrides": overrides,
+                "guards": guards,
+                "venue_checked": venue_state is not None,
+                **receipt_identity(options.operator),
+            }
+            if options.skip_venue_check:
+                metadata["venue_skip"] = {
+                    "reason": options.skip_venue_reason,
+                    "failed_read_error": venue_error,
+                    "failed_read_at": venue_read_at,
+                    "manual_check_confirmation": options.manual_venue_check,
+                }
+            receipt = conn.execute(
+                text(RECEIPT_SQL),
+                {
+                    "actor": receipt_actor(options.operator),
+                    "action": RECEIPT_ACTION,
+                    "resource_id": CONFIRM_TOKEN,
+                    "metadata": json.dumps(metadata, sort_keys=True),
+                },
+            ).scalar_one()
     out("committed")
+    if receipt is not None:
+        out(
+            f"OVERRIDE RECEIPT: audit_logs id={receipt} action={RECEIPT_ACTION} "
+            f"overrides={' '.join(overrides)} (committed with the reset)"
+        )
     return PurgeOutcome(0, [], guards)
 
 
@@ -1089,7 +1559,7 @@ def run(options: PurgeOptions) -> int:
         pg_options += " -c default_transaction_read_only=on"
     engine = create_engine(url, connect_args={"options": pg_options}, pool_pre_ping=False)
     with engine.connect() as conn:
-        return purge_transaction(conn, options).code
+        return purge_transaction(conn, options, venue_reader=blofin_demo_venue_state).code
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1118,6 +1588,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="with --execute, run while a worker/runtime/API looks alive (printed loudly)",
     )
+    parser.add_argument(
+        "--skip-venue-check",
+        action="store_true",
+        help="with --execute, proceed when the BloFin demo read FAILS in this run (refused if "
+        "the read succeeds); needs --manual-venue-check and --skip-venue-reason (loud)",
+    )
+    parser.add_argument(
+        "--manual-venue-check",
+        default="",
+        metavar="TEXT",
+        help=f"with --skip-venue-check: exactly {MANUAL_VENUE_CHECK_TOKEN}, confirming you "
+        "checked BloFin demo by hand (receipted)",
+    )
+    parser.add_argument(
+        "--skip-venue-reason",
+        default="",
+        metavar="TEXT",
+        help="with --skip-venue-check: why the read failed and what the manual check showed "
+        "(receipted)",
+    )
+    parser.add_argument(
+        "--operator",
+        default="",
+        metavar="NAME",
+        help="required with --execute: who runs the reset (receipted with the OS user)",
+    )
     args = parser.parse_args(argv)
     if args.execute and args.confirm != CONFIRM_TOKEN:
         print(f"REFUSED: --execute requires --confirm {CONFIRM_TOKEN}")
@@ -1128,11 +1624,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         allow_same_day_risk_reset=args.allow_same_day_risk_reset,
         allow_resting_venue_orders=args.allow_resting_venue_orders,
         allow_running_processes=args.allow_running_processes,
+        skip_venue_check=args.skip_venue_check,
+        operator=args.operator,
+        manual_venue_check=args.manual_venue_check,
+        skip_venue_reason=args.skip_venue_reason,
     )
+    option_errors = operator_errors(options) + skip_option_errors(options)
+    if option_errors:
+        for e in option_errors:
+            print(f"REFUSED: {e}")
+        return 2
     if options.allow_same_day_risk_reset:
         print(SAME_DAY_RESET_BANNER)
     if options.allow_running_processes:
         print(RUNNING_PROCESSES_BANNER)
+    if options.skip_venue_check:
+        print(SKIP_VENUE_CHECK_BANNER)
     try:
         return run(options)
     except PurgeRefusedError as exc:

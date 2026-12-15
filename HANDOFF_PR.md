@@ -1,5 +1,27 @@
 ## Handoff
 
+### PR #713, branch `claude/fresh-start-guard-followups`: #710 review follow-ups (state 2026-12-15)
+
+Off main `ee6a110d`. Pushed up to `014cd317` (PR #713; Griller round 1: GO WITH CONDITIONS, conditional on full-gate run 49517262776). The D1 round below is local commits on top, **not pushed**; it needs a Griller re-review on its new head. Nothing ran against a real database or BloFin: tests use fake readers or `httpx.MockTransport` on a disposable Postgres.
+
+| Item | Commit | What changed |
+|---|---|---|
+| red tests C2-C5 | `99d27b79` | Failing tests first. |
+| C2 venue check (Griller C3, finding 2) | `e6cf1f0f` | Before any lock, `--execute` reads BloFin demo (positions, `orders-pending`, `orders-algo-pending`, `orders-tpsl-pending`) with the app's GET-only `BloFinReadOnlyClient` (dedicated `BLOFIN_READONLY_API_*` key). Anything resting refuses unless `--allow-resting-venue-orders`. No credentials, a non-demo host, an error or a 60 s timeout **fails closed**. |
+| C3 liveness (Griller C4, finding 3) | `83ac855c` | Per-signal windows from each writer's slowest allowed interval (`LIVENESS_WINDOWS`): supervised loop 32 400 s, Binance 600 s, legacy scan 90 000 s, pinned to the `Settings` bounds by a test. Session check counts **any role**. |
+| C4 paper loss (finding 1) | `54214a4a` | A losing closed/liquidated `positions` row or closed `journal_trades` row in the ±1 day window refuses too. |
+| C5 receipts (finding 5) | `963ec321`, `07684e1b` | A committed run under any override inserts one `audit_logs` row (`FRESH_START_PURGE_OVERRIDE`) in the same transaction. `07684e1b` fixes a syntax error in `963ec321`. |
+| docs, API hashes | `c79acfcf`, `014cd317` | |
+| **D1** red tests (local) | `4ab4d07a` | Failing tests for the owner decision D1 and Griller's low items. |
+| **D1** read-only client (local) | `361f93e7` | `orders-algo-pending` requires `orderType` `trigger` or `trailing_stop` (the two kinds BloFin lists there; TP/SL has its own path); `orderType` refused on the other pending paths; `after` cursor allowed (validated); `before` and anything else refused. |
+| **D1** purge (local) | `3689b3b7` | `--skip-venue-check` is honoured **only when the BloFin demo read was attempted in the same run and failed**. A venue that answered (clear or not), or no read at all, refuses. It also needs `--manual-venue-check CHECKED-BLOFIN-DEMO-BY-HAND` and `--skip-venue-reason "..."`; the receipt's `venue_skip` holds the reason, the failed read's error (exception type only) and its UTC time. `--operator <name>` is required with `--execute`; the receipt holds `operator` and `os_user`, and the actor is `fresh_start_purge:<operator> (os:<os user>)`. Algo orders are read for both kinds. Pending lists page with `after` (100 per page) up to `VENUE_MAX_PAGES` = 10; more fails closed. `/account/positions` has no cursor, so 100+ rows still fail closed. |
+
+Griller's conditions K3 (key/account binding), K4 (re-check BloFin by hand right before `--execute`) and K5 (verify processes stopped) are operational and unchanged. The "receipted failed attempt within 15 minutes" alternative in D1 is not implemented: the skip needs a failed read in the same run (refused runs write nothing).
+
+Checks: see `/workspace/at-notes/wk1/fsd1.report.md`.
+
+Open: a just-stopped worker blocks for up to 9 h unless overridden (there is no "stopped" row); the venue check covers the one demo account of the configured read-only key; the paper loss check does not net winners (conservative); `trailing_stop` reads and the `after` paging are written to the BloFin docs, not measured on demo.
+
 ### PR #710, branch `claude/fresh-start-safety`: fresh-start purge safety + Telegram memory
 
 Based on `f216a6f1` (main `993198de` + draft PR #709). Approved by Sofien on 2026-12-14. No staging access, no purge run against any real database. Telegram, BloFin and the model are fakes in every test.
