@@ -83,6 +83,7 @@ _REFUSAL_WORDS = {
     "safety_epoch_blocking": "the kill switch or a safety hold is on",
     "demo_account_already_claimed": "a demo position or order is already open for that coin",
     "insufficient_daily_loss_allocation": "the daily loss limit is reached",
+    "insufficient_daily_trade_allocation": "the account's daily trade limit is reached",
     "demo_depth_exceeds_risk_limit": "the size would risk more than allowed",
     "demo_risk_grade_blocked": "the bot's risk settings block ungraded entries",
     "demo_risk_settings_changed": "the bot's leverage settings changed; try again",

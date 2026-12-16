@@ -308,6 +308,10 @@ class PaperPlanClaimService:
                     blocked_reason = demo_v2_claim_refusal(
                         self._session, accounting, plan, self._hooks.demo_v2_equity
                     )
+                if blocked_reason is None:
+                    # v2 replaces the notional and policy caps, never the account
+                    # daily trade cap (audit T2-01, AGENTS.md "keep both trade caps").
+                    blocked_reason = daily_trade_slot_refusal(accounting, intent)
             else:
                 if blocked_reason is None:
                     from app.services.risk_policy.claim_caps import (
@@ -920,6 +924,26 @@ def conservative_reservation(plan: TradePlanRevision) -> ReservationIntent:
     )
 
 
+def daily_trade_slot_refusal(
+    accounting: AccountRiskAccountingState, intent: ReservationIntent
+) -> str | None:
+    """The account daily trade cap on the locked ledger.
+
+    ``max_trade_slots`` is the account cap (risk settings ``max_trades_per_day``,
+    system default 20) copied on the trading-day roll; reserved and completed
+    trades of that day both use a slot.
+    """
+
+    remaining_slots = (
+        int(accounting.max_trade_slots)
+        - int(accounting.reserved_trade_slots)
+        - int(accounting.actual_trade_count)
+    )
+    if remaining_slots < intent.trade_slots:
+        return "insufficient_daily_trade_allocation"
+    return None
+
+
 def evaluate_claim_predicate(
     *,
     blocking_epoch: bool,
@@ -944,13 +968,9 @@ def evaluate_claim_predicate(
     )
     if intent.daily_loss > remaining_loss:
         return "insufficient_daily_loss_allocation"
-    remaining_slots = (
-        int(accounting.max_trade_slots)
-        - int(accounting.reserved_trade_slots)
-        - int(accounting.actual_trade_count)
-    )
-    if remaining_slots < intent.trade_slots:
-        return "insufficient_daily_trade_allocation"
+    slots = daily_trade_slot_refusal(accounting, intent)
+    if slots is not None:
+        return slots
     if symbol_cap_exempt(execution_venue):
         # Explicit demo/paper venue only: per-coin cap waived (Sofien 2026-11-03).
         return None
