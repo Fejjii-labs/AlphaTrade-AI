@@ -8,6 +8,7 @@ import { Input, Label } from "@/components/ui/input";
 import { ErrorState } from "@/components/states";
 import { getAuthErrorMessage, useAuth } from "@/contexts/AuthContext";
 import { useGuestDemoStatus } from "@/hooks/useGuestDemoStatus";
+import { useRegistrationStatus } from "@/hooks/useRegistrationStatus";
 import type { TwoFactorChallengeResponse } from "@/lib/api/types";
 import { guestDemoStartMessage } from "@/lib/guest-sandbox";
 
@@ -98,14 +99,22 @@ export default function LoginPage() {
           Sign in
         </Button>
       </form>
-      <p className="text-sm text-zinc-400">
-        Need an account?{" "}
-        <Link href="/register" className="text-emerald-400 hover:underline">
-          Register
-        </Link>
-      </p>
+      <RegisterLink />
       <GuestDemoEntry />
     </div>
+  );
+}
+
+/** "Need an account?": shown only while the server has self-registration open. */
+function RegisterLink() {
+  if (useRegistrationStatus() !== "open") return null;
+  return (
+    <p className="text-sm text-zinc-400">
+      Need an account?{" "}
+      <Link href="/register" className="text-emerald-400 hover:underline">
+        Register
+      </Link>
+    </p>
   );
 }
 

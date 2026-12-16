@@ -2477,6 +2477,11 @@ export interface Organization {
   guest_expires_at?: string | null;
 }
 
+/** GET /auth/registration/status (public). */
+export interface RegistrationStatus {
+  enabled: boolean;
+}
+
 /** GET /auth/guest-demo/status (public). */
 export interface GuestDemoStatus {
   enabled: boolean;

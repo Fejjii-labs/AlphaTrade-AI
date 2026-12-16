@@ -7,11 +7,46 @@ import { Button } from "@/components/ui/button";
 import { FieldHint, Input, Label } from "@/components/ui/input";
 import { ErrorState } from "@/components/states";
 import { getAuthErrorMessage, useAuth } from "@/contexts/AuthContext";
+import { useRegistrationStatus } from "@/hooks/useRegistrationStatus";
 
 const ERROR_ID = "register-error";
 const PASSWORD_HINT_ID = "register-password-hint";
 
 export default function RegisterPage() {
+  const registration = useRegistrationStatus();
+  if (registration === "closed") return <RegistrationClosed />;
+  if (registration === "loading") {
+    return (
+      <div className={PAGE_CLASS}>
+        <h1 className="text-2xl font-semibold text-zinc-50">Create account</h1>
+        <p className="text-sm text-zinc-400" role="status">
+          Checking…
+        </p>
+      </div>
+    );
+  }
+  return <RegisterForm />;
+}
+
+const PAGE_CLASS =
+  "mx-auto flex min-h-screen max-w-md flex-col justify-start gap-3 px-4 py-4 [@media(min-height:600px)]:justify-center [@media(min-height:600px)]:gap-6 [@media(min-height:600px)]:py-10";
+
+/** Audit A1-01: the server refuses self-registration; say so plainly instead of a form. */
+function RegistrationClosed() {
+  return (
+    <div className={PAGE_CLASS}>
+      <h1 className="text-2xl font-semibold text-zinc-50">Registration is closed</h1>
+      <p className="text-sm text-zinc-400">
+        New accounts can&apos;t be created here. Already have an account?{" "}
+        <Link href="/login" className="text-emerald-400 hover:underline">
+          Sign in
+        </Link>
+      </p>
+    </div>
+  );
+}
+
+function RegisterForm() {
   const { register } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -33,7 +68,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-md flex-col justify-start gap-3 px-4 py-4 [@media(min-height:600px)]:justify-center [@media(min-height:600px)]:gap-6 [@media(min-height:600px)]:py-10">
+    <div className={PAGE_CLASS}>
       <h1 className="text-2xl font-semibold text-zinc-50">Create account</h1>
       <form onSubmit={onSubmit} className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/70 p-5">
         <div className="space-y-2">
