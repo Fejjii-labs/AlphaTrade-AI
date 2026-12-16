@@ -8,7 +8,7 @@ from decimal import Decimal
 from app.core.errors import ConflictError
 from app.db.models import AccountRiskAccountingState, RiskReservation
 from app.schemas.execution_protocol import RiskReservationReleaseReason, RiskReservationReleaseState
-from app.services.canonical_serialization import canonical_sha256
+from app.services.canonical_serialization import as_utc, canonical_sha256
 from app.services.execution_exposure import (
     QuoteExposureError,
     linear_quote_exposure,
@@ -36,7 +36,10 @@ def fill_content_hash(
             "quantity": str(quantity),
             "price": str(price),
             "unit": unit,
-            "occurred_at": occurred_at.isoformat(),
+            # UTC first (audit C6-03): a naive or non-UTC read-back of the same
+            # instant must give the stored digest. isoformat() keeps the
+            # "+00:00" form, so already-UTC inputs hash byte-identically.
+            "occurred_at": as_utc(occurred_at).isoformat(),
         }
     )
 

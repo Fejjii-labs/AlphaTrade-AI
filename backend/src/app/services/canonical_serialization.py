@@ -19,6 +19,20 @@ class CanonicalSerializationError(ValueError):
     """Raised when a value has no unambiguous canonical representation."""
 
 
+def as_utc(value: datetime) -> datetime:
+    """Return ``value`` as an aware UTC datetime, for hashing an instant.
+
+    A naive value is taken as UTC wall-clock time (SQLite drops tzinfo on
+    read-back), never as local time. An aware value is converted, so a
+    PostgreSQL read-back in a session whose ``TimeZone`` is not UTC hashes the
+    same as the UTC value that was written. The result never depends on the
+    process ``TZ`` or the database session zone.
+    """
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
 def canonical_json_bytes(value: BaseModel | dict[str, Any]) -> bytes:
     """Return deterministic UTF-8 JSON bytes without insignificant whitespace."""
     source = value.model_dump(mode="python") if isinstance(value, BaseModel) else value
