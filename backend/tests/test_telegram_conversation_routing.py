@@ -618,15 +618,23 @@ class _ConversationInstructions:
 
     def __init__(self) -> None:
         self.messages: list[str] = []
+        self.checks: list[Any] = []
 
     @staticmethod
     def claims_message(text: str) -> bool:
         return bool(text.strip())
 
     def handle_message(
-        self, *, update_id: int, message_id: str | None, text: str, sent_at_epoch: int | None
+        self,
+        *,
+        update_id: int,
+        message_id: str | None,
+        text: str,
+        sent_at_epoch: int | None,
+        order_check: Any = None,
     ) -> bool:
         self.messages.append(text)
+        self.checks.append(order_check)
         return True
 
     def handle_callback(self, **_kw: object) -> None: ...
@@ -719,3 +727,32 @@ def test_without_the_conversation_the_instruction_handler_keeps_its_old_order() 
     world.controller.poll_once()
     assert instructions.messages == ["long ETH now sl 3120"]
     assert strategy.messages == ["turn off Nested on HYPE"]
+
+
+def test_the_controller_hands_the_order_check_to_the_conversation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Audit TG4-01/04: the conversation owns every message, so it gets the freshness
+    verdict and refuses only what would act (questions are still answered)."""
+
+    from tests.test_telegram_paper_activation import _world
+    from tests.test_telegram_trade_instructions_routing import _message
+
+    stale = _message(72, "long ETH now sl 3120")
+    stale = stale.model_copy(update={"sent_at_epoch": (stale.sent_at_epoch or 0) - 121})
+    world = _world(
+        updates=(
+            _message(71, "long ETH now sl 3120"),
+            stale,
+            _message(73, "how is ETH?").model_copy(update={"forwarded": True}),
+        )
+    )
+    instructions = _ConversationInstructions()
+    world.controller._trade_instructions = instructions  # type: ignore[assignment]
+    world.controller.arm()
+    world.controller.poll_once()
+    assert instructions.messages == ["long ETH now sl 3120", "long ETH now sl 3120", "how is ETH?"]
+    fresh, old, forwarded = instructions.checks
+    assert fresh is not None and fresh.refusal is None
+    assert old.refusal is not None and old.refusal.reason == "order_stale"
+    assert forwarded.refusal is not None and forwarded.refusal.reason == "order_forwarded"

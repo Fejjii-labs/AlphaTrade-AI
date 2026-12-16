@@ -66,6 +66,7 @@ from app.telegram_trade_instructions.validation import (
 )
 
 if TYPE_CHECKING:
+    from app.telegram_activation.order_gate import OrderCheck
     from app.telegram_conversation.trade_refs import TradeRef
     from app.telegram_trade_instructions.alert_hook import AlertHook
 
@@ -83,6 +84,7 @@ class ConversationHandler(Protocol):
         text: str,
         received_monotonic: float | None = None,
         sent_at_epoch: int | None = None,
+        order_check: OrderCheck | None = None,
     ) -> bool: ...
 
 
@@ -193,8 +195,12 @@ class TradeInstructionInbound:
         alerts: AlertHook | None = None,
         catalog: CoinCatalog | None = None,
         ledger: ReplayLedger | None = None,
+        released_at: Callable[[], datetime | None] | None = None,
     ) -> None:
         self._settings = settings
+        # Latest kill switch release (audit TG4-01): a level order armed before it never
+        # triggers and is cancelled. Raises when unreadable (nothing triggers then).
+        self._released_at = released_at
         # One replay ledger for both message paths (composition passes the durable one).
         self._ledger: ReplayLedger = ledger if ledger is not None else InMemoryReplayLedger(clock)
         # Market alerts (notify only); their own module, rows of kind ``alert``.
@@ -352,11 +358,14 @@ class TradeInstructionInbound:
         text: str,
         received_monotonic: float | None = None,
         sent_at_epoch: int | None = None,
+        order_check: OrderCheck | None = None,
     ) -> bool:
         """True when this handler owns the message (including a replay).
 
         ``sent_at_epoch`` is Telegram's ``message.date`` (whole seconds): the
-        send-to-receive lag is recorded with one-second resolution.
+        send-to-receive lag is recorded with one-second resolution. ``order_check`` is
+        the controller's freshness verdict (audit TG4-01/04) for the conversation; without
+        it the controller has already refused a stale or forwarded order.
         """
 
         if self._conversation is not None:
@@ -366,6 +375,7 @@ class TradeInstructionInbound:
                 text=text,
                 received_monotonic=received_monotonic,
                 sent_at_epoch=sent_at_epoch,
+                order_check=order_check,
             )
         stages = StageClock(received_monotonic)
         alert = None if self._alerts is None else self._alerts.read(text)
@@ -591,6 +601,15 @@ class TradeInstructionInbound:
         expired or already triggered meanwhile (the entry must then not be sent)."""
 
         now = self._clock()
+        guard: dict[str, Any] = {}
+        if self._released_at is not None:
+            try:
+                released = self._released_at()
+            except Exception:
+                logger.warning("telegram_instruction_release_unreadable")
+                return False
+            if released is not None:
+                guard["received_after"] = released  # armed before the release: no entry
         return self._store.transition(
             instruction_id,
             organization_id=self._recipient.organization_id,
@@ -599,6 +618,7 @@ class TradeInstructionInbound:
             at=now,
             reason="triggered",
             unexpired_at=now,
+            **guard,
         )
 
     def set_active(self, active: bool) -> None:
@@ -688,6 +708,8 @@ class TradeInstructionInbound:
         (after a restart or when this replica takes the lease). One that cannot be watched
         is marked failed (``watch_lost``) and the owner is told. Returns how many resumed."""
 
+        if not self._drop_armed_before_release():
+            return 0  # the release could not be read: resume nothing this cycle
         executor = self._executor
         resume = getattr(executor, "resume", None)
         watching = getattr(executor, "watching", None)
@@ -717,6 +739,42 @@ class TradeInstructionInbound:
                 if view is not None:
                     self._replier.send(text=messages.format_watch_lost(view))
         return resumed
+
+    def _drop_armed_before_release(self) -> bool:
+        """Cancel armed level orders received before the latest kill switch release (they
+        are never resumed; the owner is told). False when the release is unreadable."""
+
+        if self._released_at is None:
+            return True
+        try:
+            released = self._released_at()
+        except Exception:
+            logger.warning("telegram_instruction_release_unreadable")
+            return False
+        if released is None:
+            return True
+        organization_id = self._recipient.organization_id
+        for row in self._store.armed_rows(organization_id, now=self._clock()):
+            stamp = row.received_at or row.armed_at
+            if stamp is not None and stamp > released:
+                continue
+            view = self._store.view(row.instruction_id, organization_id=organization_id)
+            if view is None:
+                continue
+            if row.on_venue:
+                self._venue_cancel(view, reason="kill_switch_released")
+            elif self._store.transition(
+                row.instruction_id,
+                organization_id=organization_id,
+                from_states=(STATE_ARMED,),
+                to_state=STATE_CANCELLED,
+                at=self._clock(),
+                reason="kill_switch_released",
+                finished=True,
+            ):
+                logger.info("telegram_instruction_dropped_after_kill_switch")
+                self._replier.send(text=messages.format_released_cancel(view))
+        return True
 
     def _resume(self, row: ArmedRow, resume: object, *, now: datetime) -> bool:
         if not callable(resume) or not self._settings.telegram_trade_instructions_enabled:

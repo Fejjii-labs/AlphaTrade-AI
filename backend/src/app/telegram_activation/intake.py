@@ -33,7 +33,17 @@ ParserRejectionReason = Literal[
     "message_too_large",
     "telegram_user_id_missing",
     "message_id_missing",
+    "edited_message",
 ]
+
+# Any of these on a message means it was forwarded, not typed by the sender (audit TG4-04).
+_FORWARD_KEYS = (
+    "forward_origin",
+    "forward_date",
+    "forward_from",
+    "forward_from_chat",
+    "forward_sender_name",
+)
 
 
 class TelegramUpdateMetadata(BaseModel):
@@ -65,6 +75,9 @@ class ParsedTelegramUpdate(BaseModel):
     reply_to_message_id: str | None = None
     # Telegram's ``message.date`` (unix seconds): send-to-receive latency for instructions.
     sent_at_epoch: int | None = None
+    # Forwarded or edited (``edit_date``): an order in it is refused (audit TG4-04).
+    forwarded: bool = False
+    edited: bool = False
     rejection: ParserRejectionReason | None = None
     metadata: TelegramUpdateMetadata | None = None
 
@@ -239,6 +252,9 @@ def _parse_telegram_update(payload: object, *, body_size: int) -> ParsedTelegram
     update_id = payload.get("update_id")
     if not isinstance(update_id, int) or isinstance(update_id, bool) or update_id < 0:
         return _rejected(update_id=0, body_size=body_size, reason="invalid_update")
+    if "edited_message" in payload:
+        # Never subscribed to (allowed_updates); an edit is never read as a new order.
+        return _rejected(update_id=update_id, body_size=body_size, reason="edited_message")
     has_message = "message" in payload
     has_callback = "callback_query" in payload
     if has_message == has_callback:
@@ -288,6 +304,8 @@ def _parse_message(message: object, *, update_id: int, body_size: int) -> Parsed
         text=text,
         reply_to_message_id=_reply_to_id(message.get("reply_to_message")),
         sent_at_epoch=_epoch(message.get("date")),
+        forwarded=any(message.get(key) is not None for key in _FORWARD_KEYS),
+        edited=message.get("edit_date") is not None,
     )
 
 

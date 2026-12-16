@@ -49,6 +49,7 @@ class ArmedRow:
     risk_usd: Decimal | None
     venue_algo_id: str | None
     execution_command_id: UUID | None = None
+    received_at: datetime | None = None
 
     @property
     def on_venue(self) -> bool:
@@ -132,9 +133,11 @@ class InstructionStore:
         reason: str | None = None,
         finished: bool = False,
         unexpired_at: datetime | None = None,
+        received_after: datetime | None = None,
     ) -> bool:
         """Compare-and-set the state; False when the row was not in ``from_states``
-        (or, with ``unexpired_at``, had expired by then). One UPDATE: Postgres takes the
+        (or, with ``unexpired_at``, had expired by then; with ``received_after``, was
+        received at or before it: a kill switch release). One UPDATE: Postgres takes the
         row lock, so two racing transitions cannot both succeed."""
 
         values: dict[str, Any] = {"state": to_state, "updated_at": at}
@@ -149,6 +152,8 @@ class InstructionStore:
         ]
         if unexpired_at is not None:
             conditions.append(TelegramTradeInstructionRow.expires_at > unexpired_at)
+        if received_after is not None:
+            conditions.append(TelegramTradeInstructionRow.received_at > received_after)
         with self._factory() as session:
             result = session.execute(
                 update(TelegramTradeInstructionRow).where(*conditions).values(**values)
@@ -213,6 +218,7 @@ class InstructionStore:
                     risk_usd=row.risk_usd,
                     venue_algo_id=row.venue_algo_id,
                     execution_command_id=row.execution_command_id,
+                    received_at=row.received_at,
                 )
                 for row in session.scalars(query)
                 if row.expires_at is not None

@@ -38,6 +38,7 @@ import structlog
 from pydantic import ValidationError
 
 from app.observability.tracing import mark_error, trace_span, traced
+from app.telegram_activation.order_gate import OrderCheck
 from app.telegram_conversation.aliases import canonicalize, coins_named
 from app.telegram_conversation.brain import (
     ConversationBrain,
@@ -77,6 +78,10 @@ ONE_AT_A_TIME = (
     "Send anything else as its own message."
 )
 NOT_DONE_MULTI = "I haven't changed anything. If you want those, tell me as a request."
+# Intents that open, change or cancel a trade: refused when the message is stale,
+# forwarded, edited or older than the latest kill switch release (audit TG4-01/04).
+ORDER_INTENTS = frozenset({"trade", "cancel", "close_trade", "close_trade_at_level", "move_stop"})
+
 RESTATE = (
     "That question was already answered, or something changed meanwhile. "
     "Nothing was changed: tell me again what you want."
@@ -124,8 +129,10 @@ class ConversationRouter:
         text: str,
         received_monotonic: float | None = None,
         sent_at_epoch: int | None = None,
+        order_check: OrderCheck | None = None,
     ) -> bool:
         stages = StageClock(received_monotonic)
+        check = order_check or OrderCheck()
         now = self._clock()
         if sent_at_epoch is not None:
             lag = now.timestamp() - sent_at_epoch
@@ -142,7 +149,10 @@ class ConversationRouter:
         refs: list[TradeRef] = []
         outcome = self._fast_path(text)
         stages.mark("fast_path")
-        if outcome is not None:
+        if check.refusal is not None and isinstance(outcome, TradeInstruction | CancelCommand):
+            reply = self._refuse_order(check, update_id)
+            state.pending = None
+        elif outcome is not None:
             reply = self._services.run(
                 outcome,
                 update_id=update_id,
@@ -165,6 +175,7 @@ class ConversationRouter:
                 now=now,
                 claim=claim,
                 refs=refs,
+                check=check,
             )
         state.remember("owner", text, now, refs)
         if reply:
@@ -212,12 +223,17 @@ class ConversationRouter:
         now: datetime,
         claim: ReplayClaim,
         refs: list[TradeRef],
+        check: OrderCheck,
     ) -> str | None:
         coins = self._inbound.coins
         pending: Pending | None = state.pending
         # A pending question counts only while it is the bot's last message; any other
         # turn (an answer, chit-chat, a fast-path command) has ended it.
         if pending is not None and not self._is_last_bot_turn(state, pending):
+            pending = None
+        if pending is not None and _asked_before(pending, check.released_at):
+            # Asked before the kill switch was last released: never confirmed after it.
+            logger.info("telegram_conversation_pending_dropped", reason="kill_switch_released")
             pending = None
         state.pending = None  # re-created below only when this turn asks again
         current = canonicalize(text, coins)
@@ -247,6 +263,9 @@ class ConversationRouter:
             return self._say(_NO_BRAIN)
 
         if decision.action == "execute":
+            names = {step.intent for step in decision.steps or []} | {decision.intent}
+            if check.refusal is not None and names & ORDER_INTENTS:
+                return self._refuse_order(check, update_id)
             if pending is not None:
                 # This message answers the question by acting: take it once, atomically.
                 revision = self._store.consume_pending(state.revision)
@@ -325,7 +344,10 @@ class ConversationRouter:
             args_dict = self._args_dict(decision.args_json)
             spec = self._registry.get(decision.intent)
             # A question or a musing never opens a trade that a later bare number could finish.
-            held_back = spec is not None and spec.name == "trade" and order_refusal(current)
+            held_back = spec is not None and (
+                (spec.name == "trade" and bool(order_refusal(current)))
+                or (spec.name in ORDER_INTENTS and check.refusal is not None)
+            )
             if spec is not None and args_dict is not None and not held_back:
                 state.pending = Pending(
                     intent=spec.name,
@@ -431,6 +453,17 @@ class ConversationRouter:
 
     # ------------------------------------------------------------ helpers
 
+    def _refuse_order(self, check: OrderCheck, update_id: int) -> str:
+        assert check.refusal is not None
+        logger.warning(
+            "telegram_order_refused",
+            reason=check.refusal.reason,
+            update_id=update_id,
+            age_seconds=check.refusal.age_seconds,
+            route="conversation",
+        )
+        return self._say(check.refusal.text)
+
     def _say(self, text: str) -> str:
         self._inbound.send_text(text)
         return text
@@ -498,3 +531,7 @@ class ConversationRouter:
             logger.info("telegram_conversation_ungrounded_reply")
             return snapshot.summary()
         return reply
+
+
+def _asked_before(pending: Pending, released_at: datetime | None) -> bool:
+    return released_at is not None and pending.expires_at - PENDING_TTL < released_at

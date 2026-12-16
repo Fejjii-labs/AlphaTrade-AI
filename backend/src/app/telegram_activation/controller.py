@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
+
+import structlog
 
 from app.core.config import Settings, TelegramInboundMode
 from app.signal_fusion.candidate import Candidate
@@ -27,6 +30,12 @@ from app.telegram_activation.intake import (
     TelegramUpdateSource,
     parse_webhook_body,
     secret_matches,
+)
+from app.telegram_activation.order_gate import (
+    KillSwitchReleases,
+    OrderCheck,
+    OrderRefusal,
+    check_order_message,
 )
 from app.telegram_activation.preflight import run_preflight
 from app.telegram_paper_agent.contracts import PaperAlertRecipient
@@ -60,6 +69,8 @@ if TYPE_CHECKING:
     from app.telegram_trade_instructions.strategy_control import StrategyControlInbound
     from app.workers.watcher_paper import WatcherPaperScanReport
 
+logger = structlog.get_logger("telegram_activation.controller")
+
 
 class TelegramPaperActivation:
     """Controlled paper path from a bound recipient to discussion.
@@ -83,6 +94,8 @@ class TelegramPaperActivation:
         command_handlers: Sequence[TelegramCommandHandler] = (),
         control_commands: TelegramControlCommands | None = None,
         strategy_control: StrategyControlInbound | None = None,
+        order_releases: KillSwitchReleases | None = None,
+        order_reply: Callable[[str], object] | None = None,
     ) -> None:
         self._settings = settings
         self._agent = agent
@@ -98,6 +111,9 @@ class TelegramPaperActivation:
         # Owner watchlist and status commands; checked before trade instructions.
         self._control_commands = control_commands
         self._strategy_control = strategy_control
+        # Audit TG4-01/04: kill switch releases and the bound chat reply for refused orders.
+        self._order_releases = order_releases or KillSwitchReleases()
+        self._order_reply = order_reply
         self._armed = False
         self._webhook_mounted = False
 
@@ -150,6 +166,10 @@ class TelegramPaperActivation:
         if self._trade_instructions is None:
             return
         self._trade_instructions.set_active(active and self._armed)
+
+    def note_kill_switch_released(self, at: datetime) -> None:
+        """The runtime saw the kill switch go off: orders sent before ``at`` never run."""
+        self._order_releases.note_release(at)
 
     def mark_webhook_mounted(self) -> None:
         self._webhook_mounted = True
@@ -279,6 +299,10 @@ class TelegramPaperActivation:
 
     def _apply_update(self, update: ParsedTelegramUpdate) -> str:
         if update.kind == "rejected" or update.rejection is not None:
+            if update.rejection == "edited_message":
+                logger.warning(
+                    "telegram_order_refused", reason="order_edited", update_id=update.update_id
+                )
             if update.update_id > 0:
                 self._advance(update.update_id)
             self._audit("inbound_rejected", reason=update.rejection or "rejected")
@@ -412,6 +436,11 @@ class TelegramPaperActivation:
         if refused is not None:
             self._reject_update(update, reason=refused)
             return "rejected"
+        if update.kind == "message":
+            # Trade control commands (close, partial close, move stop) are all orders.
+            order = self._order_check(update).refusal
+            if order is not None:
+                return self._refuse_order(update, order)
         try:
             if update.kind == "callback_query":
                 handler.handle_callback(
@@ -455,6 +484,15 @@ class TelegramPaperActivation:
         if refused is not None:
             self._reject_update(update, reason=refused)
             return "rejected"
+        extra: dict[str, Any] = {}
+        if update.kind == "message" and handler is self._trade_instructions:
+            check = self._order_check(update)
+            if self._conversation_owns_chat():
+                # Every message goes there: it refuses only what would act on a trade.
+                extra["order_check"] = check
+            elif check.refusal is not None:
+                # Without the conversation only the order grammar is claimed here.
+                return self._refuse_order(update, check.refusal)
         try:
             if update.kind == "callback_query":
                 handler.handle_callback(
@@ -468,6 +506,7 @@ class TelegramPaperActivation:
                     message_id=update.message_id,
                     text=update.text,
                     sent_at_epoch=update.sent_at_epoch,
+                    **extra,
                 )
         except Exception:
             self._reject_update(update, reason="trade_instruction_failed")
@@ -575,6 +614,44 @@ class TelegramPaperActivation:
         if organization_id != self._recipient.organization_id:
             return "cross_organization"
         return None
+
+    def _order_check(self, update: ParsedTelegramUpdate) -> OrderCheck:
+        """Audit TG4-01/04: may an order in this (sender-checked) message run?"""
+
+        try:
+            released, unverified = self._order_releases.latest(), False
+        except Exception:
+            logger.warning("telegram_kill_switch_release_unreadable")
+            released, unverified = None, True
+        refusal = check_order_message(
+            sent_at_epoch=update.sent_at_epoch,
+            forwarded=update.forwarded,
+            edited=update.edited,
+            now=self._clock.now(),
+            max_age_seconds=self._settings.telegram_order_max_age_seconds,
+            released_at=released,
+            release_unverified=unverified,
+        )
+        return OrderCheck(refusal=refusal, released_at=released)
+
+    def _refuse_order(self, update: ParsedTelegramUpdate, refusal: OrderRefusal) -> str:
+        """Nothing runs: log, tell the owner why, and move the cursor on (never retried)."""
+
+        logger.warning(
+            "telegram_order_refused",
+            reason=refusal.reason,
+            update_id=update.update_id,
+            age_seconds=refusal.age_seconds,
+            max_age_seconds=self._settings.telegram_order_max_age_seconds,
+        )
+        reply = self._order_reply or getattr(self._trade_instructions, "send_text", None)
+        if callable(reply):
+            try:
+                reply(refusal.text)
+            except Exception:
+                logger.warning("telegram_order_refusal_reply_failed", reason=refusal.reason)
+        self._reject_update(update, reason=refusal.reason)
+        return "rejected"
 
     def _payload_for_callback(self, update: ParsedTelegramUpdate) -> ActionPayload:
         token = update.callback_data or ""

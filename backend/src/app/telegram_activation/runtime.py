@@ -141,6 +141,8 @@ class TelegramPaperRuntime:
         self._lane_counts_lock = threading.Lock()
         self._lane_applied = 0
         self._lane_rejected = 0
+        # Audit TG4-01: the last switch read was on (or unreadable, which fails closed).
+        self._kill_switch_seen = False
 
     @property
     def posture(self) -> str:
@@ -230,7 +232,9 @@ class TelegramPaperRuntime:
             )
         except Exception:
             held = False
-        if not held or self._kill_switch_active():
+        killed = self._kill_switch_active()
+        self._observe_kill_switch(killed)
+        if not held or killed:
             self._lane_ok.clear()
             self._set_trade_instructions_active(False)
             return False
@@ -281,6 +285,7 @@ class TelegramPaperRuntime:
         except Exception:
             held = False
         killed = self._kill_switch_active()
+        self._observe_kill_switch(killed)
         self._set_trade_instructions_active(held and not killed and not self._stop.is_set())
         delivered = 0
         applied = 0
@@ -459,6 +464,20 @@ class TelegramPaperRuntime:
             update_id=update.update_id,
             now=self._clock.now(),
         )
+
+    def _observe_kill_switch(self, killed: bool) -> None:
+        """On -> off: orders Telegram kept while the switch was on never run (TG4-01)."""
+
+        if killed:
+            self._kill_switch_seen = True
+            return
+        if not self._kill_switch_seen:
+            return
+        self._kill_switch_seen = False
+        note = getattr(self._controller, "note_kill_switch_released", None)
+        if callable(note):
+            note(self._clock.now())
+            logger.info("telegram_kill_switch_release_observed", worker_id=self._worker_id)
 
     def _kill_switch_active(self) -> bool:
         """Pause delivery for the bound tenant. Enrollment is not process-wide.
