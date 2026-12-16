@@ -19,6 +19,7 @@ response is a refusal.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from app.providers.exchange.blofin_account import parse_account_permissions
@@ -35,6 +36,20 @@ LIVE_KEY_REFUSAL_REASONS = frozenset(
         "key_not_ip_bound",
     }
 )
+
+
+def key_expires_at(payload: Any) -> datetime | None:
+    """``expireTime`` (Unix ms) as an aware datetime, or None when absent, zero or invalid."""
+    row = payload[0] if isinstance(payload, list) and len(payload) == 1 else payload
+    if not isinstance(row, dict):
+        return None
+    raw = row.get("expireTime")
+    if isinstance(raw, bool) or not isinstance(raw, int | str):
+        return None
+    text = str(raw).strip()
+    if not text.isascii() or not text.isdecimal() or len(text) > 15 or int(text) <= 0:
+        return None
+    return datetime.fromtimestamp(int(text) / 1000, UTC)
 
 
 def live_key_refusal(payload: Any, *, allow_unbound: bool = False) -> str | None:
