@@ -71,8 +71,9 @@ EXPECTED_PINS: dict[str, dict[str, str]] = {
     API: {
         **_SHARED_PINS,
         "BILLING_ENABLED": "false",
-        # Audit A1-01/A1-04: no public sign-up, and only verified emails may log in.
-        "REQUIRE_EMAIL_VERIFIED": "true",
+        # Stays false until a real email provider exists (the owner is unverified).
+        "REQUIRE_EMAIL_VERIFIED": "false",
+        # Audit A1-01: no public sign-up.
         "REGISTRATION_ENABLED": "false",
         # Deliberate staging choice (Fable M21 owns it).
         "DEMO_SEED_ENABLED": "true",
