@@ -53,3 +53,27 @@ idea; it is registered only if it meets 1-3, and the report must say so.
 If a group qualifies, its candidate is the limit entry plus that one skip, fixed as above, run
 once on dev, and on the holdout once only if it passes dev. If none qualifies, nothing is
 registered and nothing is run.
+
+## Outcome (added after the tables were read; the section above is unchanged since commit `3a25d031`)
+
+- Dev v2 rebuilt: the build printed `ceb1939b66e6` (791 trades); `build_entry.py --set dev`
+  printed entry detail `0482c9fc6b34` and refused `6f09cac1c2ff`. The limit-entry base came out at
+  +21.7R, as on 12-15 Dec.
+- **One slip, disclosed:** the first print of the same 4 tables (13 groups) ran before the
+  companion file was attached, so it showed the plain baseline instead of the limit-entry base.
+  The same two groups lost in both years there (Nested 30m, stage N3). The tables were then
+  printed once on the declared base. No other table was printed.
+- Net R on the limit-entry base, year 1 / year 2 / total:
+
+| Group | Trades | Year 1 | Year 2 | Total | Qualifies? |
+|---|---|---|---|---|---|
+| T1 long / short | 424 / 367 | -17.0 / +2.6 | +15.3 / +20.7 | -1.7 / +23.4 | no: longs made money in year 2; shorts made money in both years |
+| T2 15m | 263 | -24.4 | +31.4 | +7.1 | no |
+| T2 30m | 243 | -5.7 | -6.2 | -11.9 | no: loses both years, but Nested 30m is judged on the holdout, and 11.9R < 22.1R |
+| T2 1h | 285 | +15.7 | +10.8 | +26.5 | no |
+| T3 N2 / N4_PLUS | 540 / 22 | -10.2 / -0.2 | +21.1 / +7.6 | +10.9 / +7.4 | no |
+| T3 N3 | 85 | -10.7 | -6.1 | -16.8 | no: loses both years, but stage N3 is judged on the holdout, and 16.8R < 22.1R |
+| T3 D-line (no stage) | 144 | +6.7 | +13.3 | +20.1 | no |
+| T4 00-05 / 06-11 / 12-17 / 18-23 UTC | 195 / 206 / 204 / 186 | +2.8 / -9.7 / +1.9 / -9.2 | +7.7 / +8.6 / +16.6 / +3.1 | +10.5 / -1.2 / +18.5 / -6.2 | no: every block makes money in year 2 |
+
+- **No group qualifies. No candidate is registered and nothing is run on dev or the holdout.**
