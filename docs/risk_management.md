@@ -55,7 +55,15 @@ uses its own 00:00 UTC baseline (audit L1).
 (risk settings `max_trades_per_day`) and the **bot cap** (Autonomous Trading
 `max_trades_per_day`, never above the account cap; the page shows
 `account_max_trades_per_day` and `effective_max_trades_per_day`). The bot cap
-refuses new autonomous entries (`autonomous_max_trades_per_day`). Internal paper
+refuses new autonomous entries (`autonomous_max_trades_per_day`) once the
+Autonomous Trading settings are saved. The account cap (system default 20 when
+no risk settings are saved) refuses at the execution claim
+(`insufficient_daily_trade_allocation`) on internal paper and BloFin demo,
+including demo risk model v2 entries from the bot and from Telegram owner
+instructions (audit T2-01). Reserved and completed trades share the account
+ledger's daily slots, which roll at midnight in the risk-settings timezone (UTC
+by default). Manual demo connectivity tests (`ManualDemoTradePlanV1`) use a
+slot but are not refused by it. Internal paper
 also allows one open position at a time (`max_open_positions` = 1).
 
 **Paper and BloFin demo share one equity reading (audit M2, decision needed).**

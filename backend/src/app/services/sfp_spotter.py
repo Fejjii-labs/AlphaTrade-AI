@@ -77,6 +77,7 @@ _BOT_REASON_WORDS = {
     "kill_switch_active": "the kill switch is on",
     "daily_loss_limit": "the daily loss limit is reached",
     "insufficient_daily_loss_allocation": "the daily loss limit is reached",
+    "insufficient_daily_trade_allocation": "the account's daily trade limit is reached",
     "demo_risk_grade_blocked": "the setup's risk grade is blocked",
     "autonomous_strategy_mismatch": "this SFP strategy is not in the bot's trading list",
     "autonomous_strategy_disabled": "this SFP strategy is disabled",

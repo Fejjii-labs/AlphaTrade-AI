@@ -13,3 +13,11 @@ Codex claims the governed BloFin demo risk track. Expected files include the exe
 5. Exercise the account equity stop on BloFin demo equity including unrealized P&L at the configured threshold, across UTC rollover and with human kill-switch reset. Verify settings edits do not reset the baseline or clear the kill switch. Run only matching risk, sizing, governed demo loop, safety epoch, equity stop, and Alembic tests while iterating, plus mypy on changed Python files. Run the full local backend gate when the implementation is merge-ready and request Griller review on the final SHA.
 
 The staging opt-in added by this plan is `RISK_MODEL_V2_ENABLED=true` on processes that evaluate the demo risk model. The 5% equity stop comes from the row in v2. Record existing staging prerequisites separately after verifying the code path. Staging configuration and databases are outside this task. The repository prohibits manual CI dispatch. Confirm a permitted full CI route or an explicit exception to that rule before dispatch.
+
+## Later deviations
+
+- 2026-12-16 (audit T2-01, branch `claude/v2-daily-trade-cap`): step 4 neutralized
+  trade-slot limits on flag-on demo. The account daily trade cap is enforced again on
+  flag-on demo at the claim (`insufficient_daily_trade_allocation`), per the AGENTS.md
+  invariant to keep both trade caps. Notional caps, the policy open-position count and
+  the stop-loss band stay neutralized. Pending Sofien's review on the PR.
