@@ -1,0 +1,80 @@
+name: Dependency audit
+
+# Weekly report of known security advisories in the locked frontend and
+# backend dependencies. Report-only: findings go to the run's job summary
+# and the audit steps never fail the run, so this cannot block main or any
+# PR. It does not run on push or pull_request.
+on:
+  schedule:
+    # Mondays 05:17 UTC.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  npm-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      # npm audit reads package-lock.json directly; no install is needed.
+      - name: npm audit (report only)
+        continue-on-error: true
+        run: |
+          set +e
+          npm audit --audit-level=high > "$RUNNER_TEMP/npm-audit.txt" 2>&1
+          status=$?
+          {
+            echo "## npm audit (frontend, --audit-level=high)"
+            echo
+            echo "Exit status: ${status} (0 = nothing at high or critical). Report only."
+            echo
+            echo '```'
+            head -c 400000 "$RUNNER_TEMP/npm-audit.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+  pip-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Export locked requirements
+        continue-on-error: true
+        run: uv export --frozen --no-hashes --no-emit-project --all-extras > "$RUNNER_TEMP/requirements.txt"
+      # PyPI's vulnerability service (pip-audit's default); --no-deps because
+      # the export is already the fully pinned lock.
+      - name: pip-audit (report only)
+        continue-on-error: true
+        run: |
+          set +e
+          uvx pip-audit@2.10.1 -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip \
+            --vulnerability-service pypi --progress-spinner off > "$RUNNER_TEMP/pip-audit.txt" 2>&1
+          status=$?
+          {
+            echo "## pip-audit (backend uv.lock, all extras)"
+            echo
+            echo "Exit status: ${status} (0 = no known advisories). Report only."
+            echo
+            echo '```'
+            head -c 400000 "$RUNNER_TEMP/pip-audit.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
