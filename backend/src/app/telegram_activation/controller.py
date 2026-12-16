@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import structlog
@@ -484,7 +484,7 @@ class TelegramPaperActivation:
         if refused is not None:
             self._reject_update(update, reason=refused)
             return "rejected"
-        extra: dict[str, OrderCheck] = {}
+        extra: dict[str, Any] = {}
         if update.kind == "message" and handler is self._trade_instructions:
             check = self._order_check(update)
             if self._conversation_owns_chat():

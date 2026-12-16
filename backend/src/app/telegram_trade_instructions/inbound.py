@@ -601,7 +601,7 @@ class TradeInstructionInbound:
         expired or already triggered meanwhile (the entry must then not be sent)."""
 
         now = self._clock()
-        guard: dict[str, datetime] = {}
+        guard: dict[str, Any] = {}
         if self._released_at is not None:
             try:
                 released = self._released_at()
