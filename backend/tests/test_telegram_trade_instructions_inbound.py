@@ -56,10 +56,18 @@ class FakeStore:
     def __init__(self) -> None:
         self.rows: dict[UUID, _Row] = {}
 
-    def claim_update(self, *, instruction_id: UUID, update_id: int, **_kw: object) -> UUID | None:
+    def claim_update(
+        self,
+        *,
+        instruction_id: UUID,
+        update_id: int,
+        received_at: datetime | None = None,
+        **_kw: object,
+    ) -> UUID | None:
         if instruction_id in self.rows:
             return None
         row = _Row(id=instruction_id, update_id=update_id)
+        row.fields["received_at"] = received_at
         self.rows[row.id] = row
         return row.id
 
@@ -80,11 +88,15 @@ class FakeStore:
         reason: str | None = None,
         finished: bool = False,
         unexpired_at: datetime | None = None,
+        received_after: datetime | None = None,
     ) -> bool:
         row = self.rows.get(instruction_id)
         if row is None or organization_id != ORG or row.state not in tuple(from_states):
             return False
         if unexpired_at is not None and row.fields["expires_at"] <= unexpired_at:
+            return False
+        received = row.fields.get("received_at")
+        if received_after is not None and (received is None or received <= received_after):
             return False
         row.state = to_state
         row.fields["reason"] = reason
@@ -133,6 +145,7 @@ class FakeStore:
                 armed_at=row.fields.get("armed_at"),
                 risk_usd=row.fields.get("risk_usd"),
                 venue_algo_id=row.fields.get("venue_algo_id"),
+                received_at=row.fields.get("received_at"),
             )
             for row in self.rows.values()
             if row.state == "armed" and row.fields["expires_at"] > now

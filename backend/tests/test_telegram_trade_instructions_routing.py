@@ -68,6 +68,8 @@ def _message(
         telegram_user_id=user,
         message_id=f"m-{update_id}",
         text=text,
+        # Sent "now" by the world's frozen clock: order messages must carry a fresh date.
+        sent_at_epoch=int(EVALUATED_AT.timestamp()),
     )
 
 
