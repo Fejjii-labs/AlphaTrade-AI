@@ -33,6 +33,21 @@ Anything that does not parse, names an unknown intent, carries unknown or invali
 arguments or an unavailable model does nothing; the owner gets a short reply and the
 exact commands keep working.
 
+### Stale, forwarded and kill-switch-queued orders (audit TG4-01/TG4-04)
+
+An order (open, close, partial close, move stop, cancel), on the conversation, the
+exact trade-control commands or the legacy instruction grammar, runs only when its
+Telegram `message.date` is at most `TELEGRAM_ORDER_MAX_AGE_SECONDS` (default 120) before
+server UTC now, it is not forwarded or edited, and it was sent after the latest kill switch
+release (`kill_switch_states.deactivated_at`, or the moment the Telegram runtime saw its
+switch go off). Otherwise nothing runs: the owner gets a plain reason, the refusal is
+logged as `telegram_order_refused` and the update is not retried. A missing date or an
+unreadable release refuses too. The sender checks (binding, allowlist, rate limit) run
+first, unchanged. Questions are still answered. A pending question asked before the
+latest release is dropped, and an armed level order received before it is cancelled
+(never resumed or triggered) and the owner is told. `edited_message` updates are not
+subscribed to and are rejected by the parser. Code: `telegram_activation/order_gate.py`.
+
 ## The brain never invents a price
 
 `intents.handle_trade` accepts a field only when the owner's words back it:

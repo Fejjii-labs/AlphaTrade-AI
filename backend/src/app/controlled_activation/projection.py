@@ -8,6 +8,7 @@ scans without a hook.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -27,6 +28,7 @@ from app.signal_fusion.memory import UtcClock
 from app.telegram_activation.controller import TelegramPaperActivation
 from app.telegram_activation.errors import TelegramActivationError
 from app.telegram_activation.intake import HttpTelegramUpdateSource, TelegramUpdateSource
+from app.telegram_activation.order_gate import KillSwitchReleases, db_release_reader
 from app.telegram_activation.policy import PAPER_ACTIVATION_BACKOFF
 from app.telegram_activation.transport import (
     GuardedTelegramTransport,
@@ -164,6 +166,9 @@ def build_controlled_scan_hook(
         organization_id=recipient.organization_id,
         user_id=recipient.user_id,
     )
+    releases = KillSwitchReleases(
+        db_release_reader(session_factory, _kill_switch_organizations(settings, recipient))
+    )
     controller = TelegramPaperActivation(
         settings=settings,
         agent=agent,
@@ -185,6 +190,7 @@ def build_controlled_scan_hook(
             control_commands=control_commands,
             strategy_control=strategy_control,
             trade_control=trade_control,
+            released_at=releases.latest,
         ),
         control_commands=control_commands,
         strategy_control=strategy_control,
@@ -197,6 +203,8 @@ def build_controlled_scan_hook(
             chat_id=recipient.chat_id,
             trade_control=trade_control,
         ),
+        order_releases=releases,
+        order_reply=_bound_chat_reply(settings, recipient.chat_id),
     )
     controller.arm()
     return ControlledProjection(
@@ -238,6 +246,25 @@ def _network_transport(
         chat_id=chat_id,
         clock=clock,
     )
+
+
+def _kill_switch_organizations(settings: Settings, recipient: PaperAlertRecipient) -> list[UUID]:
+    """The recipient's organization, plus the governed demo organization whose switch
+    the instruction executor reads (audit TG4-01: releases of either count)."""
+
+    found = [recipient.organization_id]
+    with contextlib.suppress(TypeError, ValueError):
+        found.append(UUID(settings.governed_blofin_demo_organization_id))
+    return found
+
+
+def _bound_chat_reply(settings: Settings, chat_id: str) -> Callable[[str], object]:
+    """Plain reply in the bound chat for a refused order (audit TG4-01/04)."""
+
+    from app.telegram_trade_instructions.inbound import BotApiReplier
+
+    replier = BotApiReplier(settings, chat_id=chat_id)
+    return lambda text: replier.send(text=text)
 
 
 def _latest_candidate(

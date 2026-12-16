@@ -158,8 +158,17 @@ def format_expired(view: InstructionView) -> str:
     return text + "\nRemoved from BloFin." if view.route == "venue" else text
 
 
+def format_released_cancel(view: InstructionView) -> str:
+    return (
+        f"Cancelled, nothing entered: {_summary(view)}\n"
+        "The kill switch was turned on after you sent it, so it is not resumed. "
+        "Send it again if you still want it."
+    )
+
+
 _VENUE_CANCEL_WORDS = {
     "kill_switch": "the kill switch is on",
+    "kill_switch_released": "the kill switch was turned on after you sent it",
     "daily_loss_lock": "the daily loss limit is reached",
     "venue_triggers_disabled": "BloFin-held level orders were switched off",
     "venue_cancelled": "BloFin cancelled the resting order",

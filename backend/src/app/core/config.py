@@ -316,6 +316,10 @@ class Settings(BaseSettings):
     # Seconds a getUpdates long poll is held open on the dedicated inbound thread.
     # 0 keeps the existing per-cycle poll (no extra thread).
     telegram_long_poll_seconds: int = Field(default=0, ge=0, le=50)
+    # Audit TG4-01: an order message (open, close, partial close, move stop, cancel)
+    # older than this many seconds (Telegram ``message.date`` vs server UTC now) is
+    # refused, never executed. A message with no date is refused too.
+    telegram_order_max_age_seconds: int = Field(default=120, ge=5, le=3600)
     # Fast path for "now" trades: keep the governed demo reads warm on a background
     # thread and take the book from the demo WebSocket, so a message costs one POST.
     # Off by default. While on it reads the demo account (4 GETs) every

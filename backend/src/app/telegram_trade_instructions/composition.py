@@ -9,6 +9,8 @@ This PR wires no executor, so the handler answers and arms nothing.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import datetime
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -76,6 +78,7 @@ def build_trade_instruction_inbound(
     control_commands: object | None = None,
     strategy_control: object | None = None,
     trade_control: object | None = None,
+    released_at: Callable[[], datetime | None] | None = None,
 ) -> TradeInstructionInbound | None:
     if not (
         settings.telegram_trade_instructions_enabled or settings.telegram_market_alerts_enabled
@@ -133,6 +136,7 @@ def build_trade_instruction_inbound(
         executor=executor,
         # Durable, kept through the fresh-start purge; both message paths claim here.
         ledger=DbReplayLedger(session_factory),
+        released_at=released_at,
     )
     inbound.attach_control(
         control=control_commands, strategy=strategy_control, trade_control=trade_control
