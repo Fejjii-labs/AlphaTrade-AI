@@ -20,6 +20,7 @@ import structlog
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
+from app.core.guest_sandbox import not_guest_organization
 from app.db.canonical_candidates import CanonicalCandidateRow
 from app.db.canonical_trade_plans import (
     PLAN_AUTHORITY_CANONICAL,
@@ -723,6 +724,8 @@ def open_internal_paper_statement() -> Select[
             TradePlanRevision.plan_authority == PLAN_AUTHORITY_CANONICAL,
             TradePlanRevision.execution_venue == INTERNAL_PAPER_VENUE,
             TradePlanRevision.execution_policy_version == INTERNAL_PAPER_POLICY,
+            # A guest sandbox holds sample rows only; the worker never manages them.
+            not_guest_organization(JournalTrade.organization_id),
         )
         .order_by(JournalTrade.entry_time.asc())
     )

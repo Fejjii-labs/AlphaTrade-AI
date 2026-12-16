@@ -7,7 +7,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.db.models import (
     CompiledSetupDefinition,
     ExecutionAccount,
-    Organization,
     User,
     UserStrategy,
     UserStrategyVersion,
@@ -36,12 +35,14 @@ from tests.support.phase6_fusion import (
     make_evidence_window,
 )
 from tests.support.phase7_trade_plan import CanonicalPlanWorld
+from tests.support.tenancy_rows import insert_organization_row
 
 _HASH = "c" * 64
 
 
 def seed_phase7_tenancy(session: Session) -> None:
-    session.add(Organization(id=ORG_ID, name=f"Phase7 {ORG_ID}"))
+    # Raw insert: test_manual_demo_migration seeds this on a pre-guest-sandbox revision.
+    insert_organization_row(session, ORG_ID, f"Phase7 {ORG_ID}")
     session.add(
         User(
             id=USER_ID,

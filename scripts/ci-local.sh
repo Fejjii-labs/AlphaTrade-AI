@@ -59,6 +59,8 @@ export UV_CACHE_DIR="${UV_CACHE_DIR:-$(uv cache dir)}"
   uv run --no-sync ruff format --check . ../scripts/run_backend_focused.py
   # Safety modules that pass strict mypy today; the list is [tool.mypy] files in pyproject.toml.
   uv run --no-sync mypy
+  # Decision-record judge gate, replay mode: offline, deterministic, no provider calls.
+  uv run --no-sync python ../evaluation/evaluate_decision_judge.py
   if [[ "${1:-}" == --full ]]; then
     # Two full runs on one database kill each other's connections (AdminShutdown).
     if [[ "${CI_LOCAL_ALLOW_SHARED_DB:-}" != 1 ]]; then

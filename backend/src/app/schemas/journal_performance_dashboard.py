@@ -7,31 +7,15 @@ never reported as zero. No field here is estimated, fetched, or sampled.
 
 from __future__ import annotations
 
+import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from enum import StrEnum
 
 from pydantic import Field
 
+from app.schemas.common import JournalDashboardScope as JournalDashboardScope  # re-export
 from app.schemas.common import JournalTradeSource, StrictModel
 from app.schemas.journal_statistics import SampleConfidence
-
-
-class JournalDashboardScope(StrEnum):
-    """Account scope: exactly one per response, never mixed.
-
-    ``demo``, ``paper`` and ``real`` are the account scopes; ``backtest``,
-    ``imported`` and ``system`` are only read when selected explicitly.
-    """
-
-    DEMO = "demo"
-    PAPER = "paper"
-    REAL = "real"
-    # Only the read-only mirror of manual trades on the live BloFin account.
-    REAL_MONEY = "real_money"
-    BACKTEST = "backtest"
-    IMPORTED = "imported"
-    SYSTEM = "system"
 
 
 class JournalDashboardFilters(StrictModel):
@@ -67,6 +51,14 @@ class JournalDashboardSummary(StrictModel):
     # one classifier (net-PnL sign when recorded, else the recorded result).
     win_rate: float | None = None
     net_pnl: Decimal | None = None
+    # Liquidated closes. Net P&L, win rate and the other figures still include them; the
+    # exclusion figure is set only when the count is above 0.
+    liquidation_count: int = 0
+    liquidation_net_pnl: Decimal | None = None
+    full_margin_loss_count: int = 0
+    full_margin_loss_net_pnl: Decimal | None = None
+    # Net P&L without liquidations and full-margin losses; set only when either count is above 0.
+    net_pnl_excluding_liquidations: Decimal | None = None
     gross_profit: Decimal | None = None
     gross_loss: Decimal | None = None  # negative or zero
     profit_factor: float | None = None  # None without losing trades
@@ -77,6 +69,20 @@ class JournalDashboardSummary(StrictModel):
     # (win% x avg win) - (loss% x |avg loss|) = net PnL / pnl_sample_count,
     # with win%/loss% over the PnL sample (breakevens count in the denominator).
     expectancy: Decimal | None = None
+
+
+class JournalDashboardDayTrade(StrictModel):
+    """One closed trade on a calendar day, for the day's hover list."""
+
+    trade_id: uuid.UUID
+    coin: str
+    direction: str
+    strategy: str | None = None
+    timeframe: str
+    result: str
+    net_pnl: Decimal | None = None
+    r_multiple: Decimal | None = None
+    exit_reason: str | None = None
 
 
 class JournalDashboardDay(StrictModel):
@@ -90,6 +96,7 @@ class JournalDashboardDay(StrictModel):
     breakeven: int
     win_rate: float | None = None
     pnl_pending_count: int = 0  # trades that day whose P&L is pending from BloFin
+    trades: list[JournalDashboardDayTrade] = Field(default_factory=list)  # oldest first, capped
 
 
 class JournalDashboardCurvePoint(StrictModel):

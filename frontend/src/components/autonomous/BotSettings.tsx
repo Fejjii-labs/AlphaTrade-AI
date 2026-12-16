@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BotActivityPanel } from "@/components/autonomous/BotActivityPanel";
 import { BotStrategyGrid } from "@/components/autonomous/BotStrategyGrid";
 import { DemoLeverageControl } from "@/components/autonomous/DemoLeverageControl";
+import { TradingLimitsSection } from "@/components/autonomous/TradingLimitsSection";
 import { ScannerStatusLine } from "@/components/autonomous/ScannerStatusLine";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import { StatusTile, type StatusTone } from "@/components/ui/status-tile";
 import { WatcherWatchlistSection } from "@/components/WatcherWatchlistSection";
 import { useAppContext } from "@/contexts/AppContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { useGuestSandbox } from "@/hooks/useGuestSandbox";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { api } from "@/lib/api";
 import type { AutonomousTradingSettingsView } from "@/lib/api/types";
@@ -39,20 +41,23 @@ function Block({ title, children }: { title: string; children: React.ReactNode }
 /** The scanner line, and the coin watchlist editor behind one button. */
 function Scanner() {
   const [editing, setEditing] = useState(false);
+  const { isGuest } = useGuestSandbox();
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ScannerStatusLine />
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-expanded={editing}
-          data-testid="edit-coins"
-          onClick={() => setEditing((open) => !open)}
-        >
-          {editing ? "Close coins" : "Edit coins"}
-        </Button>
+        {isGuest ? null : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-expanded={editing}
+            data-testid="edit-coins"
+            onClick={() => setEditing((open) => !open)}
+          >
+            {editing ? "Close coins" : "Edit coins"}
+          </Button>
+        )}
       </div>
       {editing ? <WatcherWatchlistSection /> : null}
     </div>
@@ -61,10 +66,11 @@ function Scanner() {
 
 /**
  * Autonomous trading: bot state, scanner, leverage, the strategies it trades
- * and its last decisions. Risk caps still apply on the server; they are not shown here.
+ * its trading limits and its last decisions.
  */
 export function BotSettings() {
   const { membershipRole } = useAuth();
+  const { isGuest } = useGuestSandbox();
   const { killSwitchStatus } = useAppContext();
   const loader = useCallback(() => api.autonomous.settings(), []);
   const { data, loading, error, reload } = useAsyncData(loader, []);
@@ -85,10 +91,16 @@ export function BotSettings() {
       <Block title="Scanner">
         <Scanner />
       </Block>
-      <DemoLeverageControl view={view} owner={membershipRole === "owner"} onSaved={setView} />
+      {isGuest ? (
+        <p className="text-xs text-text-muted" data-testid="bot-readonly-note">
+          Bot settings are read-only in the demo.
+        </p>
+      ) : null}
+      <DemoLeverageControl view={view} owner={membershipRole === "owner" && !isGuest} onSaved={setView} />
       <Block title="Strategies">
         <BotStrategyGrid scope={view.worker_trading_scope} />
       </Block>
+      <TradingLimitsSection bot={view} onBotSaved={setView} />
       <Block title="Last decisions">
         <BotActivityPanel />
       </Block>

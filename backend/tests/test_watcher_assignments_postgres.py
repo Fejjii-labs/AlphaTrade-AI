@@ -20,6 +20,7 @@ from app.main import create_app
 from app.repositories.watcher_watchlist import WatcherWatchlistRepository
 from app.schemas.common import MembershipRole, StrategyChangeSource
 from app.schemas.watcher_assignments import WatcherAssignmentReplace, WatcherAssignmentWrite
+from app.services.display_names import strategy_label
 from app.services.strategy_versioning import StrategyVersioningService
 from app.services.watcher_assignment_service import (
     AssignmentCandidateFence,
@@ -161,7 +162,9 @@ def test_foreign_tenant_and_other_user_private_versions_never_bind_or_leak(facto
         empty = save(db, body(db, revision=1))
         assert empty.assignments == []
         peer = WatcherAssignmentService(db).read(organization_id=ORG, user_id=PEER)
-        assert len(peer.assignments) == 1 and peer.assignments[0].strategy_name == private.name
+        assert len(peer.assignments) == 1 and peer.assignments[0].strategy_name == strategy_label(
+            private.name
+        )
         assert foreign.name not in visible.model_dump_json()
 
 

@@ -1,0 +1,1 @@
+{"id":"skip-coins-zec-hype","hypothesis":"ZEC and HYPE lost money on both trade-set versions (v1 -0.110 and -0.302 R per trade, v2 -0.057 and -0.332), so skipping every trade on these two coins should remove a losing pocket without touching the coins that make money.","skip":{"symbols":["ZECUSDT","HYPEUSDT"]}}

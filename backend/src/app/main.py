@@ -7,12 +7,12 @@ logic so it stays a thin, testable composition layer.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Protocol
 
 import structlog
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
@@ -36,6 +36,7 @@ from app.api.routes import (
     conversations,
     dashboard,
     demo,
+    demo_close,
     exchange,
     execution,
     experiments,
@@ -47,6 +48,7 @@ from app.api.routes import (
     knowledge,
     learning_analytics,
     lessons,
+    loss_review,
     manual_levels,
     market,
     market_watcher,
@@ -58,9 +60,13 @@ from app.api.routes import (
     performance,
     positions,
     pretrade,
+    price_source,
     proposals,
     providers,
+    research_day_review,
+    research_ideas,
     research_validation,
+    research_week_review,
     risk,
     strategy_analytics,
     strategy_brain,
@@ -68,6 +74,7 @@ from app.api.routes import (
     strategy_modules,
     strategy_quality,
     telegram_enrollment,
+    telegram_instructions,
     tools,
     tradingview,
     trendpulse_screening,
@@ -77,6 +84,7 @@ from app.api.routes import (
     watcher_paper,
     worker,
 )
+from app.core.body_limit import BodySizeLimitMiddleware, build_body_limit_rules
 from app.core.config import Environment, Settings, get_settings
 from app.core.deployment_safety import deployment_posture
 from app.core.errors import UnhandledErrorMiddleware, register_exception_handlers
@@ -86,6 +94,7 @@ from app.core.middleware import RequestContextMiddleware
 from app.providers.factory import resolve_providers
 from app.providers.qdrant import get_process_vector_store
 from app.providers.registry import build_default_registry, get_provider_registry
+from app.security.guest import guest_sandbox_gate
 from app.strategies.registry import build_default_registry as build_strategy_registry
 from app.strategies.registry import get_strategy_registry
 from app.tools.registry import build_default_registry as build_tool_registry
@@ -144,15 +153,40 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings, monitor=getattr(app.state, "market_monitor", None)
     )
     app.state.watcher_paper_runtime = paper_runtime
+    from app.db.keepalive import start_database_keepalive, stop_database_keepalive
+
+    keepalive = start_database_keepalive(settings)
+    restore_budget = _scope_api_binance_budget(settings, in_process_watcher=paper_runtime)
 
     yield
 
+    restore_budget()
+    await stop_database_keepalive(keepalive)
     if paper_runtime is not None:
         paper_runtime.stop()
     if worker_driver is not None:
         worker_driver.stop()
     # TODO(slice-18): close Qdrant client gracefully when using live vector store.
     logger.info("shutdown")
+
+
+def _scope_api_binance_budget(
+    settings: Settings, *, in_process_watcher: object | None
+) -> Callable[[], None]:
+    """Give the API process its small Binance budget.
+
+    A local in-process Watcher keeps the full one.
+    """
+
+    if in_process_watcher is not None:
+        return lambda: None
+    try:
+        from app.market_contracts.adapters.evidence_pool import scope_shared_budget
+
+        return scope_shared_budget(settings, settings.binance_api_request_weight_per_minute)
+    except Exception:
+        logger.warning("binance_api_budget_scope_failed")
+        return lambda: None
 
 
 class _BackgroundStoppable(Protocol):
@@ -225,6 +259,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     assert_execution_capable_composition_root(settings)
     install_persistence_firewall()
     configure_logging(log_level=settings.log_level, json_logs=settings.log_json)
+    from app.observability.tracing import configure_tracing
+
+    configure_tracing(settings)
 
     docs_enabled = settings.environment == Environment.LOCAL
     app = FastAPI(
@@ -234,6 +271,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url="/redoc" if docs_enabled else None,
         openapi_url="/openapi.json" if docs_enabled else None,
         lifespan=_lifespan,
+        dependencies=[Depends(guest_sandbox_gate)],
     )
     app.state.settings = settings
     app.state.telegram_paper_activation = None
@@ -251,6 +289,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Innermost first: unhandled errors become a JSON 500 *inside* CORS so the
     # browser sees the envelope (with request id) instead of "Failed to fetch".
+    # Body caps sit innermost so their 413 passes through CORS and request-id like any answer.
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        default_max_bytes=settings.max_request_body_bytes,
+        rules=build_body_limit_rules(settings),
+    )
     app.add_middleware(UnhandledErrorMiddleware)
     app.add_middleware(
         CORSMiddleware,
@@ -309,6 +353,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         risk.router,
         autonomous_trading_settings.router,
         autonomous_strategy_stats.router,
+        telegram_instructions.router,
+        price_source.router,
+        demo_close.router,
         proposals.router,
         approvals.router,
         execution.router,
@@ -318,6 +365,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         experiments.router,
         trendpulse_screening.router,
         positions.router,
+        loss_review.router,
+        research_day_review.router,
+        research_week_review.router,
+        research_ideas.router,
         journal.router,
         lessons.router,
         analytics.router,

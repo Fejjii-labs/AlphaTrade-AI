@@ -11,7 +11,6 @@ from app.core.config import Settings
 from app.db.models import (
     ExecutionAccount,
     Membership,
-    Organization,
     User,
     UserStrategy,
     UserStrategyVersion,
@@ -29,6 +28,7 @@ from app.schemas.experiments import (
 from app.schemas.nested_continuation import NestedContinuationSpec
 from app.security.tenant import TenantContext
 from tests.support.phase5_market import EVALUATED_AT
+from tests.support.tenancy_rows import insert_organization_row
 
 
 @pytest.fixture(scope="module", name="experiment_engine")
@@ -94,7 +94,8 @@ class World:
         self.tenant = TenantContext(
             uuid4(), uuid4(), suffix + "@fixture.test", MembershipRole.OWNER
         )
-        session.add(Organization(id=self.tenant.organization_id, name="experiment-" + suffix))
+        # Raw insert: test_trendpulse_screening_migration seeds this on an older revision.
+        insert_organization_row(session, self.tenant.organization_id, "experiment-" + suffix)
         session.add(
             User(id=self.tenant.user_id, email=self.tenant.email, hashed_password="fixture")
         )

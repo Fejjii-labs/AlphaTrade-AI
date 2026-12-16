@@ -63,6 +63,8 @@ class ParsedTelegramUpdate(BaseModel):
     callback_data: str | None = None
     # The message a reply answers, or that holds the pressed button (SFP spotter).
     reply_to_message_id: str | None = None
+    # Telegram's ``message.date`` (unix seconds): send-to-receive latency for instructions.
+    sent_at_epoch: int | None = None
     rejection: ParserRejectionReason | None = None
     metadata: TelegramUpdateMetadata | None = None
 
@@ -116,11 +118,25 @@ class HttpTelegramUpdateSource:
         timeout_seconds: float,
         network_permitted: bool,
         http_post: HttpPoster | None = None,
+        long_poll_seconds: int = 0,
     ) -> None:
         self._token = token.strip()
         self._timeout = timeout_seconds
         self._permitted = network_permitted and bool(self._token)
-        self._http_post = http_post if http_post is not None else httpx.post
+        # A held long poll returns as soon as Telegram has an update; 0 keeps the
+        # old one-shot poll. A long poll reuses one keep-alive connection.
+        self._long_poll = max(0, int(long_poll_seconds))
+        self._http_post: HttpPoster
+        if http_post is not None:
+            self._http_post = http_post
+        elif self._long_poll:
+            self._http_post = httpx.Client().post
+        else:
+            self._http_post = httpx.post
+
+    @property
+    def long_poll_seconds(self) -> int:
+        return self._long_poll
 
     @property
     def kind(self) -> InboundSourceKind:
@@ -136,7 +152,7 @@ class HttpTelegramUpdateSource:
             )
         body: dict[str, object] = {
             "limit": limit,
-            "timeout": 0,
+            "timeout": self._long_poll,
             "allowed_updates": ["message", "callback_query"],
         }
         if offset is not None:
@@ -145,7 +161,7 @@ class HttpTelegramUpdateSource:
             response = self._http_post(
                 f"https://api.telegram.org/bot{self._token}/getUpdates",
                 json=body,
-                timeout=self._timeout,
+                timeout=self._timeout + self._long_poll,
             )
         except Exception as exc:
             # Class name only: str(exc) and the URL can carry the bot token.
@@ -271,6 +287,7 @@ def _parse_message(message: object, *, update_id: int, body_size: int) -> Parsed
         message_id=message_id,
         text=text,
         reply_to_message_id=_reply_to_id(message.get("reply_to_message")),
+        sent_at_epoch=_epoch(message.get("date")),
     )
 
 
@@ -309,6 +326,12 @@ def _parse_callback(callback: object, *, update_id: int, body_size: int) -> Pars
         callback_data=data,
         reply_to_message_id=_reply_to_id(message),
     )
+
+
+def _epoch(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
 
 
 def _reply_to_id(message: object) -> str | None:

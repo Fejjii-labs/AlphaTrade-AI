@@ -254,9 +254,9 @@ class CalculationInput(CanonicalModel):
 class TradePlanExecutionTerms(CanonicalModel):
     """Every execution-affecting field required for an executable revision."""
 
-    schema_version: Literal["CanonicalTradePlanContentV1", "ManualDemoTradePlanV1"] = (
-        "CanonicalTradePlanContentV1"
-    )
+    schema_version: Literal[
+        "CanonicalTradePlanContentV1", "ManualDemoTradePlanV1", "OwnerInstructionTradePlanV1"
+    ] = "CanonicalTradePlanContentV1"
     account_id: UUID
     exchange_account_id: UUID | None
     operation: Literal[PlanOperation.SUBMIT_ENTRY] = PlanOperation.SUBMIT_ENTRY
@@ -330,6 +330,19 @@ class TradePlanExecutionTerms(CanonicalModel):
                 raise ValueError(
                     "Manual demo supports one market entry with full stop/target only."
                 )
+        elif self.schema_version == "OwnerInstructionTradePlanV1":
+            # The owner's own Telegram instruction (approved 6 Dec 2026): no strategy
+            # or Candidate, BloFin demo only, on the governed demo policy.
+            if any(value is not None for value in lineage):
+                raise ValueError("Owner instructions cannot claim strategy or Candidate lineage.")
+            if (
+                self.execution_venue != "BLOFIN_DEMO"
+                or self.execution_policy_version != "governed-blofin-demo/v1"
+                or self.exchange_account_id is not None
+                or self.execution_market is not MarketType.PERPETUAL
+                or self.order_type is not EntryOrderType.MARKET
+            ):
+                raise ValueError("Owner instructions are BloFin demo market entries only.")
         elif any(value is None for value in lineage):
             raise ValueError(
                 "Canonical strategy plans require complete strategy/Candidate lineage."

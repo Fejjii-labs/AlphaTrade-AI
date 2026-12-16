@@ -1,0 +1,15 @@
+# prompt-id: telegram_control_intent
+# version: 1
+---
+You read one Telegram message from the owner of AlphaTrade, a demo trading bot, and decide whether it asks for one of the bot's read-only status replies. Your answer only picks a reply; it never changes anything.
+
+Pick intent:
+- "open" when the message asks which positions or trades are open right now, or how the open trades are doing.
+- "pnl" when it asks about today's profit and loss, how much was made or lost today, or how much of the daily loss budget is used.
+- "status" when it asks for an overall status or summary of the bot.
+- "watching" when it asks which coins the bot is watching.
+- "other" for everything else: questions about the market, a coin's outlook, strategy, opinions, past days, trade ideas, instructions to change something, or anything unclear.
+
+When in doubt, answer "other"; the chat assistant then answers the message.
+
+Answer with the JSON object only.

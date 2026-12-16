@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { CalendarCheck, Percent, Scale, Sigma, Wallet, Waypoints } from "lucide-react";
+import { CalendarCheck, Flame, Percent, Scale, Sigma, Wallet, Waypoints } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { InfoTip } from "@/components/ui/info-tip";
@@ -47,6 +47,8 @@ export const KPI_HELP = {
   expectancy: "What an average closed trade made or lost.",
   profitFactor: "Money won divided by money lost; above 1 means the wins outweigh the losses.",
   winRate: "Share of closed trades that ended in profit; breakeven trades are left out.",
+  liquidations: "Trades BloFin itself liquidated. They stay in every figure; the Net P&L card also shows the figure without them.",
+  fullMarginLoss: "Not liquidated, but the closing trade lost its whole margin or more (margin had been added). They stay in every figure.",
   dayWinRate: "Share of trading days that ended in profit; flat days are left out.",
   winLoss: "How big the average winning trade is compared with the average losing trade.",
   score: "A 0 to 100 summary of win rate, profit factor, win size, recovery, drawdown and consistency; higher is better.",
@@ -304,6 +306,8 @@ export function PerformanceKpiCards({
   const winRate = s?.win_rate ?? null;
   const dayRate = dayWinRate(risk);
   const pending = pendingCount > 0;
+  const liquidations = s?.liquidation_count ?? 0;
+  const fullMarginLosses = s?.full_margin_loss_count ?? 0;
   const allPending = pending && (s?.net_pnl ?? null) === null;
   const smallSample = s != null && s.trade_count > 0 && s.trade_count < SMALL_SAMPLE_TRADES;
   return (
@@ -335,10 +339,37 @@ export function PerformanceKpiCards({
                 {allPending ? "P&L pending from BloFin" : `${formatCount(pendingCount)} pending from BloFin`}
               </span>
             ) : null}
+            {liquidations + fullMarginLosses > 0 ? (
+              <span className="block" data-testid="kpi-net-pnl-excl-liquidations">
+                {formatMonetary(s?.net_pnl_excluding_liquidations)} excl. both
+              </span>
+            ) : null}
           </>
         }
         pending={pending}
       />
+      {liquidations > 0 ? (
+        <KpiCard
+          testId="kpi-liquidations"
+          label="Liquidations"
+          help={KPI_HELP.liquidations}
+          icon={Flame}
+          value={formatCount(liquidations)}
+          tone="loss"
+          detail={formatMonetary(s?.liquidation_net_pnl)}
+        />
+      ) : null}
+      {fullMarginLosses > 0 ? (
+        <KpiCard
+          testId="kpi-full-margin-loss"
+          label="Lost full margin"
+          help={KPI_HELP.fullMarginLoss}
+          icon={Flame}
+          value={formatCount(fullMarginLosses)}
+          tone="loss"
+          detail={formatMonetary(s?.full_margin_loss_net_pnl)}
+        />
+      ) : null}
       <KpiCard
         testId="kpi-expectancy"
         label="Expectancy"

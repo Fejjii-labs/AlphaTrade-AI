@@ -11,6 +11,7 @@ import { CumulativePnlChart, curveSummary, zeroOffset } from "./CumulativePnlCha
 import { buildCalendarWeeks, customRangeError, formatCompactPnl, rangeParams } from "./performance-model";
 
 vi.mock("@/lib/api", () => ({ api: { journal: { performanceCalendar: vi.fn() } } }));
+vi.mock("./OpenPositions", () => ({ OpenPositions: () => <div data-testid="open-positions" /> }));
 
 const NOW = new Date(2026, 6, 15, 12); // 15 July 2026, local time
 
@@ -288,8 +289,11 @@ describe("PerformanceDashboard", () => {
     expect(screen.queryByRole("combobox", { name: "Other trade scopes" })).not.toBeInTheDocument();
     let calls = vi.mocked(api.journal.performanceCalendar).mock.calls.map(([params]) => params);
     expect(calls.every((params) => params?.scope === "paper")).toBe(true);
+    expect(screen.queryByTestId("open-positions")).not.toBeInTheDocument();
     vi.mocked(api.journal.performanceCalendar).mockClear();
     rerender(<PerformanceDashboard now={NOW} scope="demo" />);
+    // Open positions sit directly under the calendar, for the demo account only.
+    expect(screen.getByTestId("pnl-calendar").nextElementSibling).toBe(screen.getByTestId("open-positions"));
     await waitFor(() => expect(api.journal.performanceCalendar).toHaveBeenCalled());
     calls = vi.mocked(api.journal.performanceCalendar).mock.calls.map(([params]) => params);
     expect(calls.every((params) => params?.scope === "demo")).toBe(true);

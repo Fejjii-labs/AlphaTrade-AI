@@ -18,6 +18,15 @@ and runs focused pytest targets. The selector compares the working tree
 contract drift detection, and a production build. Use a development checkout
 without deployment environment settings.
 
+Test selection: a changed `backend/src/app/` file selects `tests/test_<file stem>*.py`.
+For the agent, router, retrieval, guardrail, voice and capture code
+(`AGENT_SOURCE_PATHS` in `scripts/run_backend_focused.py`) it also selects every test
+that imports the file, or an agent module that imports it, found by reading the
+tests' imports; no test list is kept by hand. A change under `backend/prompts/` selects
+the prompt registry, prompt hash and version-manifest tests. A prompt edit needs a
+`# version` bump and a matching entry in `backend/tests/fixtures/prompt_manifest.json`
+(the failing test prints the entry to paste).
+
 ## Optional pre-push hook
 
 ```sh
@@ -94,6 +103,12 @@ Guards in `--full`:
   the focused target). Add a module to that list when it is clean. Not yet clean:
   `core/exchange_readiness.py`, `providers/exchange/blofin_market_data.py` and
   `services/autonomous_trading_settings_service.py`.
+- **Decision judge gate.** After mypy, both targets run
+  `evaluation/evaluate_decision_judge.py` in replay mode (also `make eval-judge`):
+  offline, no provider call, fails on a regression against
+  `evaluation/baselines/decision_judge_baseline.json`, a stale replay entry, a pinned
+  risk-fail item dropped or relabelled, or malformed input.
+  See [evaluation](evaluation.md#decision-record-judge).
 - **One run per database.** Each test's fixture truncates tables and ends other
   sessions on the database. A second run on the same `alphatrade_test` fails
   with `psycopg.errors.AdminShutdown` setup errors. The gate refuses to start

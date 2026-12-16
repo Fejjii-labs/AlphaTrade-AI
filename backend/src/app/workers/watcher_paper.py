@@ -20,7 +20,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from math import ceil
 from types import FrameType
 from typing import TYPE_CHECKING, Any
@@ -368,6 +368,8 @@ class WatcherPaperRuntime:
         self._organization_id: UUID | None = None
         self._organization_cursor: UUID | None = None
         self._probes_completed = 0
+        # UTC day of this cycle's last demo equity-stop check (see _run_cycle).
+        self._demo_equity_day: date | None = None
         self._assignment_observations: dict[str, list[dict[str, Any]]] = {}
         self._approach_cooldowns: dict[UUID, dict[UUID, datetime]] = {}
         self._assignment_configured = False
@@ -645,12 +647,18 @@ class WatcherPaperRuntime:
             # demo-seeded or empty tenants do not dilute the cadence (M9).
             query = (
                 select(Organization.id)
+                # A guest demo sandbox is never scanned, whatever strategies it holds.
+                .where(Organization.is_guest_sandbox.is_(False))
                 .where(_has_scan_authority(Organization.id))
                 .order_by(Organization.id)
                 .limit(1)
             )
             if scoped_org is not None:
-                org = session.scalar(select(Organization.id).where(Organization.id == scoped_org))
+                org = session.scalar(
+                    select(Organization.id).where(
+                        Organization.id == scoped_org, Organization.is_guest_sandbox.is_(False)
+                    )
+                )
             else:
                 org = (
                     session.scalar(query.where(Organization.id > self._organization_cursor))
@@ -732,6 +740,7 @@ class WatcherPaperRuntime:
     def _run_cycle(self) -> WatcherPaperCycleReport:
         self._probes_completed = 0
         self._project_watchlist_status()
+        self._demo_equity_day = self._clock.now().astimezone(UTC).date()
         self._reconcile_governed_demo_effects()
         refused = self._activation_refusal()
         if refused is not None:
@@ -782,6 +791,7 @@ class WatcherPaperRuntime:
                     read_market = read_market or scan.market_read_completed
                     self._note_monitor_eligibility(scan)
                     self._refresh_monitor_safely()
+                    self._sweep_demo_equity_on_new_utc_day()
                 if read_market and len(ordered) > 1:
                     # A new-bar read (or a catch-up after a ban/restart) holds
                     # that symbol's aggTrade window. Return it before the next
@@ -1053,6 +1063,28 @@ class WatcherPaperRuntime:
         except Exception:
             # Scanning still runs; the next cycle retries the reconcile (audit H-4).
             logger.error("governed_demo_reconcile_cycle_failed", exc_info=True)
+
+    def _sweep_demo_equity_on_new_utc_day(self) -> None:
+        """Take the demo equity stop's day snapshot when 00:00 UTC passes mid-cycle.
+
+        The stop is checked once per cycle, in the reconcile at its start. A cycle
+        that starts before midnight and ends long after it would otherwise leave
+        the new day's first check to the next cycle, past the grace window.
+        """
+
+        today = self._clock.now().astimezone(UTC).date()
+        if today == self._demo_equity_day:
+            return
+        self._demo_equity_day = today
+        if not self._enabled or self._session_factory is None or self._settings is None:
+            return
+        try:
+            sweep_governed_demo_equity_once(
+                self._settings, self._session_factory, self._clock, self._canonical_runtime
+            )
+        except Exception:
+            # The next cycle's reconcile checks again; a late check carries the baseline.
+            logger.error("governed_demo_equity_rollover_sweep_failed", exc_info=True)
 
     def _activation_refusal(self) -> WatcherPaperCycleReport | None:
         gate = self._activation_gate
@@ -1963,6 +1995,13 @@ class WatcherPaperRuntime:
         venue = venue_for_evidence_source(mode)
         verdict = self._contract_verdicts.get((symbol, venue))
         if verdict is not None and verdict.state is not ContractCheck.VERIFIED:
+            # A Binance ban or pause that began before the first listing read leaves
+            # the primary "provider_unreachable". With a listing on record and the
+            # Bybit secondary verified, the scan goes on and its source fails over.
+            # Unsupported and never-verified contracts are still refused here.
+            covers = getattr(self._evidence_factory, "failover_covers", None)
+            if verdict.reason == "provider_unreachable" and callable(covers) and covers(symbol):
+                return None
             return verdict.reason
         return availability_for_symbol(
             symbol, source_mode=mode, book=self._contract_book, verdicts=self._contract_verdicts
@@ -2390,6 +2429,38 @@ def _review_closed_demo_trades(
     except Exception:
         logger.warning("demo_trade_review_failed", exc_info=True)
     _review_sfp_spotter_outcomes(session_factory, loop, now)
+    _review_losses(settings, session_factory, loop, now)
+    _review_research_days(settings, session_factory, now)
+
+
+def _review_research_days(
+    settings: Settings, session_factory: sessionmaker[Session], now: datetime
+) -> None:
+    """Research -> Day review: store the due days of the bot organization from its setup
+    records and Binance USD-M public candles; hourly per day, read-only, never raises."""
+
+    try:
+        from app.services.day_review import run_day_review_cycle
+
+        run_day_review_cycle(settings, session_factory, now=now)
+    except Exception:
+        logger.warning("day_review_cycle_failed", exc_info=True)
+
+
+def _review_losses(
+    settings: Settings, session_factory: sessionmaker[Session], loop: object, now: datetime
+) -> None:
+    """Loss review of losing and break-even bot demo trades from public candles; read-only,
+    shares the trade review's 10-minute cadence and never raises."""
+
+    try:
+        from app.services.loss_review import run_loss_review_cycle
+
+        run_loss_review_cycle(
+            settings, session_factory, fetch_rows=_public_candle_fetcher(loop), now=now
+        )
+    except Exception:
+        logger.warning("loss_review_cycle_failed", exc_info=True)
 
 
 def _public_candle_fetcher(loop: object) -> Callable[[str, str, int], object]:
@@ -2426,6 +2497,37 @@ def _review_sfp_spotter_outcomes(
             logger.info("sfp_spotter_outcomes_written", count=reviewed)
     except Exception:
         logger.warning("sfp_spotter_outcome_failed", exc_info=True)
+
+
+def sweep_governed_demo_equity_once(
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    clock: Clock,
+    canonical_runtime: object | None = None,
+) -> None:
+    """Run the governed demo account equity stop once, outside the reconcile.
+
+    It reads demo venue equity and writes the stop's baseline and last reading.
+    It never places an order.
+    """
+
+    if not settings.governed_blofin_demo_enabled:
+        return
+    from app.runtime.canonical import (
+        ProductionCanonicalRuntime,
+        build_production_canonical_runtime,
+    )
+    from app.services.governed_blofin_demo import GovernedBloFinDemoLoop
+
+    runtime = canonical_runtime
+    if runtime is None:
+        runtime = build_production_canonical_runtime(
+            session_factory, settings=settings, clock=clock
+        )
+    if not isinstance(runtime, ProductionCanonicalRuntime):
+        return
+    with session_factory() as session:
+        GovernedBloFinDemoLoop(runtime, settings, clock).sweep_demo_equity(session)
 
 
 def reconcile_governed_demo_once(
@@ -2474,6 +2576,9 @@ def reconcile_governed_demo_once(
     if not any(marker in reason for reason in recovered for marker in VENUE_MISS_MARKERS):
         # The cycle start time: only a reconcile that began after the window counts.
         send_demo_daily_summary_if_due(settings, session_factory, now=started)
+        from app.services.loss_review import send_loss_reviews_if_due
+
+        send_loss_reviews_if_due(settings, session_factory, now=started)
     return recovered
 
 
@@ -2781,6 +2886,9 @@ def run_watcher_paper_process(*, once: bool = False) -> str:
 
     settings = load_worker_process_settings(WorkerBootRole.WATCHER_PAPER)
     configure_logging(log_level=settings.log_level, json_logs=settings.log_json)
+    from app.observability.tracing import configure_tracing
+
+    configure_tracing(settings)
     assert_execution_capable_composition_root(settings)
     if settings_are_disarmed_paper_worker(settings):
         logger.warning(

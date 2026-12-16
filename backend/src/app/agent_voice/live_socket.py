@@ -22,6 +22,7 @@ from app.agent_voice.live_service import LiveSession, safe_code
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.db.session import get_session_factory
+from app.observability.tracing import traced_async
 
 logger = structlog.get_logger(__name__)
 
@@ -74,6 +75,7 @@ def failure_diagnostics(
     return {key: value for key, value in diagnostics.items() if value is not None}
 
 
+@traced_async("agent.voice.live", "agent")
 async def live_voice(websocket: WebSocket) -> None:
     settings = get_settings()
     if websocket.headers.get("origin") not in settings.cors_origins:

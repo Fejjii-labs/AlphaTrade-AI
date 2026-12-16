@@ -4,6 +4,8 @@ import { Search, UserRound } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { GuestDemoBanner } from "@/components/guest/GuestDemoBanner";
+import { HideForGuest } from "@/components/guest/GuestGate";
 import { KillSwitchButton } from "@/components/KillSwitchButton";
 import { resolveExecutionDisplay } from "@/components/layout/status-strip-state";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -118,6 +120,7 @@ export function TopBar({
 
   return (
     <header className="sticky top-0 z-40 border-b border-border-subtle bg-surface-0/90 backdrop-blur-md">
+      <GuestDemoBanner />
       <div className="flex h-14 min-w-0 items-center gap-2 overflow-x-auto px-gutter lg:px-gutter-lg">
         <p
           data-testid="topbar-page-identity"
@@ -139,7 +142,9 @@ export function TopBar({
           />
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <KillSwitchButton compact />
+          <HideForGuest>
+            <KillSwitchButton compact />
+          </HideForGuest>
           <div data-testid="header-account-menu" data-open={open ? "true" : "false"}>
             <Button
               ref={triggerRef}

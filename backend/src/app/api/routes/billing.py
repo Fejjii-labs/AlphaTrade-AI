@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Header, Request
 
 from app.core.dependencies import SessionDep, SettingsDep
+from app.core.errors import ValidationAppError
 from app.schemas.billing import (
     BillingCustomerCreate,
     BillingCustomerView,
@@ -120,6 +121,9 @@ async def billing_webhook(
     settings: SettingsDep,
     stripe_signature: str | None = Header(default=None, alias="Stripe-Signature"),
 ) -> dict[str, str]:
+    # L-1: a request with no signature is refused before its body is read.
+    if settings.billing_enabled and not stripe_signature:
+        raise ValidationAppError("Invalid webhook signature.")
     payload = await request.body()
     service = BillingService(session, settings)
     return service.handle_webhook(

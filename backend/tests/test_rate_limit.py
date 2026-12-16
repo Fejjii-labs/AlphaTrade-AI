@@ -361,37 +361,79 @@ def email_limit_client(limit_settings: Settings) -> Iterator[TestClient]:
         yield client
 
 
-def test_login_email_lockout_spans_ips_and_blocks_correct_password(
+def test_failed_logins_from_one_ip_do_not_lock_the_owner_out_from_another_ip(
     email_limit_client: TestClient,
 ) -> None:
+    """M-5: an attacker who knows the email cannot keep the real owner out."""
     _register(email_limit_client, "victim@example.com")
-    for index in range(3):
+    for _ in range(3):
         status = _login(
-            email_limit_client, "victim@example.com", "wrong-password-1", ip=f"198.51.100.{index}"
+            email_limit_client, "victim@example.com", "wrong-password-1", ip="198.51.100.1"
         )
         assert status == 401
-
-    # A fresh IP with the right password is refused before the password is checked.
+    # The attacker's own (email, IP) pair is now locked, even with the right password.
     assert (
-        _login(email_limit_client, "Victim@Example.com", "secure-password-1", ip="192.0.2.9") == 429
+        _login(email_limit_client, "victim@example.com", "secure-password-1", ip="198.51.100.1")
+        == 429
+    )
+    # A guesser rotating IPs gets three tries per IP, never a lockout of the owner.
+    for index in range(2, 6):
+        assert (
+            _login(
+                email_limit_client,
+                "victim@example.com",
+                "wrong-password-1",
+                ip=f"198.51.100.{index}",
+            )
+            == 401
+        )
+    # The owner, from a fresh IP, signs in with the right password (any case of the email).
+    assert (
+        _login(email_limit_client, "Victim@Example.com", "secure-password-1", ip="192.0.2.9") == 200
     )
     # Other accounts are unaffected.
     _register(email_limit_client, "bystander@example.com")
     assert (
-        _login(email_limit_client, "bystander@example.com", "secure-password-1", ip="192.0.2.9")
+        _login(email_limit_client, "bystander@example.com", "secure-password-1", ip="198.51.100.1")
         == 200
     )
 
 
-def test_login_email_lockout_treats_unknown_email_the_same(email_limit_client: TestClient) -> None:
+def test_login_lockout_keeps_brute_force_protection_per_email_and_ip(
+    email_limit_client: TestClient,
+) -> None:
     for _ in range(3):
         assert (
             _login(email_limit_client, "nobody@example.com", "wrong-password-1", ip="192.0.2.1")
             == 401
         )
+    # Unknown emails are treated like known ones: same IP is refused, another IP is not.
     assert (
-        _login(email_limit_client, "nobody@example.com", "wrong-password-1", ip="192.0.2.2") == 429
+        _login(email_limit_client, "nobody@example.com", "wrong-password-1", ip="192.0.2.1") == 429
     )
+    assert (
+        _login(email_limit_client, "nobody@example.com", "wrong-password-1", ip="192.0.2.2") == 401
+    )
+
+
+def test_login_ip_failure_limit_blocks_guessing_across_emails(limit_settings: Settings) -> None:
+    settings = limit_settings.model_copy(
+        update={
+            "trusted_proxy_hops": 1,
+            "auth_login_email_failure_limit": 10,
+            "auth_login_ip_failure_limit": 4,
+        }
+    )
+    with _client_for(settings) as client:
+        for index in range(4):
+            assert (
+                _login(client, f"spray{index}@example.com", "wrong-password-1", ip="203.0.113.7")
+                == 401
+            )
+        # Fifth attempt from that IP is refused whatever the email.
+        assert _login(client, "spray9@example.com", "wrong-password-1", ip="203.0.113.7") == 429
+        # Another IP is untouched.
+        assert _login(client, "spray9@example.com", "wrong-password-1", ip="203.0.113.8") == 401
 
 
 def test_successful_logins_do_not_count_toward_email_lockout(

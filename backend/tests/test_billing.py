@@ -314,6 +314,22 @@ def test_duplicate_webhook_ignored(db_session: Session) -> None:
     assert second["status"] == "duplicate_ignored"
 
 
+def test_mock_provider_never_accepts_its_fixed_signature_outside_local(
+    db_session: Session,
+) -> None:
+    """M-2: refuse the webhook when the mock provider would answer outside local."""
+    from app.core.config import Environment
+    from app.core.errors import ServiceUnavailableError
+
+    settings = Settings(billing_enabled=True, stripe_webhook_secret="").model_copy(
+        update={"environment": Environment.STAGING}
+    )
+    service = BillingService(db_session, settings)
+    payload = json.dumps({"id": "evt_mock_staging", "type": "unknown.event", "data": {}}).encode()
+    with pytest.raises(ServiceUnavailableError):
+        service.handle_webhook(payload, "mock-signature-valid")
+
+
 def test_real_trading_remains_disabled(api_client: TestClient) -> None:
     from app.core.deployment_safety import deployment_posture
 

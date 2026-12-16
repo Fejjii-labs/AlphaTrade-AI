@@ -1,0 +1,1 @@
+{"id":"stop-be-at-1r","hypothesis":"Many losers first run at least +1R; moving the stop to break-even once price trades +1R should save them without waiting for TP1.","stop":{"mode":"be_at_r","x":1.0}}

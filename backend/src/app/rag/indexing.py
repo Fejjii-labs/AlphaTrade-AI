@@ -19,6 +19,11 @@ from sqlalchemy import Engine, and_, func, or_, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
+from app.core.guest_sandbox import (
+    GUEST_INDEXING_OFF_CODE,
+    guest_model_calls_off,
+    not_guest_organization,
+)
 from app.core.provider_policy import provider_fail_closed, requires_authoritative_qdrant
 from app.db.models import Chunk, Document, KnowledgeIndexingJob
 from app.providers.embeddings import EmbeddingsProvider, vector_space_model
@@ -82,8 +87,21 @@ def observation_metadata(
 
 
 def enqueue_indexing(
-    session: Session, document: Document, *, operation: str = "upsert"
+    session: Session,
+    document: Document,
+    *,
+    operation: str = "upsert",
+    settings: Settings | None = None,
 ) -> KnowledgeIndexingJob:
+    """Queue indexing for the document's current content.
+
+    For a guest sandbox while the demo agent is off, an upsert is recorded as not run
+    (``failed`` with ``guest_demo_agent_off``) so no worker ever embeds it: the content is
+    stored and listed, but not searchable. Deletes still run (they call no model).
+    """
+    blocked = operation == "upsert" and guest_model_calls_off(
+        session, document.organization_id, settings
+    )
     identifier = uuid5(
         document.id, f"index-v1|{document.version}|{document.source_hash}|{operation}"
     )
@@ -102,6 +120,9 @@ def enqueue_indexing(
             available_at=datetime.now(UTC),
         )
         session.add(job)
+    if blocked and job.status in {"pending", "processing"}:
+        job.status, job.error_code = "failed", GUEST_INDEXING_OFF_CODE
+        job.claim_token, job.claimed_until = None, None
     document.indexing_generation = identifier
     if operation == "upsert":
         count = (
@@ -331,6 +352,11 @@ class IndexingRunner:
                     document = session.get(Document, claim.document_id)
                     current = self._current(document, claim)
                     deleted = document is None
+                    # A job queued before the agent was switched off, or by any path that
+                    # skipped enqueue_indexing: never embed for a guest sandbox.
+                    guest_off = claim.operation == "upsert" and guest_model_calls_off(
+                        session, claim.organization_id, self.settings
+                    )
                     contents = (
                         [
                             Content(row.id, row.content, dict(row.chunk_metadata))
@@ -346,6 +372,9 @@ class IndexingRunner:
                         if current
                         else []
                     )
+                if guest_off:
+                    self._finish(claim, status="failed", error=GUEST_INDEXING_OFF_CODE)
+                    return "skipped"  # not a worker failure: nothing was attempted
                 # All SQL sessions have closed before provider calls.
                 if claim.operation == "delete":
                     if not deleted:
@@ -512,13 +541,18 @@ class IndexingRunner:
         return outcomes
 
     def queue_counts(self) -> dict[str, int]:
+        """Jobs per status, guest sandboxes excluded.
+
+        The worker reports ``degraded`` on any failed job; a sandbox's jobs (not run while
+        the demo agent is off, or stopped by its small quota) must not page for real ones.
+        """
         with self.factory() as session:
             return {
                 status: int(count)
                 for status, count in session.execute(
-                    select(KnowledgeIndexingJob.status, func.count()).group_by(
-                        KnowledgeIndexingJob.status
-                    )
+                    select(KnowledgeIndexingJob.status, func.count())
+                    .where(not_guest_organization(KnowledgeIndexingJob.organization_id))
+                    .group_by(KnowledgeIndexingJob.status)
                 )
             }
 
@@ -528,6 +562,9 @@ class IndexingRunner:
             raise ValueError("Reconciliation budget must be 1..8 documents.")
         with self.factory() as session:
             query = select(Document).order_by(Document.id).limit(limit)
+            if not self.settings.guest_demo_agent_enabled:
+                # A sandbox's documents are stored un-indexed on purpose: never queue them.
+                query = query.where(not_guest_organization(Document.organization_id))
             if self._cursor is not None:
                 query = query.where(Document.id > self._cursor)
             documents = list(session.scalars(query))

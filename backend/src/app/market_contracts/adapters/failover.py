@@ -6,9 +6,15 @@ not copy a secondary price into a primary observation.
 
 from __future__ import annotations
 
-from datetime import datetime
+import threading
+import weakref
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import NoReturn
 from uuid import UUID
+
+import structlog
 
 from app.market_contracts.adapters.protocol import PerpetualMarketSource
 from app.market_contracts.cursor import TradeStreamSnapshot
@@ -30,6 +36,74 @@ from app.schemas.common import Timeframe
 from app.schemas.nested_continuation import EvidenceAvailability
 
 _SWITCH_ERRORS = (UpstreamBanError, RegionalProviderFailureError, RateLimitedError)
+
+logger = structlog.get_logger(__name__)
+
+# Tracked sources that are on their secondary venue right now. The paper worker
+# reads this once per cycle to log and page a failover (market_ban_visibility).
+# Weak references: a source that is dropped without ``close`` cannot pin "active".
+_ON_SECONDARY: weakref.WeakSet[FailoverPerpetualSource] = weakref.WeakSet()
+# Every tracked source, on either venue (the Bot page "Price source" status).
+_TRACKED: weakref.WeakSet[FailoverPerpetualSource] = weakref.WeakSet()
+_ON_SECONDARY_GUARD = threading.Lock()
+
+
+@dataclass(frozen=True, slots=True)
+class FailoverVenueState:
+    """One tracked symbol: which venue it reads, and why and since when on the secondary.
+
+    ``reason`` is ``banned`` (HTTP 418), ``rate_limited`` (HTTP 429 or a closed
+    request gate) or ``unreachable`` (regional failure); empty on the primary.
+    """
+
+    symbol: str
+    on_secondary: bool
+    reason: str = ""
+    since: datetime | None = None
+
+
+def failover_symbols_on_secondary() -> tuple[str, ...]:
+    """Provider symbols of tracked sources that currently read the secondary venue."""
+
+    with _ON_SECONDARY_GUARD:
+        return tuple(sorted({item.secondary_symbol for item in _ON_SECONDARY}))
+
+
+def failover_venue_states() -> tuple[FailoverVenueState, ...]:
+    """One state per tracked symbol, sorted. A symbol is on the secondary when any
+    of its tracked sources is; its reason and time are the earliest switch's."""
+
+    with _ON_SECONDARY_GUARD:
+        sources = list(_TRACKED)
+    by_symbol: dict[str, FailoverVenueState] = {}
+    for source in sources:
+        symbol = source.secondary_symbol
+        state = FailoverVenueState(
+            symbol=symbol,
+            on_secondary=source.using_secondary,
+            reason=source.switch_reason if source.using_secondary else "",
+            since=source.switched_at if source.using_secondary else None,
+        )
+        known = by_symbol.get(symbol)
+        if known is None or _earlier_switch(state, known):
+            by_symbol[symbol] = state
+    return tuple(by_symbol[symbol] for symbol in sorted(by_symbol))
+
+
+def _earlier_switch(state: FailoverVenueState, known: FailoverVenueState) -> bool:
+    if state.on_secondary != known.on_secondary:
+        return state.on_secondary
+    if state.since is None or known.since is None:
+        return False
+    return state.since < known.since
+
+
+def _switch_reason(exc: Exception) -> str:
+    if isinstance(exc, UpstreamBanError):
+        return "banned"
+    if isinstance(exc, RateLimitedError):
+        return "rate_limited"
+    return "unreachable"
 
 
 def _require_market_data_kind(primary_kind: ProviderKind, secondary_kind: ProviderKind) -> None:
@@ -69,8 +143,60 @@ class FailoverPerpetualSource:
         self._primary_instrument = primary_instrument
         self._secondary_instrument = secondary_instrument
         self._using_secondary = False
+        self._tracked = False
+        self._switched_at: datetime | None = None
+        self._switch_reason = ""
+        # Optional veto on the way back (the Watcher: Binance lists the symbol).
+        self.primary_ready: Callable[[], bool] | None = None
         self.name = primary.name
         self.kind = primary.kind
+
+    @property
+    def secondary_symbol(self) -> str:
+        return self._secondary_instrument.provider_symbol
+
+    @property
+    def switched_at(self) -> datetime | None:
+        """When this source last moved to the secondary venue (None on the primary)."""
+
+        return self._switched_at
+
+    @property
+    def switch_reason(self) -> str:
+        """Why it moved: ``banned``, ``rate_limited`` or ``unreachable`` (empty on the primary)."""
+
+        return self._switch_reason
+
+    @property
+    def trade_history_is_tail_only(self) -> bool:
+        """True while the active venue serves only its newest prints (Bybit)."""
+
+        return bool(getattr(self.active_source, "trade_history_is_tail_only", False))
+
+    def track_failover(self) -> None:
+        """Count this source in ``failover_symbols_on_secondary`` (worker scans only)."""
+
+        self._tracked = True
+        with _ON_SECONDARY_GUARD:
+            _TRACKED.add(self)
+        self._note_venue()
+
+    def untrack_failover(self) -> None:
+        """Leave the tracked set now (the owner dropped this source)."""
+
+        self._tracked = False
+        with _ON_SECONDARY_GUARD:
+            _ON_SECONDARY.discard(self)
+            _TRACKED.discard(self)
+
+    def _note_venue(self) -> None:
+        if not self._tracked:
+            return
+        with _ON_SECONDARY_GUARD:
+            if self._using_secondary:
+                _ON_SECONDARY.add(self)
+            else:
+                _ON_SECONDARY.discard(self)
 
     @property
     def using_secondary(self) -> bool:
@@ -282,6 +408,9 @@ class FailoverPerpetualSource:
     def close(self) -> None:
         """Close both venues' HTTP clients. Each source closes only what it owns."""
 
+        with _ON_SECONDARY_GUARD:
+            _ON_SECONDARY.discard(self)
+            _TRACKED.discard(self)
         for source in (self._primary, self._secondary):
             close = getattr(source, "close", None)
             if callable(close):
@@ -294,12 +423,23 @@ class FailoverPerpetualSource:
             return None
         if self._primary_ban_remaining() is not None:
             return None
+        if self.primary_ready is not None and not self.primary_ready():
+            return None
         report = self._primary.status()
         if report.health is not ProviderHealth.HEALTHY or report.using_fallback or report.is_mock:
             return None
         self._using_secondary = False
+        self._switched_at = None
+        self._switch_reason = ""
         self.name = self._primary.name
         self.kind = self._primary.kind
+        self._note_venue()
+        logger.info(
+            "market_source_switched",
+            symbol=self.secondary_symbol,
+            active=self._primary.name,
+            reason="primary_healthy",
+        )
         return self._primary_instrument
 
     def _primary_ban_remaining(self) -> float | None:
@@ -332,8 +472,17 @@ class FailoverPerpetualSource:
         if self._using_secondary:
             raise exc
         self._using_secondary = True
+        self._switched_at = datetime.now(UTC)
+        self._switch_reason = _switch_reason(exc)
         self.name = self._secondary.name
         self.kind = self._secondary.kind
+        self._note_venue()
+        logger.warning(
+            "market_source_switched",
+            symbol=self.secondary_symbol,
+            active=self._secondary.name,
+            reason=type(exc).__name__,
+        )
         raise EvidenceSourceSwitchRequiredError(
             "Primary perpetual source failed. The primary payload was not published.",
             instrument=self._secondary_instrument,

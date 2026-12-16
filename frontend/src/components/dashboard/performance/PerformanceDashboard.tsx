@@ -17,6 +17,7 @@ import { formatCount } from "@/lib/format";
 import { zonedToday } from "@/lib/timezone";
 
 import { CumulativePnlChart } from "./CumulativePnlChart";
+import { OpenPositions } from "./OpenPositions";
 import { PerformanceKpiCards } from "./PerformanceKpiCards";
 import { PnlCalendar } from "./PnlCalendar";
 import { ScoreRadar } from "./ScoreRadar";
@@ -166,6 +167,11 @@ export function PerformanceDashboard({
   const empty = !sample && !rangeLoading && rangeData?.summary.trade_count === 0;
   const extraScope = EXTRA_SCOPE_OPTIONS.some((option) => option.value === scope);
 
+  // Open trades on the BloFin demo account (bot and hand-placed); a guest demo gets sample
+  // positions. Not shown for other scopes or under the sample-data toggle.
+  const openPositions =
+    scope === "demo" && !sample ? <OpenPositions refreshKey={refreshKey} /> : null;
+
   return (
     <div className="space-y-3" data-testid="performance-dashboard" data-sample={sample ? "true" : "false"}>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -301,7 +307,10 @@ export function PerformanceDashboard({
       ) : null}
 
       {!sample && range.error ? (
-        <UnavailableState message="Couldn't load." className="py-4" onRetry={retry} />
+        <>
+          <UnavailableState message="Couldn't load." className="py-4" onRetry={retry} />
+          {openPositions}
+        </>
       ) : (
         <>
           {empty ? (
@@ -331,6 +340,7 @@ export function PerformanceDashboard({
             />
           )}
           <div className="grid gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <div className="min-w-0 space-y-3">
             <PnlCalendar
               month={month}
               days={monthData?.days ?? []}
@@ -344,6 +354,8 @@ export function PerformanceDashboard({
               onRetry={retry}
               todayIso={todayIso}
             />
+            {openPositions}
+            </div>
             {rangeBlocked ? null : (
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-1">
               <ScoreRadar

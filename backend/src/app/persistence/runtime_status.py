@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -85,15 +86,32 @@ def publish_runtime_status(
     """Upsert one component row. ``preserve_lease`` keeps an existing lease."""
 
     with session_factory() as session, session.begin():
-        row = session.get(
-            ControlledRuntimeStatusRow,
-            snapshot.component,
-            with_for_update=True,
-        )
-        if row is None:
-            session.add(_row_from_snapshot(snapshot))
-            return
-        _apply_snapshot(row, snapshot)
+        _upsert(session, snapshot)
+
+
+def publish_runtime_statuses(
+    session_factory: sessionmaker[Session],
+    snapshots: Sequence[RuntimeStatusWrite],
+) -> None:
+    """Upsert several component rows in one transaction: all of them or none."""
+
+    with session_factory() as session, session.begin():
+        for snapshot in snapshots:
+            _upsert(session, snapshot)
+
+
+def _upsert(session: Session, snapshot: RuntimeStatusWrite) -> None:
+    row = session.get(
+        ControlledRuntimeStatusRow,
+        snapshot.component,
+        with_for_update=True,
+    )
+    if row is None:
+        session.add(_row_from_snapshot(snapshot))
+        # The next snapshot of the same transaction may name this row again.
+        session.flush()
+        return
+    _apply_snapshot(row, snapshot)
 
 
 def try_acquire_runtime_lease(

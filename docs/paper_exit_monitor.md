@@ -225,11 +225,45 @@ open position whose row is older than
 `ACCOUNT_EQUITY_STOP_MARK_MAX_AGE_SECONDS` (default 900), a stale mark
 (`equity_stale`); or a baseline from an earlier day after
 `ACCOUNT_EQUITY_STOP_BASELINE_GRACE_SECONDS` (default 900) past midnight
-(`baseline_stale`). A row that was never snapshotted (`day_start_on` NULL)
-seeds its baseline without tripping. The audit row is
+with no recent reading to carry (`baseline_stale`). Each sweep stores its
+reading as the account's last one. When the first check of a UTC day comes
+after the grace window, the last reading before 00:00 UTC becomes that day's
+baseline if it is at most `ACCOUNT_EQUITY_STOP_BASELINE_CARRY_SECONDS`
+(default 3600, 0 turns this off) old, and the drawdown is judged against it
+as usual. Each carry writes a `risk_warning` audit row
+(`resource_type=account_equity_stop_baseline`,
+`action=equity_stop_baseline_carried`) and the log line
+`account_equity_stop_baseline_carried`, both with `baseline_source=carried`,
+`last_reading_at`, `last_reading_age_seconds` and `carry_cap_seconds`. A breach
+on that check arms with kill-switch source
+`account_equity_stop_carried_baseline`, and the stored reason names the
+reading. The paper
+sweep does not carry across a `default_account_balance` edit. An older or
+missing reading still arms the switch; that page and the stored reason say
+it was a missed snapshot, not a measured loss (kill-switch source
+`account_equity_stop_missed_snapshot`), and the reason gives the last reading's
+time and age, or says there was none. The governed demo stop
+(`demo_risk_v2.py`, venue equity, `daily_stop_pct`) follows the same rules.
+It is checked in each Watcher cycle's reconcile, and once more inside a
+cycle as soon as a scan ends on a new UTC day. When the demo equity read fails
+(an error, or no usable equity), nothing is judged and nothing arms: each demo
+entry reads equity again and is refused `demo_equity_unverified`. The worker
+logs `demo_equity_unreadable` and counts the failure in a durable per-account
+runtime-status row (`demo_equity_read:<account_id>`); a usable reading resets
+the count. It pages `demo_equity_unreadable` (mandatory) when today's baseline
+is overdue (past the grace window), saying until when a good reading can still
+carry the last reading from before midnight (inclusive of the cap, as the carry
+is), or after 3 failed reads in a row whatever the baseline. The one-hour page
+cooldown is kept in that row, so a worker restart or a second process does not
+page again within the hour. This differs from the paper stop on purpose: the
+paper sweep reads stop equity from the database, and an unreadable reading
+there arms the switch (`equity_unreadable`); a demo read is a venue call that
+can fail transiently, so it never arms, and entries are refused instead. A row that was never
+snapshotted (`day_start_on` NULL) seeds its baseline without tripping. The audit row is
 `kill_switch_triggered` with `resource_type=account_equity_stop` and
 `reason=ACCOUNT_DAILY_DRAWDOWN`, carrying cause, baseline, equity, drawdown
-and threshold percents. The switch arms at most once per UTC day, is armed
+and threshold percents, and `baseline_source`, `last_reading_at`,
+`last_reading_age_seconds` and `carry_cap_seconds`. The switch arms at most once per UTC day, is armed
 as the system, and only a human deactivation clears it.
 
 The automated paper loop also refuses new entries (`breaker_active`) while
@@ -258,6 +292,7 @@ entries. The streak and daily-lock notes above only move those figures.
 | --- | --- | --- |
 | `account_equity_stop_threshold_percent` | `ACCOUNT_EQUITY_STOP_THRESHOLD_PERCENT` | `10` |
 | `account_equity_stop_baseline_grace_seconds` | `ACCOUNT_EQUITY_STOP_BASELINE_GRACE_SECONDS` | `900` |
+| `account_equity_stop_baseline_carry_seconds` | `ACCOUNT_EQUITY_STOP_BASELINE_CARRY_SECONDS` | `3600` |
 | `account_equity_stop_mark_max_age_seconds` | `ACCOUNT_EQUITY_STOP_MARK_MAX_AGE_SECONDS` | `900` |
 | `account_equity_stop_sweep_stale_after_seconds` | `ACCOUNT_EQUITY_STOP_SWEEP_STALE_AFTER_SECONDS` | `900` |
 
@@ -382,10 +417,21 @@ stop, and R per planned target. The close page has the exit reason and the
 final R. Both R values are gross: from prices against the immutable plan
 stop, before fees and funding; the final R uses the size-weighted average
 exit price. Net P&L is shown only when the Journal has stored it (governed
-demo closes do not store it today). Partial take-profit fills are not paged;
-each is recorded in `position_exit_events` (not as a Journal lifecycle event),
+demo closes do not store it today). Each partial take-profit fill and stop move
+is recorded in `position_exit_events` (not as a Journal lifecycle event),
 counted in the daily summary, and listed with any stop moves under "Exits" on
-the Journal trade page (`exit_events` on `GET /journal/trades/{id}`). Only the reconciler that writes the lifecycle
+the Journal trade page (`exit_events` on `GET /journal/trades/{id}`). A
+stepped-exit trade also gets one ``demo_trade_update`` message (a default code;
+Settings -> Alerts "Take-profit and stop updates", default on) per ladder step
+that records a new take-profit fill (TP1, TP2, ..., partial fills, the runner
+closing at its trailing stop) or a stop move (break-even after TP1; a trailing
+move only once it is at least 0.25R from the last messaged stop). A fill and a
+move in the same step make one message. The message is queued in the step's
+transaction only when a fill id or move key first enters `position_exit_events`,
+so a replay or restart sends nothing again. Dollars use the BloFin fill price and
+size with fees estimated at the taker rate; R is over the whole position's
+plan-stop risk. Never for a guest sandbox. See
+`app/services/demo_ladder_telegram.py`. Only the reconciler that writes the lifecycle
 resolution queues the close page, so competing reconcilers page once.
 Pages are queued with the reconcile commit and sent at most once on a
 background thread: a failed send is logged and not retried, and a page still

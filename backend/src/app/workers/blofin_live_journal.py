@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from app.core.config import ExecutionMode, Settings
+from app.guardrails.redaction import redact_text
 from app.providers.exchange.errors import (
     ExchangeAuthError,
     ExchangeRateLimitError,
@@ -33,6 +34,7 @@ from app.providers.exchange.errors import (
 
 if TYPE_CHECKING:
     from app.providers.exchange.blofin_live_readonly import BloFinLiveReadOnlyClient
+    from app.schemas.live_mirror import LiveBalanceErrorToken
     from app.workers.paper_worker import CycleOutcome
 
 logger = structlog.get_logger("workers.blofin_live_journal")
@@ -152,6 +154,9 @@ class BloFinLiveJournalCycle:
         refusal = self._key_refusal(client)
         if refusal is not None:
             self._arm_backoff(now)
+            # No balance was read: the card must not show the last figures as current.
+            transient = refusal == "key_check_unavailable"
+            self._record_balance_failure(now, "venue_unavailable" if transient else "key_refused")
             return CycleOutcome("degraded", error=refusal)
         session = self._new_session()
         try:
@@ -162,6 +167,7 @@ class BloFinLiveJournalCycle:
                 logger.warning("blofin_live_journal_owner_unresolved")
                 return CycleOutcome("skipped", error="live_owner_unresolved")
             ok = self._mirror(session, client, org, user_id, now)
+            self._snapshot_balance(session, client, org, user_id, now)
         except Exception as exc:
             session.rollback()
             logger.warning("blofin_live_journal_cycle_failed", error_type=type(exc).__name__)
@@ -226,6 +232,74 @@ class BloFinLiveJournalCycle:
             self._expiry_alert(self.settings, expires, now)
         except Exception as exc:
             logger.warning("blofin_live_key_expiry_alert_failed", error_type=type(exc).__name__)
+
+    def _snapshot_balance(
+        self, session: Any, client: Any, org: uuid.UUID, user_id: uuid.UUID, now: datetime
+    ) -> None:
+        """Store BloFin's own balance figures, or record that the read failed.
+
+        A failure never affects the journal. On failure the last good figures stay and
+        the row records the attempt time and a fixed error token (never exception text).
+        """
+        from app.providers.exchange.blofin_live_readonly import BALANCE_PATH
+        from app.services.blofin_live_account import (
+            balance_error_token,
+            parse_live_balance,
+            record_live_balance_failure,
+            store_live_balance,
+        )
+
+        try:
+            total, rows = parse_live_balance(client.request("GET", BALANCE_PATH, signed=True))
+            store_live_balance(
+                session,
+                organization_id=org,
+                user_id=user_id,
+                captured_at=now,
+                total_equity_usd=total,
+                balances=rows,
+            )
+            session.commit()
+            return
+        except Exception as exc:
+            session.rollback()
+            error = balance_error_token(exc)
+            logger.warning("blofin_live_balance_failed", error_type=type(exc).__name__, error=error)
+        try:
+            record_live_balance_failure(
+                session, organization_id=org, user_id=user_id, attempted_at=now, error=error
+            )
+            session.commit()
+        except Exception as exc:
+            session.rollback()
+            logger.warning("blofin_live_balance_status_unrecorded", error_type=type(exc).__name__)
+
+    def _record_balance_failure(self, now: datetime, error: LiveBalanceErrorToken) -> None:
+        """No balance read this cycle (key refused or unchecked). Best effort."""
+        from app.services.blofin_live_account import record_live_balance_failure
+
+        try:
+            session = self._new_session()
+        except Exception:
+            return
+        try:
+            org = live_owner_pin(self.settings)
+            user_id = _owner_user(session, org) if org is not None else None
+            if org is None or user_id is None:
+                return
+            record_live_balance_failure(
+                session,
+                organization_id=org,
+                user_id=user_id,
+                attempted_at=now,
+                error=error,
+            )
+            session.commit()
+        except Exception as exc:
+            session.rollback()
+            logger.warning("blofin_live_balance_status_unrecorded", error_type=type(exc).__name__)
+        finally:
+            session.close()
 
     def _record_failed_cycle(self) -> None:
         """A refused key must not leave an older 'ok' marker looking current."""
@@ -336,7 +410,11 @@ class BloFinLiveJournalCycle:
             )
         except Exception as exc:
             session.rollback()
-            logger.warning("blofin_live_journal_current_read_failed", error_type=type(exc).__name__)
+            logger.warning(
+                "blofin_live_journal_current_read_failed",
+                error_type=type(exc).__name__,
+                **_safe_read_reason(exc),
+            )
             self._record_failed_cycle()
             self._arm_backoff(now)
             return False
@@ -413,6 +491,21 @@ class BloFinLiveJournalCycle:
             endpoints=",".join(p.rsplit("/", 1)[-1] for p in capped),
             max_pages=self.settings.blofin_demo_manual_mirror_max_pages,
         )
+
+
+def _safe_read_reason(exc: Exception) -> dict[str, str]:
+    """The reason text of a ``MirrorReadError``, so the log says why the read stopped.
+
+    Mirror read errors carry only fixed phrases (for example "history cursor did not
+    advance") or an exception class name. Any other exception type may carry ids, keys
+    or response text, so it yields nothing. The text is redacted and capped regardless.
+    """
+
+    from app.services.blofin_demo_manual_mirror import MirrorReadError
+
+    if not isinstance(exc, MirrorReadError):
+        return {}
+    return {"reason": redact_text(str(exc))[:200]}
 
 
 def _owner_user(session: Any, organization_id: uuid.UUID) -> uuid.UUID | None:

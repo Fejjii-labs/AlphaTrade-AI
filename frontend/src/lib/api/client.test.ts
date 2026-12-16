@@ -375,6 +375,8 @@ describe("api client resilience (timeouts, one GET retry, shared in-flight GETs)
     expect(friendlyError(new NetworkError("timeout"))).toBe("Couldn't load.");
     expect(friendlyError(new ApiError("Internal Server Error", 500, null))).toBe("Couldn't load.");
     expect(friendlyError(new ApiError("Forbidden", 403, null))).toBe("No access.");
+    const agentOff = "The AI agent is switched off in the demo for security and cost reasons. Everything else is open to explore.";
+    expect(friendlyError(new ApiError(agentOff, 403, { error: { code: "guest_demo_agent_disabled" } }))).toBe(agentOff);
     expect(friendlyError(new ApiError("Strategy name already exists.", 409, null))).toBe(
       "Strategy name already exists.",
     );

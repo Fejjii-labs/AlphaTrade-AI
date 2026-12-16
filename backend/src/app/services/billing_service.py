@@ -10,7 +10,7 @@ import structlog
 from sqlalchemy.orm import Session
 
 from app.billing.plans import PLAN_FREE, get_plan, list_plans, plan_to_quota_update
-from app.core.config import Settings
+from app.core.config import Environment, Settings
 from app.core.errors import NotFoundError, ServiceUnavailableError, ValidationAppError
 from app.db.models import (
     BillingCustomer as BillingCustomerModel,
@@ -287,6 +287,17 @@ class BillingService:
     ) -> dict[str, str]:
         if not self._settings.billing_enabled:
             raise ServiceUnavailableError("Billing is disabled.", code="billing_disabled")
+
+        if (
+            self.provider_name is BillingProviderName.MOCK
+            and self._settings.environment is not Environment.LOCAL
+        ):
+            # M-2: the mock provider accepts a fixed public string as a signature. It must
+            # never answer a public webhook outside local development.
+            logger.error("billing_webhook_refused_mock_provider")
+            raise ServiceUnavailableError(
+                "Billing webhooks need a real signing secret.", code="billing_webhook_unavailable"
+            )
 
         if not self._provider.verify_webhook_signature(payload, signature_header):
             logger.warning("billing_webhook_invalid_signature")

@@ -1,0 +1,7 @@
+{
+  "id": "limit-skip-n3-stop-over-4pct",
+  "hypothesis": "Nested enters with the resting limit at the signal close, Nested N3 setups are not taken (the only stage that lost on dev in both years) and no trade is taken whose stop is more than 4% from the entry, the far-stop setups that lost on dev while the 3 to 4% band made money; the limit keeps its fee saving on the trades that remain.",
+  "limit_entry": {"price": "signal_close", "until": "signal_expiry", "families": ["nested"]},
+  "skip": {"stages": ["N3"]},
+  "filters": {"max_stop_pct": 4}
+}

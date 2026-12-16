@@ -352,6 +352,10 @@ class JournalTradeExitEvent(StrictModel):
     stop_reason: str | None = Field(default=None, description="'breakeven' or 'trail'.")
     previous_stop: Decimal | None = None
     new_stop: Decimal | None = None
+    reason: str | None = Field(
+        default=None,
+        description="'owner_close' or 'owner_partial' for a fill the owner asked for.",
+    )
     occurred_at: datetime
 
 

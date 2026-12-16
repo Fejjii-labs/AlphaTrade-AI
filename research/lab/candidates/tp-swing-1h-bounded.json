@@ -1,0 +1,1 @@
+{"id":"tp-swing-1h-bounded","hypothesis":"Taking profit at the nearest 1h swing level (between 0.75R and 3R) captures the move before price reverses at resistance or support.","tp":{"mode":"swing","tf":"1h","min_r":0.75,"max_r":3.0}}

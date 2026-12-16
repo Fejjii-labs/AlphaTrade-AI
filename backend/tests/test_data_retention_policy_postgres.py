@@ -449,6 +449,25 @@ def test_audit_logs_keep_90_days_and_referenced_rows(pg_factory) -> None:
     assert _ids(pg_factory, "SELECT id FROM audit_logs") == {str(rows[1]["id"])}
 
 
+def test_audit_trade_evidence_outlives_the_window(pg_factory) -> None:
+    from app.services.db_retention import AUDIT_EVIDENCE_RESOURCE_TYPES
+
+    old = NOW - timedelta(days=200)
+    kept = [{"id": uuid4(), "at": old, "kind": kind} for kind in AUDIT_EVIDENCE_RESOURCE_TYPES]
+    noise = {"id": uuid4(), "at": old, "kind": "automated_paper_loop"}
+    _exec(
+        pg_factory,
+        "INSERT INTO audit_logs (id, actor, actor_type, action, resource_type, result, "
+        "severity, redacted_metadata, event_at, created_at, updated_at) VALUES (:id, 'sys', "
+        "'SYSTEM', 'BLOFIN_DEMO_SYNC', :kind, 'SUCCESS', 'INFO', '{}', :at, :at, :at)",
+        [*kept, noise],
+    )
+
+    run_retention(pg_factory, _settings(), now=NOW, dry_run=False)
+
+    assert _ids(pg_factory, "SELECT id FROM audit_logs") == {str(row["id"]) for row in kept}
+
+
 def test_audit_log_referenced_by_an_approval_outlives_the_window(pg_factory) -> None:
     # Griller PR 466 round 2, C2: the approvals keep-guard must hold on its own.
     world = World(pg_factory)

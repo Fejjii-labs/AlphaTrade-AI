@@ -114,7 +114,6 @@ def test_non_get_methods_are_refused_before_any_request(method: str) -> None:
         "/api/v1/asset/transfer",
         "/api/v1/asset/withdraw",
         "/api/v1/asset/balances",
-        "/api/v1/account/balance",
         "/api/v1/trade/orders-pending",
         "https://openapi.blofin.com/api/v1/account/positions",
         "//evil.example/api/v1/account/positions",
@@ -160,6 +159,32 @@ def test_body_params_and_signing_rules_are_enforced() -> None:
         with pytest.raises(LiveReadOnlyRefusedError):
             client.request("GET", path, **kwargs)
     assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("path", "kwargs"),
+    [
+        ("/api/v1/account/balance", {"params": {"accountType": "futures"}, "signed": True}),
+        ("/api/v1/account/balance", {"params": {"currency": "USDT"}, "signed": True}),
+        ("/api/v1/account/balance", {"signed": False}),
+        ("/api/v1/account/balance", {"params": {"accountType": "futures"}, "signed": False}),
+        ("/api/v1/account/balance", {"body": {"a": 1}, "signed": True}),
+        ("/api/v1/account/balance?accountType=futures", {"signed": True}),
+    ],
+)
+def test_balance_read_with_params_body_or_unsigned_is_refused(
+    path: str, kwargs: dict[str, object]
+) -> None:
+    seen: list[httpx.Request] = []
+    with pytest.raises(LiveReadOnlyRefusedError):
+        _client(seen).request("GET", path, **kwargs)  # type: ignore[arg-type]
+    assert seen == []
+    # The bare signed GET is the only balance request that is sent.
+    _client(seen, payload={"details": []}).request("GET", "/api/v1/account/balance", signed=True)
+    assert [(r.method, r.url.path, r.url.query) for r in seen] == [
+        ("GET", "/api/v1/account/balance", b"")
+    ]
+    assert seen[0].headers["ACCESS-KEY"] == KEY
 
 
 def test_credentials_must_be_complete() -> None:

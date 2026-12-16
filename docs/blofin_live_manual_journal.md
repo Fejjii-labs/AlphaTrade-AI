@@ -25,8 +25,19 @@ One dedicated client (`providers/exchange/blofin_live_readonly.py`) talks to
 | `GET /api/v1/trade/orders-history` | Stop and take-profit prices, when the order carried them. |
 | `GET /api/v1/account/positions` | The open remainder of a partly closed position. |
 | `GET /api/v1/market/instruments` | Contract value and settle currency. |
+| `GET /api/v1/account/balance` | Equity (USD), balance, available and unrealized P&L for the Real money balance card. |
 
-Balances, pending orders and everything else are not read.
+Pending orders and everything else are not read. The balance is stored as BloFin reported it
+(one row per owner in `blofin_live_account_snapshots`, overwritten each cycle) and shown at the
+top of the Real money tab on Dashboard and Trades. A failed balance read keeps the last figures
+and never affects the journal. The row also records the latest attempt (`last_attempt_at`,
+`last_read_status` ok/failed, `last_failure_at`, `last_error`: a fixed token such as
+`key_refused` or `venue_unavailable`, never exception text). A refused or unchecked key counts as
+a failed balance read. `GET /journal/live-account` returns `read_status` (ok, failed or never)
+and `stale`, true once the last good read is older than two
+`BLOFIN_LIVE_JOURNAL_INTERVAL_SECONDS` (`stale_after_seconds`). The card then shows a warning
+badge ("Stale" and/or "Last read failed"), dims the figures and labels them "Last good read",
+never "As of".
 
 The mirror is the demo manual mirror ([blofin_demo_manual_mirror.md](blofin_demo_manual_mirror.md)),
 parametrised by account (`MirrorAccount` in `services/blofin_demo_manual_mirror.py`). The same
@@ -60,7 +71,54 @@ Backfill windows never write the cycle marker; only the current read does. If th
 longer than the current window (an outage), the windows between the last good read and the current
 window are queued the same way, so no period is left unread.
 
+The backfill re-reads existing rows and rewrites them from BloFin's fields, so a worker restart also
+re-labels existing rows (liquidation and lost-full-margin, below), including rows mirrored before the labels existed, as far back as the backfill
+window (default 90 days).
+
 The Real money views show the marker: last read finished / some trades withheld / failed / page limit.
+
+## Liquidations
+
+A position is labelled in the journal from what BloFin reports. Two different labels, kept apart:
+
+- **Liquidated**: BloFin says so. `exit_reason` is `liquidation` and the row gets the tag `liquidation`.
+- **Lost full margin**: not liquidated, but the final closing slice's `realizedPnlRatio` (realized P&L
+  as a share of the position's margin) is at or below -1. `exit_reason` is `full_margin_loss` and the
+  row gets the tag `full-margin-loss`. A ratio below -1 means margin had been added and the trade was
+  then closed by a normal order.
+
+What BloFin reports (read-only measurements on the live account; the demo mirror shares this code):
+
+- Orders-history carries `orderCategory` with the values `normal`, `sl`, `tp` and `full_liquidation`.
+  `partial_liquidation` and `adl` may also exist per BloFin's API but were not seen. Orders also carry
+  `cancelSource`, including `cancel_by_liquidation`.
+- Since 1 Sep 2026 there are 13 `full_liquidation` orders. They match 13 of the 21 trades that the
+  earlier ratio-only rule labelled "liquidation".
+- The other 8 of those 21 were closed by normal market or limit orders. They include the four large
+  10 Nov 2026 losses (BEAT, HBAR, NATGAS, RAVE), which lost more than their whole margin (margin had
+  been added) and were then closed by a normal market order. They are "Lost full margin", not liquidated.
+- Positions-history `liquidationPositions` was 0 on every row, so it is not a reliable flag on its own.
+
+Rules. A position is **liquidated** when any order linked to it has `orderCategory`
+`full_liquidation` or `partial_liquidation`, or when `liquidationPositions` is above 0 on any of its
+closing slices. Orders are linked through the mirror's existing order-id linking (`order_ids` on the
+journal row, from the orders-history read). `adl` (auto-deleveraging) is **not** treated as a
+liquidation. A position is **Lost full margin** when it is not liquidated and the ratio rule above
+holds on its **final** closing slice (an earlier partial close with a deep ratio does not count).
+
+Limit: if a position's closing orders were not read in the read window (orders-history is read only
+inside the window), it cannot be called liquidated. Its ratio rule then gives "Lost full margin",
+which is accepted. Rows BloFin no longer returns in positions-history cannot be re-labelled.
+
+Display. Trades → Stats and the Dashboard KPIs, for whichever account is selected, show
+**Liquidations** (count and net P&L), **Lost full margin** (count and net P&L) and
+**Net P&L excl. both**, each only when its count is above 0. Win rate, profit factor and every other
+figure still include these trades. The Trades list shows a "Liquidated" badge and a separate
+"Lost full margin" badge.
+
+The labels are recomputed from BloFin's fields on every read and rewritten on existing rows, so a row
+that stops matching loses its label. In particular a row the earlier ratio-only rule called
+"liquidation" is relabelled `full_margin_loss` when no liquidation order is linked to it.
 
 ## Safety guards
 

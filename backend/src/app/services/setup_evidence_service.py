@@ -27,6 +27,7 @@ from app.schemas.backtest import (
 from app.schemas.common import BacktestRunStatus, JournalTradeSource
 from app.services.display_names import strategy_label
 from app.services.journal_statistics_service import _compute_metrics
+from app.services.journal_trade_figures import countable_rows
 
 
 class SetupEvidenceService:
@@ -158,7 +159,7 @@ class SetupEvidenceService:
             strategy_version_id=version_id,
             max_rows=self._settings.journal_stats_max_rows,
         )
-        confirm_metrics = _compute_metrics(rows)
+        confirm_metrics = _compute_metrics(countable_rows(rows))
         return SetupEvidenceMeasured(
             oos_trade_count=oos_trade_count,
             oos_profit_factor=oos_pf,

@@ -24,8 +24,9 @@ from app.schemas.rag import (
     RagQuery,
     RagSearchResponse,
 )
+from app.security.guest import GUEST_SEARCH_RATE_LIMIT, GUEST_UPLOAD_RATE_LIMIT, GuestUploadGuard
 from app.security.quota_enforcement import require_quota
-from app.security.rate_limit import tenant_rate_limit_dependency
+from app.security.rate_limit import embedding_budget_dependency, tenant_rate_limit_dependency
 from app.security.rbac import TraderDep
 from app.services.knowledge_file_import import preview_file, verify_file_save
 
@@ -41,6 +42,8 @@ _KNOWLEDGE_INGEST_RATE_LIMIT = Depends(
     )
 )
 _RAG_INGEST_QUOTA = require_quota("rag_ingest")
+# M-3: search embeds the query with the shared paid key; cap it per tenant.
+_KNOWLEDGE_SEARCH_BUDGET = Depends(embedding_budget_dependency("knowledge:search"))
 
 _FILE_PREVIEW_RATE_LIMIT = Depends(
     tenant_rate_limit_dependency(
@@ -62,7 +65,7 @@ async def _read_bounded_upload(file: UploadFile) -> bytes:
 @router.post(
     "/files/preview",
     response_model=FileImportPreview,
-    dependencies=[_FILE_PREVIEW_RATE_LIMIT],
+    dependencies=[_FILE_PREVIEW_RATE_LIMIT, GuestUploadGuard, GUEST_UPLOAD_RATE_LIMIT],
     summary="Preview text without saving a file",
 )
 async def preview_knowledge_file(
@@ -89,7 +92,12 @@ async def preview_knowledge_file(
 @router.post(
     "/files/import",
     response_model=IngestDocumentResponse,
-    dependencies=[_KNOWLEDGE_INGEST_RATE_LIMIT, _RAG_INGEST_QUOTA],
+    dependencies=[
+        _KNOWLEDGE_INGEST_RATE_LIMIT,
+        _RAG_INGEST_QUOTA,
+        GuestUploadGuard,
+        GUEST_UPLOAD_RATE_LIMIT,
+    ],
     summary="Explicitly save a previously previewed Knowledge file",
 )
 async def import_knowledge_file(
@@ -131,6 +139,7 @@ async def import_knowledge_file(
     "/documents",
     response_model=RagDocument,
     summary="Register knowledge document metadata",
+    dependencies=[GuestUploadGuard, GUEST_UPLOAD_RATE_LIMIT],
 )
 def create_document(
     body: DocumentCreateRequest,
@@ -148,7 +157,12 @@ def create_document(
     "/ingest",
     response_model=IngestDocumentResponse,
     summary="Ingest plain-text document into the knowledge base",
-    dependencies=[_KNOWLEDGE_INGEST_RATE_LIMIT, _RAG_INGEST_QUOTA],
+    dependencies=[
+        _KNOWLEDGE_INGEST_RATE_LIMIT,
+        _RAG_INGEST_QUOTA,
+        GuestUploadGuard,
+        GUEST_UPLOAD_RATE_LIMIT,
+    ],
 )
 def ingest_document(
     body: IngestDocumentRequest,
@@ -232,6 +246,7 @@ def list_chunks(
     "/search",
     response_model=RagSearchResponse,
     summary="Search the knowledge base",
+    dependencies=[_KNOWLEDGE_SEARCH_BUDGET, GUEST_SEARCH_RATE_LIMIT],
 )
 def search_knowledge(
     body: RagQuery,

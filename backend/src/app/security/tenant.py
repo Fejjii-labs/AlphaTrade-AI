@@ -15,6 +15,8 @@ class TenantContext:
     organization_id: uuid.UUID
     email: str
     membership_role: MembershipRole
+    # True for a guest demo sandbox organization (docs/guest_demo.md). Read from the DB per request.
+    is_guest_sandbox: bool = False
 
 
 def ensure_same_organization(

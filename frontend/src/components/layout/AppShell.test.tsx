@@ -74,7 +74,7 @@ describe("AT-040 Phase B AppShell", () => {
 
   afterEach(() => cleanup());
 
-  it("renders five desktop pages plus the Settings gear and highlights Settings on its detail routes", () => {
+  it("renders six desktop pages plus the Settings gear and highlights Settings on its detail routes", () => {
     render(
       <AppShell>
         <div>Page</div>
@@ -82,7 +82,7 @@ describe("AT-040 Phase B AppShell", () => {
     );
     const sidebar = screen.getByTestId("desktop-sidebar");
     const links = within(sidebar).getAllByRole("link");
-    expect(links).toHaveLength(6);
+    expect(links).toHaveLength(7);
     for (const destination of ALL_DESTINATIONS) {
       expect(
         within(sidebar).getByRole("link", { name: destination.ariaLabel }),
@@ -93,7 +93,7 @@ describe("AT-040 Phase B AppShell", () => {
     ).toHaveAttribute("aria-current", "page");
   });
 
-  it("renders four phone tabs plus More, with Agent and Settings in its sheet", () => {
+  it("renders four phone tabs plus More, with Research, Agent and Settings in its sheet", () => {
     render(
       <AppShell>
         <div>Page</div>
@@ -121,6 +121,7 @@ describe("AT-040 Phase B AppShell", () => {
         .getAllByRole("link")
         .map((link) => [link.textContent, link.getAttribute("href")]),
     ).toEqual([
+      ["Research", "/research"],
       ["Agent", "/agent"],
       ["Settings", "/settings"],
     ]);

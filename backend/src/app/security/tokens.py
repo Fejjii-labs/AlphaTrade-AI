@@ -12,6 +12,7 @@ from app.core.config import JWT_ALGORITHM, Environment, Settings, jwt_secret_is_
 from app.core.errors import AuthError
 
 _ACCESS_ACTORS = frozenset({"user", "agent", "bot", "service"})
+GUEST_CLAIM = "gst"
 
 
 def _signing_secret(settings: Settings) -> str:
@@ -33,6 +34,7 @@ def create_access_token(
     email: str,
     settings: Settings,
     actor: str = "user",
+    guest_sandbox: bool = False,
 ) -> tuple[str, int]:
     """Issue an access token.
 
@@ -54,6 +56,9 @@ def create_access_token(
         "exp": datetime.now(UTC) + timedelta(seconds=expires_in),
         "iat": datetime.now(UTC),
     }
+    if guest_sandbox:
+        # Cheap marker for the global guest gate; resolve_tenant re-checks it against the DB.
+        payload[GUEST_CLAIM] = True
     token = jwt.encode(payload, _signing_secret(settings), algorithm=JWT_ALGORITHM)
     return token, expires_in
 

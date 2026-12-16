@@ -34,7 +34,7 @@ describe("AT-040 collapsible DesktopSidebar", () => {
 
   afterEach(() => cleanup());
 
-  it("defaults expanded with five destinations and accessible labels", () => {
+  it("defaults expanded with six destinations and accessible labels", () => {
     const onOpen = vi.fn();
     render(<DesktopSidebar onOpenCommandMenu={onOpen} />);
     const sidebar = screen.getByTestId("desktop-sidebar");
@@ -43,13 +43,13 @@ describe("AT-040 collapsible DesktopSidebar", () => {
     const nav = within(sidebar).getByRole("navigation", {
       name: "Primary destinations",
     });
-    expect(within(nav).getAllByRole("link")).toHaveLength(5);
+    expect(within(nav).getAllByRole("link")).toHaveLength(6);
     expect(
       within(nav)
         .getAllByRole("link")
         .map((link) => link.getAttribute("aria-label")),
-    ).toEqual(["Dashboard", "Trades", "Strategies", "Bot", "Agent"]);
-    // Settings is a gear at the bottom, outside the five-page list.
+    ).toEqual(["Dashboard", "Trades", "Strategies", "Research lab", "Bot", "Agent"]);
+    // Settings is a gear at the bottom, outside the page list.
     expect(within(sidebar).getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
     expect(within(nav).queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
     expect(

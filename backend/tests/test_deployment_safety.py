@@ -219,6 +219,33 @@ def test_staging_rejects_raised_login_email_failure_limit() -> None:
         Settings(**{**_STAGING_BASE, "auth_login_email_failure_limit": 50})
 
 
+def test_staging_rejects_raised_login_ip_failure_limit() -> None:
+    with pytest.raises(ValidationError, match="auth_login_ip_failure_limit"):
+        Settings(**{**_STAGING_BASE, "auth_login_ip_failure_limit": 500})
+
+
+def test_billing_without_real_stripe_secrets_is_refused_in_staging_and_production() -> None:
+    """M-2: the mock provider accepts a fixed webhook signature, so it must never serve."""
+    for base in (_STAGING_BASE, _PRODUCTION_BASE):
+        with pytest.raises(ValidationError, match="stripe_webhook_secret"):
+            Settings(**{**base, "billing_enabled": True})
+        with pytest.raises(ValidationError, match="stripe_webhook_secret"):
+            Settings(**{**base, "billing_enabled": True, "stripe_secret_key": "sk_test_x"})
+        with pytest.raises(ValidationError, match="stripe_webhook_secret"):
+            Settings(**{**base, "billing_enabled": True, "stripe_webhook_secret": "whsec_x"})
+        ok = Settings(
+            **{
+                **base,
+                "billing_enabled": True,
+                "stripe_secret_key": "sk_test_x",
+                "stripe_webhook_secret": "whsec_x",
+            }
+        )
+        assert ok.billing_enabled is True
+        # Billing stays off by default and needs no keys.
+        assert Settings(**base).billing_enabled is False
+
+
 def test_production_rejects_in_memory_rate_limit_fallback() -> None:
     with pytest.raises(ValidationError, match="rate_limit_allow_in_memory_fallback"):
         Settings(**{**_PRODUCTION_BASE, "rate_limit_allow_in_memory_fallback": True})

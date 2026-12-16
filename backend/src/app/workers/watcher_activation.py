@@ -860,7 +860,9 @@ def _build_monitor(settings: Settings) -> object:
     from app.market_contracts.adapters.factory import resolve_perpetual_evidence_source
     from app.market_monitor.factory import build_perpetual_market_monitor
 
-    source = resolve_perpetual_evidence_source(settings)
+    # The process pool: one request-weight budget, kline cache and ban pause with
+    # the scans. A private client had its own full budget on the same IP.
+    source = resolve_perpetual_evidence_source(settings, shared=True)
     try:
         return build_perpetual_market_monitor(settings, source=source)
     except BaseException:

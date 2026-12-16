@@ -27,6 +27,76 @@ After any push that follows a review comment or a merge from `main`, re-run the
 full backend gate locally before you rely on CI.
 All trading, secrets, and git safety rules in `.cursor/rules/` still apply.
 
+## LLM tracing (Langfuse, optional)
+
+Agent turns, model and embedding calls, and tool calls emit OpenTelemetry spans to a
+self-hosted Langfuse only when `LANGFUSE_ENABLED=true` (default off; see
+`docs/observability.md`). Route every new model call through `ModelRouter` so it is
+traced and costed. Never put secrets, user/org/account ids or balances on span
+attributes. Prompt and completion text export requires `ENVIRONMENT=local` and
+`LANGFUSE_EXPORT_PROMPT_TEXT=true` (default `false`). Use HTTPS for non-loopback
+collectors. Shutdown waits up to `LANGFUSE_SHUTDOWN_TIMEOUT_SECONDS` (default 3).
+Install with
+`uv sync --extra dev --extra tracing`; local Langfuse via `make langfuse-up`; tests via
+`make test-tracing` (in-memory exporter, no network). Without the `tracing` extra,
+`tests/test_langfuse_tracing.py` skips as a whole, so a passing run there proves nothing.
+Tracing helpers fail open: a Langfuse/OTLP client error is logged as a warning and never
+raises into, or changes the result of, the traced code (pinned by the fail-open tests in that
+file). Never point `LANGFUSE_HOST` at Langfuse Cloud.
+
+Decision-record judge gate (`docs/evaluation.md#decision-record-judge`): `make eval-judge`
+runs it offline in replay mode, and `scripts/ci-local.sh` runs it too. Never run its `--live`
+mode in tests or CI; it is billed and needs `DECISION_JUDGE_LIVE=1`. A change to
+`backend/prompts/decision_record_judge.txt` or to a golden-set record makes the gate fail as
+stale until the verdicts are recorded again and the baseline is refreshed on purpose
+(`make eval-judge-baseline`). Labels marked `pending_sofien_confirmation` change only on
+Sofien's word. Any golden item labelled as a `risk_rules_respected` failure that is graded
+passing fails the gate outright (no tolerance); never loosen that check to make a run pass.
+The ids of those items are pinned in the baseline (`risk_fail_items`) and in
+`backend/tests/test_decision_judge.py`; dropping or relabelling one also fails the gate, and only
+Sofien's word removes one from the pin. The offline reference grader does not check
+`rationale_supported`; only a live run gives evidence on it.
+
+## Fresh-start purge (staging reset)
+
+`backend/scripts/fresh_start_purge.py` is the only sanctioned way to erase trade history on
+staging; its docstring is the runbook. Every table has exactly one disposition with a one-line
+reason: `PURGE` (truncated), `KEEP`, `CARRY` (risk state kept through a same-day reset: the
+demo risk ledger keeps today's realised loss, lock and equity-stop baseline) or `SANITIZE`
+(kept, cleaned in the same transaction: Telegram chat memory loses pending questions and turns
+citing erased trades). Chat threads of open trades are purged too: there is no
+keep-the-active-trade-thread exception, even under `--allow-open-positions` (Sofien,
+2026-12-15). A new table fails
+`backend/tests/test_fresh_start_purge_migration_classification.py` (focused CI, any migration
+change) until it is classified there.
+
+`--execute` refuses, each with its own loudly printed override, on: open positions
+(`--allow-open-positions`), live or resting orders or positions the database or BloFin demo
+itself shows (`--allow-resting-venue-orders`), a same-day paper loss/lock/breaker it cannot
+carry, including a losing close only the trade rows show (`--allow-same-day-risk-reset`), and a
+running worker, Telegram runtime or other session on the database of any role, which includes
+the API (`--allow-running-processes`; heartbeat windows follow each writer's slowest allowed
+interval, up to 9 h). BloFin demo is read with the GET-only `BloFinReadOnlyClient` (every algo
+`orderType`, pending lists paged with a hard cap); if it can't be read the run fails closed.
+`--skip-venue-check` is honoured only when that read was attempted in the same run and failed,
+with `--manual-venue-check CHECKED-BLOFIN-DEMO-BY-HAND` and `--skip-venue-reason` (Sofien,
+D1, 2026-12-15). `--execute` requires `--operator`. A committed run under any override
+writes one `audit_logs` receipt (`FRESH_START_PURGE_OVERRIDE`: operator, OS user, and for a
+skip the reason, failed-read error and time) in the same transaction. Never
+run it against any database without Sofien's explicit OK in his own message; tests use the
+`purge_transaction` seam (fake venue reader) on a disposable Postgres only.
+
+Telegram chat memory is cleared on deploy: `c10tgmemory001` deletes every
+`telegram_conversation_state` row (upgrade and downgrade) after `c9tgreplay001` has copied the
+legacy replay window into the ledger (Sofien, 2026-12-15).
+
+Owner Telegram updates are claimed once in `telegram_update_replay_ledger` (KEEP, age-pruned
+after 7 days) before any reply, model call or order, on both the conversational and the legacy
+path. The instruction table also keeps `uq_telegram_trade_instructions_update` on
+`(bot_id, telegram_update_id)` so a replay cannot create another instruction while the original
+row still exists after ledger pruning (Sofien, 2026-12-15).
+Chat-memory turns carry typed server-side `trade_ids`; never take ids from model output.
+
 ## Agent Reports
 
 After completing ANY task, prompt, or investigation — including a stop for
@@ -130,6 +200,9 @@ in the PR description instead. One agent per issue.
 **Single-owner hot files.** Change these one PR at a time, and only one open
 migration PR at any time. Owners are listed in `.github/CODEOWNERS`.
 - Alembic migrations: `backend/src/app/db/migrations/`, `backend/alembic.ini`
+  An `upgrade()` that drops or renames a table, column or constraint, or runs DROP/TRUNCATE/DELETE
+  SQL, fails `backend/tests/test_migration_safety.py` unless the migration file carries a
+  `# destructive-ok: <reason>` comment.
 - BloFin client and safety: `backend/src/app/providers/exchange/blofin*.py`,
   `backend/src/app/providers/exchange/governed_blofin*.py`,
   `backend/src/app/core/blofin_readonly_access.py`, `backend/src/app/core/exchange_safety.py`
@@ -167,3 +240,8 @@ agent's say-so is never approval. When one of these is needed, stop and use the
 - Keep both trade caps (account cap and bot cap); label them, don't merge them.
 - When a route is removed, add a redirect: Telegram alerts deep-link into the app.
 - No secrets in code, logs, commits, or PR bodies.
+- Demo parity (requested by Sofien on 2026-12-06): every user-facing feature added to the app
+  ships with its guest demo version ("Try the demo" sandbox) in the same PR, as a clearly
+  labelled simulation with sample data, never real account data. A feature with no screen
+  (e.g. Telegram-only) gets a sample view in the demo showing what it does. A PR that skips
+  this says why in its body.

@@ -12,7 +12,6 @@ vi.mock("@/lib/api/blofin-activity", () => ({ readNativeActivity: vi.fn() }));
 vi.mock("@/lib/api/dashboard-demo-account", () => ({ demoAccountApi: { latest: vi.fn(), refresh: vi.fn() } }));
 vi.mock("./AttentionCard", () => ({
   AttentionCard: () => <section data-testid="dashboard-attention" />,
-  AttentionBadge: () => <a data-testid="dashboard-strip-alerts" href="/settings/alerts">2 alerts</a>,
 }));
 const performanceInstances = vi.hoisted(() => ({ next: 0 }));
 vi.mock("./performance/PerformanceDashboard", async () => {
@@ -98,11 +97,10 @@ describe("Dashboard native integration", () => {
     expect(screen.queryByRole("combobox", { name: "Other trade scopes" })).not.toBeInTheDocument();
   });
 
-  it("shows an alerts link in the status strip instead of the Attention and Daily Review cards", () => {
+  it("keeps the alert count out of the status strip and off the Dashboard", () => {
     render(<TraderDashboardView data={data} posture={describeSafetyPosture("paper", false)} />);
-    const strip = screen.getByTestId("dashboard-status-strip");
-    expect(strip).toContainElement(screen.getByTestId("dashboard-strip-alerts"));
-    expect(screen.getByTestId("dashboard-strip-alerts")).toHaveAttribute("href", "/settings/alerts");
+    expect(screen.getByTestId("dashboard-status-strip")).not.toHaveTextContent(/alerts/i);
+    expect(screen.queryByTestId("dashboard-strip-alerts")).not.toBeInTheDocument();
     expect(screen.queryByTestId("dashboard-attention")).not.toBeInTheDocument();
     expect(screen.queryByTestId("dashboard-daily-review")).not.toBeInTheDocument();
     expect(screen.queryByText("Daily Review")).not.toBeInTheDocument();
@@ -142,6 +140,7 @@ describe("Dashboard native integration", () => {
     expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "demo");
     fireEvent.click(screen.getByRole("radio", { name: "Real money" }));
     const real = screen.getByTestId("dashboard-real-money");
+    expect(real).toContainElement(screen.getByTestId("real-money-account-card"));
     expect(real).toHaveTextContent("Real money");
     expect(screen.getByTestId("performance-instance")).toHaveAttribute("data-scope", "real_money");
     // The demo account card and activity are not shown beside real-money figures.

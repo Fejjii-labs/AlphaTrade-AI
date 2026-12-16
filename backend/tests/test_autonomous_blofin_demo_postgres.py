@@ -7,7 +7,7 @@ deployed databases or exchange endpoints are accessed.
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
-from threading import Barrier
+from threading import Barrier, Event
 from uuid import uuid4
 
 import httpx
@@ -379,6 +379,7 @@ def test_exact_watcher_enrollment_pause_expiry_ambiguity_and_disarmed_gate(world
 
     monkeypatch.setattr(GovernedBloFinDemoLoop, "continue_confirmed_setup", coordinator)
     runtime = SimpleNamespace(
+        _stop=Event(),
         _canonical_runtime=loop._runtime,
         _settings=settings,
         _eval_clock=loop._clock,

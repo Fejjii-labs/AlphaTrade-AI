@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
 from app.core.demo_order_status import (
     cancelled_status_from_cancel_audit,
@@ -54,11 +54,16 @@ from app.schemas.exchange import (
     ExchangePositionsResponse,
     ExchangeStatusResponse,
 )
+from app.security.guest import forbid_guest_sandbox
 from app.security.rbac import OwnerDep, ReaderDep
 from app.services.audit_service import AuditService
 from app.services.exchange_diagnostics_service import build_exchange_diagnostics_summary
 
-router = APIRouter(prefix="/exchange", tags=["exchange"])
+router = APIRouter(
+    prefix="/exchange",
+    tags=["exchange"],
+    dependencies=[Depends(forbid_guest_sandbox)],  # guest sandboxes never reach this router
+)
 
 
 def _now() -> datetime:
@@ -245,7 +250,9 @@ def list_balances(
 ) -> ExchangeBalancesResponse:
     """Return per-asset totals and available balances only (no raw account payload)."""
     account = get_demo_account_provider(settings)
-    ensure_demo_account_organization(settings, tenant.organization_id)
+    ensure_demo_account_organization(
+        settings, tenant.organization_id, is_guest_sandbox=tenant.is_guest_sandbox
+    )
     balances = run_demo_provider_call("balances", account.get_balances)
     return ExchangeBalancesResponse(
         items=[_map_balance(b) for b in balances],
@@ -264,7 +271,9 @@ def list_positions(
 ) -> ExchangePositionsResponse:
     """Return open demo positions with safe derived fields only."""
     account = get_demo_account_provider(settings)
-    ensure_demo_account_organization(settings, tenant.organization_id)
+    ensure_demo_account_organization(
+        settings, tenant.organization_id, is_guest_sandbox=tenant.is_guest_sandbox
+    )
     positions = run_demo_provider_call("positions", account.get_positions)
     return ExchangePositionsResponse(
         items=[_map_position(p) for p in positions],
@@ -283,7 +292,9 @@ def get_position_mode(
 ) -> ExchangePositionModeResponse:
     """Return one-way vs hedge position mode (read-only; no account mutation)."""
     account = get_demo_account_provider(settings)
-    ensure_demo_account_organization(settings, tenant.organization_id)
+    ensure_demo_account_organization(
+        settings, tenant.organization_id, is_guest_sandbox=tenant.is_guest_sandbox
+    )
     mode = run_demo_provider_call("position mode", account.get_position_mode)
     return ExchangePositionModeResponse(
         position_mode=mode.position_mode,
@@ -304,7 +315,9 @@ def get_leverage_info(
 ) -> ExchangeLeverageInfoResponse:
     """Return configured leverage for an instrument (read-only; no account mutation)."""
     account = get_demo_account_provider(settings)
-    ensure_demo_account_organization(settings, tenant.organization_id)
+    ensure_demo_account_organization(
+        settings, tenant.organization_id, is_guest_sandbox=tenant.is_guest_sandbox
+    )
     normalized_inst = to_blofin_inst_id(inst_id) if "-" not in inst_id else inst_id.upper()
     info = run_demo_provider_call(
         "leverage info",
@@ -371,7 +384,9 @@ def get_order_status(
 ) -> ExchangeOrderStatusResponse:
     """Read-only demo order status via the venue (no secrets)."""
     execution = get_demo_execution_provider(settings)
-    ensure_demo_account_organization(settings, tenant.organization_id)
+    ensure_demo_account_organization(
+        settings, tenant.organization_id, is_guest_sandbox=tenant.is_guest_sandbox
+    )
     normalized_inst = to_blofin_inst_id(inst_id) if "-" not in inst_id else inst_id.upper()
 
     def get_order() -> ExchangeOrderResult:
@@ -422,7 +437,9 @@ def cancel_order(
 ) -> ExchangeOrderCancelResponse:
     """Cancel an existing demo venue order. Demo-gated; never places a new order."""
     execution = get_demo_execution_provider(settings)
-    ensure_demo_account_organization(settings, tenant.organization_id)
+    ensure_demo_account_organization(
+        settings, tenant.organization_id, is_guest_sandbox=tenant.is_guest_sandbox
+    )
     normalized_inst = to_blofin_inst_id(inst_id) if "-" not in inst_id else inst_id.upper()
     run_demo_provider_call(
         "order cancel",

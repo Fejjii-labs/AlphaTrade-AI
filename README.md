@@ -42,7 +42,7 @@ The web app has six destinations:
 | **D-line** | Trade a trendline break in the direction of the 4h trend | 1h | 1% | Same stepped ladder; stop beyond the structure, at least 1.5% away |
 | **SFP** (forward test) | Fade a sweep of a swing high or low | 1h | 0.25% | One target; the test switches itself off at −8R or if negative after 50 trades |
 
-Coins: BTC, ETH, ZEC, TAO, HYPE, long and short. The scanner re-checks every strategy about once a minute and confirms setups only on closed candles. Open trades are watched every few seconds, with a backup stop resting on BloFin.
+Coins: BTC, ZEC, ETH, SOL, XRP, long and short. The scanner re-checks every strategy about once a minute and confirms setups only on closed candles. Open trades are watched every few seconds, with a backup stop resting on BloFin.
 
 **Account guards:**
 

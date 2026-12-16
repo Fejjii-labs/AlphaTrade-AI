@@ -1,0 +1,16 @@
+{
+  "id": "runner-legs-bigger",
+  "hypothesis": "A (PREREG_exit_ideas_2026-12-03): Nested legs 15/35/20 with a 30% runner; big moves are rare but large, so a bigger runner keeps more of them than the 15% less banked at TP2 costs.",
+  "stop": {
+    "mode": "runner",
+    "be_after_tp1": false,
+    "families": [
+      "nested"
+    ],
+    "fractions": [
+      0.15,
+      0.35,
+      0.2
+    ]
+  }
+}

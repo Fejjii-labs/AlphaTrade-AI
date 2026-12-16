@@ -1,0 +1,1 @@
+{"id":"filter-opposing-level-1r","hypothesis":"A trade whose first target is blocked by a 4h swing level closer than 1R rarely reaches TP1, so skipping those trades removes losers.","filters":{"min_opposing_level_r":{"tf":"4h","min_r":1.0}}}

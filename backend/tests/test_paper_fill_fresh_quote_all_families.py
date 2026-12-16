@@ -9,6 +9,7 @@ quote. These tests pin the shared fresh read and its fail-closed behaviour.
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -342,6 +343,7 @@ def test_watcher_hands_the_scan_market_source_to_the_demo_loop(
         discussion=SimpleNamespace(candidate=candidate, assessment=None, window=None),  # type: ignore[arg-type]
     )
     runtime = SimpleNamespace(
+        _stop=threading.Event(),
         _canonical_runtime=object(),
         _settings=Settings(_env_file=None),
         _eval_clock=FrozenClock(NOW),

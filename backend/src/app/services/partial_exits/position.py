@@ -39,6 +39,10 @@ class ExitFill:
     quantity: Decimal
     price: Decimal
     occurred_at: datetime
+    # Owner partial close only (a ``stop`` fill with no leg): how it resized the pending
+    # take-profit legs, (leg order, signed change in the leg's size). Stored with the fill
+    # so a rebuild never recomputes it. Empty for every other fill.
+    leg_deltas: tuple[tuple[int, Decimal], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +85,22 @@ class PositionExitState:
     def current_stop(self) -> Decimal:
         return self.stop_moves[-1].new_stop if self.stop_moves else self.initial_stop
 
+    def leg_quantity(self, order: int) -> Decimal:
+        """A target leg's size now: the planned size plus what owner partial closes moved."""
+
+        leg = self.ladder.leg(order)
+        if leg is None:
+            return Decimal("0")
+        return leg.quantity + sum(
+            (delta for fill in self.fills for o, delta in fill.leg_deltas if o == order),
+            Decimal("0"),
+        )
+
+    def leg_open(self, order: int) -> Decimal:
+        """What is still to be taken at a target leg's price."""
+
+        return self.leg_quantity(order) - self.leg_filled(order)
+
     def leg_filled(self, order: int) -> Decimal:
         return sum(
             (
@@ -99,7 +119,10 @@ class PositionExitState:
     @property
     def tp1_confirmed(self) -> bool:
         first = self.ladder.target_legs[0] if self.ladder.target_legs else None
-        return first is not None and self.leg_filled(first.order) == first.quantity
+        if first is None:
+            return False
+        filled = self.leg_filled(first.order)
+        return filled > 0 and filled == self.leg_quantity(first.order)
 
     def tp1_completed_at(self) -> datetime | None:
         """When the fill that completed the first target leg occurred."""
@@ -111,16 +134,12 @@ class PositionExitState:
         for fill in self.fills:
             if fill.kind == "target" and fill.leg_order == first.order:
                 filled += fill.quantity
-                if filled == first.quantity:
+                if filled == self.leg_quantity(first.order):
                     return fill.occurred_at
         return None
 
     def pending_target_legs(self) -> tuple[int, ...]:
-        return tuple(
-            leg.order
-            for leg in self.ladder.target_legs
-            if self.leg_filled(leg.order) < leg.quantity
-        )
+        return tuple(leg.order for leg in self.ladder.target_legs if self.leg_open(leg.order) > 0)
 
     def has_move(self, key: str) -> bool:
         return any(move.key == key for move in self.stop_moves)
@@ -181,10 +200,21 @@ def apply_fill(state: PositionExitState, fill: ExitFill) -> FillOutcome:
         leg = state.ladder.leg(fill.leg_order) if fill.leg_order is not None else None
         if leg is None:
             return FillOutcome(state, "refused", "unknown_leg")
-        if state.leg_filled(leg.order) + fill.quantity > leg.quantity:
+        if fill.leg_deltas:
+            return FillOutcome(state, "refused", "leg_deltas_on_target_fill")
+        if state.leg_filled(leg.order) + fill.quantity > state.leg_quantity(leg.order):
             return FillOutcome(state, "refused", "leg_overfill")
     elif fill.leg_order is not None:
         return FillOutcome(state, "refused", "unknown_leg")
+    elif fill.leg_deltas:
+        if fill.kind != "stop":
+            return FillOutcome(state, "refused", "leg_deltas_on_target_fill")
+        resized = replace(state, fills=(*state.fills, fill))
+        for order, _ in fill.leg_deltas:
+            if state.ladder.leg(order) is None:
+                return FillOutcome(state, "refused", "unknown_leg")
+            if resized.leg_open(order) < 0:
+                return FillOutcome(state, "refused", "leg_resize_below_filled")
     if fill.quantity > state.remaining_quantity:
         return FillOutcome(state, "refused", "position_overfill")
     fills = tuple(sorted((*state.fills, fill), key=_sort_key))

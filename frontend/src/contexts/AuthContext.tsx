@@ -43,6 +43,8 @@ interface AuthContextValue {
     nextPath?: string,
   ) => Promise<void>;
   register: (email: string, password: string, organizationName: string) => Promise<void>;
+  /** "Try the demo": opens a guest sandbox and signs in. No second factor or email step. */
+  startGuestDemo: () => Promise<void>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -172,6 +174,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [applyAuthResponse, mustVerifyEmail, router],
   );
 
+  const startGuestDemo = useCallback(async () => {
+    const response = await api.auth.guestDemo();
+    await applyAuthResponse(response);
+    router.replace("/");
+  }, [applyAuthResponse, router]);
+
   const logout = useCallback(async () => {
     const refreshToken = getRefreshToken();
     const logoutRequest = api.auth.logout(refreshToken ?? undefined);
@@ -204,10 +212,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       login,
       completeTwoFactorLogin,
       register,
+      startGuestDemo,
       logout,
       refreshProfile,
     }),
-    [user, organization, membershipRole, loading, login, completeTwoFactorLogin, register, logout, refreshProfile],
+    [user, organization, membershipRole, loading, login, completeTwoFactorLogin, register, startGuestDemo, logout, refreshProfile],
   );
 
   return <AuthContext.Provider value={value}>

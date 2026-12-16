@@ -8,7 +8,9 @@ import { Input } from "@/components/ui/input";
 import { LinkTabs } from "@/components/ui/link-tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { useAuth } from "@/contexts/AuthContext";
+import { HideForGuest } from "@/components/guest/GuestGate";
 import { useAsyncData } from "@/hooks/useAsyncData";
+import { useGuestSandbox } from "@/hooks/useGuestSandbox";
 import { api } from "@/lib/api";
 import { savedEntries } from "@/lib/api/saved-entries";
 import { onSessionCleared, sessionGeneration } from "@/lib/auth/session-events";
@@ -24,6 +26,7 @@ import {
 
 import { AccountTabs, LiveMirrorStatusLine } from "./AccountPicker";
 import { BloFinFills, BloFinSyncLine } from "./BloFinSyncLine";
+import { RealMoneyAccountCard } from "./RealMoneyAccountCard";
 import { SavedEntryDetail } from "./JournalKnowledgeWorkspace";
 import { JournalReturnLink, journalReturnKey } from "./JournalReturnLink";
 import { JournalTradesTable } from "./JournalTradesTable";
@@ -70,7 +73,10 @@ function TradesContent() {
   // The URL tab wins; otherwise the tab this browser used last (read after mount).
   const [stored, setStored] = useState<AccountView | null>(null);
   useEffect(() => setStored(storedAccountView()), []);
-  const account: AccountView | null = isAccountView(param) ? param : stored;
+  const { isGuest } = useGuestSandbox();
+  const picked: AccountView | null = isAccountView(param) ? param : stored;
+  // A guest never reaches the live mirror, even if this browser last used it as a real user.
+  const account: AccountView | null = isGuest && picked === "real_money" ? "bot" : picked;
   const realMoney = account === "real_money";
 
   const loadTrades = useCallback(async () => {
@@ -129,7 +135,10 @@ function TradesContent() {
 
   return (
     <div className="page-sections" data-testid="trades-screen">
-      <PageHeader title="Trades" actions={account === "demo" ? <NewDemoOrder /> : null} />
+      <PageHeader
+        title="Trades"
+        actions={account === "demo" ? <HideForGuest><NewDemoOrder /></HideForGuest> : null}
+      />
       {savedId ? null : (
         <AccountTabs
           value={account}
@@ -163,7 +172,16 @@ function TradesContent() {
         </>
       ) : (
         <>
-          {realMoney ? <LiveMirrorStatusLine /> : <BloFinSyncLine onSynced={() => void reload()} />}
+          {realMoney ? (
+            <>
+              <LiveMirrorStatusLine />
+              <RealMoneyAccountCard compact />
+            </>
+          ) : (
+            <HideForGuest>
+              <BloFinSyncLine onSynced={() => void reload()} />
+            </HideForGuest>
+          )}
           <Input
             aria-label="Search trades"
             placeholder="Search coin or strategy"
@@ -177,7 +195,7 @@ function TradesContent() {
           ) : (
             <JournalTradesTable trades={visible ?? []} onOpen={remember} />
           )}
-          {realMoney ? null : <BloFinFills />}
+          {realMoney || isGuest ? null : <BloFinFills />}
           {notes?.items.length ? (
             <details className="text-sm" data-testid="saved-notes">
               <summary className="min-h-11 cursor-pointer py-2 text-text-secondary">Notes ({notes.items.length})</summary>

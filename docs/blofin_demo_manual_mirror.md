@@ -383,6 +383,49 @@ itself stays an organization credential.
 The activity `fillPnl` method id stays
 `closed-round-trip-fillpnl-fee-recorded/v1` and is still not published.
 
+## Liquidations
+
+A position is labelled in the journal from what BloFin reports. Two different labels, kept apart:
+
+- **Liquidated**: BloFin says so. `exit_reason` is `liquidation` and the row gets the tag `liquidation`.
+- **Lost full margin**: not liquidated, but the final closing slice's `realizedPnlRatio` (realized P&L
+  as a share of the position's margin) is at or below -1. `exit_reason` is `full_margin_loss` and the
+  row gets the tag `full-margin-loss`. A ratio below -1 means margin had been added and the trade was
+  then closed by a normal order.
+
+What BloFin reports (read-only measurements on the live account; the demo mirror shares this code):
+
+- Orders-history carries `orderCategory` with the values `normal`, `sl`, `tp` and `full_liquidation`.
+  `partial_liquidation` and `adl` may also exist per BloFin's API but were not seen. Orders also carry
+  `cancelSource`, including `cancel_by_liquidation`.
+- Since 1 Sep 2026 there are 13 `full_liquidation` orders. They match 13 of the 21 trades that the
+  earlier ratio-only rule labelled "liquidation".
+- The other 8 of those 21 were closed by normal market or limit orders. They include the four large
+  10 Nov 2026 losses (BEAT, HBAR, NATGAS, RAVE), which lost more than their whole margin (margin had
+  been added) and were then closed by a normal market order. They are "Lost full margin", not liquidated.
+- Positions-history `liquidationPositions` was 0 on every row, so it is not a reliable flag on its own.
+
+Rules. A position is **liquidated** when any order linked to it has `orderCategory`
+`full_liquidation` or `partial_liquidation`, or when `liquidationPositions` is above 0 on any of its
+closing slices. Orders are linked through the mirror's existing order-id linking (`order_ids` on the
+journal row, from the orders-history read). `adl` (auto-deleveraging) is **not** treated as a
+liquidation. A position is **Lost full margin** when it is not liquidated and the ratio rule above
+holds on its **final** closing slice (an earlier partial close with a deep ratio does not count).
+
+Limit: if a position's closing orders were not read in the read window (orders-history is read only
+inside the window), it cannot be called liquidated. Its ratio rule then gives "Lost full margin",
+which is accepted. Rows BloFin no longer returns in positions-history cannot be re-labelled.
+
+Display. Trades → Stats and the Dashboard KPIs, for whichever account is selected, show
+**Liquidations** (count and net P&L), **Lost full margin** (count and net P&L) and
+**Net P&L excl. both**, each only when its count is above 0. Win rate, profit factor and every other
+figure still include these trades. The Trades list shows a "Liquidated" badge and a separate
+"Lost full margin" badge.
+
+The labels are recomputed from BloFin's fields on every read and rewritten on existing rows, so a row
+that stops matching loses its label. In particular a row the earlier ratio-only rule called
+"liquidation" is relabelled `full_margin_loss` when no liquidation order is linked to it.
+
 ## Open questions
 
 - The BCH `sell` example disagrees with sell = short. Rows that fail the

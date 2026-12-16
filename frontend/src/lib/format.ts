@@ -37,6 +37,50 @@ export function formatMoney(value: string | number | null | undefined): string {
   });
 }
 
+const PLAIN_DECIMAL = /^([+-])?(\d+)(?:\.(\d+))?$/;
+
+/** Round a plain decimal string half away from zero, exactly (BigInt, no float). */
+function roundDecimalString(value: string, digits: number): { negative: boolean; whole: string; fraction: string } | null {
+  const match = PLAIN_DECIMAL.exec(value.trim());
+  if (!match) return null;
+  const [, sign, whole, fraction = ""] = match;
+  let units = BigInt(whole + fraction.slice(0, digits).padEnd(digits, "0"));
+  if (fraction.length > digits && Number(fraction[digits]) >= 5) units += BigInt(1);
+  const text = units.toString().padStart(digits + 1, "0");
+  return {
+    negative: sign === "-",
+    whole: text.slice(0, text.length - digits),
+    fraction: text.slice(text.length - digits),
+  };
+}
+
+/**
+ * ``formatMoney`` for a decimal string, without float precision loss: the digit count
+ * is chosen as ``formatMoney`` does, the rounding is exact. Other input falls back.
+ */
+export function formatMoneyExact(value: string | number | null | undefined): string {
+  const numeric = toFiniteNumber(value);
+  if (typeof value !== "string" || numeric === null) return formatMoney(value);
+  const magnitude = Math.abs(numeric);
+  const digits = magnitude > 0 && magnitude < 1
+    ? Math.min(20, Math.max(8, -Math.floor(Math.log10(magnitude)) + 3)) : 2;
+  const rounded = roundDecimalString(value, digits);
+  if (!rounded) return formatMoney(value);
+  const fraction = rounded.fraction.replace(/0+$/, "").padEnd(2, "0");
+  const zero = /^0*$/.test(rounded.whole + rounded.fraction);
+  const whole = rounded.whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${rounded.negative && !zero ? "-" : ""}${whole}.${fraction}`;
+}
+
+/** ``formatMonetary`` for a decimal string, without float precision loss. */
+export function formatMonetaryExact(value: string | number | null | undefined): string {
+  const numeric = toFiniteNumber(value);
+  if (typeof value !== "string" || numeric === null) return formatMonetary(value);
+  const rounded = roundDecimalString(value, 2);
+  if (!rounded) return formatMonetary(value);
+  return `${numeric >= 0 ? "+" : "−"}${rounded.whole}.${rounded.fraction}`;
+}
+
 /**
  * Amount with a unit suffix: "50 USDT", "10,240.5 USDT".
  * At most two decimals with trailing zeros trimmed, so Decimal strings such as

@@ -1,0 +1,12 @@
+{
+  "id": "runner-ext-half",
+  "hypothesis": "C (PREREG_exit_ideas_2026-12-03): half of the Nested runner exits at the 1.618 extension of the impulse, where moves often stall, keeping profit the trail would give back.",
+  "stop": {
+    "mode": "runner",
+    "be_after_tp1": false,
+    "families": [
+      "nested"
+    ],
+    "ext_half": true
+  }
+}

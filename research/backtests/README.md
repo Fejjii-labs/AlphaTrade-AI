@@ -105,3 +105,33 @@ in section 6 of the report.
 | `frozen_variants.json` | The 12 variants fixed before the blind run |
 | `blind_run.py` | Step 3: runs the frozen list once on both periods (refuses if the list is not committed) |
 | `stats.py`, `tables.py` | Summaries and the report's markdown tables |
+
+## Break-even after TP1 check (`be_*.py`)
+
+Plan and results: `docs/strategies/breakeven_check_2026-12-02.md`. Tests four stop rules after entry
+(V0 stop stays, V1 break-even plus fees after TP1, V2 -0.5R after TP1, V3 break-even plus fees at +1R)
+on the live ladders of Nested (1h, 30m, 15m with the 4h trend) and D-line 1h, on the same trades.
+
+| Script | What it does |
+|---|---|
+| `be_signals.py` | Raw detector signals (Nested, D-line) for a symbol, timeframe and date range; no simulation |
+| `be_variants.py` | Builds the live ladder and pre-trade checks per signal, fixes the trade set from V0 at 3 bps, replays V0..V3 at 0/3/5 bps; `--selftest` checks V0/V1 against `bt3y_common.simulate` |
+| `be_analyze.py` | Paired differences with a bootstrap interval, max drawdown, yearly blocks, the pass rule and diagnostics, as markdown |
+
+## Nested fresh check, 2020-2023 (`nfc_*.py`)
+
+Results: `docs/strategies/nested_fresh_check_2026-12-02.md` (plan committed before the run).
+Signals come from `sfp_nested_study.py` as above, on BTC, ETH and ZEC data from 2020-01 to 2023-11.
+
+| Script | What it does |
+|---|---|
+| `nfc_simulate.py` | Replays Nested N2+ signals with the live ladder (`B|0.75|0|5|first`, plus a break-even sensitivity) at 0, 3 and 5 bps slippage; stores the 4h trend per signal |
+| `nfc_analyze.py` | The pre-registered tables: per variant, per year, per coin, pass rule at 3 bps |
+
+## SOL and XRP check (`solxrp_*.py`)
+
+Results: `docs/strategies/sol_xrp_backtest_2026-12-07.md`. Wrappers around the scripts above (none of them edited): `solxrp_signals.py` adds the SOL/XRP tick sizes and runs the detectors (Nested, SFP, D-line 1h); `solxrp_simulate.py` runs `bt3y_simulate.py` with the live exits only; `solxrp_analyze.py` prints per-coin and per-year R tables with the live filters (D-line stop >= 1.5%, Nested N2+, Nested 15m with the 4h trend). Commands are in section 5 of the report.
+
+The same three scripts screened the candidate coins BNB, DOGE, LINK, AVAX, ADA and SUI on 8 Dec (their tick sizes were added to `solxrp_signals.py` and `solxrp_simulate.py`; pass the symbols to `solxrp_analyze.py`). Results: `docs/strategies/new_coins_backtest_2026-12-08.md`.
+
+The second batch (LTC, DOT, NEAR, APT, ARB, INJ, BCH; OP is refused by the bot's symbol check) and a trade anatomy are in `docs/strategies/coins_batch2_and_trade_anatomy_2026-12-08.md`. `coins_rank.py` ranks every coin x strategy row run through these scripts and estimates how many "keep" verdicts luck alone would give. `trade_anatomy.py collect` replays the live exits again (checked identical to the saved replay, which it does not rewrite) and keeps per-trade outcome, MFE/MAE and timing; `trade_anatomy.py report` prints the outcome, fee, excursion, timing, side and year tables.

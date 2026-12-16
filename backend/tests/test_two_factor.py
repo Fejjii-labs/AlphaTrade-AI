@@ -575,6 +575,72 @@ def test_password_reset_revokes_remembered_devices(harness: Harness) -> None:
     assert again.status_code == 200 and again.json()["two_factor_required"] is True
 
 
+def test_password_reset_voids_other_open_access_tokens(harness: Harness) -> None:
+    """L-5: an access token issued before a reset stops working at once, not after 15 minutes."""
+    import time
+
+    email = "reset-tokens@example.com"
+    old_access = _register(harness, email)["tokens"]["access_token"]
+    assert harness.client.get("/auth/me", headers=_bearer(old_access)).status_code == 200
+
+    raw = "reset-token-for-access-void-test-0001"
+    with harness.sessions() as session:
+        user_id = session.scalars(select(Membership.user_id)).first()
+        session.add(
+            PasswordResetToken(
+                user_id=user_id,
+                token_hash=hash_account_token(raw),
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
+        session.commit()
+    time.sleep(1.1)  # JWT ``iat`` has one-second resolution
+    new_password = "brand-new-password-2"
+    # The confirm call carries NO bearer token, so only the per-user cutoff can void it.
+    reset = harness.client.post(
+        "/auth/password-reset/confirm", json={"token": raw, "new_password": new_password}
+    )
+    assert reset.status_code == 200, reset.text
+    assert harness.client.get("/auth/me", headers=_bearer(old_access)).status_code == 401
+
+    fresh = harness.client.post("/auth/login", json={"email": email, "password": new_password})
+    assert fresh.status_code == 200, fresh.text
+    fresh_access = fresh.json()["tokens"]["access_token"]
+    assert harness.client.get("/auth/me", headers=_bearer(fresh_access)).status_code == 200
+
+
+def test_owner_with_password_and_two_factor_signs_in_from_a_new_ip_during_an_attack(
+    harness: Harness,
+) -> None:
+    """M-5: failed logins from the attacker's IP must not block the real owner's login."""
+    email = "owner-attacked@example.com"
+    _, secret, _ = _enable(harness, email)
+    state = harness.client.app.state  # type: ignore[attr-defined]
+    state.settings = state.settings.model_copy(
+        update={"trusted_proxy_hops": 1, "auth_login_email_failure_limit": 3}
+    )
+
+    def attempt(password: str, ip: str) -> Response:
+        return harness.client.post(
+            "/auth/login",
+            json={"email": email, "password": password},
+            headers={"X-Forwarded-For": ip},
+        )
+
+    for _ in range(3):
+        assert attempt("wrong-password-1", "198.51.100.1").status_code == 401
+    assert attempt(PASSWORD, "198.51.100.1").status_code == 429  # attacker pair is locked
+
+    # The owner, from a different IP, still gets the 2FA challenge and completes it.
+    challenge = attempt(PASSWORD, "192.0.2.50")
+    assert challenge.status_code == 200, challenge.text
+    assert challenge.json()["two_factor_required"] is True
+    done = _second_step(harness, challenge.json()["pending_token"], code=harness.code(secret))
+    assert done.status_code == 200, done.text
+    access = done.json()["tokens"]["access_token"]
+    assert harness.client.get("/auth/me", headers=_bearer(access)).status_code == 200
+
+
 def test_pending_token_is_single_use_without_the_denylist(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:

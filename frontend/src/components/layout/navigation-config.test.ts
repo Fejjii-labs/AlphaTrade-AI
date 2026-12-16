@@ -20,11 +20,12 @@ import {
 } from "@/lib/navigation/phase-b-redirects";
 
 describe("Trader primary navigation", () => {
-  it("exposes the five pages in sidebar order, with Settings apart", () => {
+  it("exposes the six pages in sidebar order, with Settings apart", () => {
     expect(PRIMARY_DESTINATIONS.map((d) => [d.id, d.label, d.href])).toEqual([
       ["dashboard", "Dashboard", "/"],
       ["journal", "Trades", "/journal"],
       ["strategies", "Strategies", "/strategies"],
+      ["research", "Research", "/research"],
       ["autonomous", "Bot", "/autonomous"],
       ["agent", "Agent", "/agent"],
     ]);
@@ -35,9 +36,9 @@ describe("Trader primary navigation", () => {
     ]);
   });
 
-  it("puts four destinations on the phone bar and Agent and Settings behind More", () => {
+  it("puts four destinations on the phone bar and Research, Agent and Settings behind More", () => {
     expect(MOBILE_BOTTOM_DESTINATION_IDS).toEqual(["dashboard", "journal", "strategies", "autonomous"]);
-    expect(MOBILE_MORE_DESTINATION_IDS).toEqual(["agent", "settings"]);
+    expect(MOBILE_MORE_DESTINATION_IDS).toEqual(["research", "agent", "settings"]);
     expect(
       [...MOBILE_BOTTOM_DESTINATION_IDS, ...MOBILE_MORE_DESTINATION_IDS].sort(),
     ).toEqual(ALL_DESTINATIONS.map((d) => d.id).sort());
@@ -51,6 +52,7 @@ describe("Trader primary navigation", () => {
     ["/strategies", "strategies"],
     ["/strategies/detections", "strategies"],
     ["/strategies/setups/setup-1", "strategies"],
+    ["/research", "research"],
     ["/journal", "journal"],
     ["/agent", "agent"],
     ["/agent/history", "agent"],

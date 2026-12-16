@@ -3,11 +3,13 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { NativeActivity } from "@/components/activity/NativeActivity";
+import { HideForGuest } from "@/components/guest/GuestGate";
 import { useAuth } from "@/contexts/AuthContext";
+import { useTradingLimits } from "@/hooks/useTradingLimits";
+import { useGuestSandbox } from "@/hooks/useGuestSandbox";
 import { useResolvedTimezone } from "@/hooks/useResolvedTimezone";
 import { onSessionCleared, sessionGeneration } from "@/lib/auth/session-events";
 
-import { AttentionBadge } from "./AttentionCard";
 import { DailyStatusStrip, type KillSwitchDisplay } from "./DailyStatusStrip";
 import { BloFinDemoAccountCard } from "./BloFinDemoAccountCard";
 import { AccountTabs, LiveMirrorStatusLine, RealMoneyBadge } from "@/components/journal/AccountPicker";
@@ -16,6 +18,7 @@ import {
   rememberAccountView,
   storedAccountView,
 } from "@/lib/journal-account";
+import { RealMoneyAccountCard } from "@/components/journal/RealMoneyAccountCard";
 import { PerformanceDashboard } from "./performance/PerformanceDashboard";
 import {
   DEFAULT_SCOPE,
@@ -98,9 +101,12 @@ export function TraderDashboardView({
   killSwitch?: KillSwitchDisplay;
 }) {
   const { user, organization } = useAuth();
+  const { isGuest } = useGuestSandbox();
   const [session, setSession] = useState(sessionGeneration);
   useEffect(() => onSessionCleared(() => setSession(sessionGeneration())), []);
   const accountContext = JSON.stringify([organization?.id, user?.id, session]);
+  // Strip figures: percent of live demo equity (sample data in a guest demo).
+  const limits = useTradingLimits([accountContext, demoRefreshKey]);
   const zone = useResolvedTimezone();
   const dayZone = zone.ready ? zone.timezone : null;
   const [ownVenue, setOwnVenue] = useState<DashboardVenue>(DEFAULT_SCOPE);
@@ -110,7 +116,11 @@ export function TraderDashboardView({
   // bot's); Real money is the read-only mirror of my live trades. "Other → Paper simulator"
   // keeps the internal simulator view (venue "paper"); the tab is then null.
   const [tab, setTab] = useState<AccountView | null>(DEFAULT_TAB);
-  useEffect(() => setTab(storedAccountView()), []);
+  // A demo has no live-money mirror: a Real money tab left over in this browser falls back to Bot.
+  useEffect(() => {
+    const stored = storedAccountView();
+    setTab(isGuest && stored === "real_money" ? DEFAULT_TAB : stored);
+  }, [isGuest]);
   const chooseTab = (next: AccountView) => {
     rememberAccountView(next);
     setTab(next);
@@ -190,13 +200,14 @@ export function TraderDashboardView({
       ) : null}
 
       <DailyStatusStrip
+        limits={{ loading: limits.loading, data: limits.data }}
         summary={data.summary}
         killSwitch={killSwitch}
-        alerts={<AttentionBadge key={`attention-${accountContext}`} />}
       />
 
       <div className="flex flex-wrap items-center gap-3" data-testid="dashboard-venue-control">
         <AccountTabs value={simulator ? null : tab} onChange={chooseTab} />
+        <HideForGuest>
         <label className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
           Other
           <select
@@ -212,6 +223,7 @@ export function TraderDashboardView({
             <option value="paper">Paper simulator</option>
           </select>
         </label>
+        </HideForGuest>
       </div>
       {realMoney ? (
         <section aria-label="Real money" className="page-sections" data-testid="dashboard-real-money">
@@ -220,6 +232,7 @@ export function TraderDashboardView({
             Hand trades on your live BloFin account, mirrored read-only. Separate from the bot and demo.
           </p>
           <LiveMirrorStatusLine />
+          <RealMoneyAccountCard />
           <PerformanceDashboard
             key={`performance-real-${accountContext}`}
             refreshKey={demoRefreshKey}
@@ -245,7 +258,7 @@ export function TraderDashboardView({
           No account for {SCOPE_LABELS[venue]}
         </p>
       ) : null}
-      {demo && user && organization ? (
+      {demo && user && organization && !isGuest ? (
         <div key={accountContext} className="page-sections">
           <BloFinDemoAccountCard refreshKey={demoRefreshKey} />
           <NativeActivity compact refreshKey={demoRefreshKey} />

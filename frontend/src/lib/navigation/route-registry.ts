@@ -27,6 +27,7 @@ export const ROUTE_REGISTRY: readonly RegisteredRoute[] = [
   { path: "/agent", kind: "primary", label: "Agent" },
   { path: "/journal", kind: "primary", label: "Trades" },
   { path: "/strategies", kind: "primary", label: "Strategies" },
+  { path: "/research", kind: "primary", label: "Research" },
   { path: "/settings", kind: "primary", label: "Settings" },
   { path: "/autonomous", kind: "primary", label: "Bot" },
 

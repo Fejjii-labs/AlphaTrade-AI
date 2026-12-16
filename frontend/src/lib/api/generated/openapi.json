@@ -2705,6 +2705,202 @@
         "title": "AnalyticsDateRange",
         "type": "object"
       },
+      "ApplyRequest": {
+        "description": "The owner asked for this passed idea to be prepared as a change to the bot. A record\nonly: nothing goes live until the owner confirms the prepared change.",
+        "properties": {
+          "confirmed_sha256": {
+            "title": "Confirmed Sha256",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "idea_id": {
+            "format": "uuid",
+            "title": "Idea Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "result": {
+            "$ref": "#/components/schemas/ApplyResult"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "done",
+              "declined"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "idea_id",
+          "status",
+          "confirmed_sha256",
+          "result",
+          "note",
+          "created_at",
+          "resolved_at"
+        ],
+        "title": "ApplyRequest",
+        "type": "object"
+      },
+      "ApplyRequestCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Confirmed Sha256",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "result": {
+            "$ref": "#/components/schemas/ApplyResult"
+          }
+        },
+        "required": [
+          "confirmed_sha256",
+          "result"
+        ],
+        "title": "ApplyRequestCreate",
+        "type": "object"
+      },
+      "ApplyRequestResolve": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "done",
+              "declined"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ApplyRequestResolve",
+        "type": "object"
+      },
+      "ApplyResult": {
+        "additionalProperties": false,
+        "description": "The lab result an apply request is based on (a passing row of ``research-lab.json``).\n\nThe API cannot read the lab export, so the page sends it; the apply-request export checks\nit against the export when given one (``result_check``).",
+        "properties": {
+          "ci_high": {
+            "title": "Ci High",
+            "type": "number"
+          },
+          "ci_low": {
+            "title": "Ci Low",
+            "type": "number"
+          },
+          "diff": {
+            "title": "Diff",
+            "type": "number"
+          },
+          "fingerprint": {
+            "default": "",
+            "maxLength": 40,
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "losers_fixed": {
+            "minimum": 0.0,
+            "title": "Losers Fixed",
+            "type": "integer"
+          },
+          "periods_better": {
+            "minimum": 0.0,
+            "title": "Periods Better",
+            "type": "integer"
+          },
+          "periods_total": {
+            "minimum": 0.0,
+            "title": "Periods Total",
+            "type": "integer"
+          },
+          "run_key": {
+            "pattern": "^[0-9]{1,6}:[A-Za-z0-9_.-]{1,80}:(dev|holdout)$",
+            "title": "Run Key",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "passed_dev",
+              "passed_holdout"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "timestamp": {
+            "maxLength": 40,
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "winners_broken": {
+            "minimum": 0.0,
+            "title": "Winners Broken",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_key",
+          "status",
+          "timestamp",
+          "diff",
+          "ci_low",
+          "ci_high",
+          "losers_fixed",
+          "winners_broken",
+          "periods_better",
+          "periods_total"
+        ],
+        "title": "ApplyResult",
+        "type": "object"
+      },
       "ApprovalAction": {
         "enum": [
           "approve",
@@ -4035,6 +4231,15 @@
           "execution_account_registered",
           "manual_demo_cancel_requested",
           "demo_lifecycle_reconciled",
+          "demo_close_requested",
+          "demo_close_sent",
+          "demo_close_send_failed",
+          "demo_close_targets_cancelled",
+          "demo_close_refused",
+          "demo_close_stuck",
+          "demo_stop_move_requested",
+          "demo_close_at_requested",
+          "demo_partial_close_requested",
           "paper_order_rejected",
           "exchange_demo_order_created",
           "exchange_demo_order_failed",
@@ -4130,6 +4335,7 @@
           "backtest_run_failed",
           "backtest_run_verified",
           "backtest_journaled",
+          "watchlist_updated",
           "proposal_created",
           "position_update",
           "journal_entry",
@@ -4137,7 +4343,8 @@
           "risk_policy_proposed",
           "risk_policy_applied",
           "risk_policy_apply_refused",
-          "risk_policy_consecutive_reset"
+          "risk_policy_consecutive_reset",
+          "fresh_start_purge_override"
         ],
         "title": "AuditEventType",
         "type": "string"
@@ -4452,6 +4659,10 @@
             },
             "title": "Excluded Sources",
             "type": "array"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/JournalDashboardScope",
+            "default": "demo"
           },
           "strategies": {
             "items": {
@@ -10598,6 +10809,34 @@
         "title": "DashboardDemoAccount",
         "type": "object"
       },
+      "DashboardOpenPositions": {
+        "additionalProperties": false,
+        "properties": {
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OpenPosition"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "sample": {
+            "default": false,
+            "description": "True in a guest demo: sample positions, sample prices.",
+            "title": "Sample",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "generated_at"
+        ],
+        "title": "DashboardOpenPositions",
+        "type": "object"
+      },
       "DashboardSafetyStatus": {
         "additionalProperties": false,
         "properties": {
@@ -10791,6 +11030,863 @@
           }
         },
         "title": "DataQualityFacts",
+        "type": "object"
+      },
+      "DayReviewCandle": {
+        "properties": {
+          "close": {
+            "title": "Close",
+            "type": "number"
+          },
+          "high": {
+            "title": "High",
+            "type": "number"
+          },
+          "low": {
+            "title": "Low",
+            "type": "number"
+          },
+          "open": {
+            "title": "Open",
+            "type": "number"
+          },
+          "time": {
+            "description": "Candle open, UTC epoch seconds",
+            "title": "Time",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "open",
+          "high",
+          "low",
+          "close"
+        ],
+        "title": "DayReviewCandle",
+        "type": "object"
+      },
+      "DayReviewCandles": {
+        "properties": {
+          "candles": {
+            "items": {
+              "$ref": "#/components/schemas/DayReviewCandle"
+            },
+            "title": "Candles",
+            "type": "array"
+          },
+          "sample": {
+            "title": "Sample",
+            "type": "boolean"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframe": {
+            "enum": [
+              "5m",
+              "15m",
+              "30m",
+              "1h",
+              "4h",
+              "1d"
+            ],
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "timeframe",
+          "source",
+          "sample",
+          "candles"
+        ],
+        "title": "DayReviewCandles",
+        "type": "object"
+      },
+      "DayReviewFeedback": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "good_call",
+              "bot_wrong"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict",
+          "updated_at"
+        ],
+        "title": "DayReviewFeedback",
+        "type": "object"
+      },
+      "DayReviewFeedbackWrite": {
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 280,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "verdict": {
+            "enum": [
+              "good_call",
+              "bot_wrong"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "verdict"
+        ],
+        "title": "DayReviewFeedbackWrite",
+        "type": "object"
+      },
+      "DayReviewGate": {
+        "properties": {
+          "gate": {
+            "title": "Gate",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "refused": {
+            "title": "Refused",
+            "type": "integer"
+          },
+          "setup_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Setup Keys",
+            "type": "array"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "integer"
+          },
+          "total_r": {
+            "title": "Total R",
+            "type": "number"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "gate",
+          "label",
+          "refused",
+          "simulated",
+          "wins",
+          "losses",
+          "open",
+          "total_r",
+          "setup_keys"
+        ],
+        "title": "DayReviewGate",
+        "type": "object"
+      },
+      "DayReviewLadder": {
+        "description": "The live ladder switches the simulation used (read from settings when computed).",
+        "properties": {
+          "breakeven": {
+            "title": "Breakeven",
+            "type": "boolean"
+          },
+          "ladder_families": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ladder Families",
+            "type": "array"
+          },
+          "nested_targets": {
+            "title": "Nested Targets",
+            "type": "string"
+          },
+          "runner_lookback_bars": {
+            "title": "Runner Lookback Bars",
+            "type": "integer"
+          },
+          "tp1_r": {
+            "title": "Tp1 R",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ladder_families",
+          "tp1_r",
+          "nested_targets",
+          "breakeven",
+          "runner_lookback_bars"
+        ],
+        "title": "DayReviewLadder",
+        "type": "object"
+      },
+      "DayReviewMarker": {
+        "properties": {
+          "kind": {
+            "description": "pattern_start | impulse | pullback | confirmation",
+            "title": "Kind",
+            "type": "string"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "time": {
+            "format": "date-time",
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "time"
+        ],
+        "title": "DayReviewMarker",
+        "type": "object"
+      },
+      "DayReviewPlan": {
+        "properties": {
+          "confirmed_at": {
+            "format": "date-time",
+            "title": "Confirmed At",
+            "type": "string"
+          },
+          "entry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Detector entry; the simulation fills at market",
+            "title": "Entry"
+          },
+          "stop": {
+            "title": "Stop",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "confirmed_at",
+          "entry",
+          "stop",
+          "targets"
+        ],
+        "title": "DayReviewPlan",
+        "type": "object"
+      },
+      "DayReviewReal": {
+        "properties": {
+          "r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Journal R after fees; null while open or unknown",
+            "title": "R"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "closed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "r"
+        ],
+        "title": "DayReviewReal",
+        "type": "object"
+      },
+      "DayReviewResponse": {
+        "description": "One UTC day. ``available`` is false until the worker has computed it; ``sample`` is\ntrue for a guest demo sandbox (synthetic data, never real).",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "candle_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candle Source"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "final": {
+            "title": "Final",
+            "type": "boolean"
+          },
+          "ladder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DayReviewLadder"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sample": {
+            "title": "Sample",
+            "type": "boolean"
+          },
+          "setups": {
+            "items": {
+              "$ref": "#/components/schemas/DayReviewSetup"
+            },
+            "title": "Setups",
+            "type": "array"
+          },
+          "sim_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sim Version"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DayReviewSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "what_if": {
+            "items": {
+              "$ref": "#/components/schemas/DayReviewGate"
+            },
+            "title": "What If",
+            "type": "array"
+          }
+        },
+        "required": [
+          "available",
+          "sample",
+          "day",
+          "computed_at",
+          "final",
+          "sim_version",
+          "candle_source",
+          "ladder",
+          "summary",
+          "setups",
+          "what_if"
+        ],
+        "title": "DayReviewResponse",
+        "type": "object"
+      },
+      "DayReviewSetup": {
+        "properties": {
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "family": {
+            "enum": [
+              "nested",
+              "sfp",
+              "d_line"
+            ],
+            "title": "Family",
+            "type": "string"
+          },
+          "feedback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DayReviewFeedback"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gate"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "markers": {
+            "items": {
+              "$ref": "#/components/schemas/DayReviewMarker"
+            },
+            "title": "Markers",
+            "type": "array"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "traded",
+              "turned_down",
+              "never_confirmed"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DayReviewPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reached_final_check": {
+            "title": "Reached Final Check",
+            "type": "boolean"
+          },
+          "real": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DayReviewReal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DayReviewSim"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "skip_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded reason code; the app shows plain words",
+            "title": "Skip Reason"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "symbol",
+          "timeframe",
+          "direction",
+          "family",
+          "stage",
+          "observed_at",
+          "state",
+          "outcome",
+          "reached_final_check",
+          "skip_reason",
+          "gate",
+          "duplicates",
+          "plan",
+          "markers",
+          "real",
+          "sim"
+        ],
+        "title": "DayReviewSetup",
+        "type": "object"
+      },
+      "DayReviewSim": {
+        "properties": {
+          "entry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry"
+          },
+          "entry_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Time"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/DayReviewSimEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "exit_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Time"
+          },
+          "ladder_rule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ladder Rule"
+          },
+          "last_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Price"
+          },
+          "r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "R"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "runner_fraction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runner Fraction"
+          },
+          "status": {
+            "enum": [
+              "closed",
+              "open",
+              "not_simulated"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/DayReviewTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "DayReviewSim",
+        "type": "object"
+      },
+      "DayReviewSimEvent": {
+        "properties": {
+          "fraction": {
+            "title": "Fraction",
+            "type": "string"
+          },
+          "kind": {
+            "description": "entry | tp1 | tp2 | tp3 | stop | breakeven | trail | open",
+            "title": "Kind",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          },
+          "time": {
+            "format": "date-time",
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "time",
+          "price",
+          "fraction"
+        ],
+        "title": "DayReviewSimEvent",
+        "type": "object"
+      },
+      "DayReviewSummary": {
+        "properties": {
+          "all_eligible_open": {
+            "title": "All Eligible Open",
+            "type": "integer"
+          },
+          "all_eligible_r": {
+            "description": "Simulated R of every setup that reached the final check",
+            "title": "All Eligible R",
+            "type": "number"
+          },
+          "all_eligible_simulated": {
+            "title": "All Eligible Simulated",
+            "type": "integer"
+          },
+          "coins": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Coins",
+            "type": "array"
+          },
+          "never_confirmed": {
+            "title": "Never Confirmed",
+            "type": "integer"
+          },
+          "reached_final_check": {
+            "title": "Reached Final Check",
+            "type": "integer"
+          },
+          "setup_row_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many setup records the review reads at most",
+            "title": "Setup Row Limit"
+          },
+          "setups": {
+            "title": "Setups",
+            "type": "integer"
+          },
+          "traded": {
+            "title": "Traded",
+            "type": "integer"
+          },
+          "truncated": {
+            "default": false,
+            "description": "The day held more setup records than the review reads; only the earliest ones are shown (and counted here)",
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "turned_down": {
+            "title": "Turned Down",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "setups",
+          "reached_final_check",
+          "traded",
+          "turned_down",
+          "never_confirmed",
+          "all_eligible_simulated",
+          "all_eligible_r",
+          "all_eligible_open",
+          "coins"
+        ],
+        "title": "DayReviewSummary",
+        "type": "object"
+      },
+      "DayReviewTarget": {
+        "properties": {
+          "fraction": {
+            "title": "Fraction",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "price",
+          "fraction"
+        ],
+        "title": "DayReviewTarget",
         "type": "object"
       },
       "DecisionActor": {
@@ -11464,6 +12560,109 @@
           "margin_mode"
         ],
         "title": "DemoBotRiskSettings",
+        "type": "object"
+      },
+      "DemoCloseTrade": {
+        "additionalProperties": false,
+        "description": "One open bot demo ladder trade and the state of the owner's close request.",
+        "properties": {
+          "close_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a request was refused, e.g. 'unexplained_order'.",
+            "title": "Close Reason"
+          },
+          "close_status": {
+            "description": "none: no request; requested: waiting for the next bot cycle; sent: the bot's own closing order is on BloFin; refused: the bot could not close it (see reason).",
+            "enum": [
+              "none",
+              "requested",
+              "sent",
+              "refused"
+            ],
+            "title": "Close Status",
+            "type": "string"
+          },
+          "command_id": {
+            "format": "uuid",
+            "title": "Command Id",
+            "type": "string"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "entry_price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Price"
+          },
+          "entry_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Time"
+          },
+          "journal_trade_id": {
+            "format": "uuid",
+            "title": "Journal Trade Id",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "journal_trade_id",
+          "symbol",
+          "direction",
+          "close_status"
+        ],
+        "title": "DemoCloseTrade",
+        "type": "object"
+      },
+      "DemoCloseTradesView": {
+        "additionalProperties": false,
+        "description": "Open bot demo ladder trades the owner can close now.",
+        "properties": {
+          "enabled": {
+            "description": "False when demo partial exits are off: the bot cannot close a trade.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DemoCloseTrade"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "DemoCloseTradesView",
         "type": "object"
       },
       "DemoLeverageOverride": {
@@ -18169,6 +19368,30 @@
         "title": "GroupBreakdownSchema",
         "type": "object"
       },
+      "GuestDemoStatus": {
+        "description": "Public: whether the login page may offer \"Try the demo\", and what a sandbox allows.",
+        "properties": {
+          "daily_message_limit": {
+            "title": "Daily Message Limit",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "ttl_hours": {
+            "title": "Ttl Hours",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "ttl_hours",
+          "daily_message_limit"
+        ],
+        "title": "GuestDemoStatus",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -19300,6 +20523,626 @@
         "title": "HumanVsSystemEvaluationFacts",
         "type": "object"
       },
+      "Idea": {
+        "properties": {
+          "apply_requests": {
+            "description": "Requests to apply it to the bot, newest first",
+            "items": {
+              "$ref": "#/components/schemas/ApplyRequest"
+            },
+            "title": "Apply Requests",
+            "type": "array"
+          },
+          "coins": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Coins",
+            "type": "array"
+          },
+          "comments": {
+            "items": {
+              "$ref": "#/components/schemas/IdeaComment"
+            },
+            "title": "Comments",
+            "type": "array"
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "confirmed_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed Sha256"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "draft_error": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unavailable",
+                  "daily_limit",
+                  "interrupted",
+                  "discarded"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the last model draft did not land: unavailable (the model could not draft it), daily_limit (the daily cap of drafts was reached), interrupted (it never finished), discarded (the idea changed while it was being written)",
+            "title": "Draft Error"
+          },
+          "draft_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Model"
+          },
+          "draft_prompt_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Prompt Id"
+          },
+          "draft_prompt_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Prompt Version"
+          },
+          "drafted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drafted At"
+          },
+          "drafting": {
+            "description": "A model draft is being written (refresh to see it)",
+            "title": "Drafting",
+            "type": "boolean"
+          },
+          "examples": {
+            "items": {
+              "$ref": "#/components/schemas/IdeaExample"
+            },
+            "title": "Examples",
+            "type": "array"
+          },
+          "exported_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the nightly export first handed it to the lab; no withdraw after that",
+            "title": "Exported At"
+          },
+          "family": {
+            "enum": [
+              "nested",
+              "dline",
+              "sfp",
+              "all"
+            ],
+            "title": "Family",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "needs_writing": {
+            "description": "A draft whose precise rule is not written yet",
+            "title": "Needs Writing",
+            "type": "boolean"
+          },
+          "revision": {
+            "default": 1,
+            "description": "Bumped by every change; confirm must send the one it saw",
+            "title": "Revision",
+            "type": "integer"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IdeaRule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rule_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "model",
+                  "owner"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Source"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "confirmed",
+              "withdrawn"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "timeframe": {
+            "anyOf": [
+              {
+                "enum": [
+                  "15m",
+                  "30m",
+                  "1h",
+                  "4h"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeframe"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "withdrawn_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withdrawn At"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "family",
+          "coins",
+          "timeframe",
+          "examples",
+          "status",
+          "rule",
+          "rule_source",
+          "needs_writing",
+          "drafting",
+          "draft_error",
+          "draft_prompt_id",
+          "draft_prompt_version",
+          "draft_model",
+          "drafted_at",
+          "created_at",
+          "updated_at",
+          "confirmed_at",
+          "confirmed_sha256",
+          "withdrawn_at",
+          "comments"
+        ],
+        "title": "Idea",
+        "type": "object"
+      },
+      "IdeaComment": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "created_at"
+        ],
+        "title": "IdeaComment",
+        "type": "object"
+      },
+      "IdeaCommentCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "IdeaCommentCreate",
+        "type": "object"
+      },
+      "IdeaConfirm": {
+        "additionalProperties": false,
+        "description": "The revision the owner saw. Confirm is refused (409) if the idea changed since then.",
+        "properties": {
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "IdeaConfirm",
+        "type": "object"
+      },
+      "IdeaCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "coins": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Coins",
+            "type": "array"
+          },
+          "examples": {
+            "items": {
+              "$ref": "#/components/schemas/IdeaExample"
+            },
+            "maxItems": 5,
+            "title": "Examples",
+            "type": "array"
+          },
+          "family": {
+            "default": "all",
+            "enum": [
+              "nested",
+              "dline",
+              "sfp",
+              "all"
+            ],
+            "title": "Family",
+            "type": "string"
+          },
+          "text": {
+            "description": "What should change, in plain words",
+            "maxLength": 1000,
+            "minLength": 3,
+            "title": "Text",
+            "type": "string"
+          },
+          "timeframe": {
+            "anyOf": [
+              {
+                "enum": [
+                  "15m",
+                  "30m",
+                  "1h",
+                  "4h"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeframe"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "IdeaCreate",
+        "type": "object"
+      },
+      "IdeaExample": {
+        "additionalProperties": false,
+        "description": "A Day review setup the owner points to as an example of the idea.",
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "family": {
+            "enum": [
+              "nested",
+              "dline",
+              "sfp"
+            ],
+            "title": "Family",
+            "type": "string"
+          },
+          "setup_key": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Setup Key",
+            "type": "string"
+          },
+          "symbol": {
+            "pattern": "^[A-Z0-9]{2,30}$",
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframe": {
+            "pattern": "^[0-9]{1,3}[mhd]$",
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "setup_key",
+          "symbol",
+          "timeframe",
+          "family",
+          "description"
+        ],
+        "title": "IdeaExample",
+        "type": "object"
+      },
+      "IdeaRule": {
+        "additionalProperties": false,
+        "description": "The precise, testable version: one change with fixed numbers.",
+        "properties": {
+          "applies_to": {
+            "description": "Which trades the change applies to",
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Applies To",
+            "type": "string"
+          },
+          "change": {
+            "description": "The one change, with fixed numbers",
+            "maxLength": 600,
+            "minLength": 10,
+            "title": "Change",
+            "type": "string"
+          },
+          "compared_with": {
+            "description": "What it is compared against",
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Compared With",
+            "type": "string"
+          },
+          "lab_fit": {
+            "description": "expressible: the lab's candidate fields can express it as written; needs_extension: the lab needs a small harness extension first",
+            "enum": [
+              "expressible",
+              "needs_extension"
+            ],
+            "title": "Lab Fit",
+            "type": "string"
+          },
+          "lab_note": {
+            "description": "How the lab expresses it, or what extension it needs",
+            "maxLength": 400,
+            "minLength": 3,
+            "title": "Lab Note",
+            "type": "string"
+          },
+          "title": {
+            "description": "A short name for the idea",
+            "maxLength": 80,
+            "minLength": 3,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "change",
+          "applies_to",
+          "compared_with",
+          "lab_fit",
+          "lab_note"
+        ],
+        "title": "IdeaRule",
+        "type": "object"
+      },
+      "IdeaUpdate": {
+        "additionalProperties": false,
+        "description": "Edit a draft. Omitted fields stay as they are; ``timeframe: null`` clears it.",
+        "properties": {
+          "coins": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coins"
+          },
+          "examples": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/IdeaExample"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Examples"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "enum": [
+                  "nested",
+                  "dline",
+                  "sfp",
+                  "all"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IdeaRule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "timeframe": {
+            "anyOf": [
+              {
+                "enum": [
+                  "15m",
+                  "30m",
+                  "1h",
+                  "4h"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeframe"
+          }
+        },
+        "title": "IdeaUpdate",
+        "type": "object"
+      },
+      "IdeasResponse": {
+        "properties": {
+          "ideas": {
+            "items": {
+              "$ref": "#/components/schemas/Idea"
+            },
+            "title": "Ideas",
+            "type": "array"
+          },
+          "nightly_limit": {
+            "description": "At most this many confirmed ideas are tested a night",
+            "title": "Nightly Limit",
+            "type": "integer"
+          },
+          "sample": {
+            "description": "True for a guest demo sandbox: made-up sample ideas",
+            "title": "Sample",
+            "type": "boolean"
+          },
+          "watchlist": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Watchlist",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sample",
+          "nightly_limit",
+          "watchlist",
+          "ideas"
+        ],
+        "title": "IdeasResponse",
+        "type": "object"
+      },
       "IndexingObservation": {
         "additionalProperties": false,
         "properties": {
@@ -20317,6 +22160,13 @@
             "title": "Trade Count",
             "type": "integer"
           },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/JournalDashboardDayTrade"
+            },
+            "title": "Trades",
+            "type": "array"
+          },
           "win_rate": {
             "anyOf": [
               {
@@ -20341,6 +22191,88 @@
           "breakeven"
         ],
         "title": "JournalDashboardDay",
+        "type": "object"
+      },
+      "JournalDashboardDayTrade": {
+        "additionalProperties": false,
+        "description": "One closed trade on a calendar day, for the day's hover list.",
+        "properties": {
+          "coin": {
+            "title": "Coin",
+            "type": "string"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "exit_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Reason"
+          },
+          "net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
+          },
+          "r_multiple": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "R Multiple"
+          },
+          "result": {
+            "title": "Result",
+            "type": "string"
+          },
+          "strategy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "trade_id": {
+            "format": "uuid",
+            "title": "Trade Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_id",
+          "coin",
+          "direction",
+          "timeframe",
+          "result"
+        ],
+        "title": "JournalDashboardDayTrade",
         "type": "object"
       },
       "JournalDashboardFilters": {
@@ -20626,6 +22558,23 @@
             ],
             "title": "Expectancy"
           },
+          "full_margin_loss_count": {
+            "default": 0,
+            "title": "Full Margin Loss Count",
+            "type": "integer"
+          },
+          "full_margin_loss_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Margin Loss Net Pnl"
+          },
           "gross_loss": {
             "anyOf": [
               {
@@ -20650,6 +22599,23 @@
             ],
             "title": "Gross Profit"
           },
+          "liquidation_count": {
+            "default": 0,
+            "title": "Liquidation Count",
+            "type": "integer"
+          },
+          "liquidation_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Liquidation Net Pnl"
+          },
           "losses": {
             "default": 0,
             "title": "Losses",
@@ -20666,6 +22632,18 @@
               }
             ],
             "title": "Net Pnl"
+          },
+          "net_pnl_excluding_liquidations": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl Excluding Liquidations"
           },
           "pnl_pending_count": {
             "default": 0,
@@ -22660,6 +24638,16 @@
               }
             ]
           },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JournalDashboardScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "setup_id": {
             "anyOf": [
               {
@@ -23968,6 +25956,18 @@
             ],
             "title": "Quantity"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "'owner_close' or 'owner_partial' for a fill the owner asked for.",
+            "title": "Reason"
+          },
           "stop_reason": {
             "anyOf": [
               {
@@ -25178,6 +27178,23 @@
             ],
             "title": "Fees Total"
           },
+          "full_margin_loss_count": {
+            "default": 0,
+            "title": "Full Margin Loss Count",
+            "type": "integer"
+          },
+          "full_margin_loss_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Margin Loss Net Pnl"
+          },
           "funding_total": {
             "anyOf": [
               {
@@ -25202,6 +27219,23 @@
             ],
             "title": "Gross Pnl Total"
           },
+          "liquidation_count": {
+            "default": 0,
+            "title": "Liquidation Count",
+            "type": "integer"
+          },
+          "liquidation_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Liquidation Net Pnl"
+          },
           "losses": {
             "default": 0,
             "title": "Losses",
@@ -25216,6 +27250,18 @@
             "default": 0,
             "title": "Mfe Sample Count",
             "type": "integer"
+          },
+          "net_pnl_excluding_liquidations": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl Excluding Liquidations"
           },
           "net_pnl_total": {
             "anyOf": [
@@ -27095,6 +29141,183 @@
         "title": "LifecycleRequest",
         "type": "object"
       },
+      "LiveAccountBalance": {
+        "additionalProperties": false,
+        "description": "Latest balance of the live BloFin account, as BloFin reported it (read-only).\n\n``captured_at`` is the last good read. ``read_status`` is the outcome of the latest\nattempt (``never`` before any). ``stale`` is true once ``captured_at`` is older than\n``stale_after_seconds`` (two live-journal intervals); the figures are then old.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "balances": {
+            "items": {
+              "$ref": "#/components/schemas/LiveBalanceRow"
+            },
+            "title": "Balances",
+            "type": "array"
+          },
+          "captured_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Captured At"
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "enum": [
+                  "key_refused",
+                  "auth_rejected",
+                  "venue_unavailable",
+                  "unexpected_response",
+                  "read_error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_failure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure At"
+          },
+          "read_status": {
+            "default": "never",
+            "enum": [
+              "ok",
+              "failed",
+              "never"
+            ],
+            "title": "Read Status",
+            "type": "string"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "stale_after_seconds": {
+            "title": "Stale After Seconds",
+            "type": "integer"
+          },
+          "total_equity_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Equity Usd"
+          }
+        },
+        "required": [
+          "available",
+          "stale_after_seconds"
+        ],
+        "title": "LiveAccountBalance",
+        "type": "object"
+      },
+      "LiveBalanceRow": {
+        "additionalProperties": false,
+        "description": "One currency on the live BloFin account. Decimal strings; None means not reported.",
+        "properties": {
+          "asset": {
+            "title": "Asset",
+            "type": "string"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available"
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance"
+          },
+          "equity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity"
+          },
+          "frozen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frozen"
+          },
+          "unrealized_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrealized Pnl"
+          }
+        },
+        "required": [
+          "asset"
+        ],
+        "title": "LiveBalanceRow",
+        "type": "object"
+      },
       "LiveMirrorStatus": {
         "additionalProperties": false,
         "description": "Outcome of the latest current-window read by the live mirror.\n\n``ok``: the last read finished and every closed row it saw is verified or withheld\nby rule. ``incomplete``: some rows were withheld. ``failed``: the last read or the\nkey check failed, so figures may be stale. ``page_cap``: the read hit its page cap.\n``never``: no read has been recorded.",
@@ -27285,6 +29508,282 @@
           "planned_loss_amount"
         ],
         "title": "LossAcceptanceUpdate",
+        "type": "object"
+      },
+      "LossReviewGroup": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tally": {
+            "$ref": "#/components/schemas/LossReviewTally"
+          }
+        },
+        "required": [
+          "name",
+          "tally"
+        ],
+        "title": "LossReviewGroup",
+        "type": "object"
+      },
+      "LossReviewResponse": {
+        "properties": {
+          "available": {
+            "description": "False for guest sandboxes, which are never reviewed.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "by_coin": {
+            "items": {
+              "$ref": "#/components/schemas/LossReviewGroup"
+            },
+            "title": "By Coin",
+            "type": "array"
+          },
+          "by_strategy": {
+            "items": {
+              "$ref": "#/components/schemas/LossReviewGroup"
+            },
+            "title": "By Strategy",
+            "type": "array"
+          },
+          "by_timeframe": {
+            "items": {
+              "$ref": "#/components/schemas/LossReviewGroup"
+            },
+            "title": "By Timeframe",
+            "type": "array"
+          },
+          "headline": {
+            "title": "Headline",
+            "type": "string"
+          },
+          "overall": {
+            "$ref": "#/components/schemas/LossReviewTally"
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/LossReviewTrade"
+            },
+            "title": "Trades",
+            "type": "array"
+          },
+          "week_end": {
+            "format": "date",
+            "title": "Week End",
+            "type": "string"
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "week_start",
+          "week_end",
+          "headline",
+          "overall",
+          "by_strategy",
+          "by_timeframe",
+          "by_coin",
+          "trades"
+        ],
+        "title": "LossReviewResponse",
+        "type": "object"
+      },
+      "LossReviewTally": {
+        "description": "Counts over the losing and break-even trades of a group. ``*_known`` is the\ndenominator: trades where the answer could be decided.",
+        "properties": {
+          "against_trend": {
+            "title": "Against Trend",
+            "type": "integer"
+          },
+          "half_r_known": {
+            "title": "Half R Known",
+            "type": "integer"
+          },
+          "half_r_positive": {
+            "title": "Half R Positive",
+            "type": "integer"
+          },
+          "half_r_reached": {
+            "title": "Half R Reached",
+            "type": "integer"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "net_r": {
+            "title": "Net R",
+            "type": "number"
+          },
+          "original_stop_known": {
+            "title": "Original Stop Known",
+            "type": "integer"
+          },
+          "original_stop_positive": {
+            "title": "Original Stop Positive",
+            "type": "integer"
+          },
+          "swing_known": {
+            "title": "Swing Known",
+            "type": "integer"
+          },
+          "swing_positive": {
+            "title": "Swing Positive",
+            "type": "integer"
+          },
+          "swing_reached": {
+            "title": "Swing Reached",
+            "type": "integer"
+          },
+          "trend_known": {
+            "title": "Trend Known",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "n",
+          "net_r",
+          "half_r_known",
+          "half_r_reached",
+          "half_r_positive",
+          "swing_known",
+          "swing_reached",
+          "swing_positive",
+          "original_stop_known",
+          "original_stop_positive",
+          "trend_known",
+          "against_trend"
+        ],
+        "title": "LossReviewTally",
+        "type": "object"
+      },
+      "LossReviewTrade": {
+        "properties": {
+          "best_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best R"
+          },
+          "coin": {
+            "title": "Coin",
+            "type": "string"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "exit_time": {
+            "format": "date-time",
+            "title": "Exit Time",
+            "type": "string"
+          },
+          "half_r_what_if_positive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Half R What If Positive"
+          },
+          "net_r": {
+            "description": "R after estimated taker fees",
+            "title": "Net R",
+            "type": "number"
+          },
+          "original_stop_what_if_positive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Stop What If Positive"
+          },
+          "outcome": {
+            "description": "loss or breakeven",
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reached_half_r": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reached Half R"
+          },
+          "sentence": {
+            "title": "Sentence",
+            "type": "string"
+          },
+          "strategy_family": {
+            "title": "Strategy Family",
+            "type": "string"
+          },
+          "swing_what_if_positive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Swing What If Positive"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "trend": {
+            "description": "with, against or unknown (4h trend at entry)",
+            "title": "Trend",
+            "type": "string"
+          },
+          "vol_percentile": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol Percentile"
+          }
+        },
+        "required": [
+          "exit_time",
+          "coin",
+          "direction",
+          "strategy_family",
+          "timeframe",
+          "outcome",
+          "net_r",
+          "trend",
+          "sentence"
+        ],
+        "title": "LossReviewTrade",
         "type": "object"
       },
       "ManualChartLevel": {
@@ -33259,6 +35758,194 @@
         "title": "OpenPaperTradesSummary",
         "type": "object"
       },
+      "OpenPosition": {
+        "additionalProperties": false,
+        "properties": {
+          "can_close": {
+            "default": false,
+            "description": "True when the Bot page offers 'Close now' for this trade.",
+            "title": "Can Close",
+            "type": "boolean"
+          },
+          "direction": {
+            "enum": [
+              "long",
+              "short"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "entry_price": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Entry Price",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "bot",
+              "manual"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "opened_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opened At"
+          },
+          "price": {
+            "$ref": "#/components/schemas/OpenPositionPrice"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Coins still open.",
+            "title": "Quantity"
+          },
+          "realized_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "$ from partial exits so far.",
+            "title": "Realized Pnl"
+          },
+          "risk_from_here": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "$ lost from the current price if the stop is hit.",
+            "title": "Risk From Here"
+          },
+          "stop_distance_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Distance Percent"
+          },
+          "stop_moved": {
+            "default": false,
+            "title": "Stop Moved",
+            "type": "boolean"
+          },
+          "stop_price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Current stop, after any move.",
+            "title": "Stop Price"
+          },
+          "strategy": {
+            "description": "'Nested', 'D-line', 'SFP', ... or 'Manual'.",
+            "title": "Strategy",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/OpenPositionTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "trade_id": {
+            "description": "Journal trade; used for the row key and Journal link.",
+            "format": "uuid",
+            "title": "Trade Id",
+            "type": "string"
+          },
+          "unrealized_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "$ on what is still open.",
+            "title": "Unrealized Pnl"
+          },
+          "unrealized_pnl_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Price move from entry in the trade's favour, in percent.",
+            "title": "Unrealized Pnl Percent"
+          },
+          "unrealized_r": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Unrealized $ divided by the $ risked at entry (first stop).",
+            "title": "Unrealized R"
+          }
+        },
+        "required": [
+          "trade_id",
+          "symbol",
+          "direction",
+          "strategy",
+          "kind",
+          "entry_price",
+          "price"
+        ],
+        "title": "OpenPosition",
+        "type": "object"
+      },
       "OpenPositionInput": {
         "additionalProperties": false,
         "properties": {
@@ -33320,6 +36007,137 @@
           "leverage"
         ],
         "title": "OpenPositionInput",
+        "type": "object"
+      },
+      "OpenPositionPrice": {
+        "additionalProperties": false,
+        "description": "Current price with where it came from and whether it is fresh enough to use.",
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "market_feed",
+                  "blofin_demo_mark",
+                  "sample"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "stale": {
+            "default": true,
+            "description": "True: no fresh price, so no price-based figure is given.",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "title": "OpenPositionPrice",
+        "type": "object"
+      },
+      "OpenPositionTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "description": "'TP1', 'TP2', ... or 'Runner'.",
+            "title": "Label",
+            "type": "string"
+          },
+          "pnl_if_hit": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "$ for the part still open, if this target fills. Before fees.",
+            "title": "Pnl If Hit"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None for a trailing runner.",
+            "title": "Price"
+          },
+          "realized_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "$ already taken at this target. Before fees.",
+            "title": "Realized Pnl"
+          },
+          "size_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of the opening size.",
+            "title": "Size Percent"
+          },
+          "status": {
+            "default": "open",
+            "enum": [
+              "open",
+              "partial",
+              "filled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "OpenPositionTarget",
         "type": "object"
       },
       "OrderBookObservation": {
@@ -34144,10 +36962,27 @@
             "title": "Created At",
             "type": "string"
           },
+          "guest_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest Expires At"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "is_guest_sandbox": {
+            "default": false,
+            "title": "Is Guest Sandbox",
+            "type": "boolean"
           },
           "name": {
             "title": "Name",
@@ -43092,6 +45927,187 @@
         "title": "PreflightReport",
         "type": "object"
       },
+      "PriceSourceSwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "coin_count": {
+            "default": 0,
+            "description": "How many coins moved; 'coins' may list fewer when there are many.",
+            "title": "Coin Count",
+            "type": "integer"
+          },
+          "coins": {
+            "description": "Coins that moved when only some did (to 'mixed'); empty means all coins.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Coins",
+            "type": "array"
+          },
+          "from_source": {
+            "enum": [
+              "binance",
+              "bybit",
+              "mixed",
+              "paused",
+              "switching"
+            ],
+            "title": "From Source",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "banned",
+                  "rate_limited",
+                  "on_hold",
+                  "unreachable",
+                  "recovered",
+                  "restart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "to_source": {
+            "enum": [
+              "binance",
+              "bybit",
+              "mixed",
+              "paused",
+              "switching"
+            ],
+            "title": "To Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "from_source",
+          "to_source"
+        ],
+        "title": "PriceSourceSwitch",
+        "type": "object"
+      },
+      "PriceSourceView": {
+        "additionalProperties": false,
+        "properties": {
+          "backup_coin_count": {
+            "default": 0,
+            "description": "How many coins are on Bybit; 'backup_coins' may list fewer.",
+            "title": "Backup Coin Count",
+            "type": "integer"
+          },
+          "backup_coins": {
+            "description": "Coins read from Bybit while the state is 'mixed'.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Backup Coins",
+            "type": "array"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The worker's last report, also when it is too old to trust.",
+            "title": "Checked At"
+          },
+          "others_paused": {
+            "default": false,
+            "description": "'mixed' only: Binance refuses reads, so the other coins are paused.",
+            "title": "Others Paused",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "banned",
+                  "rate_limited",
+                  "on_hold",
+                  "unreachable",
+                  "recovered",
+                  "restart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the bot is not on Binance alone; null on Binance.",
+            "title": "Reason"
+          },
+          "simulation": {
+            "default": false,
+            "description": "Guest demo: sample data, not real.",
+            "title": "Simulation",
+            "type": "boolean"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "binance",
+                  "bybit",
+                  "mixed",
+                  "paused",
+                  "switching"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "unknown",
+                "type": "string"
+              }
+            ],
+            "description": "'unknown' when the worker has not reported recently: never a guess.",
+            "title": "State"
+          },
+          "switches": {
+            "description": "The last few switches, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/PriceSourceSwitch"
+            },
+            "title": "Switches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "PriceSourceView",
+        "type": "object"
+      },
       "PriorityFactor": {
         "additionalProperties": false,
         "description": "A single explainable contributor to an item's priority score.",
@@ -50031,6 +53047,23 @@
             ],
             "title": "Fees Total"
           },
+          "full_margin_loss_count": {
+            "default": 0,
+            "title": "Full Margin Loss Count",
+            "type": "integer"
+          },
+          "full_margin_loss_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Margin Loss Net Pnl"
+          },
           "funding_total": {
             "anyOf": [
               {
@@ -50066,6 +53099,23 @@
             },
             "title": "Invalid Fields",
             "type": "object"
+          },
+          "liquidation_count": {
+            "default": 0,
+            "title": "Liquidation Count",
+            "type": "integer"
+          },
+          "liquidation_net_pnl": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Liquidation Net Pnl"
           },
           "losses": {
             "default": 0,
@@ -50118,6 +53168,18 @@
             },
             "title": "Missing Fields",
             "type": "object"
+          },
+          "net_pnl_excluding_liquidations": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl Excluding Liquidations"
           },
           "net_pnl_total": {
             "anyOf": [
@@ -52431,6 +55493,11 @@
         "additionalProperties": false,
         "description": "Journal-trade totals for one strategy (or for trades with no strategy).",
         "properties": {
+          "breakeven": {
+            "default": 0,
+            "title": "Breakeven",
+            "type": "integer"
+          },
           "closed_trades": {
             "default": 0,
             "title": "Closed Trades",
@@ -52454,10 +55521,16 @@
             "type": "integer"
           },
           "net_pnl": {
-            "default": "0",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Net Pnl",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
           },
           "open_positions": {
             "default": 0,
@@ -53351,6 +56424,138 @@
         "title": "TelegramAlertDeliveryResponse",
         "type": "object"
       },
+      "TelegramAlertItem": {
+        "additionalProperties": false,
+        "description": "A Telegram market alert (notify only, never trades).",
+        "properties": {
+          "coin": {
+            "title": "Coin",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last alert sent.",
+            "title": "Last Message"
+          },
+          "last_sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sent At"
+          },
+          "message": {
+            "description": "The owner's Telegram message, as typed.",
+            "title": "Message",
+            "type": "string"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "repeat": {
+            "description": "Every time (with a cooldown) rather than once.",
+            "title": "Repeat",
+            "type": "boolean"
+          },
+          "sent": {
+            "default": 0,
+            "description": "Telegram messages sent for this alert.",
+            "title": "Sent",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "watching",
+              "sent",
+              "expired",
+              "cancelled",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "watch": {
+            "description": "What is watched, e.g. 'SOL rises to $145'.",
+            "title": "Watch",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "message",
+          "coin",
+          "watch",
+          "repeat",
+          "state",
+          "received_at"
+        ],
+        "title": "TelegramAlertItem",
+        "type": "object"
+      },
+      "TelegramExchangeLine": {
+        "additionalProperties": false,
+        "properties": {
+          "button": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Button"
+          },
+          "speaker": {
+            "enum": [
+              "owner",
+              "bot"
+            ],
+            "title": "Speaker",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "speaker",
+          "text"
+        ],
+        "title": "TelegramExchangeLine",
+        "type": "object"
+      },
       "TelegramFilterOption": {
         "additionalProperties": false,
         "description": "One named choice for a Telegram filter and the stored values it stands for.",
@@ -53377,10 +56582,202 @@
         "title": "TelegramFilterOption",
         "type": "object"
       },
+      "TelegramInstructionItem": {
+        "additionalProperties": false,
+        "properties": {
+          "coin": {
+            "title": "Coin",
+            "type": "string"
+          },
+          "conditions": {
+            "description": "Plain words, e.g. 'volume slows'.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Conditions",
+            "type": "array"
+          },
+          "entry": {
+            "description": "'now', 'rises to 3180' or 'falls to 3100'.",
+            "title": "Entry",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Message received to order acknowledged, when entered.",
+            "title": "Latency Ms"
+          },
+          "message": {
+            "description": "The owner's Telegram message, as typed.",
+            "title": "Message",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it was skipped or refused.",
+            "title": "Reason"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "enum": [
+                  "venue",
+                  "bot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Levels only: 'venue' rests on BloFin as a trigger order; 'bot' is watched by the bot's price feed.",
+            "title": "Route"
+          },
+          "side": {
+            "enum": [
+              "long",
+              "short"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "watching",
+              "triggered",
+              "entered",
+              "skipped",
+              "refused",
+              "expired",
+              "cancelled",
+              "closed",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "stop": {
+            "title": "Stop",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "message",
+          "coin",
+          "side",
+          "entry",
+          "stop",
+          "targets",
+          "conditions",
+          "state",
+          "received_at"
+        ],
+        "title": "TelegramInstructionItem",
+        "type": "object"
+      },
+      "TelegramInstructionsView": {
+        "additionalProperties": false,
+        "properties": {
+          "alerts": {
+            "description": "Market alerts (notify only, never trade).",
+            "items": {
+              "$ref": "#/components/schemas/TelegramAlertItem"
+            },
+            "title": "Alerts",
+            "type": "array"
+          },
+          "alerts_enabled": {
+            "default": false,
+            "description": "TELEGRAM_MARKET_ALERTS_ENABLED on this deployment.",
+            "title": "Alerts Enabled",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "TELEGRAM_TRADE_INSTRUCTIONS_ENABLED on this deployment.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "example": {
+            "description": "Guest sandbox only: a sample Telegram exchange.",
+            "items": {
+              "$ref": "#/components/schemas/TelegramExchangeLine"
+            },
+            "title": "Example",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TelegramInstructionItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "simulation": {
+            "description": "True in a guest sandbox: sample data, not real trades.",
+            "title": "Simulation",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "simulation",
+          "items"
+        ],
+        "title": "TelegramInstructionsView",
+        "type": "object"
+      },
       "TelegramMessageSwitches": {
         "additionalProperties": false,
-        "description": "On/off for the four server-chat Telegram messages. All default ON.\n\nSafety alerts are always sent and have no switch.",
+        "description": "On/off for the server-chat Telegram messages. All default ON except the daily loss\nreview.\n\nSafety alerts are always sent and have no switch.",
         "properties": {
+          "daily_loss_review": {
+            "default": false,
+            "title": "Daily Loss Review",
+            "type": "boolean"
+          },
           "daily_summary": {
             "default": true,
             "title": "Daily Summary",
@@ -53399,6 +56796,16 @@
           "trade_opened": {
             "default": true,
             "title": "Trade Opened",
+            "type": "boolean"
+          },
+          "trade_updates": {
+            "default": true,
+            "title": "Trade Updates",
+            "type": "boolean"
+          },
+          "weekly_loss_review": {
+            "default": true,
+            "title": "Weekly Loss Review",
             "type": "boolean"
           }
         },
@@ -54470,7 +57877,8 @@
             "default": "CanonicalTradePlanContentV1",
             "enum": [
               "CanonicalTradePlanContentV1",
-              "ManualDemoTradePlanV1"
+              "ManualDemoTradePlanV1",
+              "OwnerInstructionTradePlanV1"
             ],
             "title": "Schema Version",
             "type": "string"
@@ -55239,6 +58647,253 @@
           "approval_status"
         ],
         "title": "TradingAnalysisDetail",
+        "type": "object"
+      },
+      "TradingLimitsOverview": {
+        "additionalProperties": false,
+        "properties": {
+          "can_edit_risk": {
+            "default": false,
+            "title": "Can Edit Risk",
+            "type": "boolean"
+          },
+          "daily_budget_reached": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Budget Reached"
+          },
+          "daily_loss_budget_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Loss Budget Percent"
+          },
+          "daily_loss_used": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Loss Used"
+          },
+          "daily_loss_used_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Loss Used Percent"
+          },
+          "day_start_equity": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Start Equity"
+          },
+          "equity": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity"
+          },
+          "equity_as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity As Of"
+          },
+          "equity_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "blofin_demo",
+                  "sample"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity Source"
+          },
+          "equity_stale": {
+            "default": false,
+            "title": "Equity Stale",
+            "type": "boolean"
+          },
+          "grade_risk_overrides": {
+            "additionalProperties": {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            "title": "Grade Risk Overrides",
+            "type": "object"
+          },
+          "grades_gate_entries": {
+            "default": false,
+            "title": "Grades Gate Entries",
+            "type": "boolean"
+          },
+          "is_sample": {
+            "default": false,
+            "title": "Is Sample",
+            "type": "boolean"
+          },
+          "kill_switch_basis": {
+            "default": "simulator_books",
+            "enum": [
+              "demo_equity",
+              "simulator_books"
+            ],
+            "title": "Kill Switch Basis",
+            "type": "string"
+          },
+          "kill_switch_threshold_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kill Switch Threshold Percent"
+          },
+          "kill_switch_tripped_today": {
+            "default": false,
+            "title": "Kill Switch Tripped Today",
+            "type": "boolean"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Limitations",
+            "type": "array"
+          },
+          "pnl_today": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl Today"
+          },
+          "pnl_today_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl Today Percent"
+          },
+          "practice_account_linked": {
+            "default": false,
+            "title": "Practice Account Linked",
+            "type": "boolean"
+          },
+          "risk_model": {
+            "default": "legacy",
+            "enum": [
+              "demo_v2",
+              "legacy"
+            ],
+            "title": "Risk Model",
+            "type": "string"
+          },
+          "risk_per_trade_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Per Trade Percent"
+          },
+          "room_for_full_trade": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room For Full Trade"
+          },
+          "sfp_risk_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sfp Risk Percent"
+          },
+          "simulator_equity_stop_percent": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Simulator Equity Stop Percent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "simulator_equity_stop_percent"
+        ],
+        "title": "TradingLimitsOverview",
         "type": "object"
       },
       "TradingNarrativeDetail": {
@@ -61135,6 +64790,778 @@
         "title": "WatchlistItemUpdate",
         "type": "object"
       },
+      "WeekAfterExit": {
+        "properties": {
+          "best_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Best price after the exit, in R from the entry",
+            "title": "Best R"
+          },
+          "candles": {
+            "description": "Trigger candles available after the exit (at most N)",
+            "title": "Candles",
+            "type": "integer"
+          },
+          "complete": {
+            "description": "All N candles exist yet",
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "worst_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Worst price after the exit, in R from the entry",
+            "title": "Worst R"
+          }
+        },
+        "required": [
+          "candles",
+          "complete",
+          "best_r",
+          "worst_r"
+        ],
+        "title": "WeekAfterExit",
+        "type": "object"
+      },
+      "WeekFill": {
+        "properties": {
+          "kind": {
+            "description": "tp1 | tp2 | tp3 | stop | runner_stop | exit",
+            "title": "Kind",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          },
+          "time": {
+            "format": "date-time",
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "time",
+          "price"
+        ],
+        "title": "WeekFill",
+        "type": "object"
+      },
+      "WeekGroup": {
+        "properties": {
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "net_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "total_r": {
+            "title": "Total R",
+            "type": "number"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "trades",
+          "wins",
+          "losses",
+          "open",
+          "total_r",
+          "net_pnl",
+          "name"
+        ],
+        "title": "WeekGroup",
+        "type": "object"
+      },
+      "WeekNote": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "WeekNote",
+        "type": "object"
+      },
+      "WeekNoteWrite": {
+        "properties": {
+          "text": {
+            "maxLength": 4000,
+            "title": "Text",
+            "type": "string"
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week_start",
+          "text"
+        ],
+        "title": "WeekNoteWrite",
+        "type": "object"
+      },
+      "WeekReviewResponse": {
+        "description": "One UTC week. ``available`` is false for an organization that is not the bot's;\n``sample`` is true for a guest demo sandbox (synthetic data, never real).",
+        "properties": {
+          "after_exit_candles": {
+            "description": "N: trigger candles read after each exit",
+            "title": "After Exit Candles",
+            "type": "integer"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "candle_limit_skipped": {
+            "default": 0,
+            "description": "Trades left without candle numbers (too many candles this week)",
+            "title": "Candle Limit Skipped",
+            "type": "integer"
+          },
+          "candle_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candle Source"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "include_hand": {
+            "title": "Include Hand",
+            "type": "boolean"
+          },
+          "note": {
+            "$ref": "#/components/schemas/WeekNote"
+          },
+          "sample": {
+            "title": "Sample",
+            "type": "boolean"
+          },
+          "sim_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sim Version"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WeekSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/WeekTrade"
+            },
+            "title": "Trades",
+            "type": "array"
+          },
+          "truncated": {
+            "default": false,
+            "description": "More trades than the page reads",
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "week_end": {
+            "format": "date",
+            "title": "Week End",
+            "type": "string"
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "sample",
+          "week_start",
+          "week_end",
+          "include_hand",
+          "computed_at",
+          "candle_source",
+          "after_exit_candles",
+          "sim_version",
+          "trades",
+          "summary",
+          "note"
+        ],
+        "title": "WeekReviewResponse",
+        "type": "object"
+      },
+      "WeekSummary": {
+        "properties": {
+          "analysed": {
+            "title": "Analysed",
+            "type": "integer"
+          },
+          "avg_mae_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Mae R"
+          },
+          "avg_mfe_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Mfe R"
+          },
+          "by_coin": {
+            "items": {
+              "$ref": "#/components/schemas/WeekGroup"
+            },
+            "title": "By Coin",
+            "type": "array"
+          },
+          "by_strategy": {
+            "items": {
+              "$ref": "#/components/schemas/WeekGroup"
+            },
+            "title": "By Strategy",
+            "type": "array"
+          },
+          "losers_analysed": {
+            "title": "Losers Analysed",
+            "type": "integer"
+          },
+          "losers_in_profit_then_reversed": {
+            "title": "Losers In Profit Then Reversed",
+            "type": "integer"
+          },
+          "losers_never_in_profit": {
+            "title": "Losers Never In Profit",
+            "type": "integer"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "net_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "total_r": {
+            "title": "Total R",
+            "type": "number"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "trades",
+          "wins",
+          "losses",
+          "open",
+          "total_r",
+          "net_pnl",
+          "analysed",
+          "avg_mfe_r",
+          "avg_mae_r",
+          "losers_analysed",
+          "losers_never_in_profit",
+          "losers_in_profit_then_reversed",
+          "by_strategy",
+          "by_coin"
+        ],
+        "title": "WeekSummary",
+        "type": "object"
+      },
+      "WeekTarget": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "price"
+        ],
+        "title": "WeekTarget",
+        "type": "object"
+      },
+      "WeekTrade": {
+        "properties": {
+          "direction": {
+            "enum": [
+              "long",
+              "short"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "entry_price": {
+            "title": "Entry Price",
+            "type": "string"
+          },
+          "entry_time": {
+            "format": "date-time",
+            "title": "Entry Time",
+            "type": "string"
+          },
+          "exit_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Price"
+          },
+          "exit_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Reason"
+          },
+          "exit_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Time"
+          },
+          "fills": {
+            "items": {
+              "$ref": "#/components/schemas/WeekFill"
+            },
+            "title": "Fills",
+            "type": "array"
+          },
+          "key": {
+            "description": "Stable key for the page; never shown",
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "bot",
+              "hand"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "net_pnl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
+          },
+          "r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Result in R: net P&L over planned risk, else price move",
+            "title": "R"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "closed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/WeekTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "timeframe": {
+            "title": "Timeframe",
+            "type": "string"
+          },
+          "what_if": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WeekWhatIf"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "symbol",
+          "direction",
+          "strategy",
+          "timeframe",
+          "status",
+          "entry_time",
+          "entry_price",
+          "stop",
+          "targets",
+          "exit_time",
+          "exit_price",
+          "exit_reason",
+          "r",
+          "net_pnl",
+          "fills",
+          "what_if"
+        ],
+        "title": "WeekTrade",
+        "type": "object"
+      },
+      "WeekWhatIf": {
+        "properties": {
+          "after_exit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WeekAfterExit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mae_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Worst move against it before TP1 or the exit, in R (<= 0)",
+            "title": "Mae R"
+          },
+          "mfe_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Best move in favour, in R",
+            "title": "Mfe R"
+          },
+          "ran_further_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Winners: how much further price ran after the final exit, in R",
+            "title": "Ran Further R"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/WeekWhatIfTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "wider_stop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WeekWiderStop"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "WeekWhatIf",
+        "type": "object"
+      },
+      "WeekWhatIfTarget": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          },
+          "r": {
+            "description": "Distance of the target from the entry, in R",
+            "title": "R",
+            "type": "number"
+          },
+          "reached": {
+            "enum": [
+              "during",
+              "after_exit",
+              "not_reached"
+            ],
+            "title": "Reached",
+            "type": "string"
+          },
+          "reached_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reached At"
+          }
+        },
+        "required": [
+          "label",
+          "price",
+          "r",
+          "reached"
+        ],
+        "title": "WeekWhatIfTarget",
+        "type": "object"
+      },
+      "WeekWiderStop": {
+        "properties": {
+          "status": {
+            "enum": [
+              "found",
+              "closed_before_stop",
+              "no_target",
+              "tp1_reached_before_exit",
+              "tp1_not_reached"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Price"
+          },
+          "stop_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop R"
+          },
+          "tp1_r_at_planned_stop": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tp1 R At Planned Stop"
+          },
+          "tp1_r_at_wider_stop": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tp1 R At Wider Stop"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "WeekWiderStop",
+        "type": "object"
+      },
       "WorkerComponentObservation": {
         "additionalProperties": false,
         "description": "One Watcher or Telegram process row.\n\n``available`` is true only when ``health_state`` is ``RUNNING``. A stored\nrow with a missing, future, or stale heartbeat is not running.",
@@ -64985,6 +69412,60 @@
         ]
       }
     },
+    "/auth/guest-demo": {
+      "post": {
+        "description": "Create an isolated, synthetic-data guest sandbox and sign its owner in (flag-gated).",
+        "operationId": "start_guest_demo_auth_guest_demo_post",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Guest Demo",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/guest-demo/status": {
+      "get": {
+        "description": "Public: lets the login page show \"Try the demo\" only when the flag is on.",
+        "operationId": "guest_demo_status_route_auth_guest_demo_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestDemoStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Guest Demo Status Route",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/auth/login": {
       "post": {
         "description": "Password login. With two-factor on, returns a challenge for ``/auth/login/two-factor``.",
@@ -65029,6 +69510,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Login",
         "tags": [
           "auth"
@@ -65071,6 +69557,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Login Two Factor",
         "tags": [
           "auth"
@@ -65230,6 +69721,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Request Password Reset",
         "tags": [
           "auth"
@@ -65271,6 +69767,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Refresh",
         "tags": [
           "auth"
@@ -65312,6 +69813,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Register",
         "tags": [
           "auth"
@@ -65594,6 +70100,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Confirm Verify Email",
         "tags": [
           "auth"
@@ -65667,6 +70178,162 @@
           }
         ],
         "summary": "What the autonomous paper bot did today",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
+    "/autonomous/demo-trades": {
+      "get": {
+        "operationId": "list_open_bot_demo_trades_autonomous_demo_trades_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoCloseTradesView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Open bot demo ladder trades the owner can close now",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
+    "/autonomous/demo-trades/close-all": {
+      "post": {
+        "operationId": "close_all_bot_demo_trades_autonomous_demo_trades_close_all_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DemoCloseTrade"
+                  },
+                  "title": "Response Close All Bot Demo Trades Autonomous Demo Trades Close All Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask the bot to close every open demo ladder trade now",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
+    "/autonomous/demo-trades/{command_id}/close": {
+      "post": {
+        "operationId": "close_bot_demo_trade_autonomous_demo_trades__command_id__close_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "command_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Command Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoCloseTrade"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask the bot to close one open demo ladder trade now",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
+    "/autonomous/limits": {
+      "get": {
+        "operationId": "get_trading_limits_overview_autonomous_limits_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradingLimitsOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Limits the demo bot trades under, in percent of live demo equity (read-only)",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
+    "/autonomous/price-source": {
+      "get": {
+        "operationId": "get_price_source_autonomous_price_source_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceSourceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Which price source the bot reads (read-only)",
         "tags": [
           "autonomous-trading"
         ]
@@ -65771,12 +70438,79 @@
     "/autonomous/strategy-stats": {
       "get": {
         "operationId": "get_autonomous_strategy_stats_autonomous_strategy_stats_get",
+        "parameters": [
+          {
+            "description": "Account scope; the same rows as the Dashboard calendar for that scope.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/JournalDashboardScope",
+              "default": "demo",
+              "description": "Account scope; the same rows as the Dashboard calendar for that scope."
+            }
+          },
+          {
+            "description": "Optional single-source narrowing; must belong to the scope.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/JournalTradeSource"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional single-source narrowing; must belong to the scope.",
+              "title": "Source"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AutonomousStrategyStatsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Trades and stats per strategy",
+        "tags": [
+          "autonomous-trading"
+        ]
+      }
+    },
+    "/autonomous/telegram-instructions": {
+      "get": {
+        "operationId": "get_telegram_instructions_autonomous_telegram_instructions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramInstructionsView"
                 }
               }
             },
@@ -65788,7 +70522,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Trades and stats per strategy",
+        "summary": "Telegram trade instructions (read-only)",
         "tags": [
           "autonomous-trading"
         ]
@@ -66426,6 +71160,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Billing provider webhook",
         "tags": [
           "billing"
@@ -68160,6 +72899,33 @@
           }
         ],
         "summary": "Fetch and save BloFin demo balances and positions",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/dashboard/open-positions": {
+      "get": {
+        "description": "Owner only. A guest sandbox gets its own sample trades, never a real account's.",
+        "operationId": "dashboard_open_positions_dashboard_open_positions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardOpenPositions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Open positions with stop, targets and unrealized P&L (read-only, from saved data)",
         "tags": [
           "dashboard"
         ]
@@ -70867,6 +75633,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Liveness probe",
         "tags": [
           "health"
@@ -70889,6 +75660,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Paper worker heartbeat",
         "tags": [
           "health"
@@ -70910,6 +75686,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Readiness probe",
         "tags": [
           "health"
@@ -70932,6 +75713,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Paper Telegram activation posture",
         "tags": [
           "health"
@@ -71806,6 +76592,33 @@
         ]
       }
     },
+    "/journal/live-account": {
+      "get": {
+        "description": "BloFin's own figures from the last good read, with the latest read's outcome.\n\n``available`` is false before a good read; ``stale`` once the figures are older\nthan two live-journal intervals; ``read_status`` 'failed' when the latest attempt\nfailed (the figures shown are then the last good ones).",
+        "operationId": "live_account_route_journal_live_account_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveAccountBalance"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Latest balance of the read-only live (real-money) BloFin account",
+        "tags": [
+          "journal"
+        ]
+      }
+    },
     "/journal/live-mirror-status": {
       "get": {
         "description": "``ok`` / ``incomplete`` / ``failed`` / ``page_cap`` / ``never`` for the caller.",
@@ -71828,6 +76641,64 @@
           }
         ],
         "summary": "Latest read state of the read-only live (real-money) journal mirror",
+        "tags": [
+          "journal"
+        ]
+      }
+    },
+    "/journal/loss-review": {
+      "get": {
+        "description": "Stored reviews and totals, computed in code from candles at entry and the Journal.\n\nReads only. Guest sandboxes are never reviewed and get ``available = false``.",
+        "operationId": "get_loss_review_journal_loss_review_get",
+        "parameters": [
+          {
+            "description": "Any day of the week to show (Monday to Sunday, UTC).",
+            "in": "query",
+            "name": "week_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any day of the week to show (Monday to Sunday, UTC).",
+              "title": "Week Start"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LossReviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Loss review of losing and break-even bot demo trades for one week (read-only)",
         "tags": [
           "journal"
         ]
@@ -72180,6 +77051,24 @@
             "schema": {
               "$ref": "#/components/schemas/JournalAccountScope",
               "default": "demo"
+            }
+          },
+          {
+            "description": "Same account scopes as the calendar (demo, paper, real, real_money, ...). When set, the rows are exactly the calendar's rows for that scope and ``source``; ``account`` is ignored.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/JournalDashboardScope"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Same account scopes as the calendar (demo, paper, real, real_money, ...). When set, the rows are exactly the calendar's rows for that scope and ``source``; ``account`` is ignored.",
+              "title": "Scope"
             }
           },
           {
@@ -79765,6 +84654,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Provider status",
         "tags": [
           "providers"
@@ -79951,6 +84845,830 @@
         "summary": "Promote eligible research evidence into the paper validation candidate queue",
         "tags": [
           "research-validation"
+        ]
+      }
+    },
+    "/research/day-review": {
+      "get": {
+        "operationId": "get_day_review_research_day_review_get",
+        "parameters": [
+          {
+            "description": "UTC day; default today",
+            "in": "query",
+            "name": "day",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "UTC day; default today",
+              "title": "Day"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayReviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Day review: every setup of one UTC day and what it would have done (read-only)",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/day-review/candles": {
+      "get": {
+        "operationId": "get_day_review_candles_research_day_review_candles_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Z0-9]{2,30}$",
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "timeframe",
+            "required": true,
+            "schema": {
+              "enum": [
+                "5m",
+                "15m",
+                "30m",
+                "1h",
+                "4h",
+                "1d"
+              ],
+              "title": "Timeframe",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window start (UTC)",
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "description": "Window start (UTC)",
+              "format": "date-time",
+              "title": "Start",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window end (UTC); clipped to now",
+            "in": "query",
+            "name": "end",
+            "required": true,
+            "schema": {
+              "description": "Window end (UTC); clipped to now",
+              "format": "date-time",
+              "title": "End",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayReviewCandles"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Closed candles for the Day review charts (Binance USD-M public data)",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/day-review/feedback/{setup_key}": {
+      "delete": {
+        "operationId": "delete_day_review_feedback_research_day_review_feedback__setup_key__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "setup_key",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Setup Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Clear the owner's verdict on one setup",
+        "tags": [
+          "research"
+        ]
+      },
+      "put": {
+        "operationId": "put_day_review_feedback_research_day_review_feedback__setup_key__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "setup_key",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Setup Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DayReviewFeedbackWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayReviewFeedback"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Store the owner's verdict on one setup (Good call / Bot was wrong)",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/ideas": {
+      "get": {
+        "operationId": "list_research_ideas_research_ideas_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeasResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The owner's ideas and their queue",
+        "tags": [
+          "research"
+        ]
+      },
+      "post": {
+        "operationId": "create_research_idea_research_ideas_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Idea"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Propose an idea; the precise rule is drafted by a model (editable, not queued)",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/ideas/{idea_id}": {
+      "patch": {
+        "operationId": "update_research_idea_research_ideas__idea_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "idea_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Idea Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Idea"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Edit a draft idea or its precise rule",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/ideas/{idea_id}/apply-requests": {
+      "post": {
+        "operationId": "request_apply_research_idea_research_ideas__idea_id__apply_requests_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "idea_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Idea Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyRequestCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Idea"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask to apply a passed idea to the bot (records the request only; changes nothing)",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/ideas/{idea_id}/apply-requests/{request_id}/resolve": {
+      "post": {
+        "operationId": "resolve_apply_research_idea_research_ideas__idea_id__apply_requests__request_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "idea_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Idea Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyRequestResolve"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Idea"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mark an open apply request done or declined (records only; changes nothing)",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/ideas/{idea_id}/comments": {
+      "post": {
+        "operationId": "comment_research_idea_research_ideas__idea_id__comments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "idea_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Idea Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaCommentCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Idea"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add a comment to an idea",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/ideas/{idea_id}/confirm": {
+      "post": {
+        "operationId": "confirm_research_idea_research_ideas__idea_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "idea_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Idea Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdeaConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Idea"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm for tonight: queue the idea, exactly as written, for the nightly lab run",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/ideas/{idea_id}/draft": {
+      "post": {
+        "operationId": "redraft_research_idea_research_ideas__idea_id__draft_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "idea_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Idea Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Idea"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Draft the precise rule again (answers at once; the draft lands when ready)",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/ideas/{idea_id}/withdraw": {
+      "post": {
+        "operationId": "withdraw_research_idea_research_ideas__idea_id__withdraw_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "idea_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Idea Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Idea"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Withdraw an idea before the nightly export has handed it to the lab",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/week-review": {
+      "get": {
+        "operationId": "get_week_review_research_week_review_get",
+        "parameters": [
+          {
+            "description": "Any day of the UTC week (Monday to Sunday); default this week",
+            "in": "query",
+            "name": "week_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any day of the UTC week (Monday to Sunday); default this week",
+              "title": "Week Start"
+            }
+          },
+          {
+            "description": "Also list hand-placed demo trades",
+            "in": "query",
+            "name": "include_hand",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also list hand-placed demo trades",
+              "title": "Include Hand",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeekReviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Week review: every demo trade of one UTC week and where each could have been better",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/research/week-review/note": {
+      "put": {
+        "operationId": "put_week_note_research_week_review_note_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WeekNoteWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeekNote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save the owner's conclusions for one week (kept for good; there is no delete)",
+        "tags": [
+          "research"
         ]
       }
     },
@@ -83961,6 +89679,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "TradingView signed webhook intake",
         "tags": [
           "tradingview"

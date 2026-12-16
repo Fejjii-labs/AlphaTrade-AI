@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Depends, status
 
 from app.core.auth import AccountServiceDep, TenantDep
 from app.core.dependencies import SessionDep
@@ -14,9 +14,14 @@ from app.schemas.account import (
     InvitationListResponse,
     OrganizationInvitationView,
 )
+from app.security.guest import forbid_guest_sandbox
 from app.security.rbac import OwnerDep
 
-router = APIRouter(prefix="/organizations", tags=["organizations"])
+router = APIRouter(
+    prefix="/organizations",
+    tags=["organizations"],
+    dependencies=[Depends(forbid_guest_sandbox)],  # guest sandboxes never reach this router
+)
 
 
 @router.post(

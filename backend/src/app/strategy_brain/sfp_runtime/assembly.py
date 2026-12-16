@@ -8,7 +8,11 @@ from sqlalchemy.orm import Session
 from app.evidence_pipeline.assembler import FirstSliceEvidenceAssembler
 from app.evidence_pipeline.types import AssembledCanonicalEvidence
 from app.market_contracts.enums import FreshnessState
-from app.market_contracts.errors import MarketContractError, StaleEvidenceError
+from app.market_contracts.errors import (
+    EvidenceSourceSwitchRequiredError,
+    MarketContractError,
+    StaleEvidenceError,
+)
 from app.market_contracts.identity import EvidenceMarketIdentity
 from app.market_contracts.observation import PublicMarketObservation, observation_from_ohlcv
 from app.market_contracts.ohlcv import OhlcvBar
@@ -65,19 +69,34 @@ def assemble_sfp(
             organization_id=organization_id,
             session=session,
         )
-    except (MarketContractError, ValueError) as exc:
-        if session is not None:
-            availability = (
-                EvidenceAvailability.STALE
-                if isinstance(exc, StaleEvidenceError)
-                else EvidenceAvailability.MISSING
-            )
-            record_sfp_availability(
-                session,
-                executable=executable,
-                availability=availability,
-                reason_codes=("required_sfp_evidence_unavailable",),
-                evaluated_at=assembler._default_clock(),
-                evidence_hash="unavailable",
-            )
+    except EvidenceSourceSwitchRequiredError:
+        # Not yet an outage of this scan: the caller assembles again on the secondary
+        # venue, and records the scan unavailable itself when that does not happen.
         raise
+    except (MarketContractError, ValueError) as exc:
+        record_sfp_unavailable(assembler, executable, session, exc)
+        raise
+
+
+def record_sfp_unavailable(
+    assembler: FirstSliceEvidenceAssembler,
+    executable: ExecutableStrategyPolicy,
+    session: Session | None,
+    exc: Exception,
+) -> None:
+    """Persist that this SFP scan had no usable evidence. No session, no record."""
+
+    if session is None:
+        return
+    record_sfp_availability(
+        session,
+        executable=executable,
+        availability=(
+            EvidenceAvailability.STALE
+            if isinstance(exc, StaleEvidenceError)
+            else EvidenceAvailability.MISSING
+        ),
+        reason_codes=("required_sfp_evidence_unavailable",),
+        evaluated_at=assembler._default_clock(),
+        evidence_hash="unavailable",
+    )

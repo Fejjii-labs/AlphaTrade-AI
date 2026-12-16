@@ -1,0 +1,12 @@
+{
+  "id": "runner-giveback-lock",
+  "hypothesis": "R3 (PREREG_runner_rules.md): Nested trades that run to +2R or more and then reverse are the costliest give-backs, so a stop that keeps 50% of the best open profit once it reached +2R removes them while leaving room to breathe; no break-even after TP1 (harness baseline).",
+  "stop": {
+    "mode": "runner",
+    "be_after_tp1": false,
+    "lock": true,
+    "families": [
+      "nested"
+    ]
+  }
+}

@@ -107,6 +107,7 @@ class BloFinClient:
         clock: Callable[[], str] = _now_ms,
         nonce_factory: Callable[[], str] = lambda: uuid.uuid4().hex,
         jitter: float = 0.1,
+        keep_alive: bool = False,
     ) -> None:
         # Last-line guard: never construct a client against a non-demo host.
         assert_demo_host(base_url)
@@ -125,6 +126,11 @@ class BloFinClient:
         self._last_request_at: float = 0.0
         self._last_success_at: datetime | None = None
         self._last_error: str | None = None
+        # Opt-in (Telegram instruction path, latency route R5): one pooled
+        # connection reused across requests instead of a new TLS handshake each
+        # time. The demo-host assertion still runs on every request.
+        self._keep_alive = keep_alive
+        self._shared: httpx.Client | None = None
 
     @property
     def base_url(self) -> str:
@@ -173,6 +179,13 @@ class BloFinClient:
         self._last_request_at = time.monotonic()
 
     def _client(self) -> httpx.Client:
+        if self._keep_alive:
+            if self._shared is None:
+                self._shared = self._new_client()
+            return self._shared
+        return self._new_client()
+
+    def _new_client(self) -> httpx.Client:
         if self._transport is not None:
             return httpx.Client(
                 base_url=self._base_url, timeout=self._timeout, transport=self._transport
@@ -217,7 +230,8 @@ class BloFinClient:
                     if signed
                     else {}
                 )
-                with self._client() as client:
+                client = self._client()
+                try:
                     if before_send is not None:
                         before_send()
                     response = client.request(
@@ -227,6 +241,9 @@ class BloFinClient:
                         content=body_str if body_str else None,
                         headers=headers,
                     )
+                finally:
+                    if not self._keep_alive:
+                        client.close()
                 return self._handle_response(response, method=method, path=path)
             except (ExchangeRateLimitError, ExchangeUnavailableError) as exc:
                 last_exc = exc

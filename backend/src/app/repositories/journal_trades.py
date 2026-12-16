@@ -20,6 +20,7 @@ from app.db.models import (
     JournalTradeObservation,
     JournalTradeRuleCheck,
     TradePlanRevision,
+    UserStrategyVersion,
 )
 from app.repositories.base import SQLAlchemyRepository
 from app.schemas.common import (
@@ -474,7 +475,20 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
         if setup_id is not None:
             filters.append(JournalTrade.setup_id == setup_id)
         if user_strategy_id is not None:
-            filters.append(JournalTrade.user_strategy_id == user_strategy_id)
+            # Bot rows carry only the strategy version; they belong to its strategy.
+            filters.append(
+                or_(
+                    JournalTrade.user_strategy_id == user_strategy_id,
+                    and_(
+                        JournalTrade.user_strategy_id.is_(None),
+                        JournalTrade.strategy_version_id.in_(
+                            select(UserStrategyVersion.id).where(
+                                UserStrategyVersion.strategy_id == user_strategy_id
+                            )
+                        ),
+                    ),
+                )
+            )
         if strategy_version_id is not None:
             filters.append(JournalTrade.strategy_version_id == strategy_version_id)
         if date_from is not None:
@@ -500,9 +514,14 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
         date_from: datetime | None = None,
         date_to: datetime | None = None,
         account: JournalAccountScope = JournalAccountScope.DEMO,
+        rules: Sequence[SourceVenueRule] | None = None,
         max_rows: int,
     ) -> tuple[list[JournalTradeStatsRow], bool]:
         """Fetch a bounded, deterministic projection of closed trades.
+
+        ``rules`` (the dashboard's source/venue scope) replaces ``account`` and
+        ``source``/``sources`` as the row selection when given.
+
 
         Returns ``(rows, truncated)``. Ordering is stable (effective time,
         then id) so a truncated result always covers the same oldest window.
@@ -523,8 +542,10 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
             strategy_version_id=strategy_version_id,
             date_from=date_from,
             date_to=date_to,
-            account=account,
+            account=None if rules is not None else account,
         )
+        if rules is not None:
+            filters.append(scope_rules_clause(rules))
         effective_time = _effective_time()
         stmt = (
             select(*_stats_columns())
@@ -607,6 +628,30 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
         stmt = select(func.count()).select_from(JournalTrade).where(*filters)
         return int(self._session.scalar(stmt) or 0)
 
+    def count_open_trades_by_strategy(
+        self,
+        *,
+        organization_id: uuid.UUID,
+        user_id: uuid.UUID,
+        rules: Sequence[SourceVenueRule],
+    ) -> list[tuple[uuid.UUID | None, uuid.UUID | None, int]]:
+        """OPEN trades in a scope as ``(user_strategy_id, strategy_version_id, count)``."""
+        stmt = (
+            select(
+                JournalTrade.user_strategy_id,
+                JournalTrade.strategy_version_id,
+                func.count(),
+            )
+            .where(
+                JournalTrade.organization_id == organization_id,
+                JournalTrade.user_id == user_id,
+                JournalTrade.status == JournalTradeStatus.OPEN,
+                scope_rules_clause(rules),
+            )
+            .group_by(JournalTrade.user_strategy_id, JournalTrade.strategy_version_id)
+        )
+        return [(row[0], row[1], int(row[2])) for row in self._session.execute(stmt).all()]
+
     def fetch_rule_check_status_pairs(
         self,
         *,
@@ -624,6 +669,7 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
         date_from: datetime | None = None,
         date_to: datetime | None = None,
         account: JournalAccountScope = JournalAccountScope.DEMO,
+        rules: Sequence[SourceVenueRule] | None = None,
     ) -> list[tuple[uuid.UUID, RuleComplianceStatus]]:
         """Distinct (journal_trade_id, rule status) pairs for the same trade scope.
 
@@ -644,8 +690,10 @@ class JournalTradeRepository(SQLAlchemyRepository[JournalTrade]):
             strategy_version_id=strategy_version_id,
             date_from=date_from,
             date_to=date_to,
-            account=account,
+            account=None if rules is not None else account,
         )
+        if rules is not None:
+            filters.append(scope_rules_clause(rules))
         stmt = (
             select(JournalTradeRuleCheck.journal_trade_id, JournalTradeRuleCheck.status)
             .join(JournalTrade, JournalTradeRuleCheck.journal_trade_id == JournalTrade.id)
