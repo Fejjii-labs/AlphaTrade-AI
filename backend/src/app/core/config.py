@@ -1099,6 +1099,9 @@ class Settings(BaseSettings):
     password_reset_expire_hours: int = 2
     invitation_expire_hours: int = 168
     require_email_verified: bool | None = None
+    # Public self-registration (POST /auth/register creates a user and an organisation).
+    # None = open only for ENVIRONMENT=local; deployed environments stay closed unless set.
+    registration_enabled: bool | None = None
     demo_seed_enabled: bool = False
     email_auto_verify_local: bool = False
     smtp_host: str = ""
@@ -1612,6 +1615,13 @@ class Settings(BaseSettings):
         """BLOFIN_IMPORT_START_AT as epoch milliseconds, or None when unset."""
         start = self.blofin_import_start_at
         return None if start is None else int(start.timestamp() * 1000)
+
+    @property
+    def registration_open(self) -> bool:
+        """Whether strangers may self-register (create a user and an organisation)."""
+        if self.registration_enabled is not None:
+            return self.registration_enabled
+        return self.environment is Environment.LOCAL
 
     @property
     def must_verify_email(self) -> bool:

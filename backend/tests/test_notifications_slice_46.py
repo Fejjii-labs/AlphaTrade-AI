@@ -363,7 +363,15 @@ def test_quiet_hours_skip(slice46_db: sessionmaker[Session]) -> None:
         assert "Quiet hours" in (routing.skipped_reason or "")
 
 
+def test_test_notification_without_own_destination_is_400(slice46_client: TestClient) -> None:
+    resp = slice46_client.post("/notifications/test")
+    assert resp.status_code == 400
+    assert "own Telegram chat" in resp.text
+
+
 def test_test_notification_safe(slice46_client: TestClient) -> None:
+    saved = slice46_client.patch("/notifications/preferences", json={"telegram_chat_id": "424242"})
+    assert saved.status_code == 200, saved.text
     resp = slice46_client.post("/notifications/test")
     assert resp.status_code == 200
     body = resp.json()

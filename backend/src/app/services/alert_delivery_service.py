@@ -11,7 +11,7 @@ import structlog
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.core.errors import NotFoundError
+from app.core.errors import AppError, NotFoundError
 from app.db.models import PaperValidationAlert as AlertModel
 from app.guardrails.redaction import redact_text
 from app.providers.alert_delivery import build_alert_delivery_providers
@@ -48,6 +48,10 @@ from app.services.paper_observability_service import PaperObservabilityService
 from app.services.safety_alerts import telegram_safety_configured
 
 logger = structlog.get_logger("alert_delivery")
+
+NOTIFICATION_TEST_NO_DESTINATION_MESSAGE = (
+    "Set your own Telegram chat in notification settings before sending a test."
+)
 
 TEST_ALERT_MESSAGE = (
     "[TEST] AlphaTrade notification test. This is a safe test alert — no trade was executed."
@@ -183,6 +187,15 @@ class AlertDeliveryService:
         user_id: uuid.UUID,
     ) -> NotificationTestResult:
         prefs = self._preferences.get(organization_id=organization_id, user_id=user_id)
+        # Only the caller's own destination: never the deployment-wide TELEGRAM_CHAT_ID or the
+        # global alert webhook, which belong to the owner (audit A1-06).
+        own_chat_id = (prefs.telegram_chat_id or "").strip()
+        if not own_chat_id:
+            raise AppError(
+                NOTIFICATION_TEST_NO_DESTINATION_MESSAGE,
+                status_code=400,
+                code="notification_destination_missing",
+            )
         routing = route_alert_delivery(
             settings=self._settings,
             preferences=prefs,
@@ -200,14 +213,14 @@ class AlertDeliveryService:
             idempotency_key=f"test-notification:{organization_id}:{user_id}",
             event_id=str(uuid.uuid4()),
             timestamp=datetime.now(UTC).isoformat(),
-            telegram_chat_id=prefs.telegram_chat_id or self._settings.telegram_chat_id or None,
+            telegram_chat_id=own_chat_id,
             is_test=True,
             metadata={"test": True, "paper_only": True},
         )
         delivery_results: dict[str, bool] = {}
         errors: dict[str, str] = {}
         skipped: list[str] = []
-        external = [c for c in routing.selected_channels if c is not AlertDeliveryChannel.IN_APP]
+        external = [c for c in routing.selected_channels if c is AlertDeliveryChannel.TELEGRAM]
         if not routing.should_deliver or not external:
             skipped.append("external")
             if routing.skipped_reason:

@@ -71,8 +71,11 @@ EXPECTED_PINS: dict[str, dict[str, str]] = {
     API: {
         **_SHARED_PINS,
         "BILLING_ENABLED": "false",
-        # Deliberate staging choices (Fable M21 owns them).
+        # Stays false until a real email provider exists (the owner is unverified).
         "REQUIRE_EMAIL_VERIFIED": "false",
+        # Audit A1-01: no public sign-up.
+        "REGISTRATION_ENABLED": "false",
+        # Deliberate staging choice (Fable M21 owns it).
         "DEMO_SEED_ENABLED": "true",
     },
     WORKER: {

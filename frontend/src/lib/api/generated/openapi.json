@@ -47833,6 +47833,20 @@
         "title": "RegisterRequest",
         "type": "object"
       },
+      "RegistrationStatus": {
+        "description": "Public: whether the sign-up page may offer self-registration.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "RegistrationStatus",
+        "type": "object"
+      },
       "ReliabilityCount": {
         "additionalProperties": false,
         "properties": {
@@ -69819,6 +69833,33 @@
           }
         ],
         "summary": "Register",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/registration/status": {
+      "get": {
+        "description": "Public: lets the sign-up page show the form only while registration is open.",
+        "operationId": "registration_status_route_auth_registration_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Registration Status Route",
         "tags": [
           "auth"
         ]

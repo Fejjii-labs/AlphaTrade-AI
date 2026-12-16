@@ -105,7 +105,12 @@ services:
       # AT-018: exactly one trusted reverse proxy (Render) in front of the app.
       - key: TRUSTED_PROXY_HOPS
         value: 1
+      # Stays false until a real email provider exists (EMAIL_PROVIDER=mock today);
+      # true would lock out the unverified owner account. Audit A1-04, follow-up.
       - key: REQUIRE_EMAIL_VERIFIED
+        value: false
+      # Audit A1-01: strangers may not self-register.
+      - key: REGISTRATION_ENABLED
         value: false
       - key: DEMO_SEED_ENABLED
         value: true

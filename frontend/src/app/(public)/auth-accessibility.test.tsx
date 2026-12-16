@@ -25,6 +25,8 @@ vi.mock("@/lib/api", () => ({
     auth: {
       requestPasswordReset: (...args: unknown[]) => requestPasswordReset(...args),
       confirmPasswordReset: (...args: unknown[]) => confirmPasswordReset(...args),
+      registrationStatus: () => Promise.resolve({ enabled: true }),
+      guestDemoStatus: () => Promise.reject(new Error("off")),
     },
   },
   ApiError: class ApiError extends Error {},
@@ -73,9 +75,9 @@ describe("auth form accessibility (FP2-112)", () => {
     expect(email).not.toHaveAttribute("aria-describedby");
   });
 
-  it("uses new-password and organization autocomplete on register", () => {
+  it("uses new-password and organization autocomplete on register", async () => {
     render(<RegisterPage />);
-    expect(screen.getByLabelText("Organization")).toHaveAttribute("autocomplete", "organization");
+    expect(await screen.findByLabelText("Organization")).toHaveAttribute("autocomplete", "organization");
     expect(screen.getByLabelText("Email")).toHaveAttribute("autocomplete", "username");
     const password = screen.getByLabelText("Password");
     expect(password).toHaveAttribute("autocomplete", "new-password");
@@ -90,7 +92,7 @@ describe("auth form accessibility (FP2-112)", () => {
     register.mockRejectedValueOnce(new Error("nope"));
     render(<RegisterPage />);
 
-    fireEvent.submit(screen.getByRole("button", { name: "Create account" }).closest("form")!);
+    fireEvent.submit((await screen.findByRole("button", { name: "Create account" })).closest("form")!);
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     const describedBy = screen.getByLabelText("Password").getAttribute("aria-describedby");

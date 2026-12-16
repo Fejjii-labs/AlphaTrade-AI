@@ -10,6 +10,7 @@ import type {
   AuditRecord,
   AuthResponse,
   GuestDemoStatus,
+  RegistrationStatus,
   LoginResponse,
   TwoFactorLoginResponse,
   TwoFactorConfirm,
@@ -268,6 +269,8 @@ export const api = {
         body: JSON.stringify(body),
         auth: false,
       }),
+    registrationStatus: () =>
+      apiFetch<RegistrationStatus>("/auth/registration/status", { auth: false }),
     guestDemoStatus: () => apiFetch<GuestDemoStatus>("/auth/guest-demo/status", { auth: false }),
     guestDemo: () => apiFetch<AuthResponse>("/auth/guest-demo", { method: "POST", auth: false }),
     loginTwoFactor: (body: {
