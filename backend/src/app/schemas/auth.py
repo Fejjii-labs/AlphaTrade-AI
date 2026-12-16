@@ -95,6 +95,12 @@ class AuthResponse(ORMModel):
     tokens: TokenPair
 
 
+class RegistrationStatus(ORMModel):
+    """Public: whether the sign-up page may offer self-registration."""
+
+    enabled: bool
+
+
 class GuestDemoStatus(ORMModel):
     """Public: whether the login page may offer "Try the demo", and what a sandbox allows."""
 

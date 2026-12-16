@@ -105,7 +105,11 @@ services:
       # AT-018: exactly one trusted reverse proxy (Render) in front of the app.
       - key: TRUSTED_PROXY_HOPS
         value: 1
+      # Audit A1-01/A1-04: strangers may not self-register, and login needs a
+      # verified email. Mark the owner's account verified BEFORE a sync applies this.
       - key: REQUIRE_EMAIL_VERIFIED
+        value: true
+      - key: REGISTRATION_ENABLED
         value: false
       - key: DEMO_SEED_ENABLED
         value: true

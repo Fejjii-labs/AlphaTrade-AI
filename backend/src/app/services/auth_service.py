@@ -11,7 +11,7 @@ import structlog
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.core.errors import AuthError, ValidationAppError
+from app.core.errors import AuthError, ForbiddenError, ValidationAppError
 from app.db.models import Membership as MembershipModel
 from app.db.models import Organization as OrganizationModel
 from app.db.models import RefreshToken as RefreshTokenModel
@@ -44,6 +44,8 @@ from app.services.two_factor_service import TwoFactorService
 
 logger = structlog.get_logger(__name__)
 
+REGISTRATION_CLOSED_MESSAGE = "Registration is closed."
+
 
 def _hash_refresh_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -68,6 +70,8 @@ class AuthService:
         self._denylist = denylist if denylist is not None else get_access_token_denylist(settings)
 
     def register(self, data: RegisterRequest) -> AuthResponse:
+        if not self._settings.registration_open:
+            raise ForbiddenError(REGISTRATION_CLOSED_MESSAGE, code="registration_closed")
         validate_password(data.password, self._settings)
         if self._users.get_by_email(str(data.email)) is not None:
             raise ValidationAppError("An account with this email already exists.")

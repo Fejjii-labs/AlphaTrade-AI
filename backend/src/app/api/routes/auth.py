@@ -14,7 +14,7 @@ from app.core.auth import (
 )
 from app.core.config import Settings, get_settings
 from app.core.dependencies import AuditServiceDep, SessionDep
-from app.core.errors import AuthError
+from app.core.errors import AuthError, ForbiddenError
 from app.schemas.account import (
     MessageResponse,
     PasswordResetConfirmRequest,
@@ -30,6 +30,7 @@ from app.schemas.auth import (
     MeResponse,
     RefreshRequest,
     RegisterRequest,
+    RegistrationStatus,
     TokenPair,
 )
 from app.schemas.two_factor import (
@@ -45,10 +46,19 @@ from app.security.rate_limit import (
     public_rate_limit_dependency,
     record_login_email_failure,
 )
+from app.services.auth_service import REGISTRATION_CLOSED_MESSAGE
 from app.services.guest_demo_service import GuestDemoService, guest_demo_status
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
+
+def require_registration_open(settings: Settings = Depends(get_settings)) -> None:
+    """Refuse self-registration before the body is validated or anything is created."""
+    if not settings.registration_open:
+        raise ForbiddenError(REGISTRATION_CLOSED_MESSAGE, code="registration_closed")
+
+
+_REGISTRATION_OPEN = Depends(require_registration_open)
 _AUTH_REGISTER_LIMIT = Depends(auth_register_rate_limit)
 _AUTH_LOGIN_LIMIT = Depends(
     public_rate_limit_dependency("auth:login", limit=20, window_seconds=3600, ip_limit=20)
@@ -100,7 +110,7 @@ def _apply_auth_cookies(
     "/register",
     response_model=AuthResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[_AUTH_REGISTER_LIMIT],
+    dependencies=[_REGISTRATION_OPEN, _AUTH_REGISTER_LIMIT],
 )
 def register(
     body: RegisterRequest,
@@ -114,6 +124,12 @@ def register(
     session.commit()
     result.tokens = _apply_auth_cookies(response, result.tokens, settings, auth_service)
     return result
+
+
+@router.get("/registration/status", response_model=RegistrationStatus)
+def registration_status_route(settings: Settings = Depends(get_settings)) -> RegistrationStatus:
+    """Public: lets the sign-up page show the form only while registration is open."""
+    return RegistrationStatus(enabled=settings.registration_open)
 
 
 @router.get("/guest-demo/status", response_model=GuestDemoStatus)
