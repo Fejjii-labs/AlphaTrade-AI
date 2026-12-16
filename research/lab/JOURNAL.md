@@ -571,3 +571,18 @@ Holdout: not run (did not pass dev)
 Note: The risk written before the run happened: the filter cannot be scoped to Nested, and almost every D-line trade has a 1h level within 2R, so it removed D-line, the profitable family. On Nested it gained +37.9R; overall year 2 lost 3.7R, and only a third of the trades are kept. Do not retry with another threshold or timeframe (a sweep). A Nested-only version would need a `families` field on this filter (a harness change for the owner to decide).
 
 (Holdout trials so far: 4, passed 3. Dev trials: 72 = 56 distinct candidates; 46 on dev v2.)
+
+## 2026-12-15 Nightly loop: no candidate registered, on dev v2 (`ceb1939b66e6`, config `70c8b0e23495`)
+Pre-registration pushed before anything else (`PREREG_setups_on_limit_2026-12-15.md`, commit `b40d62d5` on
+`claude/research-loop-2026-12-15`). Dev v2 rebuilt from the public archive (the build printed
+`ceb1939b66e6`); companions rebuilt (`0482c9fc6b34`, `6f09cac1c2ff`). Owner ideas from the app: none
+(export: 0), so no idea links or outcomes. No harness change. N = 3, all three slots unused.
+Looked at: five tables declared before any number was read (26 groups, dev only, on the Nested limit-entry
+base of +21.7R; no candidate scored, no threshold varied, no pairs scored). A skip on that base must remove
+22.1R and keep both years. Only Nested N3 15m and N3 30m lost in both years (stage N3 is opened on the
+holdout); the largest unopened losing group, Nested 18-23h UTC, loses 11.3R and made money in year 2.
+Dev: not run. Holdout: not run.
+Note: The dev v2 filter space on top of the limit entry is used up for single setup filters that avoid the
+holdout-opened ones; a fair next test needs fresh locked data (report: research_loop_2026-12-15.md, v3 sketch).
+
+(Holdout trials so far: 4, passed 3. Dev trials: 72 = 56 distinct candidates; 46 on dev v2.)
