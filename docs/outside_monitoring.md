@@ -8,7 +8,7 @@ that the paper worker is alive and still reaching its database, BloFin demo and 
 | Check | Source | Failing when | Default limit |
 |---|---|---|---|
 | `database` | The API reads `controlled_runtime_status` | the read fails | |
-| `worker_heartbeat` | `paper_worker` row, written by the worker every loop | older than the limit, or missing | `DEEP_HEALTH_WORKER_MAX_AGE_SECONDS=300` |
+| `worker_heartbeat` | `paper_worker` row, written by the worker every loop | older than the limit, or missing | `DEEP_HEALTH_WORKER_MAX_AGE_SECONDS=600` |
 | `blofin_demo` | `blofin_demo_ok` row: last BloFin demo snapshot read that answered | older than the limit, or missing | `DEEP_HEALTH_BLOFIN_MAX_AGE_SECONDS=1800` |
 | `telegram_poll` | `telegram_poll_ok` row: last `getUpdates` call that answered | older than the limit, or missing | `DEEP_HEALTH_TELEGRAM_MAX_AGE_SECONDS=600` |
 
@@ -29,17 +29,26 @@ ages, hosts or errors. The response is not cached (`Cache-Control: no-store`).
 Alerts go only to the existing safety-alert chat (`TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`).
 Each incident sends one message when it starts and one "Back to normal" message when it ends.
 
+Every worker alert waits about 10 minutes of sustained failure, the same window as the
+Telegram intake page (`PAPER_WORKER_TELEGRAM_FAILURE_PAGE_MINUTES=10`). Short 2-5 minute
+blips and Render restarts or deploys do not page (Sofien, 2026-12-17). Until then,
+`/health/deep` and the logs still show the failure. Each limit below can still be set by
+its environment variable.
+
 - **API, worker heartbeat**: every `DEEP_HEALTH_ALERT_INTERVAL_SECONDS` (default 60, `0` = off;
   staging and production only), the API checks the worker heartbeat against
   `DEEP_HEALTH_WORKER_MAX_AGE_SECONDS`. The incident state is kept in the
   `incident:worker_heartbeat` row, so several API instances send it once. While the API
   cannot read its own database, it does not alert (the external checker covers that).
 - **Worker, database**: the end-of-loop heartbeat write is the database probe. After
-  `PAPER_WORKER_DB_FAILURE_ALERT_LOOPS` (default 5) failed writes in a row the worker alerts,
-  and it sends the recovery message after the next write that succeeds.
-- **Worker, BloFin demo**: after `PAPER_WORKER_BLOFIN_FAILURE_ALERT_LOOPS` (default 3) failed
-  demo snapshot reads in a row (backoff cycles do not count) it alerts. The recovery message
-  follows the next read that answers.
+  `PAPER_WORKER_DB_FAILURE_ALERT_LOOPS` (default 40, i.e. 10 min at the 15 s watcher poll)
+  failed writes in a row the worker alerts, and it sends the recovery message after the next
+  write that succeeds.
+- **Worker, BloFin demo**: after `PAPER_WORKER_BLOFIN_FAILURE_ALERT_LOOPS` (default 4) failed
+  demo snapshot reads in a row (backoff cycles do not count) it alerts. A failed read backs
+  off 2, 4, 8, then 16 times `BLOFIN_DEMO_SNAPSHOT_SYNC_SECONDS` (45 s), so the 4th failed read
+  is about 10.5 minutes after the first. The recovery message follows the next read that
+  answers.
 
 Without a bot token and chat id nothing is sent and only the log line
 `outside_monitoring_incident` is written.
