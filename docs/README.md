@@ -38,7 +38,7 @@ Start here. There are about 200 documents in this folder. Most are dated design 
 | Deploy (Render + Vercel) | [Deployment](deployment.md) · [Rollback runbook](deploy_rollback_runbook.md) |
 | Security and sign-in | [Security](security.md) · [Two-factor sign-in](auth_two_factor.md) |
 | Guest demo sandbox ("Try the demo") | [Guest demo](guest_demo.md) |
-| Monitoring | [Observability](observability.md) |
+| Monitoring | [Observability](observability.md) · [Outside monitoring (`/health/deep`)](outside_monitoring.md) |
 | Tests and CI | [Local CI](ci-local.md) |
 | Code audit (26 Nov 2026) | [Audit](audits/audit_2026-11-26.md) |
 | Audit (1 Dec 2026): security, trading, UI, agent | [Audit index](audits/2026-12-01/README.md) |

@@ -622,7 +622,18 @@ class PaperWorkerSupervisor:
 
     def _loop(self, component: _Component) -> None:
         while not self._stop.is_set():
-            self._step(component)
+            try:
+                self._step(component)
+            except Exception as exc:
+                # ``_step`` catches cycle errors; this is a bug in the bookkeeping around
+                # them. It used to end the thread silently while the process kept serving.
+                with contextlib.suppress(Exception):
+                    logger.error(
+                        "paper_worker_loop_error",
+                        component=component.name,
+                        error_type=type(exc).__name__,
+                        paper_only=True,
+                    )
             interval = (
                 component.poll_seconds if component.poll_seconds is not None else self._poll_seconds
             )
@@ -1019,11 +1030,26 @@ def build_paper_worker_supervisor(settings: Settings) -> PaperWorkerSupervisor:
     if settings.blofin_demo_snapshot_sync_enabled and not settings_are_disarmed_paper_worker(
         settings
     ):
+        from app.services.outside_monitoring import (
+            BLOFIN_DEMO_OK_COMPONENT,
+            WORKER_BLOFIN_INCIDENT,
+            BloFinDemoReachability,
+            LoopFailureStreak,
+            SuccessStamp,
+        )
         from app.workers.blofin_demo_snapshot import BloFinDemoSnapshotCycle
 
         snapshot = BloFinDemoSnapshotCycle(settings.model_copy(deep=True))
         supervisor.attach_demo_snapshot(
-            snapshot,
+            BloFinDemoReachability(
+                snapshot,
+                streak=LoopFailureStreak(
+                    settings,
+                    key=WORKER_BLOFIN_INCIDENT,
+                    threshold=settings.paper_worker_blofin_failure_alert_loops,
+                ),
+                stamp=SuccessStamp(BLOFIN_DEMO_OK_COMPONENT),
+            ),
             poll_seconds=float(settings.blofin_demo_snapshot_sync_seconds),
             request_stop=snapshot.request_stop,
         )
@@ -1112,6 +1138,7 @@ def build_paper_worker_supervisor(settings: Settings) -> PaperWorkerSupervisor:
             )
         )
     if not settings_are_disarmed_paper_worker(settings):
+        _clear_unused_success_stamps(settings, supervisor)
         from app.services.arming_visibility import publish_boot_arming_posture
 
         publish_boot_arming_posture(
@@ -1119,6 +1146,28 @@ def build_paper_worker_supervisor(settings: Settings) -> PaperWorkerSupervisor:
             exit_monitor_attached=supervisor.snapshot().exit_monitor is not None,
         )
     return supervisor
+
+
+def _clear_unused_success_stamps(settings: Settings, supervisor: PaperWorkerSupervisor) -> None:
+    """Drop last-success stamps of parts this worker does not run (``/health/deep``)."""
+
+    from app.core.config import TelegramInboundMode
+    from app.db.session import get_session_factory
+    from app.services.outside_monitoring import (
+        BLOFIN_DEMO_OK_COMPONENT,
+        TELEGRAM_POLL_OK_COMPONENT,
+        clear_unused_success_stamps,
+    )
+
+    running = set()
+    if supervisor.snapshot().demo_snapshot is not None:
+        running.add(BLOFIN_DEMO_OK_COMPONENT)
+    if settings.telegram_inbound_mode is TelegramInboundMode.POLLING:
+        running.add(TELEGRAM_POLL_OK_COMPONENT)
+    try:
+        clear_unused_success_stamps(get_session_factory(), running=running)
+    except Exception as exc:
+        logger.warning("paper_worker_success_stamps_not_cleared", error_type=type(exc).__name__)
 
 
 def run_paper_worker_process(*, once: bool = False) -> str:
@@ -1335,8 +1384,15 @@ def _build_armed_supervisor(
     telegram_runtime = build_telegram_runtime(telegram_settings, factory)
     stops.append(telegram_runtime.stop)
 
+    from app.services.outside_monitoring import TELEGRAM_POLL_OK_COMPONENT, SuccessStamp
+
+    telegram_poll_stamp = SuccessStamp(TELEGRAM_POLL_OK_COMPONENT, factory=factory)
+
     def telegram_cycle() -> CycleOutcome:
-        return outcome_from_telegram_cycle(telegram_runtime.run_cycle())
+        outcome = outcome_from_telegram_cycle(telegram_runtime.run_cycle())
+        # Never fails the cycle: the stamp logs and swallows its own errors.
+        telegram_poll_stamp.mark(getattr(telegram_runtime, "last_poll_ok_at", None))
+        return outcome
 
     existing_watcher_cycle = watcher_cycle
 
@@ -1488,9 +1544,15 @@ def _with_worker_heartbeat(
 ) -> Callable[[], CycleOutcome]:
     """Publish the external heartbeat around one watcher cycle."""
 
+    from app.services.outside_monitoring import WORKER_DATABASE_INCIDENT, LoopFailureStreak
     from app.services.worker_heartbeat import watch_cycle_with_heartbeat
 
-    return watch_cycle_with_heartbeat(settings, cycle)
+    streak = LoopFailureStreak(
+        settings,
+        key=WORKER_DATABASE_INCIDENT,
+        threshold=settings.paper_worker_db_failure_alert_loops,
+    )
+    return watch_cycle_with_heartbeat(settings, cycle, database_streak=streak)
 
 
 def compose_watcher_on_stop(

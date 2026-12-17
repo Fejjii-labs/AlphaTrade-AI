@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 
 import structlog
 from fastapi import APIRouter, BackgroundTasks, Request
+from fastapi.responses import JSONResponse
 
 from app import __version__
 from app.core.config import Settings
@@ -27,6 +28,7 @@ from app.providers.base import ProviderHealth, ProviderKind, ProviderStatus
 from app.providers.registry import ProviderRegistry
 from app.schemas.health import (
     ArmingRefusalObservation,
+    DeepHealthResponse,
     HealthResponse,
     PaperWorkerHeartbeatResponse,
     ReadinessResponse,
@@ -225,6 +227,35 @@ def health(settings: SettingsDep) -> HealthResponse:
     )
     _apply_worker_flags(payload, _worker_effective(settings, now=observed_at))
     return HealthResponse(**payload)
+
+
+@router.get(
+    "/health/deep",
+    response_model=DeepHealthResponse,
+    responses={503: {"model": DeepHealthResponse}},
+    summary="Deep health for an external uptime checker",
+)
+def deep_health(settings: SettingsDep) -> JSONResponse:
+    """200 when the database answers and the worker, BloFin demo and Telegram
+    timestamps are fresh; 503 with the failing check names otherwise. No auth,
+    no secrets: only check names and states. Read-only; alerts come from the
+    API's own heartbeat watch, not from this route."""
+
+    from app.services.outside_monitoring import evaluate_deep_health, read_runtime_rows
+
+    observed_at = datetime.now(UTC)
+    report = evaluate_deep_health(settings, now=observed_at, rows=read_runtime_rows())
+    body = DeepHealthResponse(
+        status="ok" if report.healthy else "failing",
+        failing=list(report.failing),
+        checks=report.checks,
+        timestamp=observed_at,
+    )
+    return JSONResponse(
+        status_code=200 if report.healthy else 503,
+        content=body.model_dump(mode="json"),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get(

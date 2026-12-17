@@ -674,6 +674,15 @@ class Settings(BaseSettings):
     # The Telegram intake component only pages after failing this long without a
     # success. Polling blips last 1-2 minutes; every other component pages at 5 cycles.
     paper_worker_telegram_failure_page_minutes: float = Field(default=10.0, ge=1.0, le=1440.0)
+    # Outside monitoring (GET /health/deep, docs/outside_monitoring.md). Ages in seconds.
+    deep_health_worker_max_age_seconds: int = Field(default=300, ge=30, le=86400)
+    deep_health_blofin_max_age_seconds: int = Field(default=1800, ge=60, le=86400)
+    deep_health_telegram_max_age_seconds: int = Field(default=600, ge=60, le=86400)
+    # API check of the worker heartbeat that pages once per incident; 0 turns it off.
+    deep_health_alert_interval_seconds: int = Field(default=60, ge=0, le=3600)
+    # Worker pages after this many loops in a row without a database / BloFin demo answer.
+    paper_worker_db_failure_alert_loops: int = Field(default=5, ge=1, le=1000)
+    paper_worker_blofin_failure_alert_loops: int = Field(default=3, ge=1, le=1000)
     watcher_paper_max_scopes_per_cycle: int = Field(default=20, ge=1, le=200)
     # Opt-in: evaluate approved SFP/Nested strategies on every enabled watchlist
     # symbol and on each WATCHER_SCAN_TIMEFRAMES entry, not only on the authored

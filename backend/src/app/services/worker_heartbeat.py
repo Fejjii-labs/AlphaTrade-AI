@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 import structlog
 from sqlalchemy.orm import Session, sessionmaker
@@ -36,6 +36,9 @@ from app.services.safety_alerts import (
     safety_alert_telegram_allowed,
     telegram_safety_configured,
 )
+
+if TYPE_CHECKING:
+    from app.services.outside_monitoring import LoopFailureStreak
 
 logger = structlog.get_logger(__name__)
 
@@ -95,11 +98,14 @@ def publish_paper_worker_heartbeat(
     status: str,
     error: str = "",
     session_factory: sessionmaker[Session] | None = None,
-) -> None:
-    """Upsert the worker heartbeat. A disarmed worker returns before any session."""
+) -> bool | None:
+    """Upsert the worker heartbeat. A disarmed worker returns None before any session.
+
+    True when the row was written, False when the database refused (logged by type).
+    """
 
     if settings_are_disarmed_paper_worker(settings):
-        return
+        return None
     try:
         factory = session_factory or _session_factory()
         publish_runtime_status(
@@ -117,7 +123,9 @@ def publish_paper_worker_heartbeat(
     except Exception as exc:
         if type(exc) is AssertionError:
             raise
-        logger.warning("paper_worker_heartbeat_unpublished")
+        logger.warning("paper_worker_heartbeat_unpublished", error_type=type(exc).__name__)
+        return False
+    return True
 
 
 def _publish_effective_flags(
@@ -165,11 +173,24 @@ def watch_cycle_with_heartbeat[CycleT](
     cycle: Callable[[], CycleT],
     *,
     now: Callable[[], datetime] | None = None,
+    database_streak: LoopFailureStreak | None = None,
 ) -> Callable[[], CycleT]:
-    """Publish a heartbeat around one worker cycle, including a failed cycle."""
+    """Publish a heartbeat around one worker cycle, including a failed cycle.
+
+    The end-of-cycle write doubles as the loop's database probe: ``database_streak``
+    pages after N failed writes in a row and once more when a write succeeds again.
+    """
 
     clock = now or (lambda: datetime.now(UTC))
     last_published: list[datetime] = []
+
+    def observe(published: bool | None, moment: datetime) -> None:
+        if database_streak is None or published is None:
+            return
+        try:
+            database_streak.observe(published, moment)
+        except Exception as exc:
+            logger.warning("paper_worker_database_streak_failed", error_type=type(exc).__name__)
 
     def wrapped() -> CycleT:
         # One row write per ordinary 15 s cycle (L6): the start-of-cycle
@@ -181,20 +202,23 @@ def watch_cycle_with_heartbeat[CycleT](
         try:
             outcome = cycle()
         except Exception:
-            publish_paper_worker_heartbeat(
+            failed_at = clock()
+            published = publish_paper_worker_heartbeat(
                 settings,
-                now=clock(),
+                now=failed_at,
                 status="failed",
                 error="paper_worker_cycle_failed",
             )
+            observe(published, failed_at)
             raise
         finished = clock()
-        publish_paper_worker_heartbeat(
+        published = publish_paper_worker_heartbeat(
             settings,
             now=finished,
             status=str(getattr(outcome, "status", "")),
             error=str(getattr(outcome, "error", "")),
         )
+        observe(published, finished)
         last_published[:] = [finished]
         return outcome
 

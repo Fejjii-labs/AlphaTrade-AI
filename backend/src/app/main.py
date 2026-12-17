@@ -156,12 +156,16 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     from app.db.keepalive import start_database_keepalive, stop_database_keepalive
 
     keepalive = start_database_keepalive(settings)
+    from app.services.outside_monitoring import start_heartbeat_watch, stop_heartbeat_watch
+
+    heartbeat_watch = start_heartbeat_watch(settings)
     restore_budget = _scope_api_binance_budget(settings, in_process_watcher=paper_runtime)
 
     yield
 
     restore_budget()
     await stop_database_keepalive(keepalive)
+    await stop_heartbeat_watch(heartbeat_watch)
     if paper_runtime is not None:
         paper_runtime.stop()
     if worker_driver is not None:
