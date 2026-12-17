@@ -586,3 +586,19 @@ Note: The dev v2 filter space on top of the limit entry is used up for single se
 holdout-opened ones; a fair next test needs fresh locked data (report: research_loop_2026-12-15.md, v3 sketch).
 
 (Holdout trials so far: 4, passed 3. Dev trials: 72 = 56 distinct candidates; 46 on dev v2.)
+
+## 2026-12-16 Nightly loop: no candidate registered, on dev v2 (`ceb1939b66e6`, config `70c8b0e23495`)
+Pre-registration pushed before any number was read (`PREREG_setups_on_limit_2026-12-16.md`, commit `3a25d031` on
+`claude/research-loop-2026-12-16`). Dev v2 rebuilt from the public archive (the build printed
+`ceb1939b66e6`); companions rebuilt (`0482c9fc6b34`, `6f09cac1c2ff`). Owner ideas from the app: none
+(export: 0), so no idea links or outcomes. No harness change. N = 3, all three slots unused.
+Looked at: four tables declared before any number was read (13 groups: direction, timeframe, stage and 6h UTC
+block, each across all families, i.e. exactly what a `skip` or `hours_utc` rule would remove), dev only, on the
+Nested limit-entry base of +21.7R. A first print ran on the plain baseline by mistake (companion file not
+attached); same tables, same conclusion, disclosed in the pre-registration. Only Nested 30m (-11.9R) and stage
+N3 (-16.8R) lose in both years; both are already judged on the holdout and neither reaches the 22.1R needed.
+Dev: not run. Holdout: not run.
+Note: Confirms 15 Dec: no expressible setup skip outside the holdout-opened filters is left on dev v2. A fair
+next test needs fresh locked data (v3 sketch in research_loop_2026-12-15.md).
+
+(Holdout trials so far: 4, passed 3. Dev trials: 72 = 56 distinct candidates; 46 on dev v2.)
