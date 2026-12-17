@@ -602,3 +602,19 @@ Note: Confirms 15 Dec: no expressible setup skip outside the holdout-opened filt
 next test needs fresh locked data (v3 sketch in research_loop_2026-12-15.md).
 
 (Holdout trials so far: 4, passed 3. Dev trials: 72 = 56 distinct candidates; 46 on dev v2.)
+
+## 2026-12-17 Nightly loop: no candidate registered, on dev v2 (`ceb1939b66e6`, config `70c8b0e23495`)
+Pre-registration pushed before the data was built or any number read (`PREREG_setups_on_limit_2026-12-17.md`,
+commit `154cc02d` on `claude/research-loop-2026-12-17`). Dev v2 rebuilt from the public archive (the build
+printed `ceb1939b66e6`); companions rebuilt (`0482c9fc6b34`, `6f09cac1c2ff`). Owner ideas from the app: none
+(export: 0), so no idea links or outcomes. No harness change. N = 3, all three slots unused.
+Looked at: five tables on angles 15-16 Dec did not tabulate (D-line by stop % and by 4h trend strength in ATR,
+Nested 15m by 8h session and by daily trend, trades within 24h of a loss on the same coin), 14 groups, dev only,
+on the Nested limit-entry base of +21.7R, printed once. Only D-line stop >= 3% (-6.8R) and D-line mildly
+against the 4h trend (-9.4R) lose in both years; both are far below 22.1R and neither can be skipped alone with
+the current schema.
+Dev: not run. Holdout: not run.
+Note: Fourth night without a fair candidate on dev v2. The remaining angles are small and mostly need new
+schema keys; a fair next test needs fresh locked data (v3 sketch in research_loop_2026-12-15.md).
+
+(Holdout trials so far: 4, passed 3. Dev trials: 72 = 56 distinct candidates; 46 on dev v2.)
