@@ -11987,6 +11987,46 @@
         "title": "DecisionQualityMetrics",
         "type": "object"
       },
+      "DeepHealthResponse": {
+        "description": "``GET /health/deep``: check names and states only, no internal detail.",
+        "properties": {
+          "checks": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Checks",
+            "type": "object"
+          },
+          "failing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failing",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "failing"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "failing",
+          "checks",
+          "timestamp"
+        ],
+        "title": "DeepHealthResponse",
+        "type": "object"
+      },
       "DeliveryLimits": {
         "additionalProperties": false,
         "description": "Operator-safe limits for preview and future automatic delivery.",
@@ -75680,6 +75720,43 @@
           }
         ],
         "summary": "Liveness probe",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/health/deep": {
+      "get": {
+        "description": "200 when the database answers and the worker, BloFin demo and Telegram\ntimestamps are fresh; 503 with the failing check names otherwise. No auth,\nno secrets: only check names and states. Read-only; alerts come from the\nAPI's own heartbeat watch, not from this route.",
+        "operationId": "deep_health_health_deep_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeepHealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeepHealthResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Deep health for an external uptime checker",
         "tags": [
           "health"
         ]
