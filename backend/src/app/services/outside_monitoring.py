@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import threading
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -377,7 +378,10 @@ class LoopFailureStreak:
 
 
 class SuccessStamp:
-    """Write ``component``'s last-success time, at most once per ``min_interval_seconds``."""
+    """Write ``component``'s last-success time, at most once per ``min_interval_seconds``.
+
+    Thread-safe: the Telegram inbound lane marks from its own thread.
+    """
 
     def __init__(
         self,
@@ -390,32 +394,34 @@ class SuccessStamp:
         self._factory = factory
         self._min_interval = timedelta(seconds=min_interval_seconds)
         self._written: datetime | None = None
+        self._lock = threading.Lock()
 
     def mark(self, at: datetime | None) -> bool:
         if at is None:
             return False
-        if self._written is not None and at - self._written < self._min_interval:
-            return False
-        try:
-            publish_runtime_status(
-                self._factory or _session_factory(),
-                RuntimeStatusWrite(
+        with self._lock:
+            if self._written is not None and at - self._written < self._min_interval:
+                return False
+            try:
+                publish_runtime_status(
+                    self._factory or _session_factory(),
+                    RuntimeStatusWrite(
+                        component=self._component,
+                        worker_id="paper-worker",
+                        heartbeat_at=at,
+                        activation_state="ok",
+                        market_source="success_stamp",
+                    ),
+                )
+            except Exception as exc:
+                logger.warning(
+                    "outside_monitoring_stamp_unpublished",
                     component=self._component,
-                    worker_id="paper-worker",
-                    heartbeat_at=at,
-                    activation_state="ok",
-                    market_source="success_stamp",
-                ),
-            )
-        except Exception as exc:
-            logger.warning(
-                "outside_monitoring_stamp_unpublished",
-                component=self._component,
-                error_type=type(exc).__name__,
-            )
-            return False
-        self._written = at
-        return True
+                    error_type=type(exc).__name__,
+                )
+                return False
+            self._written = at
+            return True
 
 
 # Demo snapshot outcomes: the BloFin read failed, or it answered (possibly with partial data).
