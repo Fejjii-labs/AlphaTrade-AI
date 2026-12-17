@@ -1386,13 +1386,13 @@ def _build_armed_supervisor(
 
     from app.services.outside_monitoring import TELEGRAM_POLL_OK_COMPONENT, SuccessStamp
 
-    telegram_poll_stamp = SuccessStamp(TELEGRAM_POLL_OK_COMPONENT, factory=factory)
+    # Stamped by the runtime right at each getUpdates that answered (inbound lane
+    # thread included), not after the cycle: a cycle failing after its poll, or a
+    # lane poll between cycles, must still count. The stamp swallows its own errors.
+    telegram_runtime.on_poll_ok = SuccessStamp(TELEGRAM_POLL_OK_COMPONENT, factory=factory).mark
 
     def telegram_cycle() -> CycleOutcome:
-        outcome = outcome_from_telegram_cycle(telegram_runtime.run_cycle())
-        # Never fails the cycle: the stamp logs and swallows its own errors.
-        telegram_poll_stamp.mark(getattr(telegram_runtime, "last_poll_ok_at", None))
-        return outcome
+        return outcome_from_telegram_cycle(telegram_runtime.run_cycle())
 
     existing_watcher_cycle = watcher_cycle
 

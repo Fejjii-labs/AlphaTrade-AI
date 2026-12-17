@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import signal
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from types import FrameType
@@ -145,6 +146,9 @@ class TelegramPaperRuntime:
         self._kill_switch_seen = False
         # Clock time of the last getUpdates call that answered (outside monitoring).
         self.last_poll_ok_at: datetime | None = None
+        # Called with that time right at the poll, on whichever thread polled, so a
+        # later step of the cycle failing cannot drop it. Must not raise (it is logged).
+        self.on_poll_ok: Callable[[datetime], object] | None = None
 
     @property
     def posture(self) -> str:
@@ -207,7 +211,7 @@ class TelegramPaperRuntime:
                 continue
             try:
                 poll = self._controller.poll_once(limit=20, gate=self._lane_gate)
-                self.last_poll_ok_at = self._clock.now()
+                self._poll_answered()
             except Exception as exc:
                 logger.warning(
                     "telegram_inbound_lane_error",
@@ -356,8 +360,22 @@ class TelegramPaperRuntime:
             applied, rejected = self._take_lane_counts()
             return delivered, applied, rejected, last_error
         poll = self._controller.poll_once(limit=20)
-        self.last_poll_ok_at = self._clock.now()
+        self._poll_answered()
         return delivered, poll.applied, poll.rejected, last_error
+
+    def _poll_answered(self) -> None:
+        self.last_poll_ok_at = self._clock.now()
+        hook = self.on_poll_ok
+        if hook is None:
+            return
+        try:
+            hook(self.last_poll_ok_at)
+        except Exception as exc:
+            logger.warning(
+                "telegram_poll_ok_hook_failed",
+                worker_id=self._worker_id,
+                error_class=type(exc).__name__,
+            )
 
     def _enrollment_pass(self) -> tuple[int, int, str]:
         if self._protocol is None or self._source is None or self._cursors is None:
@@ -370,7 +388,7 @@ class TelegramPaperRuntime:
             batch = self._source.fetch(offset=offset, limit=20)
         except TelegramActivationError as exc:
             return 0, 0, exc.reason
-        self.last_poll_ok_at = self._clock.now()
+        self._poll_answered()
         applied = 0
         rejected = 0
         last_error = ""

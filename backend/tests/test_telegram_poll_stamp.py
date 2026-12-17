@@ -8,6 +8,7 @@ getUpdates call. SQLite in memory stands in for Postgres. No network.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -18,11 +19,11 @@ import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
+from app.services import outside_monitoring as om
 from app.telegram_activation.contracts import PollResult
 from app.telegram_activation.errors import TelegramActivationError
 from app.telegram_activation.runtime import TelegramPaperRuntime
 from app.telegram_security.clock import SystemClock
-from app.services import outside_monitoring as om
 from app.workers.paper_worker import PaperWorkerSupervisor, build_paper_worker_supervisor
 from app.workers.watcher_activation import ActivationDecision
 from tests.test_disarmed_render_worker_boot import _ARMED_TELEGRAM, _CONTRACT, _PRESENT_SECRETS
@@ -98,9 +99,7 @@ def _settings(**extra: object) -> Settings:
 
 
 @pytest.fixture
-def worker(
-    monkeypatch: pytest.MonkeyPatch, factory: sessionmaker[Session]
-) -> Iterator[Any]:
+def worker(monkeypatch: pytest.MonkeyPatch, factory: sessionmaker[Session]) -> Iterator[Any]:
     built: list[tuple[PaperWorkerSupervisor, TelegramPaperRuntime]] = []
 
     def build(settings: Settings, controller: _Controller) -> PaperWorkerSupervisor:
@@ -142,10 +141,8 @@ def worker(
 def _telegram_cycle(supervisor: PaperWorkerSupervisor) -> None:
     """One Telegram cycle as the supervisor runs it (errors are the supervisor's to count)."""
 
-    try:
+    with contextlib.suppress(Exception):  # the supervisor records it as a failed cycle
         supervisor._telegram.cycle()
-    except Exception:  # noqa: BLE001 - the supervisor records it as a failed cycle
-        pass
 
 
 def _stamp(factory: sessionmaker[Session]) -> datetime | None:
