@@ -143,6 +143,8 @@ class TelegramPaperRuntime:
         self._lane_rejected = 0
         # Audit TG4-01: the last switch read was on (or unreadable, which fails closed).
         self._kill_switch_seen = False
+        # Clock time of the last getUpdates call that answered (outside monitoring).
+        self.last_poll_ok_at: datetime | None = None
 
     @property
     def posture(self) -> str:
@@ -205,6 +207,7 @@ class TelegramPaperRuntime:
                 continue
             try:
                 poll = self._controller.poll_once(limit=20, gate=self._lane_gate)
+                self.last_poll_ok_at = self._clock.now()
             except Exception as exc:
                 logger.warning(
                     "telegram_inbound_lane_error",
@@ -353,6 +356,7 @@ class TelegramPaperRuntime:
             applied, rejected = self._take_lane_counts()
             return delivered, applied, rejected, last_error
         poll = self._controller.poll_once(limit=20)
+        self.last_poll_ok_at = self._clock.now()
         return delivered, poll.applied, poll.rejected, last_error
 
     def _enrollment_pass(self) -> tuple[int, int, str]:
@@ -366,6 +370,7 @@ class TelegramPaperRuntime:
             batch = self._source.fetch(offset=offset, limit=20)
         except TelegramActivationError as exc:
             return 0, 0, exc.reason
+        self.last_poll_ok_at = self._clock.now()
         applied = 0
         rejected = 0
         last_error = ""

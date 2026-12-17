@@ -235,6 +235,15 @@ class PaperWorkerHeartbeatResponse(BaseModel):
     timestamp: datetime
 
 
+class DeepHealthResponse(BaseModel):
+    """``GET /health/deep``: check names and states only, no internal detail."""
+
+    status: Literal["ok", "failing"]
+    failing: list[str]
+    checks: dict[str, str]
+    timestamp: datetime
+
+
 class HealthResponse(BaseModel):
     """Basic liveness payload plus trading-safety posture."""
 

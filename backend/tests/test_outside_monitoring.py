@@ -16,7 +16,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.core.config import Settings, TelegramInboundMode
+from app.core.config import Environment, Settings, TelegramInboundMode
 from app.db.base import Base
 from app.db.runtime_status import ControlledRuntimeStatusRow
 from app.main import create_app
@@ -63,7 +63,9 @@ def _factory() -> sessionmaker[Session]:
 def _beat(factory: sessionmaker[Session], component: str, at: datetime) -> None:
     publish_runtime_status(
         factory,
-        RuntimeStatusWrite(component=component, worker_id="w", heartbeat_at=at, activation_state="ok"),
+        RuntimeStatusWrite(
+            component=component, worker_id="w", heartbeat_at=at, activation_state="ok"
+        ),
     )
 
 
@@ -159,8 +161,11 @@ def test_deep_health_checks_blofin_and_telegram_when_enabled_or_reported() -> No
 # --------------------------------------------------------------------------- GET /health/deep
 
 
+_Deep = tuple[TestClient, list[sessionmaker[Session]]]
+
+
 @pytest.fixture
-def deep_client(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[TestClient, list]]:
+def deep_client(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Deep]:
     holder: list[sessionmaker[Session]] = [_factory()]
     monkeypatch.setattr("app.db.session.get_session_factory", lambda: holder[0])
     app = create_app(settings=_settings(deep_health_alert_interval_seconds=0))
@@ -168,7 +173,7 @@ def deep_client(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[TestClient, l
         yield client, holder
 
 
-def test_health_deep_returns_200_when_everything_is_fresh(deep_client) -> None:
+def test_health_deep_returns_200_when_everything_is_fresh(deep_client: _Deep) -> None:
     client, holder = deep_client
     _beat(holder[0], PAPER_WORKER_COMPONENT, datetime.now(UTC))
     response = client.get("/health/deep")
@@ -180,7 +185,7 @@ def test_health_deep_returns_200_when_everything_is_fresh(deep_client) -> None:
     assert response.headers["cache-control"] == "no-store"
 
 
-def test_health_deep_returns_503_when_the_heartbeat_is_stale(deep_client) -> None:
+def test_health_deep_returns_503_when_the_heartbeat_is_stale(deep_client: _Deep) -> None:
     client, holder = deep_client
     _beat(holder[0], PAPER_WORKER_COMPONENT, datetime.now(UTC) - timedelta(minutes=10))
     response = client.get("/health/deep")
@@ -188,7 +193,7 @@ def test_health_deep_returns_503_when_the_heartbeat_is_stale(deep_client) -> Non
     assert response.json()["failing"] == ["worker_heartbeat_stale"]
 
 
-def test_health_deep_returns_503_when_the_database_is_down(deep_client) -> None:
+def test_health_deep_returns_503_when_the_database_is_down(deep_client: _Deep) -> None:
     client, holder = deep_client
     holder[0] = _down_factory()
     response = client.get("/health/deep")
@@ -203,7 +208,7 @@ def test_health_deep_returns_503_when_the_database_is_down(deep_client) -> None:
     assert set(body) == {"status", "failing", "checks", "timestamp"}
 
 
-def test_health_deep_needs_no_auth(deep_client) -> None:
+def test_health_deep_needs_no_auth(deep_client: _Deep) -> None:
     client, holder = deep_client
     _beat(holder[0], PAPER_WORKER_COMPONENT, datetime.now(UTC))
     assert client.get("/health/deep", headers={"Authorization": ""}).status_code == 200
@@ -212,7 +217,9 @@ def test_health_deep_needs_no_auth(deep_client) -> None:
 # --------------------------------------------------------------------------- incident alerts
 
 
-def _track(ledger: om.IncidentLedger, telegram: _Telegram, failing: bool, at: datetime):
+def _track(
+    ledger: om.IncidentLedger, telegram: _Telegram, failing: bool, at: datetime
+) -> om.IncidentResult:
     return om.track_incident(
         _settings(),
         key=om.WORKER_HEARTBEAT_INCIDENT,
@@ -226,7 +233,9 @@ def _track(ledger: om.IncidentLedger, telegram: _Telegram, failing: bool, at: da
 @pytest.mark.parametrize("kind", ["memory", "database"])
 def test_one_alert_per_incident_then_one_recovery(kind: str, telegram: _Telegram) -> None:
     ledger: om.IncidentLedger = (
-        om.MemoryIncidentLedger() if kind == "memory" else om.RuntimeStatusIncidentLedger(_factory())
+        om.MemoryIncidentLedger()
+        if kind == "memory"
+        else om.RuntimeStatusIncidentLedger(_factory())
     )
     results = [
         _track(ledger, telegram, failing, NOW + timedelta(minutes=i))
@@ -294,7 +303,11 @@ def test_new_alert_codes_reach_telegram_by_default() -> None:
     from app.services.safety_alerts import safety_alert_telegram_allowed
 
     settings = _settings()
-    for key in (om.WORKER_HEARTBEAT_INCIDENT, om.WORKER_DATABASE_INCIDENT, om.WORKER_BLOFIN_INCIDENT):
+    for key in (
+        om.WORKER_HEARTBEAT_INCIDENT,
+        om.WORKER_DATABASE_INCIDENT,
+        om.WORKER_BLOFIN_INCIDENT,
+    ):
         text = om.INCIDENT_TEXTS[key]
         assert safety_alert_telegram_allowed(settings, text.alert_code)
         assert safety_alert_telegram_allowed(settings, text.recovered_code)
@@ -387,7 +400,8 @@ def test_blofin_reachability_alerts_once_and_stamps_success(telegram: _Telegram)
     assert rows is not None
     stamped = rows[om.BLOFIN_DEMO_OK_COMPONENT]
     assert isinstance(stamped, ControlledRuntimeStatusRow)
-    assert stamped.heartbeat_at.replace(tzinfo=UTC) == NOW + timedelta(minutes=5)
+    # The clock is read once per BloFin attempt (4 failures, then the success); not on backoff.
+    assert stamped.heartbeat_at.replace(tzinfo=UTC) == NOW + timedelta(minutes=4)
 
 
 def test_success_stamp_is_throttled_and_never_raises() -> None:
@@ -437,3 +451,14 @@ def test_supervisor_loop_survives_an_error_outside_the_cycle(
     supervisor._loop(supervisor._watcher)  # used to end the thread on the first error
     assert len(calls) == 3
     assert supervisor.snapshot().watcher.last_error == ""
+
+
+async def test_heartbeat_watch_runs_on_deployed_apis_only() -> None:
+    assert om.start_heartbeat_watch(_settings()) is None  # local
+    assert om.start_heartbeat_watch(_settings(deep_health_alert_interval_seconds=0)) is None
+    # model_copy skips the staging deployment validators; only the flag matters here.
+    staging = _settings().model_copy(update={"environment": Environment.STAGING})
+    task = om.start_heartbeat_watch(staging)
+    assert task is not None
+    await om.stop_heartbeat_watch(task)
+    assert task.cancelled()
