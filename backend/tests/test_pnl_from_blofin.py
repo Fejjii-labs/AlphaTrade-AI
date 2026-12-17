@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import pytest
@@ -98,6 +98,24 @@ def _pending_cc_row() -> JournalTradeStatsRow:
     )
 
 
+def _numbers(value: object) -> Iterator[Decimal]:
+    """Every number in a JSON dump, including numbers sent as strings (money is)."""
+
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _numbers(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _numbers(item)
+    elif isinstance(value, int | float | str) and not isinstance(value, bool):
+        try:
+            number = Decimal(str(value))
+        except InvalidOperation:
+            return
+        if number.is_finite():
+            yield number
+
+
 def test_cc_trade_without_blofin_pnl_is_pending_not_price_math() -> None:
     result = _build([_pending_cc_row()])
     s = result.summary
@@ -111,7 +129,12 @@ def test_cc_trade_without_blofin_pnl_is_pending_not_price_math() -> None:
     assert day.pnl_pending_count == 1
     assert result.cumulative == []
     assert any("P&L pending from BloFin" in w for w in result.warnings)
-    assert "627" not in result.model_dump_json()
+    # Price math would give (0.0702778 - 0.07) x 2259800 = 627.77. Compare numbers, not
+    # text: a random id or timestamp can contain the digits "627".
+    price_math = Decimal("0.0702778") - Decimal("0.07")
+    assert price_math * Decimal("2259800") == Decimal("627.77244")
+    dumped = result.model_dump(mode="json")
+    assert not [n for n in _numbers(dumped) if Decimal("627") <= abs(n) < Decimal("628")]
 
 
 def test_pending_rows_do_not_change_verified_totals() -> None:
