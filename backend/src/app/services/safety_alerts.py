@@ -691,8 +691,10 @@ def _deliver_background(
     pending_key: str | None = None,
     now: datetime | None = None,
 ) -> None:
+    key = str(alert.fields.get("dedup_key") or alert.code)
+    sent = _recently_sent(key, now or datetime.now(UTC), _cooldown(alert.code))
     try:
-        deliver_safety_alert(settings, alert, now=now)
+        sent = deliver_safety_alert(settings, alert, now=now) or sent
     except Exception as exc:
         logger.warning(
             "safety_alert_telegram_failed",
@@ -701,6 +703,15 @@ def _deliver_background(
         )
     finally:
         _forget_pending(pending_key)
+    if sent and alert.on_delivered is not None:
+        try:
+            alert.on_delivered()
+        except Exception as exc:
+            logger.warning(
+                "safety_alert_delivered_hook_failed",
+                code=alert.code,
+                error_type=type(exc).__name__,
+            )
 
 
 def _forget_pending(key: str | None) -> None:

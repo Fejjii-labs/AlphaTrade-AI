@@ -10,7 +10,7 @@ the query and the parser.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Literal
@@ -194,6 +194,9 @@ class ExitMonitorAlert:
     background: bool = False
     # Optional Telegram inline keyboard (``{"inline_keyboard": [...]}``), sent as-is.
     telegram_reply_markup: dict[str, object] | None = None
+    # Background sends only: called once Telegram has taken the message (or this
+    # process already sent it), e.g. to record the send durably.
+    on_delivered: Callable[[], None] | None = field(default=None, compare=False)
 
     def as_log(self) -> dict[str, str]:
         payload = {"code": self.code, "severity": self.severity, "message": self.message}
