@@ -327,7 +327,7 @@ def test_recovery_before_30_minutes_sends_nothing(name: str) -> None:
     assert path.recoveries() == []
 
 
-# --------------------------------------------------------------------------- loop counts are not time
+# ------------------------------------------------------------------ loop counts are not time
 
 
 def test_blofin_backoff_pages_on_the_first_failed_read_past_30_minutes() -> None:
