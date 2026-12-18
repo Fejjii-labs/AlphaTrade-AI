@@ -151,9 +151,14 @@ from app.services.demo_risk_v2 import (
 from app.services.demo_trade_telegram import (
     DEMO_TRADE_CLOSED,
     DEMO_TRADE_OPENED,
+    OPEN_PAGE_DUE,
+    OPEN_PAGE_SENT,
     demo_trade_pages_enabled,
+    open_page_sent_recorder,
+    open_page_steps,
     queue_demo_trade_closed_telegram,
     queue_demo_trade_opened_telegram,
+    record_open_page_due,
     strategy_family_name,
 )
 from app.services.execution_claim import ExecutionClaimHooks
@@ -2440,7 +2445,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 for fact in evidence.fills
             )
             cumulative_fees = Decimal("0") if fee_currency_verified else None
-            opened_before = not evidence.fills or _open_page_not_due(
+            # Not settled: the first entry seen, or an open page Telegram has not taken yet.
+            open_page_settled = not evidence.fills or _open_page_not_due(
                 session, self._settings, command
             )
             for fact in sorted(evidence.fills, key=lambda item: (item.occurred_at, item.identity)):
@@ -2487,7 +2493,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                     self._dispatcher(session).record_demo_terminal(command_id=command_id)
                 if limit is not None:
                     self._note_limit_fill(session, command, envelope.plan, limit, evidence)
-                if not opened_before:
+                if not open_page_settled:
                     _queue_trade_telegram(
                         session,
                         self._settings,
@@ -4277,18 +4283,26 @@ def _journal_trade(session: Session, command: ExecutionCommand) -> JournalTrade 
 
 
 def _open_page_not_due(session: Session, settings: Settings, command: ExecutionCommand) -> bool:
-    """True unless the open page is on and this command has no journaled entry yet."""
+    """True unless the open page is on and this command has no journaled entry yet, or
+    its entry was journaled with the page due and Telegram has not taken it yet.
+
+    A trade journaled with no ``open_page_due`` record (pages off then, or before the
+    record existed) is never paged late.
+    """
 
     if not demo_trade_pages_enabled(settings, DEMO_TRADE_OPENED):
         return True
     try:
         trade = _journal_trade(session, command)
+        if trade is None or trade.entry_price is None:
+            return False
+        steps = open_page_steps(session, command)
     except SQLAlchemyError:
         raise  # an aborted transaction must fail the reconcile, never commit as success
     except Exception:
         logger.warning("demo_trade_telegram_lookup_failed command_id=%s", command.id, exc_info=True)
         return True
-    return trade is not None and trade.entry_price is not None
+    return OPEN_PAGE_DUE not in steps or OPEN_PAGE_SENT in steps
 
 
 def _strategy_name(session: Session, plan: PlanRevision, organization_id: UUID) -> str:
@@ -4396,6 +4410,9 @@ def _queue_trade_telegram(
                 contracts = filled_contracts
             quantity = contracts * plan.instrument_rules.contract_multiplier
             if opened:
+                # Durable before the page is built: a send or format failure is retried
+                # by the next reconcile instead of being lost.
+                record_open_page_due(session, command)
                 queue_demo_trade_opened_telegram(
                     session,
                     settings,
@@ -4406,6 +4423,7 @@ def _queue_trade_telegram(
                     quantity=quantity,
                     risk_percent=plan_family_risk_percent(plan),
                     target_quantities=_ladder_target_coins(plan, trade.entry_price, contracts),
+                    on_delivered=open_page_sent_recorder(session, command),
                 )
             else:
                 queue_demo_trade_closed_telegram(

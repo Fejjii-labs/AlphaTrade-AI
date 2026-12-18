@@ -8,9 +8,16 @@ them, like every safety-alert code). No new secret is added. When off,
 nothing is queued.
 
 Pages are queued on the caller's session and sent after commit, so a
-rolled-back write never notifies. They are sent at most once, on a background
-thread (each HTTP attempt times out within 5 seconds), so a worker cycle never
-waits on Telegram; a failed send is logged and not retried. Stepped-exit
+rolled-back write never notifies. They are sent on a background thread (each
+HTTP attempt times out within 5 seconds), so a worker cycle never waits on
+Telegram. The open page is retried until Telegram takes it: the entry
+transaction stores ``open_page_due`` and a send Telegram accepted stores
+``open_page_sent`` (``audit_logs``, ``resource_type`` ``demo_trade_open_page``,
+the command id as ``resource_id``), and each reconcile of the trade queues the
+page again while it is due and not sent, so it still goes out before the close
+page. A restart therefore never sends it twice, except when the process dies
+between Telegram's answer and that one write. Other pages are sent once; a
+failed send is logged and not retried. Stepped-exit
 take-profit fills and stop moves have their own message
 (``services/demo_ladder_telegram.py``).
 
@@ -25,15 +32,17 @@ average exit price.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from uuid import UUID
 
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.candidate_alerts.content import ALERT_TIMEZONE
 from app.core.config import Settings
-from app.db.models import JournalTrade
+from app.db.models import AuditLog, ExecutionCommand, JournalTrade
 from app.guardrails.redaction import redact_text
 from app.schemas.common import TradeDirection
 from app.services.notifications.message_switches import telegram_message_switched_on
@@ -46,6 +55,9 @@ from app.services.safety_alerts import (
 
 DEMO_TRADE_OPENED = "demo_trade_opened"
 DEMO_TRADE_CLOSED = "demo_trade_closed"
+OPEN_PAGE_RESOURCE = "demo_trade_open_page"
+OPEN_PAGE_DUE = "open_page_due"
+OPEN_PAGE_SENT = "open_page_sent"
 _R_QUANT = Decimal("0.01")
 
 
@@ -415,7 +427,84 @@ def format_demo_trade_closed_text(
     return "\n".join(lines)
 
 
-def _queue(session: Session, settings: Settings, code: str, trade: JournalTrade, body: str) -> None:
+def open_page_steps(session: Session, command: ExecutionCommand) -> set[str]:
+    """The open-page steps stored for this command (``open_page_due``, ``open_page_sent``)."""
+
+    return {
+        str((metadata or {}).get("operation"))
+        for metadata in session.scalars(
+            select(AuditLog.redacted_metadata).where(
+                AuditLog.organization_id == command.organization_id,
+                AuditLog.resource_type == OPEN_PAGE_RESOURCE,
+                AuditLog.resource_id == str(command.id),
+            )
+        )
+    }
+
+
+def _record_open_page_step(
+    session: Session, organization_id: UUID, user_id: UUID, command_id: UUID, step: str
+) -> None:
+    from app.schemas.audit import AuditRecordCreate
+    from app.schemas.common import AuditEventType
+    from app.services.audit_service import AuditService
+
+    AuditService(session).record(
+        AuditRecordCreate(
+            request_id=f"op:{step}:{command_id}",
+            trace_id=f"op:{step}:{command_id}",
+            event_type=AuditEventType.DEMO_LIFECYCLE_RECONCILED,
+            resource_type=OPEN_PAGE_RESOURCE,
+            user_id=user_id,
+            organization_id=organization_id,
+            resource_id=str(command_id),
+            metadata={"operator_job": "governed_demo_reconcile_pending", "operation": step},
+        )
+    )
+
+
+def record_open_page_due(session: Session, command: ExecutionCommand) -> None:
+    """Store, in the caller's transaction, that this command's open page must go out."""
+
+    if OPEN_PAGE_DUE not in open_page_steps(session, command):
+        _record_open_page_step(
+            session, command.organization_id, command.user_id, command.id, OPEN_PAGE_DUE
+        )
+
+
+def open_page_sent_recorder(session: Session, command: ExecutionCommand) -> Callable[[], None]:
+    """A hook for the background send: stores ``open_page_sent`` in its own transaction."""
+
+    factory = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+    organization_id, user_id, command_id = command.organization_id, command.user_id, command.id
+
+    def mark_sent() -> None:
+        with factory() as own:
+            known = own.scalar(
+                select(AuditLog.id)
+                .where(
+                    AuditLog.organization_id == organization_id,
+                    AuditLog.resource_type == OPEN_PAGE_RESOURCE,
+                    AuditLog.resource_id == str(command_id),
+                    AuditLog.redacted_metadata["operation"].as_string() == OPEN_PAGE_SENT,
+                )
+                .limit(1)
+            )
+            if known is None:
+                _record_open_page_step(own, organization_id, user_id, command_id, OPEN_PAGE_SENT)
+                own.commit()
+
+    return mark_sent
+
+
+def _queue(
+    session: Session,
+    settings: Settings,
+    code: str,
+    trade: JournalTrade,
+    body: str,
+    on_delivered: Callable[[], None] | None = None,
+) -> None:
     queue_safety_alert(
         session,
         settings,
@@ -426,6 +515,7 @@ def _queue(session: Session, settings: Settings, code: str, trade: JournalTrade,
             fields={"dedup_key": f"{code}:{trade.id}"},
             telegram_verbatim=True,
             background=True,
+            on_delivered=on_delivered,
         ),
     )
 
@@ -441,12 +531,14 @@ def queue_demo_trade_opened_telegram(
     quantity: Decimal | None = None,
     risk_percent: Decimal | None = None,
     target_quantities: Sequence[Decimal | None] | None = None,
+    on_delivered: Callable[[], None] | None = None,
 ) -> bool:
     """Queue the open page. False when off (server or Settings switch) or no entry yet.
 
     ``quantity`` is the position size in coins (from the immutable plan); the
     page shows the dollar risk only when it is known. ``risk_percent`` is a
-    per-family risk recorded on the plan (SFP forward test).
+    per-family risk recorded on the plan (SFP forward test). ``on_delivered``
+    runs on the background thread once Telegram has taken the page.
     """
 
     if not demo_trade_pages_enabled(settings, DEMO_TRADE_OPENED) or trade.entry_price is None:
@@ -466,7 +558,7 @@ def queue_demo_trade_opened_telegram(
         risk_percent=risk_percent,
         target_quantities=target_quantities,
     )
-    _queue(session, settings, DEMO_TRADE_OPENED, trade, body)
+    _queue(session, settings, DEMO_TRADE_OPENED, trade, body, on_delivered)
     return True
 
 

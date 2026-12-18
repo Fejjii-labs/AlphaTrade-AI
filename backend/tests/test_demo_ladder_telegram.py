@@ -559,8 +559,10 @@ def _queued_open_page(monkeypatch: pytest.MonkeyPatch, **kwargs: Any) -> str:
     monkeypatch.setattr(governed_blofin_demo, "_journal_trade", lambda s, c: trade)
     monkeypatch.setattr(governed_blofin_demo, "_strategy_name", lambda s, p, o: "Nested")
     monkeypatch.setattr(governed_blofin_demo, "plan_family_risk_percent", lambda plan: None)
+    monkeypatch.setattr(governed_blofin_demo, "record_open_page_due", lambda s, c: None)
+    monkeypatch.setattr(governed_blofin_demo, "open_page_sent_recorder", lambda s, c: None)
     monkeypatch.setattr(
-        demo_trade_telegram, "_queue", lambda s, st, code, tr, body: bodies.append(body)
+        demo_trade_telegram, "_queue", lambda s, st, code, tr, body, *_: bodies.append(body)
     )
     from contextlib import nullcontext
 

@@ -120,7 +120,7 @@ def test_deep_health_fresh_worker_is_healthy() -> None:
 
 def test_deep_health_stale_or_missing_heartbeat_fails() -> None:
     factory = _factory()
-    _beat(factory, PAPER_WORKER_COMPONENT, NOW - timedelta(minutes=6))
+    _beat(factory, PAPER_WORKER_COMPONENT, NOW - timedelta(minutes=11))
     stale = om.evaluate_deep_health(_settings(), now=NOW, rows=om.read_runtime_rows(factory))
     assert stale.failing == ("worker_heartbeat_stale",)
     empty = om.evaluate_deep_health(_settings(), now=NOW, rows=om.read_runtime_rows(_factory()))
@@ -130,8 +130,12 @@ def test_deep_health_stale_or_missing_heartbeat_fails() -> None:
 def test_deep_health_threshold_comes_from_settings() -> None:
     factory = _factory()
     _beat(factory, PAPER_WORKER_COMPONENT, NOW - timedelta(minutes=6))
-    relaxed = _settings(deep_health_worker_max_age_seconds=600)
-    assert om.evaluate_deep_health(relaxed, now=NOW, rows=om.read_runtime_rows(factory)).healthy
+    rows = om.read_runtime_rows(factory)
+    assert om.evaluate_deep_health(_settings(), now=NOW, rows=rows).healthy
+    strict = _settings(deep_health_worker_max_age_seconds=300)
+    assert om.evaluate_deep_health(strict, now=NOW, rows=rows).failing == (
+        "worker_heartbeat_stale",
+    )
 
 
 def test_deep_health_database_down_fails_and_skips_the_rest() -> None:
@@ -187,7 +191,7 @@ def test_health_deep_returns_200_when_everything_is_fresh(deep_client: _Deep) ->
 
 def test_health_deep_returns_503_when_the_heartbeat_is_stale(deep_client: _Deep) -> None:
     client, holder = deep_client
-    _beat(holder[0], PAPER_WORKER_COMPONENT, datetime.now(UTC) - timedelta(minutes=10))
+    _beat(holder[0], PAPER_WORKER_COMPONENT, datetime.now(UTC) - timedelta(minutes=11))
     response = client.get("/health/deep")
     assert response.status_code == 503
     assert response.json()["failing"] == ["worker_heartbeat_stale"]
@@ -278,7 +282,7 @@ def test_a_failed_send_is_retried_on_the_next_check(telegram: _Telegram) -> None
 def test_api_watch_alerts_on_a_stale_heartbeat_and_on_recovery(telegram: _Telegram) -> None:
     factory = _factory()
     settings = _settings()
-    _beat(factory, PAPER_WORKER_COMPONENT, NOW - timedelta(minutes=10))
+    _beat(factory, PAPER_WORKER_COMPONENT, NOW - timedelta(minutes=11))
     watch = om.watch_worker_heartbeat_once
     assert watch(settings, now=NOW, factory=factory, send=telegram) == "alerted"
     assert watch(settings, now=NOW + timedelta(minutes=1), factory=factory, send=telegram) is None
@@ -311,6 +315,93 @@ def test_new_alert_codes_reach_telegram_by_default() -> None:
         text = om.INCIDENT_TEXTS[key]
         assert safety_alert_telegram_allowed(settings, text.alert_code)
         assert safety_alert_telegram_allowed(settings, text.recovered_code)
+
+
+# --------------------------------------------------------------------------- blips do not page
+
+
+def test_default_alert_windows_are_about_ten_minutes() -> None:
+    settings = _settings()
+    assert settings.deep_health_worker_max_age_seconds == 600
+    # The database streak counts worker loops (15 s poll): 40 x 15 s = 10 min.
+    assert settings.paper_worker_db_failure_alert_loops == 40
+    # The BloFin streak counts demo reads, which back off after a failure (see below).
+    assert settings.paper_worker_blofin_failure_alert_loops == 4
+
+
+def test_env_vars_still_override_the_alert_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEEP_HEALTH_WORKER_MAX_AGE_SECONDS", "300")
+    monkeypatch.setenv("PAPER_WORKER_DB_FAILURE_ALERT_LOOPS", "5")
+    monkeypatch.setenv("PAPER_WORKER_BLOFIN_FAILURE_ALERT_LOOPS", "3")
+    settings = _settings()
+    assert settings.deep_health_worker_max_age_seconds == 300
+    assert settings.paper_worker_db_failure_alert_loops == 5
+    assert settings.paper_worker_blofin_failure_alert_loops == 3
+
+
+def test_a_restart_or_deploy_gap_of_a_few_minutes_does_not_page(telegram: _Telegram) -> None:
+    # 17 Dec 2026: the heartbeat alert paged at 16:07 and recovered at 16:10 CET. With
+    # the old 5 min limit a worker gap of about 8 minutes (deploy/restart plus a slow
+    # first loop) opened an incident; the API checks every minute.
+    factory = _factory()
+    settings = _settings()
+    _beat(factory, PAPER_WORKER_COMPONENT, NOW)
+    for minute in range(1, 10):
+        at = NOW + timedelta(minutes=minute)
+        assert (
+            om.watch_worker_heartbeat_once(settings, now=at, factory=factory, send=telegram) is None
+        )
+    _beat(factory, PAPER_WORKER_COMPONENT, NOW + timedelta(minutes=9, seconds=30))
+    after = NOW + timedelta(minutes=10)
+    assert (
+        om.watch_worker_heartbeat_once(settings, now=after, factory=factory, send=telegram) is None
+    )
+    assert telegram.sent == []
+    # A sustained outage still pages: no heartbeat for more than 10 minutes.
+    late = NOW + timedelta(minutes=20)
+    assert om.watch_worker_heartbeat_once(settings, now=late, factory=factory, send=telegram) == (
+        "alerted"
+    )
+
+
+def test_database_failures_page_only_after_about_ten_minutes(telegram: _Telegram) -> None:
+    settings = _settings()
+    streak = om.LoopFailureStreak(
+        settings,
+        key=om.WORKER_DATABASE_INCIDENT,
+        threshold=settings.paper_worker_db_failure_alert_loops,
+        send=telegram,
+    )
+    # Five minutes of failed writes at the 15 s loop, then a success: nothing sent.
+    for i in range(20):
+        assert streak.observe(False, NOW + timedelta(seconds=15 * i)) is None
+    assert streak.observe(True, NOW + timedelta(minutes=5)) is None
+    assert telegram.sent == []
+    results = [streak.observe(False, NOW + timedelta(minutes=6, seconds=15 * i)) for i in range(40)]
+    assert results == [None] * 39 + ["alerted"]
+
+
+def test_blofin_failures_page_only_after_about_ten_minutes(telegram: _Telegram) -> None:
+    from app.workers.blofin_demo_snapshot import _BACKOFF_CAP_SECONDS
+
+    settings = _settings()
+    streak = om.LoopFailureStreak(
+        settings,
+        key=om.WORKER_BLOFIN_INCIDENT,
+        threshold=settings.paper_worker_blofin_failure_alert_loops,
+        send=telegram,
+    )
+    # A failed read backs off 2, 4, 8, 16 x the 45 s sync interval before the next read.
+    interval = settings.blofin_demo_snapshot_sync_seconds
+    offsets = [0]
+    for failures in range(1, 4):
+        offsets.append(offsets[-1] + min(_BACKOFF_CAP_SECONDS, interval * 2 ** min(failures, 4)))
+    results = [streak.observe(False, NOW + timedelta(seconds=s)) for s in offsets]
+    assert results == [None, None, None, "alerted"]
+    # The third failed read is 4.5 minutes in (the old default paged there); the fourth
+    # is 10.5 minutes in.
+    assert offsets[2] == 270
+    assert offsets[3] == 630
 
 
 # --------------------------------------------------------------------------- worker side

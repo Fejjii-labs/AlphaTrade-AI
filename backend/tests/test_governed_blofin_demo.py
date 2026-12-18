@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from app.core.config import Environment, Settings
 from app.core.errors import NotFoundError, TradingPolicyError
@@ -489,6 +489,11 @@ def test_worker_venue_fills_journal_restart_and_protection(
                 .where(JournalTrade.entry_price.is_not(None))
             )
         opened_pages.append((trade.id, str(page["strategy"]), int(committed or 0)))
+        # Telegram takes the page once the entry commits (the real send is a background
+        # thread after commit); a page it never took would be queued again.
+        delivered = page["on_delivered"]
+        assert callable(delivered)
+        event.listen(_session, "after_commit", lambda _s: delivered(), once=True)
         return True
 
     monkeypatch.setattr(
