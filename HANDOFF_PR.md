@@ -1,5 +1,41 @@
 ## Handoff
 
+### Branch `claude/ci-exercise-code`: PR CI runs every PostgreSQL test; full suite sharded (state 2026-12-18)
+
+Branched from main `1e239d35`. Commits are local only: **not pushed, no PR**. The plan and
+the measurements are in `docs/plans/2026-12-18-ci-exercise-code.md`. Nothing ran against a
+shared database. The tests ran on a throwaway `postgres:16-alpine` on `127.0.0.1:5438`,
+which was removed afterwards.
+
+**What changed**
+- `backend` (PR gate): PostgreSQL 16 service and fixture URLs. The focused tests run with
+  `CI=true`, so a PostgreSQL fixture whose URL is missing fails instead of skipping.
+- `backend-full`: 8 shards, each with its own PostgreSQL service.
+  - Every backend PR runs `-m postgres`, shown as `backend-postgres K/8`: 4,238 tests today.
+  - A `full_backend` dispatch runs the whole suite, shown as `backend-full K/8`.
+  - `backend-full-gate` checks that the shard reports add up.
+- `tests/support/ci_sharding.py`: `--shard`, `--shard-report`, and the automatic `postgres`
+  marker. Shards are balanced by `tests/support/test_durations.json`; refresh it with
+  `scripts/ci-test-durations.py`.
+- bcrypt cost 4 in the pytest process.
+
+**Commands** (from `backend/`, with the fixture URLs from `docs/ci-local.md` exported):
+- `uv run pytest -o addopts= -m postgres --shard=K/8` runs one PR shard.
+- Drop `-m postgres` to run one slice of the whole suite.
+
+**Needs a hosted run:** the 8-shard timings, the gate on real artifacts, and whether the
+`-m postgres` selection gives zero skips over the whole suite.
+
+**Follow-ups**
+1. `create_app()` is still the largest per-test cost (about 2.2 s per call; it rebuilds
+   about 1,300 routes).
+2. A local Redis on `localhost:6379` leaks rate-limit state into tests: the key
+   `ratelimit:auth:login:ip:testclient` causes 429s locally. Hosted CI has no Redis.
+3. `test_binance_candle_finalization.py::test_both_sfp_scopes_resume_with_actual_post_confirmation_receipt_clocks[postgres]`
+   depends on a real 10 s cache. It failed locally on a slow machine (4 calls, expected 2)
+   and passes in CI.
+4. `DayReview.test.tsx`: unchanged. No captured failure was found in recent failed runs.
+
 ### Branch `claude/alert-entry-and-blip-fix`: missing demo entry alert, short-blip worker alerts, flaky tests (state 2026-12-17)
 
 Branched from main `ae08c06f`. Commits are local only: **not pushed, no PR**. Nothing ran against a real database, BloFin or Telegram. The Postgres tests ran on a throwaway `postgres:16-alpine` container on `127.0.0.1:5437/alphatrade_test`, set up as in `docs/ci-local.md`. The container was stopped and removed after the run.
