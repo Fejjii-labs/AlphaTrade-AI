@@ -306,24 +306,19 @@ def paper_worker_heartbeat(
         exit_monitor_expected,
         raise_arming_refusal_alert,
     )
+    from app.services.outside_monitoring import page_route_heartbeats
     from app.services.worker_heartbeat import (
-        EXIT_MONITOR_ALERT_COMPONENT,
-        HeartbeatAlertLedger,
-        MemoryHeartbeatAlertLedger,
         RuntimeStatusHeartbeatLedger,
-        exit_monitor_heartbeat_alert,
         exit_monitor_liveness_status,
         heartbeat_status,
         paper_worker_stale_after_seconds,
         project_paper_worker_heartbeat,
-        raise_heartbeat_alert,
         raise_prepared_alert,
     )
 
     observed_at = datetime.now(UTC)
     limit = paper_worker_stale_after_seconds(settings)
     rows = _load_runtime_rows()
-    ledger: HeartbeatAlertLedger
     factory: sessionmaker[Session] | None
     try:
         from app.db.session import get_session_factory
@@ -331,13 +326,8 @@ def paper_worker_heartbeat(
         factory = get_session_factory() if rows is not None else None
     except Exception:
         factory = None
-    if factory is None:
-        ledger = MemoryHeartbeatAlertLedger()
-    else:
-        ledger = RuntimeStatusHeartbeatLedger(factory)
     row = None if rows is None else rows.get(PAPER_WORKER_COMPONENT)
     observation = project_paper_worker_heartbeat(row, now=observed_at, stale_after_seconds=limit)
-    alert_raised = raise_heartbeat_alert(settings, observation, now=observed_at, ledger=ledger)
     arming = _arming_refusal(rows)
     arming_alert = False
     if arming.refused and factory is not None:
@@ -357,17 +347,22 @@ def paper_worker_heartbeat(
         now=observed_at,
         stale_after_seconds=limit,
     )
-    exit_alert = False
-    if expected and factory is not None:
-        exit_alert = raise_prepared_alert(
+    # Heartbeat pages wait for OUTAGE_ALERT_MIN_SECONDS of silence (one page per incident,
+    # shared with the API watch); the response still reports stale after ``limit``.
+    pages = (
+        page_route_heartbeats(
             settings,
-            exit_monitor_heartbeat_alert(exit_observation, exit_status),
             now=observed_at,
-            ledger=RuntimeStatusHeartbeatLedger(
-                factory,
-                component=EXIT_MONITOR_ALERT_COMPONENT,
-            ),
+            rows=rows,
+            factory=factory,
+            exit_monitor_expected=expected,
+            stale_after_seconds=limit,
         )
+        if rows is not None and factory is not None
+        else None
+    )
+    alert_raised = pages is not None and pages.worker == "alerted"
+    exit_alert = pages is not None and pages.exit_monitor == "alerted"
     if expected and factory is not None:
         from app.services.risk_policy.equity_stop import (
             EQUITY_STOP_ALERT_COMPONENT,

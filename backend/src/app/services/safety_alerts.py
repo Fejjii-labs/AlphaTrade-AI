@@ -151,6 +151,8 @@ TELEGRAM_SAFETY_DEFAULT_CODES: frozenset[str] = frozenset(
         "worker_blofin_demo_recovered",
         "exit_monitor_heartbeat_missing",
         "exit_monitor_heartbeat_stale",
+        "exit_monitor_heartbeat_incident",
+        "exit_monitor_heartbeat_recovered",
         "worker_config_degraded",
         "market_data_banned",
         "market_data_starved",

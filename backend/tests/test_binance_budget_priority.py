@@ -91,15 +91,16 @@ def test_publisher_pages_once_after_five_minutes_of_starvation(
         "app.services.worker_heartbeat.raise_prepared_alert",
         lambda _settings, alert, **_kwargs: alerts.append((alert.code, alert.message)) or True,
     )
-    monkeypatch.setattr(request_budget, "_STARVED_SINCE", now.timestamp() - 240)
-    publisher = MarketBanPublisher(SimpleNamespace(watcher_paper_worker_id="w"), object())  # type: ignore[arg-type]
+    monkeypatch.setattr(request_budget, "_STARVED_SINCE", now.timestamp() - 29 * 60)
+    settings = SimpleNamespace(watcher_paper_worker_id="w", outage_alert_min_seconds=1800)
+    publisher = MarketBanPublisher(settings, object())  # type: ignore[arg-type]
     publisher.observe(now=now)
-    assert alerts == []  # 4 minutes: not yet
+    assert alerts == []  # 29 minutes: not yet (OUTAGE_ALERT_MIN_SECONDS, 18 Dec 2026)
     later = datetime.fromtimestamp(now.timestamp() + 120, tz=UTC)
     publisher.observe(now=later)
     publisher.observe(now=later)
     assert [code for code, _ in alerts] == ["market_data_starved"]
-    assert "6 minutes" in alerts[0][1]
+    assert "31 minutes" in alerts[0][1]
 
 
 def test_the_starved_code_reaches_telegram_by_default() -> None:
