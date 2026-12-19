@@ -1405,20 +1405,24 @@ def test_consecutive_failures_reset_on_success_and_slow_the_loop() -> None:
     assert failure_backoff_interval(15.0, 7) == 120.0
 
 
-def test_a_component_failing_repeatedly_pages_once_per_escalation() -> None:
-    """Audit M-9: a worker that is alive but failing is not silent."""
+def test_a_component_failing_for_the_outage_window_pages_once() -> None:
+    """Audit M-9: a worker that is alive but failing is not silent; since 18 Dec 2026
+    it pages once, after 30 minutes of failure, not at a cycle count."""
 
     from app.workers.paper_worker import PaperWorkerSupervisor
 
+    now = [datetime(2026, 12, 18, 9, 0, tzinfo=UTC)]
     paged: list[tuple[str, int]] = []
     supervisor = PaperWorkerSupervisor(
         watcher_cycle=lambda: (_ for _ in ()).throw(RuntimeError("boom")),
         telegram_cycle=lambda: None,  # type: ignore[arg-type,return-value]
         on_failing=lambda name, streak, error: paged.append((name, streak)),
+        clock=lambda: now[0],
     )
-    for _ in range(6):
+    for _ in range(100):
         supervisor._fail(supervisor._watcher, RuntimeError("database unavailable"))
-    assert paged == [("watcher", 5)]
+        now[0] += timedelta(seconds=30)
+    assert paged == [("watcher", 61)]
 
 
 def test_the_page_text_and_code(monkeypatch) -> None:
@@ -1435,35 +1439,44 @@ def test_the_page_text_and_code(monkeypatch) -> None:
     (alert,) = sent
     assert alert.code == "worker_component_failing"
     assert alert.message.splitlines()[0].endswith(
-        "The bot's scanning and trade management has failed 5 cycles in a row."
+        "The bot's scanning and trade management has been failing for at least 30 minutes "
+        "(5 cycles in a row)."
     )
     assert "worker_component_failing" in safety_alerts.TELEGRAM_SAFETY_DEFAULT_CODES
 
 
-def test_a_watcher_that_keeps_refusing_to_scan_pages_after_about_20_minutes() -> None:
+def test_a_watcher_that_keeps_refusing_to_scan_pages_after_30_minutes() -> None:
     """Staging 27 Nov 2026: 2.5 hours of refused scans ('freshness_fail_closed') sent
-    no alert, because a refused cycle is not a failure."""
+    no alert, because a refused cycle is not a failure. Since 18 Dec 2026 the page
+    waits for 30 minutes without a scan (wall clock), not for a cycle count."""
 
     from app.workers.paper_worker import PaperWorkerSupervisor
+
+    now = [datetime(2026, 12, 18, 9, 0, tzinfo=UTC)]
+
+    def tick(component: object, outcome: CycleOutcome) -> None:
+        supervisor._succeed(component, outcome)  # type: ignore[arg-type]
+        now[0] += timedelta(seconds=30)
 
     paged: list[tuple[str, int, str]] = []
     supervisor = PaperWorkerSupervisor(
         watcher_cycle=lambda: CycleOutcome(status="ok"),
         telegram_cycle=lambda: CycleOutcome(status="ok"),
         on_failing=lambda name, streak, error: paged.append((name, streak, error)),
+        clock=lambda: now[0],
     )
     refused = CycleOutcome(status="refused", error="freshness_fail_closed")
-    for _ in range(39):
-        supervisor._succeed(supervisor._watcher, refused)
+    for _ in range(60):  # 29.5 minutes
+        tick(supervisor._watcher, refused)
     assert paged == []
-    supervisor._succeed(supervisor._watcher, refused)
-    assert paged == [("watcher", 40, "scans refused (freshness_fail_closed)")]
-    # A real scan resets the count; refusals must build up again before a new page.
-    supervisor._succeed(supervisor._watcher, CycleOutcome(status="running", record_scan=True))
-    for _ in range(39):
-        supervisor._succeed(supervisor._watcher, refused)
+    tick(supervisor._watcher, refused)
+    assert paged == [("watcher", 61, "scans refused (freshness_fail_closed)")]
+    # A real scan resets the run; refusals must last 30 minutes again before a new page.
+    tick(supervisor._watcher, CycleOutcome(status="running", record_scan=True))
+    for _ in range(60):
+        tick(supervisor._watcher, refused)
     assert len(paged) == 1
     # The Telegram component never pages for this.
-    for _ in range(50):
-        supervisor._succeed(supervisor._telegram, refused)
+    for _ in range(100):
+        tick(supervisor._telegram, refused)
     assert len(paged) == 1

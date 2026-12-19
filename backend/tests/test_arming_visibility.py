@@ -67,11 +67,8 @@ from app.services.safety_alerts import (
     safety_alert_message,
 )
 from app.services.worker_heartbeat import (
-    MemoryHeartbeatAlertLedger,
-    exit_monitor_heartbeat_alert,
     exit_monitor_liveness_status,
     publish_exit_monitor_heartbeat,
-    raise_prepared_alert,
 )
 from app.workers.paper_worker import (
     CycleOutcome,
@@ -323,7 +320,8 @@ def test_health_shows_the_refusal_and_pages_once(monkeypatch: pytest.MonkeyPatch
     report = _run_heartbeat(settings)
     assert report.arming_refusal.reason == COOLDOWN_INVALID
     assert report.arming_alert_raised is False
-    assert report.alert_raised is True
+    # A missing heartbeat pages only after 30 min of silence (outage incident).
+    assert report.alert_raised is False
     assert report.exit_monitor_status == "disabled"
     again = _run_heartbeat(settings)
     assert again.arming_alert_raised is False
@@ -358,9 +356,9 @@ def test_exit_monitor_thread_is_stale_while_the_watcher_heartbeat_is_fresh(
     assert report.status == "fresh"
     assert report.alert_raised is False
     assert report.exit_monitor_status == "stale"
-    assert report.exit_monitor_alert_raised is True
-    assert "The exit monitor is responding slowly" in sent[0]
-    assert _TOKEN not in sent[0]
+    # Reported stale at once; paged only after 30 min of silence (outage incident).
+    assert report.exit_monitor_alert_raised is False
+    assert not any("exit monitor" in message for message in sent)
     missing_rows = {
         PAPER_WORKER_COMPONENT: fresh,
         PAPER_ARMING_COMPONENT: armed,
@@ -368,7 +366,7 @@ def test_exit_monitor_thread_is_stale_while_the_watcher_heartbeat_is_fresh(
     monkeypatch.setattr("app.api.routes.health._load_runtime_rows", lambda: missing_rows)
     missing = _run_heartbeat(settings)
     assert missing.exit_monitor_status == "missing"
-    assert missing.exit_monitor_alert_raised is True
+    assert missing.exit_monitor_alert_raised is False
     quiet = _arming_row(reason="", source="", state="clear")
     monkeypatch.setattr(
         "app.api.routes.health._load_runtime_rows",
@@ -381,7 +379,7 @@ def test_exit_monitor_thread_is_stale_while_the_watcher_heartbeat_is_fresh(
 
 def test_exit_monitor_heartbeat_is_not_the_watcher_row(monkeypatch: pytest.MonkeyPatch) -> None:
     reset_safety_alert_dedup()
-    sent = _capture_telegram(monkeypatch)
+    _capture_telegram(monkeypatch)
     published: list[str] = []
 
     def _publish(_factory: object, snapshot: RuntimeStatusWrite) -> None:
@@ -399,19 +397,6 @@ def test_exit_monitor_heartbeat_is_not_the_watcher_row(monkeypatch: pytest.Monke
         stale_after_seconds=90,
     )
     assert status == "missing"
-    alert = exit_monitor_heartbeat_alert(_observation, status)
-    assert alert is not None
-    assert (
-        raise_prepared_alert(
-            settings,
-            alert,
-            now=_NOW,
-            ledger=MemoryHeartbeatAlertLedger(),
-        )
-        is True
-    )
-    assert "The exit monitor is not responding" in sent[0]
-    assert _TOKEN not in sent[0]
 
 
 def test_observed_alert_is_sent_when_the_database_write_fails(
@@ -640,7 +625,8 @@ def test_attached_exit_monitor_stays_expected_when_the_autonomous_loop_refuses(
         assert "monitor_running" in arming.last_scan_reason
         monitor = rows[PAPER_EXIT_MONITOR_COMPONENT]
         assert monitor.heartbeat_at is not None
-    stale_at = published_at - timedelta(minutes=10)
+    # Silent for 31 minutes: past OUTAGE_ALERT_MIN_SECONDS, so the stale monitor pages.
+    stale_at = published_at - timedelta(minutes=31)
     with factory() as session, session.begin():
         row = session.get(ControlledRuntimeStatusRow, PAPER_EXIT_MONITOR_COMPONENT)
         assert row is not None
@@ -651,7 +637,7 @@ def test_attached_exit_monitor_stays_expected_when_the_autonomous_loop_refuses(
     assert report.arming_refusal.reason == CYCLE_INTERVAL_EXCEEDS_TIMEFRAME
     assert report.exit_monitor_status == "stale"
     assert report.exit_monitor_alert_raised is True
-    assert any("The exit monitor is responding slowly" in message for message in sent)
+    assert any("The paper exit monitor has stopped reporting" in message for message in sent)
     blob = "\n".join(sent)
     assert _TOKEN not in blob
     assert _CHAT not in blob

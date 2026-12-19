@@ -29,26 +29,36 @@ ages, hosts or errors. The response is not cached (`Cache-Control: no-store`).
 Alerts go only to the existing safety-alert chat (`TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`).
 Each incident sends one message when it starts and one "Back to normal" message when it ends.
 
-Every worker alert waits about 10 minutes of sustained failure, the same window as the
-Telegram intake page (`PAPER_WORKER_TELEGRAM_FAILURE_PAGE_MINUTES=10`). Short 2-5 minute
-blips and Render restarts or deploys do not page (Sofien, 2026-12-17). Until then,
-`/health/deep` and the logs still show the failure. Each limit below can still be set by
-its environment variable.
+**Rule (Sofien, 2026-12-18): no page for blips.** An outage pages only after
+`OUTAGE_ALERT_MIN_SECONDS` (default 1800 = 30 minutes) of continuous failure, measured on the
+wall clock from the first failure, never by counting loops. A recovery before that sends
+nothing. Until then the incident is `pending`: `/health/deep`, `/health/paper-worker` and the
+logs (`outside_monitoring_incident state=pending`) still show the failure. Trade alerts
+(entry, close, stop) are not outage pages and are not delayed.
 
-- **API, worker heartbeat**: every `DEEP_HEALTH_ALERT_INTERVAL_SECONDS` (default 60, `0` = off;
-  staging and production only), the API checks the worker heartbeat against
-  `DEEP_HEALTH_WORKER_MAX_AGE_SECONDS`. The incident state is kept in the
-  `incident:worker_heartbeat` row, so several API instances send it once. While the API
-  cannot read its own database, it does not alert (the external checker covers that).
-- **Worker, database**: the end-of-loop heartbeat write is the database probe. After
-  `PAPER_WORKER_DB_FAILURE_ALERT_LOOPS` (default 40, i.e. 10 min at the 15 s watcher poll)
-  failed writes in a row the worker alerts, and it sends the recovery message after the next
-  write that succeeds.
-- **Worker, BloFin demo**: after `PAPER_WORKER_BLOFIN_FAILURE_ALERT_LOOPS` (default 4) failed
-  demo snapshot reads in a row (backoff cycles do not count) it alerts. A failed read backs
-  off 2, 4, 8, then 16 times `BLOFIN_DEMO_SNAPSHOT_SYNC_SECONDS` (45 s), so the 4th failed read
-  is about 10.5 minutes after the first. The recovery message follows the next read that
-  answers.
+- **Worker heartbeat** (API watch every `DEEP_HEALTH_ALERT_INTERVAL_SECONDS`, default 60,
+  `0` = off, staging and production only; and `GET /health/paper-worker` when polled): pages
+  once the `paper_worker` row is 30 minutes old (or has been missing for 30 minutes). Both
+  share the `incident:worker_heartbeat` row, so several API instances and the route page it
+  once. While the API cannot read its own database it does not page (the external checker
+  covers that).
+- **Exit-monitor heartbeat** (`GET /health/paper-worker`, only while the monitor is
+  attached): same rule, `incident:exit_monitor_heartbeat`.
+- **Worker, database**: the end-of-loop heartbeat write is the database probe. It pages once
+  the writes have failed for 30 minutes, and sends the recovery after the next write that
+  succeeds.
+- **Worker, BloFin demo**: failed demo snapshot reads back off (2, 4, 8 x
+  `BLOFIN_DEMO_SNAPSHOT_SYNC_SECONDS`, capped), so the page goes out on the first failed read at
+  or after 30 minutes (at most one backoff later). Backoff cycles do not count as reads.
+- **Worker parts** (Telegram polling, scanning, exit monitor, indexing, ...): a part that keeps
+  failing (any error, including the database) pages once after 30 minutes, and so does a
+  Watcher that runs but has not scanned for 30 minutes. Each gets "back to normal" after a
+  delivered page.
+- **Binance reads starved** by the request budget: pages after 30 minutes (no recovery page).
+
+Deprecated and ignored (still parsed so an old env var does not break boot):
+`PAPER_WORKER_DB_FAILURE_ALERT_LOOPS`, `PAPER_WORKER_BLOFIN_FAILURE_ALERT_LOOPS`,
+`PAPER_WORKER_TELEGRAM_FAILURE_PAGE_MINUTES`.
 
 Without a bot token and chat id nothing is sent and only the log line
 `outside_monitoring_incident` is written.
@@ -67,5 +77,5 @@ When it fires, call `/health/deep` and read `failing`, then check the worker log
 (`paper_worker_component_failed`, `paper_worker_heartbeat_unpublished`,
 `blofin_demo_snapshot_cycle_failed`, `telegram_inbound_lane_error`).
 
-Do not point the checker at `/health/paper-worker`: while the heartbeat is stale, that route
-sends a Telegram alert again every 15 minutes it is polled.
+Point the checker at `/health/deep`, not `/health/paper-worker`: the latter reports stale
+after 90 s and is meant for operators.

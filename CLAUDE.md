@@ -30,6 +30,14 @@ each with its own PostgreSQL; a `full_backend` dispatch runs the whole suite the
 equivalent from `backend/`: `uv run pytest -o addopts= -m postgres --shard=K/8` with the fixture
 URLs from `docs/ci-local.md`. Details: `AGENTS.md` "Backend test policy".
 
+## Outage alerts
+
+Sofien's rule (2026-12-18): an outage pages Telegram only after `OUTAGE_ALERT_MIN_SECONDS`
+(default 1800) of continuous wall-clock failure, once per incident plus one "back to normal";
+see "Product invariants" in `AGENTS.md`. New outage pages go through
+`outside_monitoring.track_incident` (or the supervisor's `outage_page_after_seconds`), never a
+loop count.
+
 ## Fresh-start purge
 
 `backend/scripts/fresh_start_purge.py` classifies every table as PURGE, KEEP, CARRY or SANITIZE

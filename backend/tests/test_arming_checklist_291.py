@@ -37,12 +37,9 @@ from app.services.safety_alerts import (
     safety_alert_message,
 )
 from app.services.worker_heartbeat import (
-    MemoryHeartbeatAlertLedger,
-    heartbeat_alert,
     heartbeat_status,
     project_paper_worker_heartbeat,
     publish_paper_worker_heartbeat,
-    raise_heartbeat_alert,
     watch_cycle_with_heartbeat,
 )
 from app.workers.paper_exit_monitor import PaperExitMonitorCycle, run_configured_exit_monitor
@@ -322,24 +319,11 @@ def test_worker_cycle_publishes_a_heartbeat_and_a_failure(
     assert published[-1] == ("paper_worker", "failed")
 
 
-def test_external_check_reports_missing_and_stale_heartbeats_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    reset_safety_alert_dedup()
-    sent: list[str] = []
-
-    def _deliver(self: object, payload: object, *, bypass_enable_check: bool = False) -> object:
-        del self, bypass_enable_check
-        sent.append(payload.message)  # type: ignore[attr-defined]
-        return AlertDeliveryResult(success=True, channel=AlertDeliveryChannel.TELEGRAM)
-
-    monkeypatch.setattr(TelegramAlertDeliveryProvider, "deliver", _deliver)
-    settings = Settings(_env_file=None, telegram_bot_token=_TOKEN, telegram_chat_id=_CHAT)
-    ledger = MemoryHeartbeatAlertLedger()
+def test_external_check_reports_missing_and_stale_heartbeats() -> None:
+    # Paging is an outage incident (30 min, tests/test_outage_alerts_30min.py);
+    # this covers the status the check reports.
     missing = project_paper_worker_heartbeat(None, now=_NOW, stale_after_seconds=90)
     assert heartbeat_status(missing) == "missing"
-    assert raise_heartbeat_alert(settings, missing, now=_NOW, ledger=ledger) is True
-    assert raise_heartbeat_alert(settings, missing, now=_NOW, ledger=ledger) is False
 
     stale_row = SimpleNamespace(
         heartbeat_at=_NOW - timedelta(minutes=10),
@@ -370,21 +354,12 @@ def test_external_check_reports_missing_and_stale_heartbeats_once(
     )
     stale = project_paper_worker_heartbeat(stale_row, now=_NOW, stale_after_seconds=90)
     assert heartbeat_status(stale) == "stale"
-    assert raise_heartbeat_alert(settings, stale, now=_NOW, ledger=ledger) is True
     fresh = project_paper_worker_heartbeat(
         SimpleNamespace(**{**stale_row.__dict__, "heartbeat_at": _NOW}),
         now=_NOW,
         stale_after_seconds=90,
     )
     assert heartbeat_status(fresh) == "fresh"
-    assert heartbeat_alert(fresh) is None
-    assert raise_heartbeat_alert(settings, fresh, now=_NOW, ledger=ledger) is False
-    blob = "\n".join(sent)
-    assert _TOKEN not in blob
-    assert _CHAT not in blob
-    assert "pnl" not in blob.lower()
-    assert "The bot is not responding" in blob
-    assert "The bot is responding slowly" in blob
 
 
 def test_safety_alert_text_drops_secrets_and_pnl_amounts() -> None:

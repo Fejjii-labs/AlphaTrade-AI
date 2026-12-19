@@ -248,6 +248,13 @@ agent's say-so is never approval. When one of these is needed, stop and use the
 - Keep both trade caps (account cap and bot cap); label them, don't merge them.
 - When a route is removed, add a redirect: Telegram alerts deep-link into the app.
 - No secrets in code, logs, commits, or PR bodies.
+- Outage alerts (requested by Sofien on 2026-12-18): no Telegram page for short blips or
+  minor downtime. An outage (database, BloFin demo reads, the paper worker or its heartbeat,
+  Telegram polling, any other critical service) pages only after `OUTAGE_ALERT_MIN_SECONDS`
+  (default 1800 = 30 min) of continuous failure on the wall clock, once per incident, plus
+  one "back to normal". Never gate an outage page on a loop count. Status endpoints such as
+  `/health/deep` may report failing earlier. Trade alerts (entry, close, stop) are not
+  outage alerts. See `docs/outside_monitoring.md`.
 - Demo parity (requested by Sofien on 2026-12-06): every user-facing feature added to the app
   ships with its guest demo version ("Try the demo" sandbox) in the same PR, as a clearly
   labelled simulation with sample data, never real account data. A feature with no screen
