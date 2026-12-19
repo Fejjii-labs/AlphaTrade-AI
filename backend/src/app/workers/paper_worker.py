@@ -184,6 +184,12 @@ class _Component:
         # Watcher cycles in a row that ran but did not scan (refused or degraded).
         # They are not failures, so they never reached the M-9 page (27 Nov 2026).
         self.not_scanning_in_row = 0
+        # Clock time of the first cycle in that run; the page waits for the outage window.
+        self.not_scanning_since: datetime | None = None
+        # A not-scanning page was tried / delivered for this run (one attempt per run);
+        # a delivered one gets "back to normal" when scanning resumes.
+        self.not_scanning_page_tried = False
+        self.not_scanning_paged = False
         self.last_heartbeat_at: datetime | None = None
         self.last_scan_at: datetime | None = None
         self.last_delivery_at: datetime | None = None
@@ -235,19 +241,16 @@ class PaperWorkerSupervisor:
         monotonic: Callable[[], float] | None = None,
         watcher_idle_wait: Callable[[float, threading.Event], bool] | None = None,
         on_failing: Callable[[str, int, str], object] | None = None,
-        telegram_page_after_seconds: float = 600.0,
         on_recovered: Callable[[str, timedelta], object] | None = None,
-        database_page_after_seconds: float = 300.0,
+        outage_page_after_seconds: float = 1800.0,
     ) -> None:
-        # Telegram intake polls a remote API, so blips are normal: it pages after
-        # failing this long, not after 5 cycles. Components that protect trades
-        # keep the cycle-count page.
-        self._telegram_page_after = timedelta(seconds=telegram_page_after_seconds)
-        # Called (component, consecutive failures, safe error) at each escalation
-        # streak, so a worker that is alive but failing pages someone (audit M-9).
+        # Called (component, consecutive failures, safe error) once per outage, after the
+        # component has failed (or the Watcher has not scanned) continuously for
+        # ``outage_page_after_seconds`` on the wall clock, so a worker that is alive but
+        # failing pages someone (audit M-9) and a blip pages nobody (18 Dec 2026).
         self._on_failing = on_failing
         self._on_recovered = on_recovered
-        self._database_page_after = timedelta(seconds=database_page_after_seconds)
+        self._outage_page_after = timedelta(seconds=outage_page_after_seconds)
         self._poll_seconds = poll_seconds
         self._health_log_interval_seconds = health_log_interval_seconds
         self._monotonic = monotonic if monotonic is not None else time.monotonic
@@ -756,16 +759,10 @@ class PaperWorkerSupervisor:
             if component.failing_since is None:
                 component.failing_since = now
             failing_for = now - component.failing_since
-            # The database being unreachable (a provider restart or maintenance) is paged
-            # by how long it lasts, not by cycles: a 2-3 minute blip pages nobody.
-            database_down = is_database_unavailable(exc)
-            duration_paged = component.name == "telegram" or database_down
-            page_after = (
-                self._telegram_page_after
-                if component.name == "telegram"
-                else (self._database_page_after)
-            )
-            page_now = duration_paged and not component.outage_paged and failing_for >= page_after
+            # Paged by how long it lasts, not by cycles (failures back off up to 8x the
+            # poll): a Telegram, database or code failure shorter than the window pages
+            # nobody, and a longer one pages once.
+            page_now = not component.outage_paged and failing_for >= self._outage_page_after
             if page_now:
                 component.outage_paged = True
         logger.error(
@@ -776,15 +773,9 @@ class PaperWorkerSupervisor:
             consecutive_failures=streak,
             paper_only=True,
         )
-        if page_now or (
-            not duration_paged
-            and (
-                streak in _FAILURE_ESCALATION_STREAKS
-                or (
-                    streak > _FAILURE_ESCALATION_STREAKS[-1]
-                    and streak % _FAILURE_ESCALATION_STREAKS[-1] == 0
-                )
-            )
+        if streak in _FAILURE_ESCALATION_STREAKS or (
+            streak > _FAILURE_ESCALATION_STREAKS[-1]
+            and streak % _FAILURE_ESCALATION_STREAKS[-1] == 0
         ):
             # Circuit-breaker signal (I7): a component failing every cycle is
             # not a blip. The loop also slows down (failure_backoff_interval).
@@ -796,28 +787,40 @@ class PaperWorkerSupervisor:
                 next_interval_multiplier=failure_backoff_multiplier(streak),
                 paper_only=True,
             )
-            if self._on_failing is not None:
-                try:
-                    if self._on_failing(component.name, streak, message) is not False:
-                        with component.lock:
-                            component.failure_paged = True
-                except Exception:
-                    logger.warning("paper_worker_failing_alert_failed", component=component.name)
+        if page_now and self._on_failing is not None:
+            try:
+                if self._on_failing(component.name, streak, message) is not False:
+                    with component.lock:
+                        component.failure_paged = True
+            except Exception:
+                logger.warning("paper_worker_failing_alert_failed", component=component.name)
 
     def _succeed(self, component: _Component, outcome: CycleOutcome) -> None:
         now = self._clock()
         not_scanning = 0
+        page_not_scanning = False
+        scanning_back_after: timedelta | None = None
         if component.name == "watcher":
             with component.lock:
                 if outcome.status in {"refused", "degraded"} and not outcome.record_scan:
                     component.not_scanning_in_row += 1
+                    if component.not_scanning_since is None:
+                        component.not_scanning_since = now
+                    page_not_scanning = (
+                        not component.not_scanning_page_tried
+                        and now - component.not_scanning_since >= self._outage_page_after
+                    )
+                    if page_not_scanning:
+                        component.not_scanning_page_tried = True
                 else:
+                    if component.not_scanning_paged and component.not_scanning_since is not None:
+                        scanning_back_after = now - component.not_scanning_since
                     component.not_scanning_in_row = 0
+                    component.not_scanning_since = None
+                    component.not_scanning_page_tried = False
+                    component.not_scanning_paged = False
                 not_scanning = component.not_scanning_in_row
-        if not_scanning in _NOT_SCANNING_ALERT_STREAKS or (
-            not_scanning > _NOT_SCANNING_ALERT_STREAKS[-1]
-            and not_scanning % _NOT_SCANNING_ALERT_STREAKS[-1] == 0
-        ):
+        if page_not_scanning:
             reason = outcome.error[:80] or outcome.status
             logger.critical(
                 "paper_worker_watcher_not_scanning",
@@ -827,14 +830,19 @@ class PaperWorkerSupervisor:
             )
             if self._on_failing is not None:
                 try:
-                    self._on_failing(component.name, not_scanning, f"scans refused ({reason})")
+                    if (
+                        self._on_failing(component.name, not_scanning, f"scans refused ({reason})")
+                        is not False
+                    ):
+                        with component.lock:
+                            component.not_scanning_paged = True
                 except Exception:
                     logger.warning("paper_worker_failing_alert_failed", component=component.name)
         with component.lock:
             recovered_after = (
                 now - component.failing_since
                 if component.failure_paged and component.failing_since is not None
-                else None
+                else scanning_back_after
             )
             component.status = outcome.status
             component.last_heartbeat_at = now
@@ -1043,11 +1051,7 @@ def build_paper_worker_supervisor(settings: Settings) -> PaperWorkerSupervisor:
         supervisor.attach_demo_snapshot(
             BloFinDemoReachability(
                 snapshot,
-                streak=LoopFailureStreak(
-                    settings,
-                    key=WORKER_BLOFIN_INCIDENT,
-                    threshold=settings.paper_worker_blofin_failure_alert_loops,
-                ),
+                streak=LoopFailureStreak(settings, key=WORKER_BLOFIN_INCIDENT),
                 stamp=SuccessStamp(BLOFIN_DEMO_OK_COMPONENT),
             ),
             poll_seconds=float(settings.blofin_demo_snapshot_sync_seconds),
@@ -1438,12 +1442,10 @@ def _build_armed_supervisor(
         on_failing=lambda name, streak, error: page_component_failing(
             watcher_settings, name, streak, error
         ),
-        telegram_page_after_seconds=(
-            watcher_settings.paper_worker_telegram_failure_page_minutes * 60.0
-        ),
         on_recovered=lambda name, failed_for: page_component_recovered(
             watcher_settings, name, failed_for
         ),
+        outage_page_after_seconds=float(watcher_settings.outage_alert_min_seconds),
     )
 
     # Audit M-4: the scan loop must see the stop on SIGTERM. ``stops`` also grows
@@ -1459,16 +1461,6 @@ def _build_armed_supervisor(
 WORKER_COMPONENT_FAILING = "worker_component_failing"
 WORKER_COMPONENT_RECOVERED = "worker_component_recovered"
 _COMPONENT_WORDS = {"watcher": "scanning and trade management", "telegram": "Telegram handling"}
-
-
-def is_database_unavailable(exc: BaseException) -> bool:
-    """The database could not be reached or refused work (provider restart, maintenance,
-    a dropped connection): SQLAlchemy / psycopg operational errors, not bugs in our queries."""
-
-    from psycopg import OperationalError as PGOperationalError
-    from sqlalchemy.exc import OperationalError as SAOperationalError
-
-    return isinstance(exc, (SAOperationalError, PGOperationalError))
 
 
 def page_component_recovered(settings: Settings, component: str, failed_for: timedelta) -> bool:
@@ -1501,19 +1493,17 @@ def page_component_failing(settings: Settings, component: str, streak: int, erro
     from app.services.safety_alerts import deliver_safety_alert
 
     what = _COMPONENT_WORDS.get(component, component)
+    minutes = round(settings.outage_alert_min_seconds / 60)
     if error.startswith("OperationalError"):
         headline = (
-            f"\u26a0\ufe0f The bot can't reach its database: its {what} has failed for "
-            f"over 5 minutes ({streak} cycles in a row)."
-        )
-    elif component == "telegram":
-        minutes = settings.paper_worker_telegram_failure_page_minutes
-        headline = (
-            f"\u26a0\ufe0f The bot's {what} has been failing for at least {minutes:g} minutes "
-            f"({streak} cycles in a row)."
+            f"\u26a0\ufe0f The bot can't reach its database: its {what} has been failing "
+            f"for at least {minutes} minutes ({streak} cycles in a row)."
         )
     else:
-        headline = f"\u26a0\ufe0f The bot's {what} has failed {streak} cycles in a row."
+        headline = (
+            f"\u26a0\ufe0f The bot's {what} has been failing for at least {minutes} minutes "
+            f"({streak} cycles in a row)."
+        )
     message = "\n".join(
         [
             headline,
@@ -1547,11 +1537,7 @@ def _with_worker_heartbeat(
     from app.services.outside_monitoring import WORKER_DATABASE_INCIDENT, LoopFailureStreak
     from app.services.worker_heartbeat import watch_cycle_with_heartbeat
 
-    streak = LoopFailureStreak(
-        settings,
-        key=WORKER_DATABASE_INCIDENT,
-        threshold=settings.paper_worker_db_failure_alert_loops,
-    )
+    streak = LoopFailureStreak(settings, key=WORKER_DATABASE_INCIDENT)
     return watch_cycle_with_heartbeat(settings, cycle, database_streak=streak)
 
 
@@ -1653,9 +1639,8 @@ def _reconcile_demo_while_idle(
 
 # Consecutive failed cycles at which a component escalates to a critical log
 # line; after the last one, every further multiple of it escalates again (I7).
+# Cycle counts at which a failing component is logged as critical (never a page by itself).
 _FAILURE_ESCALATION_STREAKS = (5, 20, 80)
-# Refused watcher cycles come every ~30 s: 40 is about 20 minutes without a scan.
-_NOT_SCANNING_ALERT_STREAKS = (40, 160)
 # From this many consecutive failures the inter-cycle wait doubles, capped at
 # 8x the poll interval (2 min at 15 s, well inside one 15 m bar).
 _FAILURE_BACKOFF_AFTER = 5

@@ -210,14 +210,16 @@ class MarketBanPublisher:
 
     def _check_starved(self, now: datetime) -> None:
         """Audit M-5: page once per streak when the request budget has refused every
-        Binance read for ``STARVED_ALERT_SECONDS``. Scans fail closed meanwhile."""
+        Binance read for ``OUTAGE_ALERT_MIN_SECONDS`` (at least ``STARVED_ALERT_SECONDS``).
+        Scans fail closed meanwhile."""
 
         from app.market_contracts.adapters.request_budget import budget_starved_since
 
         since = budget_starved_since()
         if since is None or since == self._alerted_starved:
             return
-        if now.timestamp() - since < STARVED_ALERT_SECONDS:
+        window = max(STARVED_ALERT_SECONDS, self._settings.outage_alert_min_seconds)
+        if now.timestamp() - since < window:
             return
         self._alerted_starved = since
         minutes = int((now.timestamp() - since) // 60)

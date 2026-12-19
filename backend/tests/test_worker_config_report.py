@@ -265,9 +265,6 @@ def test_paper_worker_health_projects_config_and_ban_rows(
     }
     monkeypatch.setattr("app.api.routes.health._load_runtime_rows", lambda: rows)
     monkeypatch.setattr("app.db.session.get_session_factory", lambda: None)
-    monkeypatch.setattr(
-        "app.services.worker_heartbeat.raise_heartbeat_alert", lambda *_a, **_k: False
-    )
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
     body = paper_worker_heartbeat(settings, BackgroundTasks())
     assert body.worker_config.status == "degraded"

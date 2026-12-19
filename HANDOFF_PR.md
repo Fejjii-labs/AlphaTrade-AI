@@ -1,5 +1,37 @@
 ## Handoff
 
+### Branch `claude/alerts-30min`: outage pages only after 30 minutes (state 2026-12-19)
+
+Branched from main `1e239d35`. Local commits only: **not pushed, no PR**. No real database, BloFin or Telegram was used. Full backend gate not run (`Full-Backend: false`).
+
+**Rule (Sofien, 2026-12-18).** An outage pages Telegram only after `OUTAGE_ALERT_MIN_SECONDS` (new, default 1800) of continuous failure, measured on the wall clock from the first failure. One page per incident, one "back to normal" after a delivered page, nothing when it recovers sooner. Trade alerts are unchanged. Now also in `AGENTS.md` (Product invariants), `CLAUDE.md`, `docs/outside_monitoring.md` and `.env.example`.
+
+| Alert path | Old timer | New timer |
+|---|---|---|
+| Worker DB streak (`worker_database_unreachable`) | 40 failed loops (~10 min) | 30 min wall clock |
+| Worker BloFin demo streak (`worker_blofin_demo_unreachable`) | 4 failed reads (~10.5 min with backoff) | first failed read at or after 30 min |
+| API heartbeat watch (`worker_heartbeat_incident`) | first check with heartbeat > 600 s | heartbeat 30 min old (or missing for 30 min) |
+| `/health/paper-worker` worker heartbeat (`worker_heartbeat_missing/stale`) | heartbeat > 90 s, repeated every 15 min | same incident as the API watch: once at 30 min |
+| `/health/paper-worker` exit-monitor heartbeat (`exit_monitor_heartbeat_missing/stale`) | > 90 s, repeated every 15 min | new `exit_monitor_heartbeat_incident`, once at 30 min, plus recovery |
+| Supervisor: Telegram polling | 10 min | 30 min |
+| Supervisor: database errors | 5 min (default, never wired to a setting) | 30 min |
+| Supervisor: any other component error | 5, 20, 80, 160... cycles (repeated) | once at 30 min |
+| Supervisor: Watcher not scanning | 40 / 160 / ... cycles (~20 min, repeated, no recovery) | once at 30 min, plus recovery |
+| `market_data_starved` | 5 min | 30 min (no recovery page, as before) |
+
+**Deprecated, ignored, still parsed:** `PAPER_WORKER_DB_FAILURE_ALERT_LOOPS`, `PAPER_WORKER_BLOFIN_FAILURE_ALERT_LOOPS`, `PAPER_WORKER_TELEGRAM_FAILURE_PAGE_MINUTES`. Remove them from Render when convenient.
+
+**Not changed (on purpose; need Sofien's call if he counts them as outages):**
+- `market_data_banned` and the Bybit failover pair (`market_source_failover_active/ended`): sent when a Binance 418 ban starts (2 min grace for the switch). The state machine has 31 tests; I left it alone.
+- `worker_unclean_exit` (OOM kill or crash found at boot) and `worker_memory_watchdog_repeat`: restart events, not continuous failures.
+- Risk and trade safety pages: kill switch, daily loss, account equity stop sweep stale/missing/failed, demo trade protection failed, demo equity unreadable, reconcile window full (mandatory codes).
+- `blofin_live_key_expiring` (asked to leave), `blofin_live_key_refused`, `blofin_live_window_skipped`, `blofin_demo_mirror_page_cap`, `database_storage_high`, `worker_config_degraded`; `arming_refused` and `degraded_repeat` are logs-only.
+
+**Known gaps:**
+- A watcher cycle that raises a database error can page twice for one outage: the supervisor's component page and the heartbeat-write DB streak. This was already the case before; both now wait 30 min.
+- The route reports stale after 90 s while the API watch uses 600 s. Between those ages they move the shared incident between `pending` and `closed`. That sends nothing and logs at info, but it writes the incident row about once a minute during that window.
+---
+
 ### Branch `claude/alert-entry-and-blip-fix`: missing demo entry alert, short-blip worker alerts, flaky tests (state 2026-12-17)
 
 Branched from main `ae08c06f`. Commits are local only: **not pushed, no PR**. Nothing ran against a real database, BloFin or Telegram. The Postgres tests ran on a throwaway `postgres:16-alpine` container on `127.0.0.1:5437/alphatrade_test`, set up as in `docs/ci-local.md`. The container was stopped and removed after the run.

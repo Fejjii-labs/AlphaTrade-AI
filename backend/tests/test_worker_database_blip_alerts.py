@@ -1,5 +1,6 @@
 """A short database outage (provider restart, 9 Dec 2026 13:00-13:03 UTC) pages nobody;
-one that lasts over 5 minutes pages once, and a paged outage ends with "back to normal"."""
+one that lasts 30 minutes or more (OUTAGE_ALERT_MIN_SECONDS, 18 Dec 2026) pages once, and
+a paged outage ends with "back to normal"."""
 
 from __future__ import annotations
 
@@ -11,7 +12,6 @@ from app.core.config import Settings
 from app.workers.paper_worker import (
     CycleOutcome,
     PaperWorkerSupervisor,
-    is_database_unavailable,
     page_component_failing,
     page_component_recovered,
 )
@@ -56,12 +56,6 @@ def _fail(
         clock.now += timedelta(seconds=seconds)
 
 
-def test_database_errors_are_recognised() -> None:
-    assert is_database_unavailable(_db_down())
-    assert not is_database_unavailable(RuntimeError("database unavailable"))
-    assert not is_database_unavailable(ValueError("bad row"))
-
-
 def test_a_three_minute_database_restart_pages_nobody() -> None:
     clock, paged, recovered = _Clock(), [], []
     sup = _supervisor(clock, paged, recovered)
@@ -74,24 +68,28 @@ def test_a_three_minute_database_restart_pages_nobody() -> None:
 def test_a_long_database_outage_pages_once_then_says_back_to_normal() -> None:
     clock, paged, recovered = _Clock(), [], []
     sup = _supervisor(clock, paged, recovered)
-    _fail(sup, clock, sup._watcher, _db_down(), 30, 14)  # 7 minutes
-    assert [p[:2] for p in paged] == [("watcher", 11)]  # first failure at/after 300 s
+    _fail(sup, clock, sup._watcher, _db_down(), 30, 59)  # 29.5 minutes
+    assert paged == []
+    _fail(sup, clock, sup._watcher, _db_down(), 30, 5)
+    assert [p[:2] for p in paged] == [("watcher", 61)]  # first failure at/after 1800 s
     sup._succeed(sup._watcher, CycleOutcome(status="running"))
     assert [r[0] for r in recovered] == ["watcher"]
-    assert recovered[0][1] >= timedelta(minutes=5)
+    assert recovered[0][1] >= timedelta(minutes=30)
     # Re-armed: a second long outage pages again, a recovery without a page says nothing.
-    _fail(sup, clock, sup._watcher, _db_down(), 30, 11)
+    _fail(sup, clock, sup._watcher, _db_down(), 30, 61)
     assert len(paged) == 2
     sup._succeed(sup._watcher, CycleOutcome(status="running"))
     sup._succeed(sup._watcher, CycleOutcome(status="running"))
     assert len(recovered) == 2
 
 
-def test_other_errors_still_page_at_five_cycles_and_then_recover() -> None:
+def test_other_errors_also_wait_for_the_outage_window_then_recover() -> None:
     clock, paged, recovered = _Clock(), [], []
     sup = _supervisor(clock, paged, recovered)
-    _fail(sup, clock, sup._watcher, RuntimeError("boom"), 1, 6)
-    assert [p[:2] for p in paged] == [("watcher", 5)]
+    _fail(sup, clock, sup._watcher, RuntimeError("boom"), 1, 81)  # 80 cycles: no page any more
+    assert paged == []
+    _fail(sup, clock, sup._watcher, RuntimeError("boom"), 60, 30)
+    assert [p[0] for p in paged] == ["watcher"]
     sup._succeed(sup._watcher, CycleOutcome(status="running"))
     assert [r[0] for r in recovered] == ["watcher"]
 
@@ -111,8 +109,8 @@ def test_page_texts_and_codes(monkeypatch) -> None:
     assert page_component_recovered(settings, "watcher", timedelta(minutes=7, seconds=20))
     failing, back = sent
     assert failing.message.splitlines()[0] == (
-        "⚠️ The bot can't reach its database: its indexing has failed for over "
-        "5 minutes (11 cycles in a row)."
+        "⚠️ The bot can't reach its database: its indexing has been failing for at "
+        "least 30 minutes (11 cycles in a row)."
     )
     assert back.code == "worker_component_recovered"
     assert back.message == (

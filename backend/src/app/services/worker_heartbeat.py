@@ -3,7 +3,8 @@
 The worker publishes one ``paper_worker`` row after every watcher cycle.
 The exit-monitor thread publishes a separate ``paper_exit_monitor`` row.
 ``GET /health/paper-worker`` is the check a staging cron or an uptime
-monitor can hit. A missing or stale row raises a deduped Telegram alert.
+monitor can hit. A missing or stale row pages once, only after
+``OUTAGE_ALERT_MIN_SECONDS`` of silence (``outside_monitoring.page_route_heartbeats``).
 A disarmed worker does not open the database; the check then reports the
 worker heartbeat missing. The exit-monitor row is reported when that
 thread is attached, including when the autonomous loop refused at boot.
@@ -43,13 +44,7 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 PAPER_WORKER_ALERT_COMPONENT = "paper_worker_alert"
-EXIT_MONITOR_ALERT_COMPONENT = "exit_monitor_alert"
 HEARTBEAT_ALERT_COOLDOWN_SECONDS = 900
-
-_MISSING = "worker_heartbeat_missing"
-_STALE = "worker_heartbeat_stale"
-_EXIT_MISSING = "exit_monitor_heartbeat_missing"
-_EXIT_STALE = "exit_monitor_heartbeat_stale"
 
 
 class HeartbeatAlertLedger(Protocol):
@@ -248,55 +243,6 @@ def heartbeat_status(
     return "stale"
 
 
-def heartbeat_alert(observation: WorkerComponentObservation) -> ExitMonitorAlert | None:
-    """Alert for a heartbeat that is not fresh. None when the worker is current."""
-
-    status = heartbeat_status(observation)
-    if status == "fresh":
-        return None
-    code = _MISSING if status == "missing" else _STALE
-    if status == "missing":
-        message = (
-            "Paper worker heartbeat is missing. The external check did not see a fresh heartbeat."
-        )
-    else:
-        message = (
-            "Paper worker heartbeat is stale. "
-            "The external check saw a heartbeat outside the freshness window."
-        )
-    age = observation.heartbeat_age_seconds
-    return ExitMonitorAlert(
-        code=code,
-        severity="critical",
-        message=message,
-        fields={
-            "component": PAPER_WORKER_COMPONENT,
-            "health_state": observation.health_state,
-            "heartbeat_age_seconds": "" if age is None else f"{age:.3f}",
-            "threshold_seconds": str(observation.heartbeat_stale_after_seconds),
-            "refusal": "heartbeat",
-            "dedup_key": code,
-        },
-    )
-
-
-def raise_heartbeat_alert(
-    settings: Settings,
-    observation: WorkerComponentObservation,
-    *,
-    now: datetime,
-    ledger: HeartbeatAlertLedger,
-) -> bool:
-    """Send the heartbeat alert once per cooldown. False when nothing is sent."""
-
-    return raise_prepared_alert(
-        settings,
-        heartbeat_alert(observation),
-        now=now,
-        ledger=ledger,
-    )
-
-
 def raise_prepared_alert(
     settings: Settings,
     alert: ExitMonitorAlert | None,
@@ -399,41 +345,6 @@ def exit_monitor_liveness_status(
         stale_after_seconds=stale_after_seconds,
     )
     return heartbeat_status(observation), observation
-
-
-def exit_monitor_heartbeat_alert(
-    observation: WorkerComponentObservation,
-    status: str,
-) -> ExitMonitorAlert | None:
-    """Alert when an armed exit-monitor thread is stale or missing."""
-
-    if status not in {"missing", "stale"}:
-        return None
-    code = _EXIT_MISSING if status == "missing" else _EXIT_STALE
-    if status == "missing":
-        message = (
-            "Paper exit monitor heartbeat is missing. "
-            "The monitor thread was attached and the external check did not see a heartbeat."
-        )
-    else:
-        message = (
-            "Paper exit monitor heartbeat is stale. "
-            "The monitor thread was attached and its heartbeat is outside the freshness window."
-        )
-    age = observation.heartbeat_age_seconds
-    return ExitMonitorAlert(
-        code=code,
-        severity="critical",
-        message=message,
-        fields={
-            "component": PAPER_EXIT_MONITOR_COMPONENT,
-            "health_state": observation.health_state,
-            "heartbeat_age_seconds": "" if age is None else f"{age:.3f}",
-            "threshold_seconds": str(observation.heartbeat_stale_after_seconds),
-            "refusal": "heartbeat",
-            "dedup_key": code,
-        },
-    )
 
 
 class RuntimeStatusHeartbeatLedger:

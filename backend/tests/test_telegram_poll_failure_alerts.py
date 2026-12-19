@@ -84,14 +84,14 @@ class _Clock:
 
 
 def _supervisor(
-    clock: _Clock, paged: list[tuple[str, int, str]], *, after: float = 600.0
+    clock: _Clock, paged: list[tuple[str, int, str]], *, after: float = 1800.0
 ) -> PaperWorkerSupervisor:
     return PaperWorkerSupervisor(
         watcher_cycle=lambda: CycleOutcome(status="ok"),
         telegram_cycle=lambda: CycleOutcome(status="ok"),
         clock=clock,
         on_failing=lambda name, streak, error: paged.append((name, streak, error)),
-        telegram_page_after_seconds=after,
+        outage_page_after_seconds=after,
     )
 
 
@@ -110,28 +110,30 @@ def test_two_minute_telegram_burst_does_not_page() -> None:
     assert sup._telegram.failing_since is None
 
 
-def test_ten_minutes_of_telegram_failures_pages_once() -> None:
+def test_thirty_minutes_of_telegram_failures_pages_once() -> None:
     clock, paged = _Clock(), []
     sup = _supervisor(clock, paged)
-    _fail_every(sup, clock, sup._telegram, 20, 40)  # 800 s
-    assert [p[:2] for p in paged] == [("telegram", 31)]  # first failure at/after 600 s
+    _fail_every(sup, clock, sup._telegram, 20, 30)  # 10 minutes: the old page, now silent
+    assert paged == []
+    _fail_every(sup, clock, sup._telegram, 20, 70)  # 2000 s in total
+    assert [p[:2] for p in paged] == [("telegram", 91)]  # first failure at/after 1800 s
     # A recovery re-arms the page for the next outage.
     sup._succeed(sup._telegram, CycleOutcome(status="running"))
-    _fail_every(sup, clock, sup._telegram, 60, 11)
+    _fail_every(sup, clock, sup._telegram, 60, 31)
     assert len(paged) == 2
 
 
-def test_other_components_still_page_at_five_cycles() -> None:
+def test_other_components_wait_for_the_same_window() -> None:
     clock, paged = _Clock(), []
     sup = _supervisor(clock, paged)
     _fail_every(sup, clock, sup._watcher, 1, 6)
-    assert [p[:2] for p in paged] == [("watcher", 5)]
+    assert paged == []
     sup.attach_exit_monitor(
         lambda: CycleOutcome(status="ok"), poll_seconds=15.0, request_stop=lambda: None
     )
     assert sup._exit_monitor is not None
-    _fail_every(sup, clock, sup._exit_monitor, 1, 5)
-    assert ("exit_monitor", 5) in [p[:2] for p in paged]
+    _fail_every(sup, clock, sup._exit_monitor, 60, 31)
+    assert [p[0] for p in paged] == ["exit_monitor"]
 
 
 def test_telegram_page_text_says_duration_and_threshold_is_configurable(monkeypatch) -> None:
@@ -142,8 +144,7 @@ def test_telegram_page_text_says_duration_and_threshold_is_configurable(monkeypa
     )
     from app.workers import paper_worker
 
-    settings = Settings(_env_file=None)
-    assert settings.paper_worker_telegram_failure_page_minutes == 10.0
+    settings = Settings(_env_file=None, outage_alert_min_seconds=2400)
     paper_worker.page_component_failing(settings, "telegram", 31, "TelegramActivationError: x")
     (alert,) = sent
-    assert "failing for at least 10 minutes" in alert.message
+    assert "failing for at least 40 minutes" in alert.message

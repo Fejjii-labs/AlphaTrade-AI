@@ -23,6 +23,14 @@ System prompts live in `backend/prompts/*.txt` with a `# prompt-id:` / `# versio
 (`app/core/prompt_registry.py`); bump `# version` whenever the body or a fragment composed into it
 changes, and pass the record's `id`/`version` on `ModelTaskRequest`.
 
+## Outage alerts
+
+Sofien's rule (2026-12-18): an outage pages Telegram only after `OUTAGE_ALERT_MIN_SECONDS`
+(default 1800) of continuous wall-clock failure, once per incident plus one "back to normal";
+see "Product invariants" in `AGENTS.md`. New outage pages go through
+`outside_monitoring.track_incident` (or the supervisor's `outage_page_after_seconds`), never a
+loop count.
+
 ## Fresh-start purge
 
 `backend/scripts/fresh_start_purge.py` classifies every table as PURGE, KEEP, CARRY or SANITIZE
