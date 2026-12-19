@@ -1,8 +1,9 @@
 """The skip guard on a full backend run (audit M-14).
 
-``scripts/ci-skip-guard.sh`` is shared by ``scripts/ci-local.sh --full`` and the
-manual ``backend-full`` job. Skips above the baseline fail; the baseline is one
-unless overridden; a log without a pytest summary fails.
+``scripts/ci-skip-guard.sh`` guards ``scripts/ci-local.sh --full``; the sharded hosted
+``backend-full`` run applies the same rule in ``scripts/ci-shard-gate.py``. Skips above
+the baseline fail; the baseline is one unless overridden; a log without a pytest
+summary fails.
 """
 
 from __future__ import annotations
@@ -83,18 +84,24 @@ def test_a_bad_baseline_or_unreadable_log_is_a_usage_error(tmp_path: Path) -> No
     assert missing.returncode == 2
 
 
-def test_the_hosted_full_run_uses_the_guard_and_mypy_without_new_jobs_or_triggers() -> None:
+def test_the_hosted_shards_keep_the_skip_rule_and_mypy_without_new_triggers() -> None:
+    """The hosted run is sharded, so the gate job sums the skips over every shard.
+
+    ``scripts/ci-shard-gate.py`` applies the same rule and default baseline as this guard.
+    """
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
     steps = [step.get("run", "") for step in workflow["jobs"]["backend-full"]["steps"]]
-    assert any("ci-skip-guard.sh full-backend-pytest.log" in run for run in steps)
     assert "uv run mypy" in steps
-    guard = next(i for i, run in enumerate(steps) if "ci-skip-guard.sh" in run)
-    pytest_step = next(i for i, run in enumerate(steps) if run.startswith("uv run pytest"))
-    assert guard > pytest_step
-    # No new jobs or triggers: the extra steps sit inside the manual full run.
+    assert any(run.lstrip().startswith("mark=()") and "--shard-report" in run for run in steps)
+    gate_steps = [step.get("run", "") for step in workflow["jobs"]["backend-full-gate"]["steps"]]
+    assert any("scripts/ci-shard-gate.py" in run for run in gate_steps)
+    gate_script = (ROOT / "scripts" / "ci-shard-gate.py").read_text()
+    assert 'os.environ.get("CI_FULL_SKIP_BASELINE", "1")' in gate_script
+    assert 'baseline="${2:-${CI_FULL_SKIP_BASELINE:-1}}"' in GUARD.read_text()
     assert set(workflow["jobs"]) == {
         "backend",
         "backend-full",
+        "backend-full-gate",
         "deployment-safety",
         "frontend",
         "evaluation",
@@ -105,7 +112,9 @@ def test_the_hosted_full_run_uses_the_guard_and_mypy_without_new_jobs_or_trigger
     assert set(workflow[True]) == {"pull_request", "workflow_dispatch"}
 
 
-@pytest.mark.parametrize("name", ["ci-local.sh", "ci-skip-guard.sh"])
+@pytest.mark.parametrize(
+    "name", ["ci-local.sh", "ci-skip-guard.sh", "ci-shard-gate.py", "ci-test-durations.py"]
+)
 def test_the_scripts_are_executable(name: str) -> None:
     assert os.access(ROOT / "scripts" / name, os.X_OK)
 

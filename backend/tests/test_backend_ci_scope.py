@@ -138,6 +138,7 @@ def test_workflow_keeps_quality_evaluation_browser_and_explicit_full_release_gat
     assert set(jobs) == {
         "backend",
         "backend-full",
+        "backend-full-gate",
         "frontend",
         "deployment-safety",
         "evaluation",
@@ -208,19 +209,44 @@ def test_workflow_keeps_quality_evaluation_browser_and_explicit_full_release_gat
     assert steps["Ruff format"]["run"] == (
         "uv run ruff format --check . ../scripts/run_backend_focused.py"
     )
+    # Every backend run reaches PostgreSQL: the focused job has its own service, and the
+    # sharded job runs every PostgreSQL-dependent test (or, on a full_backend dispatch,
+    # the whole suite). The PostgreSQL run follows the backend path filter, never a trailer.
+    assert backend["outputs"]["postgres"] == "${{ steps.paths.outputs.postgres }}"
+    assert 'postgres="$backend"' in run
     full_job = jobs["backend-full"]
     assert full_job["needs"] == "backend"
-    assert (
-        full_job["if"] == "always() && !cancelled() && needs.backend.outputs.full_backend == 'true'"
+    selected = (
+        "always() && !cancelled() && (needs.backend.outputs.full_backend == 'true' "
+        "|| needs.backend.outputs.postgres == 'true')"
     )
-    assert "postgres" in full_job["services"] and "services" not in backend
+    assert full_job["if"] == selected
+    assert "postgres" in full_job["services"] and "postgres" in backend["services"]
+    for job in (backend, full_job):
+        assert job["env"]["AT028_POSTGRES_URL"].endswith("@localhost:5432/alphatrade_test")
+    assert full_job["env"]["PYTEST_MARK"] == (
+        "${{ needs.backend.outputs.full_backend == 'true' && 'all' || 'postgres' }}"
+    )
     full_steps = {step.get("name"): step for step in full_job["steps"]}
-    acceptance = full_steps["Complete backend release acceptance"]
+    acceptance = full_steps["Backend tests (shard)"]
     assert acceptance["shell"] == "bash -eo pipefail {0}"
-    assert acceptance["run"] == (
-        "uv run pytest -o addopts= --timeout=300 --timeout-method=thread "
+    assert 'if [[ "$PYTEST_MARK" == postgres ]]; then mark=(-m postgres); fi' in acceptance["run"]
+    assert (
+        'uv run pytest -o addopts= "${mark[@]}" '
+        "--shard=${{ matrix.shard }}/${{ strategy.job-total }} "
+        "--shard-report=shard-report.json --timeout=300 --timeout-method=thread "
         "-rfE --durations=50 --junitxml=full-backend-junit.xml | tee full-backend-pytest.log"
-    )
+    ) in acceptance["run"]
+    shards = full_job["strategy"]["matrix"]["shard"]
+    assert shards == [str(n) for n in range(1, len(shards) + 1)]
+    assert full_job["strategy"]["fail-fast"] == "false"
+    gate = jobs["backend-full-gate"]
+    assert gate["needs"] == ["backend", "backend-full"]
+    assert gate["if"] == selected
+    assert gate["env"]["SHARDS"] == str(len(shards))
+    gate_run = "\n".join(step.get("run", "") for step in gate["steps"])
+    assert 'scripts/ci-shard-gate.py --shards "$SHARDS"' in gate_run
+    assert 'test "$SHARD_RESULT" = success' in gate_run
     for job in jobs.values():
         for step in job["steps"]:
             script = step.get("run") or ""
@@ -235,14 +261,17 @@ def test_workflow_keeps_quality_evaluation_browser_and_explicit_full_release_gat
     ):
         assert steps[name]["if"] == "steps.paths.outputs.backend == 'true'"
     assert "run_backend_focused.py" in steps["Focused backend development tests"]["run"]
+    # CI=true (the runner default) makes a PostgreSQL fixture without a URL fail, not skip.
+    assert "CI" not in steps["Focused backend development tests"].get("env", {})
     upload = full_steps["Upload full backend pytest artifacts"]
     assert upload["if"] == "always()"
     assert upload["uses"] == "actions/upload-artifact@v4"
-    assert upload["with"]["name"] == "full-backend-pytest"
-    assert "backend/full-backend-junit.xml" in upload["with"]["path"]
-    assert "backend/full-backend-pytest.log" in upload["with"]["path"]
-    assert int(backend["timeout-minutes"]) <= 30
-    assert int(full_job["timeout-minutes"]) <= 150
+    assert upload["with"]["name"] == "full-backend-pytest-${{ matrix.shard }}"
+    for name in ("full-backend-junit.xml", "full-backend-pytest.log", "shard-report.json"):
+        assert f"backend/{name}" in upload["with"]["path"]
+    assert int(backend["timeout-minutes"]) <= 20
+    assert int(full_job["timeout-minutes"]) <= 30
+    assert int(gate["timeout-minutes"]) <= 10
     assert jobs["evaluation"]["needs"] == "backend"
     for name, output in (
         ("deployment-safety", "deployment"),

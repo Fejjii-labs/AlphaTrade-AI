@@ -41,8 +41,8 @@ Disable the hook installed by this script with
 
 ## Full backend gate
 
-The full suite is about 8,700 tests and takes about 1 h 55 min single-process
-on Linux. It needs a disposable PostgreSQL 16 server on loopback with a
+The full suite was 11,689 tests and took 1 h 58 min as one process on the hosted
+runner (run 50252986593, 18 Dec 2026). It needs a disposable PostgreSQL 16 server on loopback with a
 superuser role `alphatrade`/`alphatrade` (the suite drops and recreates
 schemas) and a database named `alphatrade_test`. Some tests assert that exact
 name, so the script refuses any other database.
@@ -84,7 +84,25 @@ make ci-full
 ```
 
 The full target replaces focused pytest with the full backend suite and also
-runs the other local checks. The focused target skips PostgreSQL fixtures.
+runs the other local checks. The focused target skips PostgreSQL fixtures unless
+the URLs above are set.
+
+To run what hosted CI runs, use the same shard options (from `backend/`, with the
+URLs above exported and a migrated `alphatrade_test_guest` database as in the
+workflow):
+
+```sh
+# Every PostgreSQL-dependent test, split like the PR job (shard 3 of 8):
+uv run pytest -o addopts= -m postgres --shard=3/8 --shard-report=shard-report.json
+# One eighth of the whole suite, like a full_backend dispatch:
+uv run pytest -o addopts= --shard=3/8
+```
+
+`-m postgres` is applied automatically (`tests/support/ci_sharding.py`): a test is
+marked when its module, a `tests.*` helper it imports, or a fixture it uses mentions
+PostgreSQL. Shards split whole files using `tests/support/test_durations.json`; a
+stale file only unbalances them. Run shards in parallel only with one PostgreSQL
+server each (see "One run per database" below).
 
 Guards in `--full`:
 
@@ -96,8 +114,9 @@ Guards in `--full`:
   tests are skipped than `CI_FULL_SKIP_BASELINE` (default 1, the count measured on
   this branch on 24 Nov). The log lists skipped tests (`-rs`), so a swapped
   skip can be spotted.
-  The check is `scripts/ci-skip-guard.sh`, shared with the hosted `backend-full`
-  job, so both gates use one rule.
+  The check is `scripts/ci-skip-guard.sh`. The hosted run is sharded, so
+  `scripts/ci-shard-gate.py` applies the same rule and baseline to the skips
+  summed over every shard.
 - **Mypy.** `uv run mypy` runs first, on the safety modules that pass strict
   mypy today (`[tool.mypy] files` in `backend/pyproject.toml`; it also runs in
   the focused target). Add a module to that list when it is clean. Not yet clean:
@@ -145,12 +164,29 @@ passed on that commit. It does not start any hosted job.
 The workflow runs on PR activity and manual dispatch. Jobs use their
 relevant paths so an unrelated PR can still receive the existing check
 contexts. A push to a branch with an open PR can still trigger a PR synchronize
-run. The hosted full backend job (`backend-full`, the only new check name) runs
-only when `full_backend` is selected on a manual dispatch. A commit trailer
-never starts it, so recording local evidence spends no Actions minutes. That
-job also runs `uv run mypy` and the skip guard above. Neither adds a job, a
-trigger or a step to the pull-request jobs, so pull requests spend no extra
-Actions minutes.
+run.
+
+Every run that selects the backend (a non-draft PR touching `backend/`, the
+workflows, `Makefile` or `scripts/ci-local.sh`, or any dispatch) exercises
+PostgreSQL:
+
+- `backend` has a PostgreSQL 16 service. The focused tests run against it with
+  `CI=true`, so a PostgreSQL fixture without a URL fails instead of skipping.
+- `backend-full` is a matrix of 8 shards, each with its own PostgreSQL service.
+  On a PR it runs every PostgreSQL-dependent test (`-m postgres`, about 4,200
+  tests; it shows as `backend-postgres K/8`). On a dispatch with `full_backend` it
+  runs the whole suite (`backend-full K/8`). Shard 1 also runs Ruff and mypy.
+- `backend-full-gate` is the one result to read: it fails unless all 8 shard
+  reports exist, their selections add up to the collected count, nothing failed,
+  and the summed skips stay within `CI_FULL_SKIP_BASELINE`.
+
+A commit trailer never starts the full suite; only the `full_backend` dispatch
+input does. No job needs a secret or reaches the network beyond loopback
+(`pytest-socket` blocks it), and no LLM judge runs in CI.
+
+After a full run, refresh the shard balance with
+`python3 scripts/ci-test-durations.py <each shard's full-backend-junit.xml> >
+backend/tests/support/test_durations.json`.
 
 Hosted PR and manual runs can consume included Actions minutes. A zero-dollar
 Actions budget with usage stopped at the limit is an organization billing

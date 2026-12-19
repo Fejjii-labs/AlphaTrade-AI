@@ -21,6 +21,14 @@ Run the full backend gate once per batch, when the work is ready for merge revie
 `uv run ruff check .`, `uv run ruff format --check .`, and `uv run pytest` against
 Postgres when persistence tests apply.
 
+Hosted PR CI runs the focused tests against a PostgreSQL service and every
+PostgreSQL-dependent test in 8 shards (`backend-postgres K/8`, then
+`backend-full-gate`). To reproduce one shard locally from `backend/`, with the
+fixture URLs from `docs/ci-local.md` exported:
+`uv run pytest -o addopts= -m postgres --shard=K/8` (drop `-m postgres` for a
+slice of the whole suite). `-m postgres` is applied automatically by
+`tests/support/ci_sharding.py`; never mark tests by hand or skip them to shorten a shard.
+
 Do not trigger CI with `workflow_dispatch`. Avoid pushing repeatedly just to
 re-run broad CI; batch related fixes and use one full run at the merge gate.
 After any push that follows a review comment or a merge from `main`, re-run the

@@ -35,13 +35,37 @@ env:
 jobs:
   backend:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     outputs:
       frontend: ${{ steps.paths.outputs.frontend }}
       evaluation: ${{ steps.paths.outputs.evaluation }}
       docker: ${{ steps.paths.outputs.docker }}
       deployment: ${{ steps.paths.outputs.deployment }}
+      postgres: ${{ steps.paths.outputs.postgres }}
       full_backend: ${{ steps.paths.outputs.full_backend }}
+    # The focused tests run against a real PostgreSQL. CI=true (set by the runner) makes a
+    # PostgreSQL fixture without a URL fail instead of skip.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: alphatrade
+          POSTGRES_PASSWORD: alphatrade
+          POSTGRES_DB: alphatrade_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U alphatrade -d alphatrade_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      AT028_POSTGRES_URL: postgresql+psycopg://alphatrade:alphatrade@localhost:5432/alphatrade_test
+      EXPERIMENT_TEST_POSTGRES_URL: postgresql+psycopg://alphatrade:alphatrade@localhost:5432/alphatrade_test
+      BLOFIN_ACTIVITY_TEST_POSTGRES_URL: postgresql+psycopg://alphatrade:alphatrade@localhost:5432/alphatrade_test
+      PR237_ROLLBACK_POSTGRES_URL: postgresql+psycopg://alphatrade:alphatrade@localhost:5432/alphatrade_test
+      GUEST_SEED_POSTGRES_URL: postgresql+psycopg://alphatrade:alphatrade@localhost:5432/alphatrade_test_guest
+      GUEST_CLEANUP_POSTGRES_URL: postgresql+psycopg://alphatrade:alphatrade@localhost:5432/alphatrade_test_guest
     defaults:
       run:
         working-directory: backend
@@ -80,7 +104,7 @@ jobs:
                   frontend/Dockerfile|frontend/vercel.json|frontend/.env.*) frontend=true deployment=true ;;
                   frontend/*) frontend=true ;;
                   evaluation/*) evaluation=true ;;
-                  scripts/run_backend_focused.py) backend=true ;;
+                  scripts/run_backend_focused.py|scripts/ci-shard-gate.py) backend=true ;;
                   scripts/*|deploy/*|render.yaml|docker-compose.yml|.env*) deployment=true ;;
                 esac
               done <<< "$paths"
@@ -91,7 +115,10 @@ jobs:
             if [[ "$RUN_APP" == false ]]; then frontend=false; fi
             if [[ "$RUN_HEAVY" == false && "$PR_DRAFT" == true ]]; then frontend=false; fi
           fi
-          for check in backend frontend evaluation docker deployment full_backend; do
+          # Every backend run also runs every PostgreSQL-dependent test (backend-full
+          # job, `-m postgres`); a full_backend dispatch runs the whole suite there.
+          postgres="$backend"
+          for check in backend frontend evaluation docker deployment postgres full_backend; do
             printf '%s=%s\n' "$check" "${!check}" >> "$GITHUB_OUTPUT"
           done
       - uses: astral-sh/setup-uv@v5
@@ -107,11 +134,13 @@ jobs:
       - name: Ruff format
         if: steps.paths.outputs.backend == 'true'
         run: uv run ruff format --check . ../scripts/run_backend_focused.py
+      - name: Prepare guest demo PostgreSQL database
+        if: steps.paths.outputs.backend == 'true'
+        run: |
+          docker exec "${{ job.services.postgres.id }}" createdb -U alphatrade alphatrade_test_guest
+          ALEMBIC_DATABASE_URL="$GUEST_SEED_POSTGRES_URL" uv run alembic upgrade head
       - name: Focused backend development tests
         if: steps.paths.outputs.backend == 'true'
-        env:
-          # Persistence fixtures are exercised by backend-full.
-          CI: "false"
         run: |
           base=""
           if [[ -n "$CI_SCOPE_BASE_SHA" ]]; then
@@ -120,10 +149,21 @@ jobs:
           uv run python ../scripts/run_backend_focused.py --base "$base" --head "$CI_SCOPE_HEAD_SHA"
 
   backend-full:
+    # One job definition, two selections. A pull request (or a dispatch without
+    # full_backend) runs every PostgreSQL-dependent test (`-m postgres`, marked
+    # automatically by tests/support/ci_sharding.py). A full_backend dispatch runs the
+    # complete suite. Either way the files are split across the shards below, each with
+    # its own PostgreSQL service, and backend-full-gate proves they covered the whole
+    # selection. Changing the shard list needs SHARDS in backend-full-gate to match.
+    name: ${{ needs.backend.outputs.full_backend == 'true' && 'backend-full' || 'backend-postgres' }} ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: backend
-    if: always() && !cancelled() && needs.backend.outputs.full_backend == 'true'
+    if: always() && !cancelled() && (needs.backend.outputs.full_backend == 'true' || needs.backend.outputs.postgres == 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     services:
       postgres:
         image: postgres:16-alpine
@@ -148,6 +188,7 @@ jobs:
       # Guest seed and cleanup tests require a separate Alembic-migrated database.
       GUEST_SEED_POSTGRES_URL: postgresql+psycopg://alphatrade:alphatrade@localhost:5432/alphatrade_test_guest
       GUEST_CLEANUP_POSTGRES_URL: postgresql+psycopg://alphatrade:alphatrade@localhost:5432/alphatrade_test_guest
+      PYTEST_MARK: ${{ needs.backend.outputs.full_backend == 'true' && 'all' || 'postgres' }}
     defaults:
       run:
         working-directory: backend
@@ -163,35 +204,59 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --extra dev
       - name: Ruff check and format
+        if: matrix.shard == 1
         run: |
           uv run ruff check . ../scripts/run_backend_focused.py
           uv run ruff format --check . ../scripts/run_backend_focused.py
       - name: Mypy on the safety modules
         # The list is [tool.mypy] files in backend/pyproject.toml (audit M-14). It runs
-        # here, in the manual job, and in scripts/ci-local.sh, not in the PR jobs, so
-        # it adds no hosted minutes to pull requests.
+        # once, in shard 1, and in scripts/ci-local.sh.
+        if: matrix.shard == 1
         run: uv run mypy
       - name: Prepare guest demo PostgreSQL database
         run: |
           docker exec "${{ job.services.postgres.id }}" createdb -U alphatrade alphatrade_test_guest
           ALEMBIC_DATABASE_URL="$GUEST_SEED_POSTGRES_URL" uv run alembic upgrade head
-      - name: Complete backend release acceptance
+      - name: Backend tests (shard)
         # bash -e does not fail a pipeline when pytest fails and tee succeeds.
         shell: bash -eo pipefail {0}
-        run: uv run pytest -o addopts= --timeout=300 --timeout-method=thread -rfE --durations=50 --junitxml=full-backend-junit.xml | tee full-backend-pytest.log
-      - name: Fail on unexpected skipped tests
-        # Same check as scripts/ci-local.sh --full: more skips than the baseline means a
-        # fixture, usually a PostgreSQL one, did not run (audit M-14).
-        run: bash ../scripts/ci-skip-guard.sh full-backend-pytest.log
+        run: |
+          mark=()
+          if [[ "$PYTEST_MARK" == postgres ]]; then mark=(-m postgres); fi
+          uv run pytest -o addopts= "${mark[@]}" --shard=${{ matrix.shard }}/${{ strategy.job-total }} --shard-report=shard-report.json --timeout=300 --timeout-method=thread -rfE --durations=50 --junitxml=full-backend-junit.xml | tee full-backend-pytest.log
       - name: Upload full backend pytest artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: full-backend-pytest
+          name: full-backend-pytest-${{ matrix.shard }}
           path: |
             backend/full-backend-junit.xml
             backend/full-backend-pytest.log
+            backend/shard-report.json
           if-no-files-found: warn
+
+  backend-full-gate:
+    # The single result to watch: every shard reported, the shards selected exactly the
+    # collected tests between them, nothing failed, and the skips (summed over all
+    # shards) stay within the baseline (same rule as scripts/ci-skip-guard.sh).
+    needs: [backend, backend-full]
+    if: always() && !cancelled() && (needs.backend.outputs.full_backend == 'true' || needs.backend.outputs.postgres == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SHARDS: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: full-backend-pytest-*
+          path: shard-artifacts
+      - name: Check the shards covered the whole selection
+        env:
+          SHARD_RESULT: ${{ needs.backend-full.result }}
+        run: |
+          python3 scripts/ci-shard-gate.py --shards "$SHARDS" shard-artifacts/*/shard-report.json
+          test "$SHARD_RESULT" = success
 
   deployment-safety:
     needs: backend
