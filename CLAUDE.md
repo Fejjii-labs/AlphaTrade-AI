@@ -23,6 +23,13 @@ System prompts live in `backend/prompts/*.txt` with a `# prompt-id:` / `# versio
 (`app/core/prompt_registry.py`); bump `# version` whenever the body or a fragment composed into it
 changes, and pass the record's `id`/`version` on `ModelTaskRequest`.
 
+## Backend tests in CI
+
+PR CI runs every PostgreSQL-dependent test (`-m postgres`, marked automatically) in 8 shards,
+each with its own PostgreSQL; a `full_backend` dispatch runs the whole suite the same way. Local
+equivalent from `backend/`: `uv run pytest -o addopts= -m postgres --shard=K/8` with the fixture
+URLs from `docs/ci-local.md`. Details: `AGENTS.md` "Backend test policy".
+
 ## Outage alerts
 
 Sofien's rule (2026-12-18): an outage pages Telegram only after `OUTAGE_ALERT_MIN_SECONDS`

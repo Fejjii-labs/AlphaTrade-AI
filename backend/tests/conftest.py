@@ -22,6 +22,7 @@ pytest_plugins = (
     "tests.test_market_watcher_scanner_slice_74",
     "tests.test_market_watcher_scanner_slice_75",
     "tests.support.learning_attribution",
+    "tests.support.ci_sharding",
 )
 
 
@@ -40,8 +41,30 @@ def _install_suite_network_block() -> None:
     socket_allow_hosts(_LOOPBACK_HOSTS, allow_unix_socket=True)
 
 
+def _cheap_bcrypt_salts() -> None:
+    """Hash test passwords at bcrypt cost 4 instead of the library default 12.
+
+    Cost 12 is about 0.3 s per hash and per login check, paid in thousands of fixtures.
+    Only the default cost of new salts changes, and only in the pytest process: the app
+    never loads this file, so deployed processes keep cost 12. ``checkpw`` reads the cost
+    from the stored hash, so hashes made at either cost still verify.
+    """
+    import bcrypt
+
+    if getattr(bcrypt.gensalt, "_alphatrade_test_cost", False):
+        return
+    library_gensalt = bcrypt.gensalt
+
+    def gensalt(rounds: int = 4, prefix: bytes = b"2b") -> bytes:
+        return library_gensalt(rounds, prefix)
+
+    gensalt._alphatrade_test_cost = True  # type: ignore[attr-defined]
+    bcrypt.gensalt = gensalt
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """Give each xdist worker a private fixture database before tests import URLs."""
+    _cheap_bcrypt_salts()
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     if not worker:
         return

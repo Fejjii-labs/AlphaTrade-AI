@@ -62,9 +62,13 @@ separate `backend-full` job. A `Full-Backend: true` commit trailer records that
 the local full gate passed on that commit; it never starts a hosted job. There
 is no cron.
 
-The focused `backend` job has a 30-minute timeout and no database; the
-`backend-full` job uses one PostgreSQL 16 service (`alphatrade_test`) and a
-120-minute timeout. On a pull request, and on a manual dispatch with
+The focused `backend` job has a 20-minute timeout and a PostgreSQL 16 service, so
+its focused tests run their PostgreSQL fixtures (`CI=true` fails a fixture whose
+URL is missing). The `backend-full` job is 8 shards with a 30-minute timeout, each
+with its own PostgreSQL 16 service (`alphatrade_test`). Whenever the backend job
+runs, those shards run every PostgreSQL-dependent test (`-m postgres`); a
+`full_backend` dispatch makes them run the whole suite. `backend-full-gate` checks
+the shard reports add up (see `docs/ci-local.md`, "Hosted CI"). On a pull request, and on a manual dispatch with
 `full_backend` false, the focused job runs `scripts/run_backend_focused.py` as
 one pytest process. That selector always includes `tests/test_config.py`,
 `tests/test_deployment_safety.py`, and `tests/test_backend_ci_scope.py`. It also
@@ -95,10 +99,10 @@ integration batch SHA), not a nightly run.
 
 ## Final consolidated release acceptance
 
-Pull requests get the quick focused hosted checks. The complete backend suite
-runs locally with `make ci-full` before merge; paste `make ci-evidence` into the
+Pull requests get the focused hosted checks plus every PostgreSQL-dependent test.
+The complete backend suite runs locally with `make ci-full` before merge; paste `make ci-evidence` into the
 PR body and add the `Full-Backend: true` trailer as the record. The hosted
-`backend-full` job runs only on a manual `full_backend` dispatch. Nothing runs
+`backend-full` job runs the whole suite only on a manual `full_backend` dispatch. Nothing runs
 on a schedule.
 
 When a batch of pull requests is ready, stack them on an integration branch
@@ -119,20 +123,20 @@ A manual false value requests development checks only. Do not dispatch a full
 run during routine implementation or call a focused green check the complete
 release gate.
 
-The full step runs one pytest process:
+Each of the 8 shards runs one pytest process (shard K shown; a PR adds `-m postgres`):
 
 ```sh
-uv run pytest -o addopts= --timeout=300 --timeout-method=thread -rfE --durations=50 --junitxml=full-backend-junit.xml | tee full-backend-pytest.log
+uv run pytest -o addopts= --shard=K/8 --shard-report=shard-report.json --timeout=300 --timeout-method=thread -rfE --durations=50 --junitxml=full-backend-junit.xml | tee full-backend-pytest.log
 ```
 
-The shell is `bash -eo pipefail`. The step timeout is 140 minutes, inside the
-150-minute backend job. JUnit and the pytest log are uploaded as the
-`full-backend-pytest` artifact. The same run still executes Ruff, the frontend
+The shell is `bash -eo pipefail`, inside a 30-minute job. JUnit, the pytest log and
+the shard report are uploaded as `full-backend-pytest-K`; `backend-full-gate` must
+pass for the run to count. The same run still executes Ruff, the frontend
 lint/type/unit/build steps, deployment-safety, the Docker build, the
 deterministic Agent/RAG/guardrail evaluation, and the Playwright browser smoke
 job. Nothing in this workflow runs the full suite on a schedule. Record
-the run URL, exact `head_sha`, full backend counts/skips and successful results for all
-six jobs. Failed, skipped or cancelled evaluation/browser jobs do not establish
+the run URL, exact `head_sha`, full backend counts/skips (the `backend-full-gate` summary
+line) and successful results for every job. Failed, skipped or cancelled evaluation/browser jobs do not establish
 acceptance. Investigate skips and do not attribute counts from another commit.
 If the reviewed commit changes, its earlier full result is not final acceptance.
 
