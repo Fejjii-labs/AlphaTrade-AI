@@ -1,9 +1,9 @@
 """Loss review wording and totals (pure code, templated text, no model call).
 
 One plain sentence per trade, the weekly totals ("6 of 9 losers reached 0.5R first")
-split by strategy, timeframe and coin, the Telegram message and the compact text the
-in-app agent reads. Messages carry no ids, hashes or versions: a trade reads as its
-coin, direction, strategy family and chart.
+split by strategy, timeframe and coin, a short Telegram message (key points and one line
+per trade) and the compact text the in-app agent reads. Messages carry no ids, hashes or
+versions: a trade reads as its coin, direction, strategy family and chart.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from typing import Any
 from app.services.loss_review_math import TradeLossReview, WhatIf
 
 _MAX_TRADE_LINES = 8
-_MAX_GROUP_LINES = 6
 AGENT_TEXT_CHARS = 700
 
 
@@ -102,6 +101,8 @@ class ReviewView:
     original_stop_applicable: bool
     original_stop_positive: bool | None
     sentence: str = ""
+    direction: str = ""
+    best_r: Decimal | None = None
 
 
 @dataclass(slots=True)
@@ -174,50 +175,12 @@ def _ranked(groups: dict[str, Tally]) -> list[tuple[str, Tally]]:
     return sorted(groups.items(), key=lambda item: (-item[1].n, item[0]))
 
 
-def half_r_line(label: str, tally: Tally) -> str:
-    if not tally.half_r_known:
-        return f"{label}: {tally.n} {'loser' if tally.n == 1 else 'losers'}, best price unknown"
-    return f"{label}: {tally.half_r_reached} of {tally.half_r_known} losers reached 0.5R first"
-
-
 def headline(tally: Tally) -> str:
     """ "6 of 9 losers reached 0.5R first", or the plain fallback."""
 
     if not tally.half_r_known:
         return "Best price is unknown for these trades."
     return f"{tally.half_r_reached} of {tally.half_r_known} losers reached 0.5R first"
-
-
-def _overall_lines(t: Tally) -> list[str]:
-    lines = [f"• {headline(t)}"]
-    if t.half_r_known:
-        lines.append(
-            f"• A 0.5R take-profit would have ended positive in {t.half_r_positive} of {t.n}"
-        )
-    if t.swing_known:
-        lines.append(
-            f"• Take-profit 1 at the nearest swing: price reached it in {t.swing_reached} "
-            f"of {t.swing_known}, positive in {t.swing_positive}"
-        )
-    if t.original_stop_known:
-        lines.append(
-            f"• Original stop instead of break-even: positive in "
-            f"{t.original_stop_positive} of {t.original_stop_known}"
-        )
-    if t.trend_known:
-        lines.append(f"• Against the 4h trend: {t.against_trend} of {t.trend_known}")
-    return lines
-
-
-def _group_lines(title: str, groups: dict[str, Tally]) -> list[str]:
-    if not groups:
-        return []
-    ranked = _ranked(groups)
-    lines = ["", title]
-    lines += [f"• {half_r_line(name, tally)}" for name, tally in ranked[:_MAX_GROUP_LINES]]
-    if len(ranked) > _MAX_GROUP_LINES:
-        lines.append(f"and {len(ranked) - _MAX_GROUP_LINES} more")
-    return lines
 
 
 def _capped(items: Sequence[str]) -> list[str]:
@@ -232,29 +195,96 @@ def period_label(kind: str, start: date) -> str:
     return f"{start.day} {start:%b} \u2013 {end.day} {end:%b}"
 
 
+_MAX_KEY_POINTS = 5
+
+
+def _short_family(family: str) -> str:
+    return "Nested" if family.startswith("Nested") else family
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return one if n == 1 else many
+
+
+def key_points(totals: LossTotals) -> list[str]:
+    """At most five plain takeaways, the most telling first."""
+
+    t = totals.overall
+    points: list[str] = []
+    if t.half_r_known:
+        if t.half_r_reached == 0:
+            points.append(
+                f"None of the {t.half_r_known} losers was ever +0.5R up: "
+                "they went straight to the stop"
+            )
+        else:
+            points.append(
+                f"{t.half_r_reached} of {t.half_r_known} "
+                f"{_plural(t.half_r_known, 'loser', 'losers')} "
+                f"{_plural(t.half_r_reached, 'was', 'were')} up +0.5R before the stop"
+            )
+    if t.half_r_positive:
+        points.append(f"A 0.5R take-profit would have saved {t.half_r_positive} of {t.n}")
+    if t.trend_known:
+        points.append(
+            "None were against the 4h trend"
+            if t.against_trend == 0
+            else f"{t.against_trend} of {t.trend_known} were against the 4h trend"
+        )
+    if totals.by_strategy:
+        name, worst = min(totals.by_strategy.items(), key=lambda item: (item[1].net_r, item[0]))
+        points.append(
+            f"Biggest drag: {_short_family(name)} "
+            f"({worst.n} {_plural(worst.n, 'trade', 'trades')}, {r_text(worst.net_r)})"
+        )
+    if t.swing_positive:
+        points.append(
+            f"Take-profit 1 at the nearest swing would have saved {t.swing_positive} of {t.n}"
+        )
+    if t.original_stop_positive:
+        points.append(
+            f"Keeping the original stop (no break-even) would have saved "
+            f"{t.original_stop_positive} of {t.original_stop_known}"
+        )
+    return points[:_MAX_KEY_POINTS]
+
+
+def trade_line(view: ReviewView) -> str:
+    """One short line: coin, side, setup, result and how far it got."""
+
+    who = f"{view.coin} {view.direction}".strip()
+    result = "break-even" if view.outcome == "breakeven" else r_text(view.net_r)
+    line = f"{who} \u00b7 {_short_family(view.strategy_family)} {view.timeframe} \u00b7 {result}"
+    if view.best_r is not None and view.best_r > 0:
+        line += f" \u00b7 was up {r_text(view.best_r)}"
+    return line
+
+
 def format_message(kind: str, start: date, views: Sequence[ReviewView]) -> str:
-    """The Telegram text. A quiet period still reads as a short message."""
+    """The Telegram text: a headline, a few key points, one line per trade.
+
+    The full per-trade sentences and the per-strategy/chart/coin splits stay in the app
+    (Research and the agent); the message is meant to be read at a glance.
+    """
 
     scope = "this day" if kind == "day" else "this week"
-    title = f"\U0001f50d AlphaTrade loss review · {period_label(kind, start)}"
+    which = "Daily" if kind == "day" else "Weekly"
+    title = f"\U0001f50d {which} loss review \u00b7 {period_label(kind, start)}"
     if not views:
         return f"{title}\n\nNo losing or break-even demo trades {scope}."
     totals = compute_totals(views)
     t = totals.overall
     lines = [
         title,
+        f"{t.n} {_plural(t.n, 'loss', 'losses')} \u00b7 {r_text(t.net_r)} after fees",
         "",
-        f"{t.n} losing or break-even demo {'trade' if t.n == 1 else 'trades'} "
-        f"· {r_text(t.net_r)} after fees",
-        *_overall_lines(t),
-        *_group_lines("By strategy", totals.by_strategy),
-        *_group_lines("By chart", totals.by_timeframe),
-        *_group_lines("By coin", totals.by_coin),
+        "Key points",
+        *[f"\u2022 {point}" for point in key_points(totals)],
         "",
         "Trades",
-        *_capped([f"• {view.sentence}" for view in views]),
+        *_capped([f"\u2022 {trade_line(view)}" for view in views]),
         "",
-        "Read-only review from past candles; nothing here changed a trade.",
+        "Read-only, from past candles.",
     ]
     return "\n".join(lines)
 

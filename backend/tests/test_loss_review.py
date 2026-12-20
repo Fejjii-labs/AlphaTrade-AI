@@ -360,9 +360,10 @@ def test_weekly_message_sunday_evening_once_with_no_ids(
     assert send(settings, world.factory, now=SUNDAY_EVENING) == 1
     _wait(sent, 1)
     text = sent[0]
-    assert text.splitlines()[0] == "\U0001f50d AlphaTrade loss review \u00b7 16 Nov \u2013 22 Nov"
-    assert "\u2022 1 of 1 losers reached 0.5R first" in text.splitlines()
-    assert f"BTC long ({FAMILY} 1h) lost 1.06R" in text and not ID_LIKE.search(text)
+    assert text.splitlines()[0] == "\U0001f50d Weekly loss review \u00b7 16 Nov \u2013 22 Nov"
+    assert "\u2022 1 of 1 loser was up +0.5R before the stop" in text.splitlines()
+    assert "\u2022 BTC long \u00b7 " in text and "\u22121.06R" in text
+    assert not ID_LIKE.search(text)
     assert _summary_rows(world) == [("week", WEEK, True)]
     # A repeat, a restart and a second worker do not send it again.
     assert send(settings, world.factory, now=SUNDAY_EVENING + timedelta(minutes=10)) == 0
