@@ -351,6 +351,8 @@ def to_view(row: LossReviewRow) -> ReviewView:
         original_stop_applicable=bool(original.get("applicable")),
         original_stop_positive=row.original_stop_what_if_positive,
         sentence=row.sentence,
+        direction=row.direction,
+        best_r=row.best_r,
     )
 
 

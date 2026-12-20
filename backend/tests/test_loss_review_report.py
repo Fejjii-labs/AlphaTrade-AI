@@ -112,21 +112,47 @@ def test_unknown_answers_are_left_out_of_the_denominators() -> None:
     assert r.headline(only_unknown) == "Best price is unknown for these trades."
 
 
-def test_message_has_the_numbers_the_splits_and_no_ids() -> None:
-    views = [_view(i) for i in range(10)]
+def test_message_is_short_with_key_points_and_one_line_per_trade() -> None:
+    views = [
+        _view(
+            i,
+            direction="short" if i % 2 else "long",
+            best_r=D("1.38") if i == 0 else None,
+        )
+        for i in range(10)
+    ]
     text = r.format_message("week", date(2026, 11, 23), views)
     lines = text.splitlines()
-    assert lines[0] == "\U0001f50d AlphaTrade loss review \u00b7 23 Nov \u2013 29 Nov"
-    assert "\u2022 6 of 10 losers reached 0.5R first" in lines
-    assert "\u2022 A 0.5R take-profit would have ended positive in 6 of 10" in lines
-    assert "By strategy" in lines and "By chart" in lines and "By coin" in lines
-    assert any(
-        line.startswith("\u2022 D-line: ") and "losers reached 0.5R first" in line for line in lines
-    )
-    assert "and 2 more" in lines  # eight trade lines, then the rest
-    assert lines[-1] == "Read-only review from past candles; nothing here changed a trade."
+    assert lines[0] == "\U0001f50d Weekly loss review \u00b7 23 Nov \u2013 29 Nov"
+    assert lines[1] == "10 losses \u00b7 \u221210.00R after fees"
+    assert "Key points" in lines and "Trades" in lines
+    key = lines[lines.index("Key points") + 1 : lines.index("Trades") - 1]
+    assert 2 <= len(key) <= 5 and all(line.startswith("\u2022 ") for line in key)
+    assert "\u2022 6 of 10 losers were up +0.5R before the stop" in key
+    assert "\u2022 A 0.5R take-profit would have saved 6 of 10" in key
+    assert "\u2022 5 of 10 were against the 4h trend" in key
+    assert any(line.startswith("\u2022 Biggest drag: ") for line in key)
+    # The long per-split sections and per-trade essays are gone.
+    assert "By strategy" not in lines and "By coin" not in lines
+    assert "volatility" not in text and "percentile" not in text
+    trades = lines[lines.index("Trades") + 1 :]
+    assert trades[0] == "\u2022 BTC long \u00b7 Nested 15m \u00b7 \u22121.00R \u00b7 was up +1.38R"
+    assert "\u2022 ETH short \u00b7 D-line 1h \u00b7 \u22121.00R" in trades
+    assert "and 2 more" in trades  # eight trade lines, then the rest
+    assert lines[-1] == "Read-only, from past candles."
     assert not ID_LIKE.search(text)
-    assert len(text) < 4096  # a Telegram message
+    assert len(text) < 1200  # short enough to read at a glance
+
+
+def test_key_points_when_nothing_was_up_or_against_the_trend() -> None:
+    views = [
+        _view(i, reached_half_r=False, half_r_positive=False, trend="with", swing_positive=False)
+        for i in range(3)
+    ]
+    text = r.format_message("week", date(2026, 11, 23), views)
+    assert "\u2022 None of the 3 losers was ever +0.5R up: they went straight to the stop" in text
+    assert "take-profit would have saved" not in text
+    assert "\u2022 None were against the 4h trend" in text
 
 
 def test_quiet_periods_and_daily_header() -> None:
@@ -137,7 +163,8 @@ def test_quiet_periods_and_daily_header() -> None:
         r.format_message("day", date(2026, 11, 25), []).splitlines()[0].endswith("Wed 25 Nov 2026")
     )
     one = r.format_message("day", date(2026, 11, 25), [_view(0)])
-    assert "1 losing or break-even demo trade \u00b7 \u22121.00R after fees" in one
+    assert one.splitlines()[0].startswith("\U0001f50d Daily loss review \u00b7 ")
+    assert "1 loss \u00b7 \u22121.00R after fees" in one
 
 
 def test_compact_agent_text_is_bounded() -> None:
