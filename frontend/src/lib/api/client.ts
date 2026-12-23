@@ -88,13 +88,20 @@ async function fetchWithResilience(url: string, init: RequestInit): Promise<Resp
             timedOut = true;
             controller.abort();
           }, budget);
+    const release = () => {
+      clearTimeout(timer);
+      callerSignal?.removeEventListener("abort", forward);
+    };
+    let handedOff = false;
     try {
       const response = await fetch(url, { ...init, signal: controller.signal });
       if (attempt < attempts && RETRYABLE_STATUS.has(response.status)) {
         await new Promise((resolve) => setTimeout(resolve, GET_RETRY_DELAY_MS));
         if (!isCallerAbort(callerSignal)) continue;
       }
-      return response;
+      // The budget covers the body too: headers can arrive while the body stalls.
+      handedOff = true;
+      return withBodyDeadline(response, release, () => timedOut, callerSignal);
     } catch (error) {
       if (isCallerAbort(callerSignal)) throw error;
       const failure = timedOut ? new NetworkError("timeout") : error instanceof TypeError ? new NetworkError("offline") : null;
@@ -103,10 +110,47 @@ async function fetchWithResilience(url: string, init: RequestInit): Promise<Resp
       await new Promise((resolve) => setTimeout(resolve, GET_RETRY_DELAY_MS));
       if (isCallerAbort(callerSignal)) throw error;
     } finally {
-      clearTimeout(timer);
-      callerSignal?.removeEventListener("abort", forward);
+      if (!handedOff) release();
     }
   }
+}
+
+const BODY_READERS = ["text", "json", "blob", "arrayBuffer", "formData"] as const;
+
+/**
+ * Keeps the request deadline armed until the response body has been read (or the
+ * body is absent), and maps a deadline abort during the body read to a timeout.
+ */
+function withBodyDeadline(
+  response: Response,
+  release: () => void,
+  timedOut: () => boolean,
+  callerSignal: AbortSignal | null | undefined,
+): Response {
+  if (!response.body || response.bodyUsed) {
+    release();
+    return response;
+  }
+  for (const name of BODY_READERS) {
+    const original = response[name];
+    if (typeof original !== "function") continue;
+    Object.defineProperty(response, name, {
+      configurable: true,
+      writable: true,
+      value: async () => {
+        try {
+          return await (original as () => Promise<unknown>).call(response);
+        } catch (error) {
+          if (timedOut() && !isCallerAbort(callerSignal)) throw new NetworkError("timeout");
+          if (!isCallerAbort(callerSignal) && error instanceof TypeError) throw new NetworkError("offline");
+          throw error;
+        } finally {
+          release();
+        }
+      },
+    });
+  }
+  return response;
 }
 
 function buildUrl(path: string, query?: Record<string, string | number | boolean | undefined | null>) {
@@ -140,7 +184,9 @@ async function requestRefreshedTokens(): Promise<boolean> {
   const generation = sessionGeneration();
   const refreshToken = getRefreshToken();
   const body = refreshToken ? JSON.stringify({ refresh_token: refreshToken }) : JSON.stringify({});
-  const response = await fetch(buildUrl("/auth/refresh"), {
+  // Bounded like every other call: a hung refresh used to keep the session check
+  // ("Checking session…") spinning forever. A write, so never retried.
+  const response = await fetchWithResilience(buildUrl("/auth/refresh"), {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body,
