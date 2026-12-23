@@ -101,6 +101,12 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger("workers.watcher_paper")
 
+# Mid-cycle heartbeat: a multi-scope cycle can outlast the 90 s staleness bound
+# while every scope still completes. Refresh the heartbeat rows between scopes,
+# at most this often, driven only by scope completions on the scan thread (never
+# by a background timer, so a loop stuck inside a scope still goes stale).
+MID_CYCLE_HEARTBEAT_INTERVAL_SECONDS = 15.0
+
 PaperEvidenceFactory = Callable[[Session | None, WatcherStore, str], WatcherScanEvidencePort]
 MONITOR_POLL_FAILURE_SUMMARY_SECONDS = 300.0
 # The API marks a row stale after 30 s. Scan cycles on staging run ~47 s, so the
@@ -392,6 +398,7 @@ class WatcherPaperRuntime:
         self._max_scopes_per_cycle = max_scopes_per_cycle
         self._lease_ttl_seconds = lease_ttl_seconds
         self._heartbeat_stale_after_seconds = heartbeat_stale_after_seconds
+        self._mid_cycle_heartbeat_at: datetime | None = None
         self._session_factory = session_factory
         self._evidence_factory = evidence_factory
         self._monitor_publish_unavailable_logged = False
@@ -739,6 +746,8 @@ class WatcherPaperRuntime:
 
     def _run_cycle(self) -> WatcherPaperCycleReport:
         self._probes_completed = 0
+        # Throttle mid-cycle beats from the start of this cycle.
+        self._mid_cycle_heartbeat_at = self._clock.now()
         self._project_watchlist_status()
         self._demo_equity_day = self._clock.now().astimezone(UTC).date()
         self._reconcile_governed_demo_effects()
@@ -792,6 +801,7 @@ class WatcherPaperRuntime:
                     self._note_monitor_eligibility(scan)
                     self._refresh_monitor_safely()
                     self._sweep_demo_equity_on_new_utc_day()
+                    self._heartbeat_between_scopes()
                 if read_market and len(ordered) > 1:
                     # A new-bar read (or a catch-up after a ban/restart) holds
                     # that symbol's aggTrade window. Return it before the next
@@ -924,6 +934,64 @@ class WatcherPaperRuntime:
         if lease is None or lease.owner_id != self._worker_id:
             return False
         return lease.expires_at is None or lease.expires_at > self._clock.now()
+
+    def _heartbeat_between_scopes(self) -> None:
+        """Refresh heartbeat rows after a scope finished, throttled. Never raises.
+
+        Only a completed scope reaches this point, so the beat proves the scan
+        loop is making progress. A loop blocked inside one scope writes nothing
+        and still ages into STALE.
+        """
+
+        if self._session_factory is None:
+            return
+        now = self._clock.now()
+        last = self._mid_cycle_heartbeat_at
+        if last is not None:
+            elapsed = (now - last).total_seconds()
+            if 0 <= elapsed < MID_CYCLE_HEARTBEAT_INTERVAL_SECONDS:
+                return
+        self._mid_cycle_heartbeat_at = now
+        try:
+            self._touch_heartbeat_rows(now)
+        except Exception:
+            logger.warning(
+                "watcher_mid_cycle_heartbeat_failed",
+                worker_id=self._worker_id,
+                exc_info=True,
+            )
+
+    def _touch_heartbeat_rows(self, now: datetime) -> None:
+        """Advance heartbeat_at only; every other column keeps its last value."""
+
+        from sqlalchemy import update
+
+        from app.core.disarmed_worker_boot import settings_are_disarmed_paper_worker
+        from app.db.runtime_status import ControlledRuntimeStatusRow
+        from app.db.worker_runtime_state import WORKER_EFFECTIVE_COMPONENT, WorkerRuntimeStateRow
+        from app.persistence.runtime_status import PAPER_WORKER_COMPONENT, WATCHER_COMPONENT
+
+        with self._session_factory() as session, session.begin():
+            # Only this Watcher instance's own row.
+            session.execute(
+                update(ControlledRuntimeStatusRow)
+                .where(ControlledRuntimeStatusRow.component == WATCHER_COMPONENT)
+                .where(ControlledRuntimeStatusRow.worker_id == self._worker_id)
+                .values(heartbeat_at=now)
+            )
+            if self._settings is None or not settings_are_disarmed_paper_worker(self._settings):
+                # The paper-worker row (written under the configured worker id,
+                # not this instance id) is otherwise written only around a cycle.
+                session.execute(
+                    update(ControlledRuntimeStatusRow)
+                    .where(ControlledRuntimeStatusRow.component == PAPER_WORKER_COMPONENT)
+                    .values(heartbeat_at=now)
+                )
+            session.execute(
+                update(WorkerRuntimeStateRow)
+                .where(WorkerRuntimeStateRow.component == WORKER_EFFECTIVE_COMPONENT)
+                .values(heartbeat_at=now)
+            )
 
     def _refresh_monitor_safely(self) -> None:
         """Interim refresh never aborts a scan cycle or the worker loop."""
