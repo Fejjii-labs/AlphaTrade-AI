@@ -1,7 +1,9 @@
 """Alembic migration environment.
 
 Resolves the database URL from ``ALEMBIC_DATABASE_URL`` (useful for offline
-SQLite autogeneration in CI) or, failing that, from application settings. Imports
+SQLite autogeneration in CI) or, failing that, from application settings. On
+PostgreSQL, migrations run with bounded ``lock_timeout`` / ``statement_timeout``
+(see ``timeouts.py``). Imports
 the ORM models so ``--autogenerate`` can diff against ``Base.metadata``.
 """
 
@@ -16,6 +18,10 @@ from sqlalchemy import engine_from_config, pool
 from app.core.config import get_settings
 from app.db import models as _models  # noqa: F401  (import registers tables)
 from app.db.base import Base
+from app.db.migrations.timeouts import (
+    apply_migration_timeouts,
+    migration_timeout_statements,
+)
 
 config = context.config
 
@@ -38,6 +44,10 @@ def run_migrations_offline() -> None:
         compare_type=True,
     )
     with context.begin_transaction():
+        url = _database_url()
+        dialect = "postgresql" if url.startswith(("postgres", "postgresql")) else ""
+        for statement in migration_timeout_statements(dialect):
+            context.execute(statement)
         context.run_migrations()
 
 
@@ -54,6 +64,8 @@ def run_migrations_online() -> None:
             render_as_batch=connection.dialect.name == "sqlite",
         )
         with context.begin_transaction():
+            # Audit #7: bound lock waits and statement runtime for deploy migrations.
+            apply_migration_timeouts(connection)
             context.run_migrations()
 
 
