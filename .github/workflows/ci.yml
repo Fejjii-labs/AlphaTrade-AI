@@ -268,6 +268,10 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The migration safety check runs `git merge-base` against the PR base
+          # SHA; the default depth-1 checkout does not have it.
+          fetch-depth: 0
       - name: CI scope self-test
         working-directory: ${{ github.workspace }}
         run: bash .github/workflows/ci-scope.sh --self-test
@@ -278,6 +282,20 @@ jobs:
         run: uv sync --extra dev
       - name: Deployment safety tests
         run: uv run pytest tests/test_deployment_safety.py tests/test_deployment_scripts.py tests/test_config.py tests/test_watcher_paper_activation.py -q
+      - name: Migration safety check (single head, graph, expand-contract guard)
+        working-directory: .
+        env:
+          MIGRATION_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ -n "$MIGRATION_BASE_SHA" ]]; then
+            python3 scripts/check_migration_safety.py --base "$MIGRATION_BASE_SHA"
+          else
+            python3 scripts/check_migration_safety.py --graph-only
+          fi
+      - name: Render blueprint safety check
+        run: uv run python ../scripts/check_render_blueprint.py
+      - name: Post-deploy verify script tests
+        run: uv run pytest tests/test_migration_safety_check.py tests/test_render_blueprint_safety.py tests/test_post_deploy_verify.py tests/test_alembic_migration_timeouts.py -q
       - name: Deployment scripts are executable
         working-directory: .
         run: |
