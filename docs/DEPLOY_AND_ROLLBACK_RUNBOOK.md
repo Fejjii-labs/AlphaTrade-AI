@@ -46,7 +46,9 @@ Every PostgreSQL migration runs with `lock_timeout = 5s` and
 `statement_timeout = 30s` (set in `backend/src/app/db/migrations/env.py` through
 `timeouts.py`). A migration blocked on a lock fails fast instead of queueing app
 queries behind it. Override with `ALEMBIC_LOCK_TIMEOUT` /
-`ALEMBIC_STATEMENT_TIMEOUT` (`0` disables a limit). If a deploy migration fails on
+`ALEMBIC_STATEMENT_TIMEOUT` (`0` disables a limit). Always give an
+explicit unit such as `5s` or `30s`: PostgreSQL reads a bare number without a unit
+as milliseconds, so `30` would mean 30 ms. If a deploy migration fails on
 a timeout, the pre-deploy step fails and the previous version keeps serving.
 
 Expand-contract keeps old and new code compatible with the same schema, so an app
@@ -87,8 +89,43 @@ or sustained 5xx / broken login appears.
 3. Do **not** run `alembic downgrade` as part of an app rollback. Expand-only
    migrations stay applied; older code ignores added nullable columns/tables.
    A schema downgrade on staging data needs Sofien's explicit approval and a backup.
-4. If the failing deploy's migration itself failed, the schema is unchanged (the
-   migration transaction rolled back); fix forward or roll back the code.
+4. If the failing deploy's migration itself failed, check what it left behind
+   before retrying or fixing forward:
+   - **Transactional DDL** (ordinary `CREATE TABLE`, `ADD COLUMN`, plain
+     `CREATE INDEX`, ...) runs in a transaction and is rolled back on failure,
+     so that part of the schema is unchanged.
+   - **`CREATE INDEX CONCURRENTLY` inside
+     `op.get_context().autocommit_block()`** (for example `a27obsretention001`
+     and `a29datapolicy001`) runs outside a transaction. If it fails or hits the
+     statement timeout, PostgreSQL can leave the index behind marked `INVALID`.
+     Entering the autocommit block also commits everything the migration (and
+     earlier migrations in the same run) did before it, so those changes stay
+     applied even though the revision is not recorded in `alembic_version`.
+   - Both `a27obsretention001` and `a29datapolicy001` build their concurrent
+     indexes with `if_not_exists=True`. A retry finds the invalid index by name,
+     skips rebuilding it and can succeed, leaving an index that queries never
+     use. The 30 s statement timeout makes a timed-out build more likely on
+     large tables.
+   - Before retrying a failed migration, run this read-only check on the
+     database:
+
+     ```sql
+     SELECT indexrelid::regclass AS index_name, indrelid::regclass AS table_name
+     FROM pg_index
+     WHERE NOT indisvalid;
+     ```
+
+     For every invalid index it lists, drop it before retrying:
+
+     ```sql
+     DROP INDEX CONCURRENTLY IF EXISTS <index_name>;
+     ```
+
+     Then re-run the check and confirm it returns no rows. If the failed
+     migration committed earlier steps before its autocommit block (as
+     `a29datapolicy001` does with `trade_candidate_summaries`), a plain retry can
+     also fail on "already exists"; inspect the schema and decide the fix
+     forward with Sofien rather than running `alembic downgrade`.
 
 ### 4.2 Frontend (Vercel)
 
