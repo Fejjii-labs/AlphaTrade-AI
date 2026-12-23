@@ -415,6 +415,19 @@ def test_agent_source_paths_exist_and_the_hosted_filter_runs_the_backend_job_for
     assert "run_backend_focused.py" in focused
 
 
+def test_deployment_safety_job_checks_out_the_history_the_migration_check_compares() -> None:
+    """The migration safety check runs `git merge-base` with the PR base; depth 1 lacks it."""
+    workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+    checkout = next(
+        step
+        for step in workflow["jobs"]["deployment-safety"]["steps"]
+        if str(step.get("uses", "")).startswith("actions/checkout@")
+    )
+    assert checkout.get("with", {}).get("fetch-depth") == "0"
+    safety_runs = [step.get("run") or "" for step in workflow["jobs"]["deployment-safety"]["steps"]]
+    assert any("check_migration_safety.py --base" in run for run in safety_runs)
+
+
 def test_full_backend_job_checks_out_the_history_the_rollback_test_archives() -> None:
     """Audit H-4: test_pr237 runs `git archive` on three old commits; depth 1 lacks them."""
     workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
