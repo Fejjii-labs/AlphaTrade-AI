@@ -178,7 +178,9 @@ describe("DayReview", () => {
     expect(screen.getByTestId("coin-day-ETHUSDT")).toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByTestId("candle-chart")).toHaveLength(2));
     expect(screen.getAllByTestId("candle-chart")[1]).toHaveAttribute("data-markers", "2");
-    expect(chartCalls.created).toBe(2);
+    // The chart containers commit before CandleChart's mount effect calls createChart, and
+    // waitFor can resolve in between under load: wait for the charts themselves (flake fix).
+    await waitFor(() => expect(chartCalls.created).toBe(2));
     await waitFor(() => expect(chartCalls.markers.some((m) => m.length === 2)).toBe(true));
     expect(candles).toHaveBeenCalledWith("BTCUSDT", "15m", "2026-11-29T00:00:00.000Z", "2026-12-02T00:00:00.000Z");
     expect(screen.getAllByText("Charts by TradingView")[0].closest("a")).toHaveAttribute("href", "https://www.tradingview.com/");

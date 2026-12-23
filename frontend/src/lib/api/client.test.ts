@@ -386,3 +386,65 @@ describe("api client resilience (timeouts, one GET retry, shared in-flight GETs)
     expect(friendlyError(new Error("Failed to fetch"), "Couldn't save.")).toBe("Couldn't save.");
   });
 });
+
+describe("api client resilience (body deadline, bounded refresh)", () => {
+  afterEach(() => {
+    sessionStorage.clear();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  /** Body whose read only settles when the request signal aborts (a stalled download). */
+  const stalledBody = (init: RequestInit) => ({
+    ok: true,
+    status: 200,
+    body: {},
+    text: () =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      }),
+  });
+
+  it("times out when the response body stalls after the headers arrived", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => stalledBody(init));
+    vi.stubGlobal("fetch", fetchMock);
+    const { apiFetch, NetworkError, REQUEST_TIMEOUT_MS } = await import("@/lib/api/client");
+    const pending = apiFetch("/stalled-body", { method: "POST", auth: false });
+    const assertion = expect(pending).rejects.toMatchObject({ name: "NetworkError", kind: "timeout" });
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS.write + 10);
+    await assertion;
+    expect(NetworkError).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("still reads a normal body and clears the deadline", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, body: {}, text: async () => JSON.stringify({ ok: 1 }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { apiFetch } = await import("@/lib/api/client");
+    await expect(apiFetch("/fine", { auth: false })).resolves.toEqual({ ok: 1 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("bounds a hung token refresh so a 401 cannot spin forever", async () => {
+    vi.useFakeTimers();
+    (await import("@/lib/auth/session")).setTokens("stale-token", "refresh-token");
+    const fetchMock = vi.fn((url: string, init: RequestInit) => {
+      if (String(url).includes("/auth/refresh")) {
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        });
+      }
+      return Promise.resolve({ ok: false, status: 401, statusText: "Unauthorized", text: async () => "" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { apiFetch, REQUEST_TIMEOUT_MS } = await import("@/lib/api/client");
+    const pending = apiFetch("/needs-refresh");
+    const assertion = expect(pending).rejects.toMatchObject({ name: "NetworkError", kind: "timeout" });
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS.write + 10);
+    await assertion;
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/auth/refresh"))).toHaveLength(1);
+  });
+});
