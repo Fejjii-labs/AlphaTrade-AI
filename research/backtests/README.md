@@ -135,3 +135,42 @@ Results: `docs/strategies/sol_xrp_backtest_2026-12-07.md`. Wrappers around the s
 The same three scripts screened the candidate coins BNB, DOGE, LINK, AVAX, ADA and SUI on 8 Dec (their tick sizes were added to `solxrp_signals.py` and `solxrp_simulate.py`; pass the symbols to `solxrp_analyze.py`). Results: `docs/strategies/new_coins_backtest_2026-12-08.md`.
 
 The second batch (LTC, DOT, NEAR, APT, ARB, INJ, BCH; OP is refused by the bot's symbol check) and a trade anatomy are in `docs/strategies/coins_batch2_and_trade_anatomy_2026-12-08.md`. `coins_rank.py` ranks every coin x strategy row run through these scripts and estimates how many "keep" verdicts luck alone would give. `trade_anatomy.py collect` replays the live exits again (checked identical to the saved replay, which it does not rewrite) and keeps per-trade outcome, MFE/MAE and timing; `trade_anatomy.py report` prints the outcome, fee, excursion, timing, side and year tables.
+
+## Execution costs, D-line docB section 2 alignment, and the blind-test gate
+
+Research only. Nothing here touches live or demo execution.
+
+**Cost model** (`execution_costs.py`): deterministic slippage and perpetual funding.
+- Slippage is in basis points per side and always adverse. It applies to market entries,
+  stop exits and other market exits (end of data). Resting limit entries (D-line retest) and
+  target exits (reduce-only limits) fill at their price. `stop_multiplier` scales stop exits
+  only (the strategy review suggests 2x on stops). The default in `ExecutionCosts` is 5 bps
+  per side; 0 leaves every price unchanged.
+- Funding settles every 8 hours (00:00, 08:00, 16:00 UTC) at a constant rate, or at the
+  timestamps and rates of a funding series (Binance funding CSVs). A position pays a
+  settlement when `entry < settlement <= exit`. A positive rate means longs pay and shorts
+  receive. Each settlement is charged on the fraction still open, valued at the entry price,
+  and returned as a cost in R. Rate 0 costs nothing.
+
+**D-line study spec modes** (`dline_1m_study.py`, env `DLINE_SPEC`):
+- `legacy` (default): the original one-year study, with the same trade results.
+- `docb`: the rules docB section 2 describes. 0.06% taker on every entry (retest included),
+  the live checks stored per leg (`docb.live_ok`: geometry, reward >= risk from the zone
+  edge, fee rule), entry/exit times, and in `analyze1m.py` a "docB section 2 view" with
+  30m+1h, the minimum-stop rule, one open position per coin per strategy, green months and
+  per-coin net R.
+- Costs in either mode: `SLIPPAGE_BPS`, `STOP_SLIPPAGE_MULT`, `FUNDING_DIR` or
+  `FUNDING_RATE`. Each leg then also stores `slippage_r`, `funding_r`, `net_after_costs_r`.
+
+```bash
+DLINE_SPEC=docb SLIPPAGE_BPS=5 FUNDING_DIR=$D/funding PYTHONPATH=src .venv/bin/python \
+  ../research/backtests/dline_1m_study.py $D/klines $D/klines1m $D/out/out1m_BTCUSDT.json BTCUSDT
+```
+
+**Blind-test gate** (`blind_test_gate.py`): `evaluate_blind_gate(rows, criteria)` checks
+blind-period trades whose `net_r` is already net of fees, slippage and funding:
+at least 50 trades, net expectancy >= +0.15R/trade, max drawdown (exit order) <= 20R
+(placeholder bound, Sofien sets the real value), and no coin above 50% of total net profit.
+It fails closed on an empty result. CLI: `python blind_test_gate.py trades.json`.
+
+Tests: `cd backend && PYTHONPATH=src uv run pytest -q ../research/backtests/tests`

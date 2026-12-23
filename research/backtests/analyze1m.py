@@ -113,3 +113,46 @@ for r in rows:
         by_month[r["detected_at"][:7]] += r["retest"]["net_r"]
         count[r["detected_at"][:7]] += 1
 print("  " + ", ".join(f"{m}: {v:+.1f}R/{count[m]}" for m, v in sorted(by_month.items())))
+
+
+# ---------------------------------------------------------------------------------------------
+# docB section 2 view (only when the study rows carry the docB fields, i.e. DLINE_SPEC=docb):
+# 30m + 1h, the live checks (reward >= risk from the zone edge, fee rule), the minimum-stop rule,
+# one open position per coin per strategy across timeframes and directions, and net R after
+# slippage and funding when the study was run with costs. Green months are counted over the
+# calendar months that contain trades.
+def _docb_summary(rows):
+    from collections import defaultdict
+
+    from dline_docb import apply_docb_costs, select_docb_trades
+
+    if not rows or "docb" not in rows[0]:
+        return
+    print("\n== docB section 2 view (live checks, one position per coin, 30m+1h):")
+    for minimum in (0.0, 1.0):
+        for key in ("breakout", "retest"):
+            taken = select_docb_trades(rows, key, timeframes=("30m", "1h"), min_stop_pct=minimum)
+            vals = [apply_docb_costs(r[key]) for r in taken]
+            if not vals:
+                print(f"  {key:9s} stop >={minimum}%: 0 trades")
+                continue
+            eq = peak = dd = 0.0
+            for v in vals:
+                eq += v
+                peak = max(peak, eq)
+                dd = min(dd, eq - peak)
+            months = defaultdict(float)
+            coins = defaultdict(float)
+            span = sorted({r[key]["exit_at"][:7] for r in taken})
+            for r, v in zip(taken, vals, strict=True):
+                months[r[key]["exit_at"][:7]] += v
+                coins[r["symbol"]] += v
+            green = sum(1 for m in span if months[m] > 0)
+            costed = all("net_after_costs_r" in r[key] for r in taken)
+            print(f"  {key:9s} stop >={minimum}%: {len(vals)} trades, {len(vals) / max(1, len(span)):.0f}/month, "
+                  f"net {sum(vals):+.1f}R ({sum(vals) / len(vals):+.3f}/trade), maxDD {dd:.1f}R, "
+                  f"green months {green}/{len(span)}, costs {'incl. slippage+funding' if costed else 'fees only'}")
+            print("    per coin: " + ", ".join(f"{c[:-4]} {v:+.1f}R" for c, v in sorted(coins.items())))
+
+
+_docb_summary(rows)
