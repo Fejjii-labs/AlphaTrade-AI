@@ -1,0 +1,4590 @@
+{
+ "sfp-r1-loss-01": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-loss-01.json",
+  "slice_sha256": "b2c858be391d1082a6e32798f6b4445555c3901bee707dd6a95db912c9cf9329",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2023-10.zip",
+    "sha256": "bf3f1b7d22b67155373cbc0334ec44c34c8861bf2127ccd432698d95aa31ead6"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2023-11.zip",
+    "sha256": "e70b84bec57cc0a76f9066cf5277b8c2ea3f4f4f03771f478a350160fa81b564"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2023-09.zip",
+    "sha256": "1e96a90b3df6f41b55ab34fdfadc77d1837eae039155e1f0a4e7629fdbe019de"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2023-10.zip",
+    "sha256": "35af8f19a76011935111104919ed535c63a225b1334f36eaa9e488e7a228dd67"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2023-11.zip",
+    "sha256": "eae4a133704d6b3a2c2c796bffce6aff605d72cb9a0e974e0fc16adf23c150f6"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1w",
+   "side": "high",
+   "price": 35981.9,
+   "candle_open_utc": "2023-10-23T00:00+00:00",
+   "candle_close_utc": "2023-10-30T00:00+00:00",
+   "candle_ohlcv": [
+    29981.4,
+    35981.9,
+    29869.4,
+    34528.6,
+    3306920.167
+   ],
+   "life_start_utc": "2023-10-30T00:00+00:00",
+   "life_end_utc": "2023-11-06T00:00+00:00"
+  },
+  "sweep_index": 971,
+  "pattern_start_index": 970,
+  "reclaim_index": 971,
+  "entry_index": 972,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [
+   {
+    "tag": "1d high",
+    "price": 35734.0,
+    "sweep_index": 970,
+    "sweep_candle": {
+     "open_utc": "2023-11-02T02:30+00:00",
+     "close_utc": "2023-11-02T02:45+00:00",
+     "open": 35600.1,
+     "high": 35888.0,
+     "low": 35592.7,
+     "close": 35749.2,
+     "volume": 9982.332
+    }
+   }
+  ],
+  "sweep_candle": {
+   "open_utc": "2023-11-02T02:45+00:00",
+   "close_utc": "2023-11-02T03:00+00:00",
+   "open": 35749.3,
+   "high": 35999.9,
+   "low": 35684.0,
+   "close": 35692.5,
+   "volume": 17192.469
+  },
+  "reclaim_candle": {
+   "open_utc": "2023-11-02T02:45+00:00",
+   "close_utc": "2023-11-02T03:00+00:00",
+   "open": 35749.3,
+   "high": 35999.9,
+   "low": 35684.0,
+   "close": 35692.5,
+   "volume": 17192.469
+  },
+  "entry_candle_open": {
+   "open_utc": "2023-11-02T03:00+00:00",
+   "open": 35692.7
+  },
+  "pattern_extreme": 35999.9,
+  "sweep_depth_pct": 0.05,
+  "volume_ratio": 4.06,
+  "pre_sweep": {
+   "scan_start_utc": "2023-10-30T00:00+00:00",
+   "bars_before_sweep_in_level_life": 299,
+   "extreme_before_sweep": 35888.0,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2023-11-02T01:45+00:00",
+     "close_utc": "2023-11-02T02:00+00:00",
+     "open": 35633.2,
+     "high": 35638.2,
+     "low": 35540.0,
+     "close": 35583.7,
+     "volume": 2750.941
+    },
+    {
+     "open_utc": "2023-11-02T02:00+00:00",
+     "close_utc": "2023-11-02T02:15+00:00",
+     "open": 35583.7,
+     "high": 35611.3,
+     "low": 35554.0,
+     "close": 35565.3,
+     "volume": 1820.924
+    },
+    {
+     "open_utc": "2023-11-02T02:15+00:00",
+     "close_utc": "2023-11-02T02:30+00:00",
+     "open": 35565.3,
+     "high": 35717.6,
+     "low": 35530.0,
+     "close": 35600.2,
+     "volume": 5118.086
+    },
+    {
+     "open_utc": "2023-11-02T02:30+00:00",
+     "close_utc": "2023-11-02T02:45+00:00",
+     "open": 35600.1,
+     "high": 35888.0,
+     "low": 35592.7,
+     "close": 35749.2,
+     "volume": 9982.332
+    }
+   ]
+  },
+  "atr14_at_reclaim": 177.97284482415876,
+  "atr_input": {
+   "first_bar_utc": "2023-10-23T00:00+00:00",
+   "last_bar_utc": "2023-11-02T02:45+00:00",
+   "bars": 972
+  },
+  "stop": 36251.9,
+  "stop_buffer": 251.9993,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 559.2000000000044,
+  "tp1": 35133.5,
+  "target_levels": [
+   33867.4,
+   33933.0,
+   34016.8,
+   34076.0,
+   25965.0,
+   26525.0,
+   27095.4,
+   29869.4
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 34535.8,
+    "candle_open_utc": "2023-10-28T00:00+00:00",
+    "candle_close_utc": "2023-10-29T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 33867.4,
+    "candle_open_utc": "2023-10-28T00:00+00:00",
+    "candle_close_utc": "2023-10-29T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 34773.8,
+    "candle_open_utc": "2023-10-29T00:00+00:00",
+    "candle_close_utc": "2023-10-30T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 33933.0,
+    "candle_open_utc": "2023-10-29T00:00+00:00",
+    "candle_close_utc": "2023-10-30T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 34888.2,
+    "candle_open_utc": "2023-10-30T00:00+00:00",
+    "candle_close_utc": "2023-10-31T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 34050.0,
+    "candle_open_utc": "2023-10-30T00:00+00:00",
+    "candle_close_utc": "2023-10-31T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 34744.7,
+    "candle_open_utc": "2023-10-31T00:00+00:00",
+    "candle_close_utc": "2023-11-01T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 34016.8,
+    "candle_open_utc": "2023-10-31T00:00+00:00",
+    "candle_close_utc": "2023-11-01T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 34076.0,
+    "candle_open_utc": "2023-11-01T00:00+00:00",
+    "candle_close_utc": "2023-11-02T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 28365.2,
+    "candle_open_utc": "2023-09-25T00:00+00:00",
+    "candle_close_utc": "2023-10-02T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 25965.0,
+    "candle_open_utc": "2023-09-25T00:00+00:00",
+    "candle_close_utc": "2023-10-02T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 28613.0,
+    "candle_open_utc": "2023-10-02T00:00+00:00",
+    "candle_close_utc": "2023-10-09T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 27123.0,
+    "candle_open_utc": "2023-10-02T00:00+00:00",
+    "candle_close_utc": "2023-10-09T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 27977.0,
+    "candle_open_utc": "2023-10-09T00:00+00:00",
+    "candle_close_utc": "2023-10-16T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 26525.0,
+    "candle_open_utc": "2023-10-09T00:00+00:00",
+    "candle_close_utc": "2023-10-16T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 30720.0,
+    "candle_open_utc": "2023-10-16T00:00+00:00",
+    "candle_close_utc": "2023-10-23T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 27095.4,
+    "candle_open_utc": "2023-10-16T00:00+00:00",
+    "candle_close_utc": "2023-10-23T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 29869.4,
+    "candle_open_utc": "2023-10-23T00:00+00:00",
+    "candle_close_utc": "2023-10-30T00:00+00:00",
+    "untaken_at_entry": true
+   }
+  ],
+  "ladder": [
+   [
+    35133.5,
+    0.15
+   ],
+   [
+    34076.0,
+    0.5
+   ],
+   [
+    34016.8,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 177.97284482415876,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-loss-02": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-loss-02.json",
+  "slice_sha256": "a571220a3828a1c733e96e0001b52a8057f396624c2de8725cc4f9ca42dd3b5d",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2023-11.zip",
+    "sha256": "e70b84bec57cc0a76f9066cf5277b8c2ea3f4f4f03771f478a350160fa81b564"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2023-10.zip",
+    "sha256": "35af8f19a76011935111104919ed535c63a225b1334f36eaa9e488e7a228dd67"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2023-11.zip",
+    "sha256": "eae4a133704d6b3a2c2c796bffce6aff605d72cb9a0e974e0fc16adf23c150f6"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1d",
+   "side": "low",
+   "price": 36753.6,
+   "candle_open_utc": "2023-11-12T00:00+00:00",
+   "candle_close_utc": "2023-11-13T00:00+00:00",
+   "candle_ohlcv": [
+    37162.1,
+    37258.4,
+    36753.6,
+    37085.5,
+    118890.045
+   ],
+   "life_start_utc": "2023-11-13T00:00+00:00",
+   "life_end_utc": "2023-11-14T00:00+00:00"
+  },
+  "sweep_index": 401,
+  "pattern_start_index": 401,
+  "reclaim_index": 401,
+  "entry_index": 402,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2023-11-13T11:45+00:00",
+   "close_utc": "2023-11-13T12:00+00:00",
+   "open": 36807.0,
+   "high": 36855.9,
+   "low": 36710.0,
+   "close": 36838.3,
+   "volume": 6032.716
+  },
+  "reclaim_candle": {
+   "open_utc": "2023-11-13T11:45+00:00",
+   "close_utc": "2023-11-13T12:00+00:00",
+   "open": 36807.0,
+   "high": 36855.9,
+   "low": 36710.0,
+   "close": 36838.3,
+   "volume": 6032.716
+  },
+  "entry_candle_open": {
+   "open_utc": "2023-11-13T12:00+00:00",
+   "open": 36837.5
+  },
+  "pattern_extreme": 36710.0,
+  "sweep_depth_pct": 0.119,
+  "volume_ratio": 4.37,
+  "pre_sweep": {
+   "scan_start_utc": "2023-11-13T00:00+00:00",
+   "bars_before_sweep_in_level_life": 47,
+   "extreme_before_sweep": 36760.0,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2023-11-13T10:45+00:00",
+     "close_utc": "2023-11-13T11:00+00:00",
+     "open": 36991.6,
+     "high": 37026.0,
+     "low": 36984.6,
+     "close": 36998.1,
+     "volume": 803.131
+    },
+    {
+     "open_utc": "2023-11-13T11:00+00:00",
+     "close_utc": "2023-11-13T11:15+00:00",
+     "open": 36998.1,
+     "high": 36998.1,
+     "low": 36877.0,
+     "close": 36882.1,
+     "volume": 2012.034
+    },
+    {
+     "open_utc": "2023-11-13T11:15+00:00",
+     "close_utc": "2023-11-13T11:30+00:00",
+     "open": 36882.1,
+     "high": 36930.0,
+     "low": 36850.0,
+     "close": 36885.6,
+     "volume": 2581.708
+    },
+    {
+     "open_utc": "2023-11-13T11:30+00:00",
+     "close_utc": "2023-11-13T11:45+00:00",
+     "open": 36885.6,
+     "high": 36892.3,
+     "low": 36800.0,
+     "close": 36807.0,
+     "volume": 2816.411
+    }
+   ]
+  },
+  "atr14_at_reclaim": 77.92213897924375,
+  "atr_input": {
+   "first_bar_utc": "2023-11-09T07:30+00:00",
+   "last_bar_utc": "2023-11-13T11:45+00:00",
+   "bars": 402
+  },
+  "stop": 36453.0,
+  "stop_buffer": 256.97,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 384.5,
+  "tp1": 37222.0,
+  "target_levels": [
+   38499.9,
+   37570.0,
+   38499.9
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 38499.9,
+    "candle_open_utc": "2023-11-09T00:00+00:00",
+    "candle_close_utc": "2023-11-10T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 37570.0,
+    "candle_open_utc": "2023-11-10T00:00+00:00",
+    "candle_close_utc": "2023-11-11T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 37422.2,
+    "candle_open_utc": "2023-11-11T00:00+00:00",
+    "candle_close_utc": "2023-11-12T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 37258.4,
+    "candle_open_utc": "2023-11-12T00:00+00:00",
+    "candle_close_utc": "2023-11-13T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 38499.9,
+    "candle_open_utc": "2023-11-06T00:00+00:00",
+    "candle_close_utc": "2023-11-13T00:00+00:00",
+    "untaken_at_entry": true
+   }
+  ],
+  "ladder": [
+   [
+    37222.0,
+    0.15
+   ],
+   [
+    37570.0,
+    0.5
+   ],
+   [
+    38499.9,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 77.92213897924778,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-loss-03": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-loss-03.json",
+  "slice_sha256": "db8db67fb945e3f2ec0db920393f599e332b07cc0f2180f3c7471d387c5d3972",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2023-11.zip",
+    "sha256": "e70b84bec57cc0a76f9066cf5277b8c2ea3f4f4f03771f478a350160fa81b564"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2023-10.zip",
+    "sha256": "35af8f19a76011935111104919ed535c63a225b1334f36eaa9e488e7a228dd67"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2023-11.zip",
+    "sha256": "eae4a133704d6b3a2c2c796bffce6aff605d72cb9a0e974e0fc16adf23c150f6"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1w",
+   "side": "high",
+   "price": 38000.0,
+   "candle_open_utc": "2023-11-13T00:00+00:00",
+   "candle_close_utc": "2023-11-20T00:00+00:00",
+   "candle_ohlcv": [
+    37085.6,
+    38000.0,
+    34446.3,
+    37375.9,
+    2108981.364
+   ],
+   "life_start_utc": "2023-11-20T00:00+00:00",
+   "life_end_utc": "2023-11-27T00:00+00:00"
+  },
+  "sweep_index": 1098,
+  "pattern_start_index": 1098,
+  "reclaim_index": 1098,
+  "entry_index": 1099,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2023-11-24T10:30+00:00",
+   "close_utc": "2023-11-24T10:45+00:00",
+   "open": 37725.8,
+   "high": 38049.0,
+   "low": 37598.0,
+   "close": 37680.0,
+   "volume": 25074.928
+  },
+  "reclaim_candle": {
+   "open_utc": "2023-11-24T10:30+00:00",
+   "close_utc": "2023-11-24T10:45+00:00",
+   "open": 37725.8,
+   "high": 38049.0,
+   "low": 37598.0,
+   "close": 37680.0,
+   "volume": 25074.928
+  },
+  "entry_candle_open": {
+   "open_utc": "2023-11-24T10:45+00:00",
+   "open": 37680.0
+  },
+  "pattern_extreme": 38049.0,
+  "sweep_depth_pct": 0.129,
+  "volume_ratio": 11.49,
+  "pre_sweep": {
+   "scan_start_utc": "2023-11-20T00:00+00:00",
+   "bars_before_sweep_in_level_life": 426,
+   "extreme_before_sweep": 37880.0,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2023-11-24T09:30+00:00",
+     "close_utc": "2023-11-24T09:45+00:00",
+     "open": 37571.1,
+     "high": 37743.0,
+     "low": 37535.1,
+     "close": 37712.5,
+     "volume": 7412.264
+    },
+    {
+     "open_utc": "2023-11-24T09:45+00:00",
+     "close_utc": "2023-11-24T10:00+00:00",
+     "open": 37712.5,
+     "high": 37730.0,
+     "low": 37576.8,
+     "close": 37634.0,
+     "volume": 4466.884
+    },
+    {
+     "open_utc": "2023-11-24T10:00+00:00",
+     "close_utc": "2023-11-24T10:15+00:00",
+     "open": 37634.0,
+     "high": 37677.7,
+     "low": 37604.2,
+     "close": 37630.0,
+     "volume": 2260.728
+    },
+    {
+     "open_utc": "2023-11-24T10:15+00:00",
+     "close_utc": "2023-11-24T10:30+00:00",
+     "open": 37629.9,
+     "high": 37817.8,
+     "low": 37611.2,
+     "close": 37725.9,
+     "volume": 5944.347
+    }
+   ]
+  },
+  "atr14_at_reclaim": 117.40913046495949,
+  "atr_input": {
+   "first_bar_utc": "2023-11-13T00:00+00:00",
+   "last_bar_utc": "2023-11-24T10:30+00:00",
+   "bars": 1099
+  },
+  "stop": 38315.4,
+  "stop_buffer": 266.343,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 635.4000000000015,
+  "tp1": 37044.6,
+  "target_levels": [
+   35610.7,
+   36856.3,
+   27095.4,
+   29869.4,
+   34016.8,
+   34446.3
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 37528.2,
+    "candle_open_utc": "2023-11-19T00:00+00:00",
+    "candle_close_utc": "2023-11-20T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 36380.0,
+    "candle_open_utc": "2023-11-19T00:00+00:00",
+    "candle_close_utc": "2023-11-20T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 36600.0,
+    "candle_open_utc": "2023-11-20T00:00+00:00",
+    "candle_close_utc": "2023-11-21T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 37675.0,
+    "candle_open_utc": "2023-11-21T00:00+00:00",
+    "candle_close_utc": "2023-11-22T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 35720.0,
+    "candle_open_utc": "2023-11-21T00:00+00:00",
+    "candle_close_utc": "2023-11-22T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 35610.7,
+    "candle_open_utc": "2023-11-22T00:00+00:00",
+    "candle_close_utc": "2023-11-23T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 37650.0,
+    "candle_open_utc": "2023-11-23T00:00+00:00",
+    "candle_close_utc": "2023-11-24T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 36856.3,
+    "candle_open_utc": "2023-11-23T00:00+00:00",
+    "candle_close_utc": "2023-11-24T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 30720.0,
+    "candle_open_utc": "2023-10-16T00:00+00:00",
+    "candle_close_utc": "2023-10-23T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 27095.4,
+    "candle_open_utc": "2023-10-16T00:00+00:00",
+    "candle_close_utc": "2023-10-23T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 35981.9,
+    "candle_open_utc": "2023-10-23T00:00+00:00",
+    "candle_close_utc": "2023-10-30T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 29869.4,
+    "candle_open_utc": "2023-10-23T00:00+00:00",
+    "candle_close_utc": "2023-10-30T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 35999.9,
+    "candle_open_utc": "2023-10-30T00:00+00:00",
+    "candle_close_utc": "2023-11-06T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 34016.8,
+    "candle_open_utc": "2023-10-30T00:00+00:00",
+    "candle_close_utc": "2023-11-06T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 34520.3,
+    "candle_open_utc": "2023-11-06T00:00+00:00",
+    "candle_close_utc": "2023-11-13T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 34446.3,
+    "candle_open_utc": "2023-11-13T00:00+00:00",
+    "candle_close_utc": "2023-11-20T00:00+00:00",
+    "untaken_at_entry": true
+   }
+  ],
+  "ladder": [
+   [
+    37044.6,
+    0.15
+   ],
+   [
+    36856.3,
+    0.5
+   ],
+   [
+    35610.700000000004,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 117.40913046495949,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-loss-04": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-loss-04.json",
+  "slice_sha256": "d2f5476da81448b608a3f5f8bf330249fdf2b53c2ff87f5371a7e858c1840e0f",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2024-01.zip",
+    "sha256": "76953983fcd4cc35ac181c4a1c69d28cbb4ef8b983021aac84a111ea4e82ef69"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2023-12.zip",
+    "sha256": "417fd4410cdeede8bb0f473bdece4c856a27c737e95ef3370c8333fbe9fa0023"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-01.zip",
+    "sha256": "26b06a00b615b9a85c6c7404971a8756c1006ef8192f8b1a02aadb9fef7e61f5"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1d",
+   "side": "high",
+   "price": 42187.1,
+   "candle_open_utc": "2024-01-27T00:00+00:00",
+   "candle_close_utc": "2024-01-28T00:00+00:00",
+   "candle_ohlcv": [
+    41806.4,
+    42187.1,
+    41360.1,
+    42102.2,
+    118437.114
+   ],
+   "life_start_utc": "2024-01-28T00:00+00:00",
+   "life_end_utc": "2024-01-29T00:00+00:00"
+  },
+  "sweep_index": 401,
+  "pattern_start_index": 401,
+  "reclaim_index": 401,
+  "entry_index": 402,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2024-01-28T01:15+00:00",
+   "close_utc": "2024-01-28T01:30+00:00",
+   "open": 42078.6,
+   "high": 42236.9,
+   "low": 42076.4,
+   "close": 42162.6,
+   "volume": 3370.096
+  },
+  "reclaim_candle": {
+   "open_utc": "2024-01-28T01:15+00:00",
+   "close_utc": "2024-01-28T01:30+00:00",
+   "open": 42078.6,
+   "high": 42236.9,
+   "low": 42076.4,
+   "close": 42162.6,
+   "volume": 3370.096
+  },
+  "entry_candle_open": {
+   "open_utc": "2024-01-28T01:30+00:00",
+   "open": 42162.7
+  },
+  "pattern_extreme": 42236.9,
+  "sweep_depth_pct": 0.118,
+  "volume_ratio": 2.42,
+  "pre_sweep": {
+   "scan_start_utc": "2024-01-28T00:00+00:00",
+   "bars_before_sweep_in_level_life": 5,
+   "extreme_before_sweep": 42127.0,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2024-01-28T00:15+00:00",
+     "close_utc": "2024-01-28T00:30+00:00",
+     "open": 42089.8,
+     "high": 42102.7,
+     "low": 41947.4,
+     "close": 41949.3,
+     "volume": 3028.521
+    },
+    {
+     "open_utc": "2024-01-28T00:30+00:00",
+     "close_utc": "2024-01-28T00:45+00:00",
+     "open": 41949.2,
+     "high": 41988.4,
+     "low": 41933.3,
+     "close": 41964.9,
+     "volume": 1036.719
+    },
+    {
+     "open_utc": "2024-01-28T00:45+00:00",
+     "close_utc": "2024-01-28T01:00+00:00",
+     "open": 41965.0,
+     "high": 41991.0,
+     "low": 41908.2,
+     "close": 41976.3,
+     "volume": 1001.354
+    },
+    {
+     "open_utc": "2024-01-28T01:00+00:00",
+     "close_utc": "2024-01-28T01:15+00:00",
+     "open": 41976.3,
+     "high": 42078.6,
+     "low": 41976.2,
+     "close": 42078.6,
+     "volume": 1403.492
+    }
+   ]
+  },
+  "atr14_at_reclaim": 84.99437382915043,
+  "atr_input": {
+   "first_bar_utc": "2024-01-23T21:00+00:00",
+   "last_bar_utc": "2024-01-28T01:15+00:00",
+   "bars": 402
+  },
+  "stop": 42532.600000000006,
+  "stop_buffer": 295.6583,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 369.90000000000873,
+  "tp1": 41792.8,
+  "target_levels": [
+   38545.0,
+   39493.3,
+   39535.3,
+   39813.1,
+   41360.1
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 40172.7,
+    "candle_open_utc": "2024-01-23T00:00+00:00",
+    "candle_close_utc": "2024-01-24T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 38545.0,
+    "candle_open_utc": "2024-01-23T00:00+00:00",
+    "candle_close_utc": "2024-01-24T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 40560.6,
+    "candle_open_utc": "2024-01-24T00:00+00:00",
+    "candle_close_utc": "2024-01-25T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 39493.3,
+    "candle_open_utc": "2024-01-24T00:00+00:00",
+    "candle_close_utc": "2024-01-25T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 40300.0,
+    "candle_open_utc": "2024-01-25T00:00+00:00",
+    "candle_close_utc": "2024-01-26T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 39535.3,
+    "candle_open_utc": "2024-01-25T00:00+00:00",
+    "candle_close_utc": "2024-01-26T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 39813.1,
+    "candle_open_utc": "2024-01-26T00:00+00:00",
+    "candle_close_utc": "2024-01-27T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 41360.1,
+    "candle_open_utc": "2024-01-27T00:00+00:00",
+    "candle_close_utc": "2024-01-28T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 40553.8,
+    "candle_open_utc": "2023-12-18T00:00+00:00",
+    "candle_close_utc": "2023-12-25T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 41283.2,
+    "candle_open_utc": "2023-12-25T00:00+00:00",
+    "candle_close_utc": "2024-01-01T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 40333.0,
+    "candle_open_utc": "2024-01-01T00:00+00:00",
+    "candle_close_utc": "2024-01-08T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 41370.0,
+    "candle_open_utc": "2024-01-08T00:00+00:00",
+    "candle_close_utc": "2024-01-15T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 40300.0,
+    "candle_open_utc": "2024-01-15T00:00+00:00",
+    "candle_close_utc": "2024-01-22T00:00+00:00",
+    "untaken_at_entry": false
+   }
+  ],
+  "ladder": [
+   [
+    41792.8,
+    0.15
+   ],
+   [
+    41360.100000000006,
+    0.5
+   ],
+   [
+    39813.100000000006,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 84.99437382915787,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-loss-05": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-loss-05.json",
+  "slice_sha256": "a598c503a6c88e9b22e0da296f53a691d1b976f6d5b1dfcb079244c6e6954407",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2024-03.zip",
+    "sha256": "0f7dbdf7859f36d41c1444065409b2c9c4d66f5b3008647436fbc1b7a0d9f080"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-01.zip",
+    "sha256": "26b06a00b615b9a85c6c7404971a8756c1006ef8192f8b1a02aadb9fef7e61f5"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-02.zip",
+    "sha256": "082bc500af56b944e9f68707e7f32aef98d6793ccd542ecfc2ffbaf9dda2377a"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-03.zip",
+    "sha256": "44dcb588ee5f82601710d37492246575585ab70d7c938b79e0d7163434d25436"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1d",
+   "side": "high",
+   "price": 67729.5,
+   "candle_open_utc": "2024-03-06T00:00+00:00",
+   "candle_close_utc": "2024-03-07T00:00+00:00",
+   "candle_ohlcv": [
+    63747.5,
+    67729.5,
+    62829.3,
+    66128.1,
+    534011.813
+   ],
+   "life_start_utc": "2024-03-07T00:00+00:00",
+   "life_end_utc": "2024-03-08T00:00+00:00"
+  },
+  "sweep_index": 401,
+  "pattern_start_index": 401,
+  "reclaim_index": 401,
+  "entry_index": 402,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2024-03-07T14:30+00:00",
+   "close_utc": "2024-03-07T14:45+00:00",
+   "open": 67330.7,
+   "high": 67994.0,
+   "low": 66752.7,
+   "close": 67257.3,
+   "volume": 22355.927
+  },
+  "reclaim_candle": {
+   "open_utc": "2024-03-07T14:30+00:00",
+   "close_utc": "2024-03-07T14:45+00:00",
+   "open": 67330.7,
+   "high": 67994.0,
+   "low": 66752.7,
+   "close": 67257.3,
+   "volume": 22355.927
+  },
+  "entry_candle_open": {
+   "open_utc": "2024-03-07T14:45+00:00",
+   "open": 67257.3
+  },
+  "pattern_extreme": 67994.0,
+  "sweep_depth_pct": 0.391,
+  "volume_ratio": 8.39,
+  "pre_sweep": {
+   "scan_start_utc": "2024-03-07T00:00+00:00",
+   "bars_before_sweep_in_level_life": 58,
+   "extreme_before_sweep": 67407.6,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2024-03-07T13:30+00:00",
+     "close_utc": "2024-03-07T13:45+00:00",
+     "open": 66957.0,
+     "high": 67088.8,
+     "low": 66818.9,
+     "close": 66942.2,
+     "volume": 2766.984
+    },
+    {
+     "open_utc": "2024-03-07T13:45+00:00",
+     "close_utc": "2024-03-07T14:00+00:00",
+     "open": 66942.3,
+     "high": 67080.0,
+     "low": 66891.3,
+     "close": 66978.0,
+     "volume": 1953.38
+    },
+    {
+     "open_utc": "2024-03-07T14:00+00:00",
+     "close_utc": "2024-03-07T14:15+00:00",
+     "open": 66978.0,
+     "high": 67211.2,
+     "low": 66978.0,
+     "close": 67109.6,
+     "volume": 2886.962
+    },
+    {
+     "open_utc": "2024-03-07T14:15+00:00",
+     "close_utc": "2024-03-07T14:30+00:00",
+     "open": 67109.6,
+     "high": 67407.6,
+     "low": 67099.0,
+     "close": 67330.7,
+     "volume": 4537.513
+    }
+   ]
+  },
+  "atr14_at_reclaim": 339.50824294866885,
+  "atr_input": {
+   "first_bar_utc": "2024-03-03T10:15+00:00",
+   "last_bar_utc": "2024-03-07T14:30+00:00",
+   "bars": 402
+  },
+  "stop": 68470.0,
+  "stop_buffer": 475.958,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 1212.699999999997,
+  "tp1": 66044.6,
+  "target_levels": [
+   59112.0,
+   62829.3,
+   41768.3,
+   42235.1,
+   47702.0,
+   50512.7,
+   50922.5
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 62513.1,
+    "candle_open_utc": "2024-03-02T00:00+00:00",
+    "candle_close_utc": "2024-03-03T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 61605.0,
+    "candle_open_utc": "2024-03-02T00:00+00:00",
+    "candle_close_utc": "2024-03-03T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 63330.9,
+    "candle_open_utc": "2024-03-03T00:00+00:00",
+    "candle_close_utc": "2024-03-04T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 61339.5,
+    "candle_open_utc": "2024-03-03T00:00+00:00",
+    "candle_close_utc": "2024-03-04T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 62299.0,
+    "candle_open_utc": "2024-03-04T00:00+00:00",
+    "candle_close_utc": "2024-03-05T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 59112.0,
+    "candle_open_utc": "2024-03-05T00:00+00:00",
+    "candle_close_utc": "2024-03-06T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 62829.3,
+    "candle_open_utc": "2024-03-06T00:00+00:00",
+    "candle_close_utc": "2024-03-07T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 43888.0,
+    "candle_open_utc": "2024-01-29T00:00+00:00",
+    "candle_close_utc": "2024-02-05T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 41768.3,
+    "candle_open_utc": "2024-01-29T00:00+00:00",
+    "candle_close_utc": "2024-02-05T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 48600.0,
+    "candle_open_utc": "2024-02-05T00:00+00:00",
+    "candle_close_utc": "2024-02-12T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 42235.1,
+    "candle_open_utc": "2024-02-05T00:00+00:00",
+    "candle_close_utc": "2024-02-12T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 52859.0,
+    "candle_open_utc": "2024-02-12T00:00+00:00",
+    "candle_close_utc": "2024-02-19T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 47702.0,
+    "candle_open_utc": "2024-02-12T00:00+00:00",
+    "candle_close_utc": "2024-02-19T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 53090.9,
+    "candle_open_utc": "2024-02-19T00:00+00:00",
+    "candle_close_utc": "2024-02-26T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 50512.7,
+    "candle_open_utc": "2024-02-19T00:00+00:00",
+    "candle_close_utc": "2024-02-26T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 64300.0,
+    "candle_open_utc": "2024-02-26T00:00+00:00",
+    "candle_close_utc": "2024-03-04T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 50922.5,
+    "candle_open_utc": "2024-02-26T00:00+00:00",
+    "candle_close_utc": "2024-03-04T00:00+00:00",
+    "untaken_at_entry": true
+   }
+  ],
+  "ladder": [
+   [
+    66044.6,
+    0.15
+   ],
+   [
+    62829.3,
+    0.5
+   ],
+   [
+    59112.0,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 339.5082429486671,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-loss-06": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-loss-06.json",
+  "slice_sha256": "db52bcc77c5b1ef89e07d1e9419e2a1b798e958c55cc9e7b58af9e194ee4d891",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2024-07.zip",
+    "sha256": "13cdc84f34becfaaaa9736896a0a0c92fa64bb20e84492569a1c1bb401634095"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2024-08.zip",
+    "sha256": "7db2001bc9958a0f42748ab56319a067be0610eb3f69ae7360251f9c54b933e1"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-06.zip",
+    "sha256": "a92b43b86ff23ad4e9ea0b931c6a88ecdb4d3265052ab96e81a078344c99328c"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-07.zip",
+    "sha256": "f3ea230291b5d2243f06fbf8b0ce213ab8aaa82ea3a94bdbb5661edda43b4cbe"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-08.zip",
+    "sha256": "cd84abb28fffe93471c77859b9d8c57059fb88b4522545ab80c6fb3d6c834140"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1d",
+   "side": "low",
+   "price": 62271.2,
+   "candle_open_utc": "2024-08-01T00:00+00:00",
+   "candle_close_utc": "2024-08-02T00:00+00:00",
+   "candle_ohlcv": [
+    64601.8,
+    65650.0,
+    62271.2,
+    65328.9,
+    372654.59
+   ],
+   "life_start_utc": "2024-08-02T00:00+00:00",
+   "life_end_utc": "2024-08-03T00:00+00:00"
+  },
+  "sweep_index": 401,
+  "pattern_start_index": 401,
+  "reclaim_index": 401,
+  "entry_index": 402,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2024-08-02T20:15+00:00",
+   "close_utc": "2024-08-02T20:30+00:00",
+   "open": 62925.4,
+   "high": 63040.0,
+   "low": 62010.0,
+   "close": 62520.1,
+   "volume": 9892.467
+  },
+  "reclaim_candle": {
+   "open_utc": "2024-08-02T20:15+00:00",
+   "close_utc": "2024-08-02T20:30+00:00",
+   "open": 62925.4,
+   "high": 63040.0,
+   "low": 62010.0,
+   "close": 62520.1,
+   "volume": 9892.467
+  },
+  "entry_candle_open": {
+   "open_utc": "2024-08-02T20:30+00:00",
+   "open": 62520.0
+  },
+  "pattern_extreme": 62010.0,
+  "sweep_depth_pct": 0.419,
+  "volume_ratio": 2.03,
+  "pre_sweep": {
+   "scan_start_utc": "2024-08-02T00:00+00:00",
+   "bars_before_sweep_in_level_life": 81,
+   "extreme_before_sweep": 62350.0,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2024-08-02T19:15+00:00",
+     "close_utc": "2024-08-02T19:30+00:00",
+     "open": 62756.4,
+     "high": 62955.4,
+     "low": 62739.4,
+     "close": 62890.3,
+     "volume": 2056.111
+    },
+    {
+     "open_utc": "2024-08-02T19:30+00:00",
+     "close_utc": "2024-08-02T19:45+00:00",
+     "open": 62890.3,
+     "high": 62965.0,
+     "low": 62500.0,
+     "close": 62687.6,
+     "volume": 6000.351
+    },
+    {
+     "open_utc": "2024-08-02T19:45+00:00",
+     "close_utc": "2024-08-02T20:00+00:00",
+     "open": 62687.9,
+     "high": 62818.8,
+     "low": 62478.0,
+     "close": 62619.7,
+     "volume": 5203.245
+    },
+    {
+     "open_utc": "2024-08-02T20:00+00:00",
+     "close_utc": "2024-08-02T20:15+00:00",
+     "open": 62619.6,
+     "high": 63181.0,
+     "low": 62611.0,
+     "close": 62925.3,
+     "volume": 6040.896
+    }
+   ]
+  },
+  "atr14_at_reclaim": 432.38171298903205,
+  "atr_input": {
+   "first_bar_utc": "2024-07-29T16:00+00:00",
+   "last_bar_utc": "2024-08-02T20:15+00:00",
+   "bars": 402
+  },
+  "stop": 61575.9,
+  "stop_buffer": 434.07,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 944.0999999999985,
+  "tp1": 63464.100000000006,
+  "target_levels": [
+   70081.0,
+   66966.6,
+   66826.3,
+   65650.0
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 68300.0,
+    "candle_open_utc": "2024-07-28T00:00+00:00",
+    "candle_close_utc": "2024-07-29T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 67037.0,
+    "candle_open_utc": "2024-07-28T00:00+00:00",
+    "candle_close_utc": "2024-07-29T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 70081.0,
+    "candle_open_utc": "2024-07-29T00:00+00:00",
+    "candle_close_utc": "2024-07-30T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 66365.8,
+    "candle_open_utc": "2024-07-29T00:00+00:00",
+    "candle_close_utc": "2024-07-30T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 66966.6,
+    "candle_open_utc": "2024-07-30T00:00+00:00",
+    "candle_close_utc": "2024-07-31T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 65254.5,
+    "candle_open_utc": "2024-07-30T00:00+00:00",
+    "candle_close_utc": "2024-07-31T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 66826.3,
+    "candle_open_utc": "2024-07-31T00:00+00:00",
+    "candle_close_utc": "2024-08-01T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 64500.4,
+    "candle_open_utc": "2024-07-31T00:00+00:00",
+    "candle_close_utc": "2024-08-01T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 65650.0,
+    "candle_open_utc": "2024-08-01T00:00+00:00",
+    "candle_close_utc": "2024-08-02T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 63357.0,
+    "candle_open_utc": "2024-06-24T00:00+00:00",
+    "candle_close_utc": "2024-07-01T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 63849.0,
+    "candle_open_utc": "2024-07-01T00:00+00:00",
+    "candle_close_utc": "2024-07-08T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 68351.2,
+    "candle_open_utc": "2024-07-15T00:00+00:00",
+    "candle_close_utc": "2024-07-22T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 69381.7,
+    "candle_open_utc": "2024-07-22T00:00+00:00",
+    "candle_close_utc": "2024-07-29T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 63456.7,
+    "candle_open_utc": "2024-07-22T00:00+00:00",
+    "candle_close_utc": "2024-07-29T00:00+00:00",
+    "untaken_at_entry": false
+   }
+  ],
+  "ladder": [
+   [
+    63464.100000000006,
+    0.15
+   ],
+   [
+    65650.0,
+    0.5
+   ],
+   [
+    66826.3,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 432.38171298901574,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-loss-07": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-loss-07.json",
+  "slice_sha256": "05573a982ba32b87f7ba4c402cc0be262b82b29908f75ac88dcfd9cd7f15658f",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2024-08.zip",
+    "sha256": "7db2001bc9958a0f42748ab56319a067be0610eb3f69ae7360251f9c54b933e1"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-07.zip",
+    "sha256": "f3ea230291b5d2243f06fbf8b0ce213ab8aaa82ea3a94bdbb5661edda43b4cbe"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-08.zip",
+    "sha256": "cd84abb28fffe93471c77859b9d8c57059fb88b4522545ab80c6fb3d6c834140"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1d",
+   "side": "high",
+   "price": 61386.0,
+   "candle_open_utc": "2024-08-20T00:00+00:00",
+   "candle_close_utc": "2024-08-21T00:00+00:00",
+   "candle_ohlcv": [
+    59398.4,
+    61386.0,
+    58501.1,
+    58982.9,
+    287049.13
+   ],
+   "life_start_utc": "2024-08-21T00:00+00:00",
+   "life_end_utc": "2024-08-22T00:00+00:00"
+  },
+  "sweep_index": 401,
+  "pattern_start_index": 401,
+  "reclaim_index": 401,
+  "entry_index": 402,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2024-08-21T19:30+00:00",
+   "close_utc": "2024-08-21T19:45+00:00",
+   "open": 60993.6,
+   "high": 61399.0,
+   "low": 60953.4,
+   "close": 61147.4,
+   "volume": 8127.075
+  },
+  "reclaim_candle": {
+   "open_utc": "2024-08-21T19:30+00:00",
+   "close_utc": "2024-08-21T19:45+00:00",
+   "open": 60993.6,
+   "high": 61399.0,
+   "low": 60953.4,
+   "close": 61147.4,
+   "volume": 8127.075
+  },
+  "entry_candle_open": {
+   "open_utc": "2024-08-21T19:45+00:00",
+   "open": 61147.4
+  },
+  "pattern_extreme": 61399.0,
+  "sweep_depth_pct": 0.021,
+  "volume_ratio": 1.96,
+  "pre_sweep": {
+   "scan_start_utc": "2024-08-21T00:00+00:00",
+   "bars_before_sweep_in_level_life": 78,
+   "extreme_before_sweep": 61123.6,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2024-08-21T18:30+00:00",
+     "close_utc": "2024-08-21T18:45+00:00",
+     "open": 60413.8,
+     "high": 60699.9,
+     "low": 60302.3,
+     "close": 60378.0,
+     "volume": 8352.656
+    },
+    {
+     "open_utc": "2024-08-21T18:45+00:00",
+     "close_utc": "2024-08-21T19:00+00:00",
+     "open": 60378.0,
+     "high": 60800.0,
+     "low": 60378.0,
+     "close": 60734.5,
+     "volume": 4765.751
+    },
+    {
+     "open_utc": "2024-08-21T19:00+00:00",
+     "close_utc": "2024-08-21T19:15+00:00",
+     "open": 60734.6,
+     "high": 61123.6,
+     "low": 60673.9,
+     "close": 61008.9,
+     "volume": 8773.766
+    },
+    {
+     "open_utc": "2024-08-21T19:15+00:00",
+     "close_utc": "2024-08-21T19:30+00:00",
+     "open": 61008.9,
+     "high": 61099.0,
+     "low": 60511.8,
+     "close": 60993.6,
+     "volume": 7108.94
+    }
+   ]
+  },
+  "atr14_at_reclaim": 340.10274607651615,
+  "atr_input": {
+   "first_bar_utc": "2024-08-17T15:15+00:00",
+   "last_bar_utc": "2024-08-21T19:30+00:00",
+   "bars": 402
+  },
+  "stop": 61828.8,
+  "stop_buffer": 429.793,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 681.4000000000015,
+  "tp1": 60466.0,
+  "target_levels": [
+   57062.1,
+   57750.0,
+   58501.1,
+   48888.0,
+   55969.0
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 59780.2,
+    "candle_open_utc": "2024-08-16T00:00+00:00",
+    "candle_close_utc": "2024-08-17T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 57062.1,
+    "candle_open_utc": "2024-08-16T00:00+00:00",
+    "candle_close_utc": "2024-08-17T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 59690.2,
+    "candle_open_utc": "2024-08-17T00:00+00:00",
+    "candle_close_utc": "2024-08-18T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 58769.4,
+    "candle_open_utc": "2024-08-17T00:00+00:00",
+    "candle_close_utc": "2024-08-18T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 60250.0,
+    "candle_open_utc": "2024-08-18T00:00+00:00",
+    "candle_close_utc": "2024-08-19T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 58352.0,
+    "candle_open_utc": "2024-08-18T00:00+00:00",
+    "candle_close_utc": "2024-08-19T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 59585.4,
+    "candle_open_utc": "2024-08-19T00:00+00:00",
+    "candle_close_utc": "2024-08-20T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 57750.0,
+    "candle_open_utc": "2024-08-19T00:00+00:00",
+    "candle_close_utc": "2024-08-20T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 58501.1,
+    "candle_open_utc": "2024-08-20T00:00+00:00",
+    "candle_close_utc": "2024-08-21T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 60622.6,
+    "candle_open_utc": "2024-07-15T00:00+00:00",
+    "candle_close_utc": "2024-07-22T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 57040.0,
+    "candle_open_utc": "2024-07-29T00:00+00:00",
+    "candle_close_utc": "2024-08-05T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 48888.0,
+    "candle_open_utc": "2024-08-05T00:00+00:00",
+    "candle_close_utc": "2024-08-12T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 55969.0,
+    "candle_open_utc": "2024-08-12T00:00+00:00",
+    "candle_close_utc": "2024-08-19T00:00+00:00",
+    "untaken_at_entry": true
+   }
+  ],
+  "ladder": [
+   [
+    60466.0,
+    0.15
+   ],
+   [
+    58501.100000000006,
+    0.5
+   ],
+   [
+    57750.0,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 340.1027460765169,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-loss-08": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-loss-08.json",
+  "slice_sha256": "f88208e3542e6b826cba1318598f6e97c4762633d37f8a44ba599cfb6622023d",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2024-11.zip",
+    "sha256": "e54cdf3523373e2011ca133f12ee18ed54cf0e5a1a59426a9746fd2c39313a54"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-10.zip",
+    "sha256": "c0d3d077c5e41ec2201e8bc8382e1ad4f7b4dfecac8f4f827a1d20ab1d87baeb"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-11.zip",
+    "sha256": "98bcbfe0e6687f237c0c7913e7c39c625129a8e4cf6d1f358235f1ed5cc0e9ef"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1d",
+   "side": "high",
+   "price": 96627.6,
+   "candle_open_utc": "2024-11-28T00:00+00:00",
+   "candle_close_utc": "2024-11-29T00:00+00:00",
+   "candle_ohlcv": [
+    95905.2,
+    96627.6,
+    94700.1,
+    95694.4,
+    154007.026
+   ],
+   "life_start_utc": "2024-11-29T00:00+00:00",
+   "life_end_utc": "2024-11-30T00:00+00:00"
+  },
+  "sweep_index": 401,
+  "pattern_start_index": 401,
+  "reclaim_index": 401,
+  "entry_index": 402,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2024-11-29T02:00+00:00",
+   "close_utc": "2024-11-29T02:15+00:00",
+   "open": 95975.1,
+   "high": 96700.0,
+   "low": 95966.8,
+   "close": 96504.6,
+   "volume": 4845.665
+  },
+  "reclaim_candle": {
+   "open_utc": "2024-11-29T02:00+00:00",
+   "close_utc": "2024-11-29T02:15+00:00",
+   "open": 95975.1,
+   "high": 96700.0,
+   "low": 95966.8,
+   "close": 96504.6,
+   "volume": 4845.665
+  },
+  "entry_candle_open": {
+   "open_utc": "2024-11-29T02:15+00:00",
+   "open": 96504.6
+  },
+  "pattern_extreme": 96700.0,
+  "sweep_depth_pct": 0.075,
+  "volume_ratio": 3.91,
+  "pre_sweep": {
+   "scan_start_utc": "2024-11-29T00:00+00:00",
+   "bars_before_sweep_in_level_life": 8,
+   "extreme_before_sweep": 96047.3,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2024-11-29T01:00+00:00",
+     "close_utc": "2024-11-29T01:15+00:00",
+     "open": 95525.6,
+     "high": 95724.4,
+     "low": 95452.7,
+     "close": 95544.9,
+     "volume": 990.395
+    },
+    {
+     "open_utc": "2024-11-29T01:15+00:00",
+     "close_utc": "2024-11-29T01:30+00:00",
+     "open": 95545.0,
+     "high": 95846.0,
+     "low": 95533.0,
+     "close": 95826.9,
+     "volume": 924.665
+    },
+    {
+     "open_utc": "2024-11-29T01:30+00:00",
+     "close_utc": "2024-11-29T01:45+00:00",
+     "open": 95826.9,
+     "high": 95840.2,
+     "low": 95632.6,
+     "close": 95794.2,
+     "volume": 657.829
+    },
+    {
+     "open_utc": "2024-11-29T01:45+00:00",
+     "close_utc": "2024-11-29T02:00+00:00",
+     "open": 95794.3,
+     "high": 96047.3,
+     "low": 95745.6,
+     "close": 95975.2,
+     "volume": 1356.214
+    }
+   ]
+  },
+  "atr14_at_reclaim": 315.8883595496982,
+  "atr_input": {
+   "first_bar_utc": "2024-11-24T21:45+00:00",
+   "last_bar_utc": "2024-11-29T02:00+00:00",
+   "bars": 402
+  },
+  "stop": 97376.90000000001,
+  "stop_buffer": 676.9,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 872.3000000000029,
+  "tp1": 95632.3,
+  "target_levels": [
+   90866.4,
+   91864.0,
+   94700.1,
+   65222.3,
+   66810.0,
+   80261.2,
+   89422.1
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 95822.1,
+    "candle_open_utc": "2024-11-24T00:00+00:00",
+    "candle_close_utc": "2024-11-25T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 92666.0,
+    "candle_open_utc": "2024-11-25T00:00+00:00",
+    "candle_close_utc": "2024-11-26T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 95064.0,
+    "candle_open_utc": "2024-11-26T00:00+00:00",
+    "candle_close_utc": "2024-11-27T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 90866.4,
+    "candle_open_utc": "2024-11-26T00:00+00:00",
+    "candle_close_utc": "2024-11-27T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 91864.0,
+    "candle_open_utc": "2024-11-27T00:00+00:00",
+    "candle_close_utc": "2024-11-28T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 94700.1,
+    "candle_open_utc": "2024-11-28T00:00+00:00",
+    "candle_close_utc": "2024-11-29T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 69566.0,
+    "candle_open_utc": "2024-10-21T00:00+00:00",
+    "candle_close_utc": "2024-10-28T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 65222.3,
+    "candle_open_utc": "2024-10-21T00:00+00:00",
+    "candle_close_utc": "2024-10-28T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 73660.0,
+    "candle_open_utc": "2024-10-28T00:00+00:00",
+    "candle_close_utc": "2024-11-04T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 67446.6,
+    "candle_open_utc": "2024-10-28T00:00+00:00",
+    "candle_close_utc": "2024-11-04T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 81699.8,
+    "candle_open_utc": "2024-11-04T00:00+00:00",
+    "candle_close_utc": "2024-11-11T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 66810.0,
+    "candle_open_utc": "2024-11-04T00:00+00:00",
+    "candle_close_utc": "2024-11-11T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 93421.1,
+    "candle_open_utc": "2024-11-11T00:00+00:00",
+    "candle_close_utc": "2024-11-18T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 80261.2,
+    "candle_open_utc": "2024-11-11T00:00+00:00",
+    "candle_close_utc": "2024-11-18T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 89422.1,
+    "candle_open_utc": "2024-11-18T00:00+00:00",
+    "candle_close_utc": "2024-11-25T00:00+00:00",
+    "untaken_at_entry": true
+   }
+  ],
+  "ladder": [
+   [
+    95632.3,
+    0.15
+   ],
+   [
+    94700.1,
+    0.5
+   ],
+   [
+    91864.0,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 315.88835954968425,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-loss-09": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-loss-09.json",
+  "slice_sha256": "f897e4bb532907d0cea878e2904f24a9f18b079ed2960d55b7f9714a54ef0796",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2025-01.zip",
+    "sha256": "0867b0b8e22069621de45df42cc49a8df1b8217cf777529b1df6d43253927588"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-12.zip",
+    "sha256": "9374dc7b5f2790965f6b87223746e8537e59e7f9403eb24241615b6745ec1be2"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2025-01.zip",
+    "sha256": "d0e4cddb95124cd770325a418e170692b6325ad57d04980c9f0a56f91aeb8abe"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1d",
+   "side": "high",
+   "price": 103216.5,
+   "candle_open_utc": "2025-01-27T00:00+00:00",
+   "candle_close_utc": "2025-01-28T00:00+00:00",
+   "candle_ohlcv": [
+    102560.0,
+    103216.5,
+    97680.0,
+    102021.3,
+    325689.874
+   ],
+   "life_start_utc": "2025-01-28T00:00+00:00",
+   "life_end_utc": "2025-01-29T00:00+00:00"
+  },
+  "sweep_index": 401,
+  "pattern_start_index": 401,
+  "reclaim_index": 401,
+  "entry_index": 402,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2025-01-28T04:30+00:00",
+   "close_utc": "2025-01-28T04:45+00:00",
+   "open": 102974.5,
+   "high": 103325.3,
+   "low": 102960.0,
+   "close": 103052.1,
+   "volume": 3405.14
+  },
+  "reclaim_candle": {
+   "open_utc": "2025-01-28T04:30+00:00",
+   "close_utc": "2025-01-28T04:45+00:00",
+   "open": 102974.5,
+   "high": 103325.3,
+   "low": 102960.0,
+   "close": 103052.1,
+   "volume": 3405.14
+  },
+  "entry_candle_open": {
+   "open_utc": "2025-01-28T04:45+00:00",
+   "open": 103052.1
+  },
+  "pattern_extreme": 103325.3,
+  "sweep_depth_pct": 0.105,
+  "volume_ratio": 2.15,
+  "pre_sweep": {
+   "scan_start_utc": "2025-01-28T00:00+00:00",
+   "bars_before_sweep_in_level_life": 18,
+   "extreme_before_sweep": 102977.0,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2025-01-28T03:30+00:00",
+     "close_utc": "2025-01-28T03:45+00:00",
+     "open": 102292.6,
+     "high": 102562.0,
+     "low": 102233.9,
+     "close": 102561.4,
+     "volume": 1040.991
+    },
+    {
+     "open_utc": "2025-01-28T03:45+00:00",
+     "close_utc": "2025-01-28T04:00+00:00",
+     "open": 102561.4,
+     "high": 102843.2,
+     "low": 102471.8,
+     "close": 102582.7,
+     "volume": 2360.01
+    },
+    {
+     "open_utc": "2025-01-28T04:00+00:00",
+     "close_utc": "2025-01-28T04:15+00:00",
+     "open": 102582.7,
+     "high": 102812.0,
+     "low": 102541.0,
+     "close": 102750.1,
+     "volume": 1226.152
+    },
+    {
+     "open_utc": "2025-01-28T04:15+00:00",
+     "close_utc": "2025-01-28T04:30+00:00",
+     "open": 102750.0,
+     "high": 102977.0,
+     "low": 102600.0,
+     "close": 102974.5,
+     "volume": 1712.449
+    }
+   ]
+  },
+  "atr14_at_reclaim": 420.4536453494922,
+  "atr_input": {
+   "first_bar_utc": "2025-01-24T00:15+00:00",
+   "last_bar_utc": "2025-01-28T04:30+00:00",
+   "bars": 402
+  },
+  "stop": 104048.6,
+  "stop_buffer": 723.2771,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 996.5,
+  "tp1": 102055.6,
+  "target_levels": [
+   97680.0,
+   88909.0
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 101211.0,
+    "candle_open_utc": "2025-01-23T00:00+00:00",
+    "candle_close_utc": "2025-01-24T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 102680.0,
+    "candle_open_utc": "2025-01-24T00:00+00:00",
+    "candle_close_utc": "2025-01-25T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 102450.3,
+    "candle_open_utc": "2025-01-26T00:00+00:00",
+    "candle_close_utc": "2025-01-27T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 97680.0,
+    "candle_open_utc": "2025-01-27T00:00+00:00",
+    "candle_close_utc": "2025-01-28T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 99950.0,
+    "candle_open_utc": "2024-12-23T00:00+00:00",
+    "candle_close_utc": "2024-12-30T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 92464.4,
+    "candle_open_utc": "2024-12-23T00:00+00:00",
+    "candle_close_utc": "2024-12-30T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 98949.0,
+    "candle_open_utc": "2024-12-30T00:00+00:00",
+    "candle_close_utc": "2025-01-06T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 91510.0,
+    "candle_open_utc": "2024-12-30T00:00+00:00",
+    "candle_close_utc": "2025-01-06T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 102762.1,
+    "candle_open_utc": "2025-01-06T00:00+00:00",
+    "candle_close_utc": "2025-01-13T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 91055.8,
+    "candle_open_utc": "2025-01-06T00:00+00:00",
+    "candle_close_utc": "2025-01-13T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 88909.0,
+    "candle_open_utc": "2025-01-13T00:00+00:00",
+    "candle_close_utc": "2025-01-20T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 99501.0,
+    "candle_open_utc": "2025-01-20T00:00+00:00",
+    "candle_close_utc": "2025-01-27T00:00+00:00",
+    "untaken_at_entry": false
+   }
+  ],
+  "ladder": [
+   [
+    102055.6,
+    0.15
+   ],
+   [
+    97680.0,
+    0.5
+   ],
+   [
+    88909.0,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 420.4536453495498,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-loss-10": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-loss-10.json",
+  "slice_sha256": "8659bd05993815653397e152ef2364f9319f9868a0cf179504634303250cd7e0",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2025-04.zip",
+    "sha256": "6a5166823a9e80e25f520a8e7e26f34550c975e26bd1c5bb95a20d530b89bfa5"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2025-03.zip",
+    "sha256": "630d36287b1e90438c4bda4d5966c97c129bdadfc5c20dd666e21d7c72e1ec54"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2025-04.zip",
+    "sha256": "7ecc8db32272da5151d96da48014ab657c492b49468fcd2e13186efc54d54815"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1d",
+   "side": "high",
+   "price": 88418.2,
+   "candle_open_utc": "2025-04-21T00:00+00:00",
+   "candle_close_utc": "2025-04-22T00:00+00:00",
+   "candle_ohlcv": [
+    85138.9,
+    88418.2,
+    85100.0,
+    87466.0,
+    274069.871
+   ],
+   "life_start_utc": "2025-04-22T00:00+00:00",
+   "life_end_utc": "2025-04-23T00:00+00:00"
+  },
+  "sweep_index": 401,
+  "pattern_start_index": 401,
+  "reclaim_index": 401,
+  "entry_index": 402,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2025-04-22T01:15+00:00",
+   "close_utc": "2025-04-22T01:30+00:00",
+   "open": 87718.1,
+   "high": 88850.0,
+   "low": 87714.7,
+   "close": 88355.8,
+   "volume": 13570.563
+  },
+  "reclaim_candle": {
+   "open_utc": "2025-04-22T01:15+00:00",
+   "close_utc": "2025-04-22T01:30+00:00",
+   "open": 87718.1,
+   "high": 88850.0,
+   "low": 87714.7,
+   "close": 88355.8,
+   "volume": 13570.563
+  },
+  "entry_candle_open": {
+   "open_utc": "2025-04-22T01:30+00:00",
+   "open": 88355.8
+  },
+  "pattern_extreme": 88850.0,
+  "sweep_depth_pct": 0.488,
+  "volume_ratio": 7.42,
+  "pre_sweep": {
+   "scan_start_utc": "2025-04-22T00:00+00:00",
+   "bars_before_sweep_in_level_life": 5,
+   "extreme_before_sweep": 87795.0,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2025-04-22T00:15+00:00",
+     "close_utc": "2025-04-22T00:30+00:00",
+     "open": 87476.3,
+     "high": 87620.0,
+     "low": 87437.6,
+     "close": 87556.7,
+     "volume": 2897.908
+    },
+    {
+     "open_utc": "2025-04-22T00:30+00:00",
+     "close_utc": "2025-04-22T00:45+00:00",
+     "open": 87556.6,
+     "high": 87556.7,
+     "low": 87017.5,
+     "close": 87340.3,
+     "volume": 3133.039
+    },
+    {
+     "open_utc": "2025-04-22T00:45+00:00",
+     "close_utc": "2025-04-22T01:00+00:00",
+     "open": 87340.4,
+     "high": 87698.0,
+     "low": 87168.2,
+     "close": 87672.7,
+     "volume": 3399.685
+    },
+    {
+     "open_utc": "2025-04-22T01:00+00:00",
+     "close_utc": "2025-04-22T01:15+00:00",
+     "open": 87672.7,
+     "high": 87795.0,
+     "low": 87471.5,
+     "close": 87718.1,
+     "volume": 3866.655
+    }
+   ]
+  },
+  "atr14_at_reclaim": 349.2938415985881,
+  "atr_input": {
+   "first_bar_utc": "2025-04-17T21:00+00:00",
+   "last_bar_utc": "2025-04-22T01:15+00:00",
+   "bars": 402
+  },
+  "stop": 89472.0,
+  "stop_buffer": 621.95,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 1116.199999999997,
+  "tp1": 87239.6,
+  "target_levels": [
+   83700.0,
+   83900.0,
+   85100.0,
+   74457.0,
+   83063.9
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 85441.5,
+    "candle_open_utc": "2025-04-17T00:00+00:00",
+    "candle_close_utc": "2025-04-18T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 83700.0,
+    "candle_open_utc": "2025-04-17T00:00+00:00",
+    "candle_close_utc": "2025-04-18T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 85100.0,
+    "candle_open_utc": "2025-04-18T00:00+00:00",
+    "candle_close_utc": "2025-04-19T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 84260.0,
+    "candle_open_utc": "2025-04-18T00:00+00:00",
+    "candle_close_utc": "2025-04-19T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 85600.0,
+    "candle_open_utc": "2025-04-19T00:00+00:00",
+    "candle_close_utc": "2025-04-20T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 84317.2,
+    "candle_open_utc": "2025-04-19T00:00+00:00",
+    "candle_close_utc": "2025-04-20T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 85283.6,
+    "candle_open_utc": "2025-04-20T00:00+00:00",
+    "candle_close_utc": "2025-04-21T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 83900.0,
+    "candle_open_utc": "2025-04-20T00:00+00:00",
+    "candle_close_utc": "2025-04-21T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 85100.0,
+    "candle_open_utc": "2025-04-21T00:00+00:00",
+    "candle_close_utc": "2025-04-22T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 87500.0,
+    "candle_open_utc": "2025-03-17T00:00+00:00",
+    "candle_close_utc": "2025-03-24T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 81113.5,
+    "candle_open_utc": "2025-03-17T00:00+00:00",
+    "candle_close_utc": "2025-03-24T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 81501.4,
+    "candle_open_utc": "2025-03-24T00:00+00:00",
+    "candle_close_utc": "2025-03-31T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 77111.0,
+    "candle_open_utc": "2025-03-31T00:00+00:00",
+    "candle_close_utc": "2025-04-07T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 86100.0,
+    "candle_open_utc": "2025-04-07T00:00+00:00",
+    "candle_close_utc": "2025-04-14T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 74457.0,
+    "candle_open_utc": "2025-04-07T00:00+00:00",
+    "candle_close_utc": "2025-04-14T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 86443.0,
+    "candle_open_utc": "2025-04-14T00:00+00:00",
+    "candle_close_utc": "2025-04-21T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 83063.9,
+    "candle_open_utc": "2025-04-14T00:00+00:00",
+    "candle_close_utc": "2025-04-21T00:00+00:00",
+    "untaken_at_entry": true
+   }
+  ],
+  "ladder": [
+   [
+    87239.6,
+    0.15
+   ],
+   [
+    85100.0,
+    0.5
+   ],
+   [
+    83900.0,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 349.29384159860183,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-loss-11": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-loss-11.json",
+  "slice_sha256": "4f4dd141bff6c59d0dfbcf4bb2e8a5b16e54f156fe3aa54d4616644067fbfccb",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2025-08.zip",
+    "sha256": "b8965932ae4008e4f1f8ec1ed344f11fbd1f743b44679dacfab665f05414aced"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2025-07.zip",
+    "sha256": "bce326227436ff4ebf119379859c1ac1c8df5fcb8a4bfe9f07c7f8ade18f9d7d"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2025-08.zip",
+    "sha256": "cb26a985295a658b1c69a253bf617e35e2cfa3b9ad694dfc2b20977baf918f21"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1d",
+   "side": "high",
+   "price": 112330.0,
+   "candle_open_utc": "2025-08-26T00:00+00:00",
+   "candle_close_utc": "2025-08-27T00:00+00:00",
+   "candle_ohlcv": [
+    110064.1,
+    112330.0,
+    108559.7,
+    111709.9,
+    145041.438
+   ],
+   "life_start_utc": "2025-08-27T00:00+00:00",
+   "life_end_utc": "2025-08-28T00:00+00:00"
+  },
+  "sweep_index": 401,
+  "pattern_start_index": 401,
+  "reclaim_index": 401,
+  "entry_index": 402,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2025-08-27T14:30+00:00",
+   "close_utc": "2025-08-27T14:45+00:00",
+   "open": 112141.3,
+   "high": 112568.5,
+   "low": 111863.6,
+   "close": 111863.6,
+   "volume": 5931.001
+  },
+  "reclaim_candle": {
+   "open_utc": "2025-08-27T14:30+00:00",
+   "close_utc": "2025-08-27T14:45+00:00",
+   "open": 112141.3,
+   "high": 112568.5,
+   "low": 111863.6,
+   "close": 111863.6,
+   "volume": 5931.001
+  },
+  "entry_candle_open": {
+   "open_utc": "2025-08-27T14:45+00:00",
+   "open": 111863.6
+  },
+  "pattern_extreme": 112568.5,
+  "sweep_depth_pct": 0.212,
+  "volume_ratio": 5.49,
+  "pre_sweep": {
+   "scan_start_utc": "2025-08-27T00:00+00:00",
+   "bars_before_sweep_in_level_life": 58,
+   "extreme_before_sweep": 112152.7,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2025-08-27T13:30+00:00",
+     "close_utc": "2025-08-27T13:45+00:00",
+     "open": 111271.9,
+     "high": 111772.8,
+     "low": 110958.3,
+     "close": 111509.4,
+     "volume": 3648.028
+    },
+    {
+     "open_utc": "2025-08-27T13:45+00:00",
+     "close_utc": "2025-08-27T14:00+00:00",
+     "open": 111509.3,
+     "high": 111845.2,
+     "low": 111321.9,
+     "close": 111434.3,
+     "volume": 3370.902
+    },
+    {
+     "open_utc": "2025-08-27T14:00+00:00",
+     "close_utc": "2025-08-27T14:15+00:00",
+     "open": 111434.4,
+     "high": 111685.2,
+     "low": 111211.1,
+     "close": 111597.1,
+     "volume": 1618.516
+    },
+    {
+     "open_utc": "2025-08-27T14:15+00:00",
+     "close_utc": "2025-08-27T14:30+00:00",
+     "open": 111597.1,
+     "high": 112152.7,
+     "low": 111467.3,
+     "close": 112141.2,
+     "volume": 2810.616
+    }
+   ]
+  },
+  "atr14_at_reclaim": 353.9010281932657,
+  "atr_input": {
+   "first_bar_utc": "2025-08-23T10:15+00:00",
+   "last_bar_utc": "2025-08-27T14:30+00:00",
+   "bars": 402
+  },
+  "stop": 113356.5,
+  "stop_buffer": 787.9795,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 1492.8999999999942,
+  "tp1": 110370.70000000001,
+  "target_levels": [
+   108559.7
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 111625.9,
+    "candle_open_utc": "2025-08-22T00:00+00:00",
+    "candle_close_utc": "2025-08-23T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 110484.0,
+    "candle_open_utc": "2025-08-24T00:00+00:00",
+    "candle_close_utc": "2025-08-25T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 109219.8,
+    "candle_open_utc": "2025-08-25T00:00+00:00",
+    "candle_close_utc": "2025-08-26T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 108559.7,
+    "candle_open_utc": "2025-08-26T00:00+00:00",
+    "candle_close_utc": "2025-08-27T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 111850.0,
+    "candle_open_utc": "2025-07-28T00:00+00:00",
+    "candle_close_utc": "2025-08-04T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 110484.0,
+    "candle_open_utc": "2025-08-18T00:00+00:00",
+    "candle_close_utc": "2025-08-25T00:00+00:00",
+    "untaken_at_entry": false
+   }
+  ],
+  "ladder": [
+   [
+    110370.70000000001,
+    0.15
+   ],
+   [
+    108559.70000000001,
+    0.7
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 353.90102819327115,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-loss-12": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-loss-12.json",
+  "slice_sha256": "d30d0e2adc9a50a83391c3e56b8517766cbf4d6c53372317e0844d7e16e4d3ae",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2025-10.zip",
+    "sha256": "14f11249137327f5ecadfaceab1eea9ba87f819298af645998fc9bd2cde02b77"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2025-09.zip",
+    "sha256": "a4f711e5efb64e87c66d945db3440d2161a6d68eeaee026732c085bf77c9784b"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2025-10.zip",
+    "sha256": "f3db8b3c74aa33a09f5a7af1521652039e031cdd52e2d9dae542911cb6ce8e68"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1d",
+   "side": "low",
+   "price": 110096.9,
+   "candle_open_utc": "2025-10-15T00:00+00:00",
+   "candle_close_utc": "2025-10-16T00:00+00:00",
+   "candle_ohlcv": [
+    112983.9,
+    113576.1,
+    110096.9,
+    110699.0,
+    131777.09
+   ],
+   "life_start_utc": "2025-10-16T00:00+00:00",
+   "life_end_utc": "2025-10-17T00:00+00:00"
+  },
+  "sweep_index": 401,
+  "pattern_start_index": 401,
+  "reclaim_index": 401,
+  "entry_index": 402,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2025-10-16T09:30+00:00",
+   "close_utc": "2025-10-16T09:45+00:00",
+   "open": 110615.0,
+   "high": 111457.4,
+   "low": 109403.5,
+   "close": 111191.9,
+   "volume": 12019.309
+  },
+  "reclaim_candle": {
+   "open_utc": "2025-10-16T09:30+00:00",
+   "close_utc": "2025-10-16T09:45+00:00",
+   "open": 110615.0,
+   "high": 111457.4,
+   "low": 109403.5,
+   "close": 111191.9,
+   "volume": 12019.309
+  },
+  "entry_candle_open": {
+   "open_utc": "2025-10-16T09:45+00:00",
+   "open": 111192.0
+  },
+  "pattern_extreme": 109403.5,
+  "sweep_depth_pct": 0.63,
+  "volume_ratio": 9.8,
+  "pre_sweep": {
+   "scan_start_utc": "2025-10-16T00:00+00:00",
+   "bars_before_sweep_in_level_life": 38,
+   "extreme_before_sweep": 110300.0,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2025-10-16T08:30+00:00",
+     "close_utc": "2025-10-16T08:45+00:00",
+     "open": 110488.7,
+     "high": 110826.5,
+     "low": 110435.9,
+     "close": 110660.3,
+     "volume": 1188.988
+    },
+    {
+     "open_utc": "2025-10-16T08:45+00:00",
+     "close_utc": "2025-10-16T09:00+00:00",
+     "open": 110660.3,
+     "high": 110849.9,
+     "low": 110625.0,
+     "close": 110760.8,
+     "volume": 958.49
+    },
+    {
+     "open_utc": "2025-10-16T09:00+00:00",
+     "close_utc": "2025-10-16T09:15+00:00",
+     "open": 110760.7,
+     "high": 110918.6,
+     "low": 110681.4,
+     "close": 110788.0,
+     "volume": 810.452
+    },
+    {
+     "open_utc": "2025-10-16T09:15+00:00",
+     "close_utc": "2025-10-16T09:30+00:00",
+     "open": 110787.9,
+     "high": 110884.9,
+     "low": 110615.0,
+     "close": 110615.1,
+     "volume": 596.999
+    }
+   ]
+  },
+  "atr14_at_reclaim": 464.6597891814649,
+  "atr_input": {
+   "first_bar_utc": "2025-10-12T05:15+00:00",
+   "last_bar_utc": "2025-10-16T09:30+00:00",
+   "bars": 402
+  },
+  "stop": 108637.6,
+  "stop_buffer": 765.8245000000001,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 2554.399999999994,
+  "tp1": 113746.40000000001,
+  "target_levels": [
+   115912.0,
+   115360.2,
+   113576.1,
+   126208.5
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 113300.1,
+    "candle_open_utc": "2025-10-11T00:00+00:00",
+    "candle_close_utc": "2025-10-12T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 115730.3,
+    "candle_open_utc": "2025-10-12T00:00+00:00",
+    "candle_close_utc": "2025-10-13T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 115912.0,
+    "candle_open_utc": "2025-10-13T00:00+00:00",
+    "candle_close_utc": "2025-10-14T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 113600.5,
+    "candle_open_utc": "2025-10-13T00:00+00:00",
+    "candle_close_utc": "2025-10-14T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 115360.2,
+    "candle_open_utc": "2025-10-14T00:00+00:00",
+    "candle_close_utc": "2025-10-15T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 113576.1,
+    "candle_open_utc": "2025-10-15T00:00+00:00",
+    "candle_close_utc": "2025-10-16T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 116605.7,
+    "candle_open_utc": "2025-09-08T00:00+00:00",
+    "candle_close_utc": "2025-09-15T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 117875.2,
+    "candle_open_utc": "2025-09-15T00:00+00:00",
+    "candle_close_utc": "2025-09-22T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 114338.5,
+    "candle_open_utc": "2025-09-15T00:00+00:00",
+    "candle_close_utc": "2025-09-22T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 115344.6,
+    "candle_open_utc": "2025-09-22T00:00+00:00",
+    "candle_close_utc": "2025-09-29T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 125877.3,
+    "candle_open_utc": "2025-09-29T00:00+00:00",
+    "candle_close_utc": "2025-10-06T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 111501.0,
+    "candle_open_utc": "2025-09-29T00:00+00:00",
+    "candle_close_utc": "2025-10-06T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 126208.5,
+    "candle_open_utc": "2025-10-06T00:00+00:00",
+    "candle_close_utc": "2025-10-13T00:00+00:00",
+    "untaken_at_entry": true
+   }
+  ],
+  "ladder": [
+   [
+    113746.40000000001,
+    0.15
+   ],
+   [
+    115360.20000000001,
+    0.5
+   ],
+   [
+    115912.0,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 464.65978918148795,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-loss-13": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-loss-13.json",
+  "slice_sha256": "9d70acd70c486e71049a50a5ae64e2f2f90806edbc6ee8c28579ed62672ad8cf",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2025-10.zip",
+    "sha256": "14f11249137327f5ecadfaceab1eea9ba87f819298af645998fc9bd2cde02b77"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2025-09.zip",
+    "sha256": "a4f711e5efb64e87c66d945db3440d2161a6d68eeaee026732c085bf77c9784b"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2025-10.zip",
+    "sha256": "f3db8b3c74aa33a09f5a7af1521652039e031cdd52e2d9dae542911cb6ce8e68"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1w",
+   "side": "low",
+   "price": 106360.3,
+   "candle_open_utc": "2025-10-20T00:00+00:00",
+   "candle_close_utc": "2025-10-27T00:00+00:00",
+   "candle_ohlcv": [
+    108586.2,
+    115521.7,
+    106360.3,
+    114497.8,
+    944673.477
+   ],
+   "life_start_utc": "2025-10-27T00:00+00:00",
+   "life_end_utc": "2025-11-03T00:00+00:00"
+  },
+  "sweep_index": 1038,
+  "pattern_start_index": 1038,
+  "reclaim_index": 1038,
+  "entry_index": 1039,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2025-10-30T19:30+00:00",
+   "close_utc": "2025-10-30T19:45+00:00",
+   "open": 106968.4,
+   "high": 107117.3,
+   "low": 106200.0,
+   "close": 106699.9,
+   "volume": 4174.257
+  },
+  "reclaim_candle": {
+   "open_utc": "2025-10-30T19:30+00:00",
+   "close_utc": "2025-10-30T19:45+00:00",
+   "open": 106968.4,
+   "high": 107117.3,
+   "low": 106200.0,
+   "close": 106699.9,
+   "volume": 4174.257
+  },
+  "entry_candle_open": {
+   "open_utc": "2025-10-30T19:45+00:00",
+   "open": 106700.0
+  },
+  "pattern_extreme": 106200.0,
+  "sweep_depth_pct": 0.151,
+  "volume_ratio": 1.96,
+  "pre_sweep": {
+   "scan_start_utc": "2025-10-27T00:00+00:00",
+   "bars_before_sweep_in_level_life": 366,
+   "extreme_before_sweep": 106605.7,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2025-10-30T18:30+00:00",
+     "close_utc": "2025-10-30T18:45+00:00",
+     "open": 107308.3,
+     "high": 107521.5,
+     "low": 106887.2,
+     "close": 106943.7,
+     "volume": 1727.346
+    },
+    {
+     "open_utc": "2025-10-30T18:45+00:00",
+     "close_utc": "2025-10-30T19:00+00:00",
+     "open": 106943.7,
+     "high": 107195.7,
+     "low": 106736.8,
+     "close": 106793.7,
+     "volume": 1710.451
+    },
+    {
+     "open_utc": "2025-10-30T19:00+00:00",
+     "close_utc": "2025-10-30T19:15+00:00",
+     "open": 106793.7,
+     "high": 107122.1,
+     "low": 106666.0,
+     "close": 106854.2,
+     "volume": 2327.242
+    },
+    {
+     "open_utc": "2025-10-30T19:15+00:00",
+     "close_utc": "2025-10-30T19:30+00:00",
+     "open": 106854.2,
+     "high": 107081.9,
+     "low": 106605.7,
+     "close": 106968.4,
+     "volume": 1609.978
+    }
+   ]
+  },
+  "atr14_at_reclaim": 491.7555246221452,
+  "atr_input": {
+   "first_bar_utc": "2025-10-20T00:00+00:00",
+   "last_bar_utc": "2025-10-30T19:30+00:00",
+   "bars": 1039
+  },
+  "stop": 105456.6,
+  "stop_buffer": 743.4,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 1243.3999999999942,
+  "tp1": 107943.40000000001,
+  "target_levels": [
+   116380.2,
+   116074.3,
+   113593.0,
+   126208.5
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 111903.9,
+    "candle_open_utc": "2025-10-25T00:00+00:00",
+    "candle_close_utc": "2025-10-26T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 110600.5,
+    "candle_open_utc": "2025-10-25T00:00+00:00",
+    "candle_close_utc": "2025-10-26T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 115521.7,
+    "candle_open_utc": "2025-10-26T00:00+00:00",
+    "candle_close_utc": "2025-10-27T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 111200.0,
+    "candle_open_utc": "2025-10-26T00:00+00:00",
+    "candle_close_utc": "2025-10-27T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 116380.2,
+    "candle_open_utc": "2025-10-27T00:00+00:00",
+    "candle_close_utc": "2025-10-28T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 113792.4,
+    "candle_open_utc": "2025-10-27T00:00+00:00",
+    "candle_close_utc": "2025-10-28T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 116074.3,
+    "candle_open_utc": "2025-10-28T00:00+00:00",
+    "candle_close_utc": "2025-10-29T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 112121.4,
+    "candle_open_utc": "2025-10-28T00:00+00:00",
+    "candle_close_utc": "2025-10-29T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 113593.0,
+    "candle_open_utc": "2025-10-29T00:00+00:00",
+    "candle_close_utc": "2025-10-30T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 109026.4,
+    "candle_open_utc": "2025-10-29T00:00+00:00",
+    "candle_close_utc": "2025-10-30T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 115344.6,
+    "candle_open_utc": "2025-09-22T00:00+00:00",
+    "candle_close_utc": "2025-09-29T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 108566.0,
+    "candle_open_utc": "2025-09-22T00:00+00:00",
+    "candle_close_utc": "2025-09-29T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 125877.3,
+    "candle_open_utc": "2025-09-29T00:00+00:00",
+    "candle_close_utc": "2025-10-06T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 111501.0,
+    "candle_open_utc": "2025-09-29T00:00+00:00",
+    "candle_close_utc": "2025-10-06T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 126208.5,
+    "candle_open_utc": "2025-10-06T00:00+00:00",
+    "candle_close_utc": "2025-10-13T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 115912.0,
+    "candle_open_utc": "2025-10-13T00:00+00:00",
+    "candle_close_utc": "2025-10-20T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 115521.7,
+    "candle_open_utc": "2025-10-20T00:00+00:00",
+    "candle_close_utc": "2025-10-27T00:00+00:00",
+    "untaken_at_entry": false
+   }
+  ],
+  "ladder": [
+   [
+    107943.40000000001,
+    0.15
+   ],
+   [
+    113593.0,
+    0.5
+   ],
+   [
+    116074.3,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 491.7555246221452,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-win-01": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-win-01.json",
+  "slice_sha256": "09c5e6b36336fe4197b530e0bebcbe32d1df87bba6778de89dbfe89ab3d8efc6",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2023-11.zip",
+    "sha256": "e70b84bec57cc0a76f9066cf5277b8c2ea3f4f4f03771f478a350160fa81b564"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2023-10.zip",
+    "sha256": "35af8f19a76011935111104919ed535c63a225b1334f36eaa9e488e7a228dd67"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2023-11.zip",
+    "sha256": "eae4a133704d6b3a2c2c796bffce6aff605d72cb9a0e974e0fc16adf23c150f6"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1w",
+   "side": "low",
+   "price": 34520.3,
+   "candle_open_utc": "2023-11-06T00:00+00:00",
+   "candle_close_utc": "2023-11-13T00:00+00:00",
+   "candle_ohlcv": [
+    35025.5,
+    38499.9,
+    34520.3,
+    37085.5,
+    2236913.772
+   ],
+   "life_start_utc": "2023-11-13T00:00+00:00",
+   "life_end_utc": "2023-11-20T00:00+00:00"
+  },
+  "sweep_index": 843,
+  "pattern_start_index": 843,
+  "reclaim_index": 843,
+  "entry_index": 844,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2023-11-14T18:45+00:00",
+   "close_utc": "2023-11-14T19:00+00:00",
+   "open": 35671.6,
+   "high": 35792.0,
+   "low": 34446.3,
+   "close": 35239.5,
+   "volume": 46235.703
+  },
+  "reclaim_candle": {
+   "open_utc": "2023-11-14T18:45+00:00",
+   "close_utc": "2023-11-14T19:00+00:00",
+   "open": 35671.6,
+   "high": 35792.0,
+   "low": 34446.3,
+   "close": 35239.5,
+   "volume": 46235.703
+  },
+  "entry_candle_open": {
+   "open_utc": "2023-11-14T19:00+00:00",
+   "open": 35242.4
+  },
+  "pattern_extreme": 34446.3,
+  "sweep_depth_pct": 0.214,
+  "volume_ratio": 6.92,
+  "pre_sweep": {
+   "scan_start_utc": "2023-11-13T00:00+00:00",
+   "bars_before_sweep_in_level_life": 171,
+   "extreme_before_sweep": 35570.0,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2023-11-14T17:45+00:00",
+     "close_utc": "2023-11-14T18:00+00:00",
+     "open": 36237.2,
+     "high": 36252.4,
+     "low": 36087.1,
+     "close": 36119.9,
+     "volume": 3726.646
+    },
+    {
+     "open_utc": "2023-11-14T18:00+00:00",
+     "close_utc": "2023-11-14T18:15+00:00",
+     "open": 36120.0,
+     "high": 36158.2,
+     "low": 35850.0,
+     "close": 35889.0,
+     "volume": 11551.865
+    },
+    {
+     "open_utc": "2023-11-14T18:15+00:00",
+     "close_utc": "2023-11-14T18:30+00:00",
+     "open": 35889.1,
+     "high": 36057.5,
+     "low": 35828.8,
+     "close": 35969.6,
+     "volume": 6583.784
+    },
+    {
+     "open_utc": "2023-11-14T18:30+00:00",
+     "close_utc": "2023-11-14T18:45+00:00",
+     "open": 35969.5,
+     "high": 36017.8,
+     "low": 35570.0,
+     "close": 35671.5,
+     "volume": 15314.363
+    }
+   ]
+  },
+  "atr14_at_reclaim": 280.46857092163344,
+  "atr_input": {
+   "first_bar_utc": "2023-11-06T00:00+00:00",
+   "last_bar_utc": "2023-11-14T18:45+00:00",
+   "bars": 844
+  },
+  "stop": 34165.8,
+  "stop_buffer": 280.46857092163344,
+  "stop_buffer_binding": "atr14",
+  "risk_per_unit": 1076.5999999999985,
+  "tp1": 36319.0,
+  "target_levels": [
+   38499.9,
+   37570.0,
+   37464.8,
+   38499.9
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 38499.9,
+    "candle_open_utc": "2023-11-09T00:00+00:00",
+    "candle_close_utc": "2023-11-10T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 35304.0,
+    "candle_open_utc": "2023-11-09T00:00+00:00",
+    "candle_close_utc": "2023-11-10T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 37570.0,
+    "candle_open_utc": "2023-11-10T00:00+00:00",
+    "candle_close_utc": "2023-11-11T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 36350.0,
+    "candle_open_utc": "2023-11-10T00:00+00:00",
+    "candle_close_utc": "2023-11-11T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 37422.2,
+    "candle_open_utc": "2023-11-11T00:00+00:00",
+    "candle_close_utc": "2023-11-12T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 36588.0,
+    "candle_open_utc": "2023-11-11T00:00+00:00",
+    "candle_close_utc": "2023-11-12T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 37258.4,
+    "candle_open_utc": "2023-11-12T00:00+00:00",
+    "candle_close_utc": "2023-11-13T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 36753.6,
+    "candle_open_utc": "2023-11-12T00:00+00:00",
+    "candle_close_utc": "2023-11-13T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 37464.8,
+    "candle_open_utc": "2023-11-13T00:00+00:00",
+    "candle_close_utc": "2023-11-14T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 36350.0,
+    "candle_open_utc": "2023-11-13T00:00+00:00",
+    "candle_close_utc": "2023-11-14T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 35981.9,
+    "candle_open_utc": "2023-10-23T00:00+00:00",
+    "candle_close_utc": "2023-10-30T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 35999.9,
+    "candle_open_utc": "2023-10-30T00:00+00:00",
+    "candle_close_utc": "2023-11-06T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 38499.9,
+    "candle_open_utc": "2023-11-06T00:00+00:00",
+    "candle_close_utc": "2023-11-13T00:00+00:00",
+    "untaken_at_entry": true
+   }
+  ],
+  "ladder": [
+   [
+    36319.0,
+    0.15
+   ],
+   [
+    37464.8,
+    0.5
+   ],
+   [
+    37570.0,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 280.46857092163344,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-win-02": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-win-02.json",
+  "slice_sha256": "5d32f01e78b1306dc8350989c6bbdcfcaf950fb15066ffe32b9b4d420bd3c9a4",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2024-05.zip",
+    "sha256": "180775c3969d5e1a4f80dab6d62639945db50ed26b7fb240e66cc384d572295b"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-04.zip",
+    "sha256": "e09120d5e8c029f132670d03e173420bd599ac582c5ab38bc02136bfc7b2fabc"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-05.zip",
+    "sha256": "03ea4f510206bdc5ff623acd6fab27ff46a464d700dcb00d637d6cb6c844ccde"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1d",
+   "side": "high",
+   "price": 71674.6,
+   "candle_open_utc": "2024-05-20T00:00+00:00",
+   "candle_close_utc": "2024-05-21T00:00+00:00",
+   "candle_ohlcv": [
+    66239.4,
+    71674.6,
+    66010.0,
+    71466.5,
+    366028.078
+   ],
+   "life_start_utc": "2024-05-21T00:00+00:00",
+   "life_end_utc": "2024-05-22T00:00+00:00"
+  },
+  "sweep_index": 401,
+  "pattern_start_index": 401,
+  "reclaim_index": 401,
+  "entry_index": 402,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2024-05-21T00:15+00:00",
+   "close_utc": "2024-05-21T00:30+00:00",
+   "open": 71302.7,
+   "high": 72132.8,
+   "low": 71240.6,
+   "close": 71472.7,
+   "volume": 10919.292
+  },
+  "reclaim_candle": {
+   "open_utc": "2024-05-21T00:15+00:00",
+   "close_utc": "2024-05-21T00:30+00:00",
+   "open": 71302.7,
+   "high": 72132.8,
+   "low": 71240.6,
+   "close": 71472.7,
+   "volume": 10919.292
+  },
+  "entry_candle_open": {
+   "open_utc": "2024-05-21T00:30+00:00",
+   "open": 71473.1
+  },
+  "pattern_extreme": 72132.8,
+  "sweep_depth_pct": 0.639,
+  "volume_ratio": 1.32,
+  "pre_sweep": {
+   "scan_start_utc": "2024-05-21T00:00+00:00",
+   "bars_before_sweep_in_level_life": 1,
+   "extreme_before_sweep": 71537.3,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2024-05-20T23:15+00:00",
+     "close_utc": "2024-05-20T23:30+00:00",
+     "open": 70060.1,
+     "high": 71674.6,
+     "low": 70060.1,
+     "close": 71471.2,
+     "volume": 23564.906
+    },
+    {
+     "open_utc": "2024-05-20T23:30+00:00",
+     "close_utc": "2024-05-20T23:45+00:00",
+     "open": 71471.3,
+     "high": 71547.2,
+     "low": 71198.4,
+     "close": 71430.6,
+     "volume": 9725.388
+    },
+    {
+     "open_utc": "2024-05-20T23:45+00:00",
+     "close_utc": "2024-05-21T00:00+00:00",
+     "open": 71430.5,
+     "high": 71510.5,
+     "low": 71324.3,
+     "close": 71466.5,
+     "volume": 5449.646
+    },
+    {
+     "open_utc": "2024-05-21T00:00+00:00",
+     "close_utc": "2024-05-21T00:15+00:00",
+     "open": 71466.5,
+     "high": 71537.3,
+     "low": 71136.0,
+     "close": 71302.8,
+     "volume": 7805.095
+    }
+   ]
+  },
+  "atr14_at_reclaim": 471.0977887359904,
+  "atr_input": {
+   "first_bar_utc": "2024-05-16T20:00+00:00",
+   "last_bar_utc": "2024-05-21T00:15+00:00",
+   "bars": 402
+  },
+  "stop": 72637.8,
+  "stop_buffer": 504.92960000000005,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 1164.699999999997,
+  "tp1": 70308.40000000001,
+  "target_levels": [
+   64567.0,
+   65061.2,
+   65835.8,
+   66010.0,
+   56537.7,
+   60117.4,
+   60750.0
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 66800.0,
+    "candle_open_utc": "2024-05-16T00:00+00:00",
+    "candle_close_utc": "2024-05-17T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 64567.0,
+    "candle_open_utc": "2024-05-16T00:00+00:00",
+    "candle_close_utc": "2024-05-17T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 67400.6,
+    "candle_open_utc": "2024-05-17T00:00+00:00",
+    "candle_close_utc": "2024-05-18T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 65061.2,
+    "candle_open_utc": "2024-05-17T00:00+00:00",
+    "candle_close_utc": "2024-05-18T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 67340.5,
+    "candle_open_utc": "2024-05-18T00:00+00:00",
+    "candle_close_utc": "2024-05-19T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 66503.2,
+    "candle_open_utc": "2024-05-18T00:00+00:00",
+    "candle_close_utc": "2024-05-19T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 67750.0,
+    "candle_open_utc": "2024-05-19T00:00+00:00",
+    "candle_close_utc": "2024-05-20T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 65835.8,
+    "candle_open_utc": "2024-05-19T00:00+00:00",
+    "candle_close_utc": "2024-05-20T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 66010.0,
+    "candle_open_utc": "2024-05-20T00:00+00:00",
+    "candle_close_utc": "2024-05-21T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 66874.9,
+    "candle_open_utc": "2024-04-15T00:00+00:00",
+    "candle_close_utc": "2024-04-22T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 59541.0,
+    "candle_open_utc": "2024-04-15T00:00+00:00",
+    "candle_close_utc": "2024-04-22T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 67222.0,
+    "candle_open_utc": "2024-04-22T00:00+00:00",
+    "candle_close_utc": "2024-04-29T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 62332.8,
+    "candle_open_utc": "2024-04-22T00:00+00:00",
+    "candle_close_utc": "2024-04-29T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 64700.0,
+    "candle_open_utc": "2024-04-29T00:00+00:00",
+    "candle_close_utc": "2024-05-06T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 56537.7,
+    "candle_open_utc": "2024-04-29T00:00+00:00",
+    "candle_close_utc": "2024-05-06T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 65500.0,
+    "candle_open_utc": "2024-05-06T00:00+00:00",
+    "candle_close_utc": "2024-05-13T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 60117.4,
+    "candle_open_utc": "2024-05-06T00:00+00:00",
+    "candle_close_utc": "2024-05-13T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 67750.0,
+    "candle_open_utc": "2024-05-13T00:00+00:00",
+    "candle_close_utc": "2024-05-20T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 60750.0,
+    "candle_open_utc": "2024-05-13T00:00+00:00",
+    "candle_close_utc": "2024-05-20T00:00+00:00",
+    "untaken_at_entry": true
+   }
+  ],
+  "ladder": [
+   [
+    70308.40000000001,
+    0.15
+   ],
+   [
+    66010.0,
+    0.5
+   ],
+   [
+    65835.8,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 471.0977887360049,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-win-03": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-win-03.json",
+  "slice_sha256": "943a3eb9e6bfe69a65f2020c8fa8b80c410f621812d9d585c274d427b27a0963",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2024-11.zip",
+    "sha256": "e54cdf3523373e2011ca133f12ee18ed54cf0e5a1a59426a9746fd2c39313a54"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2024-12.zip",
+    "sha256": "717d3e617fdc6f5c486c16d2f2c0e3e0929fd9158f75827bc603c003ad709544"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-10.zip",
+    "sha256": "c0d3d077c5e41ec2201e8bc8382e1ad4f7b4dfecac8f4f827a1d20ab1d87baeb"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2024-11.zip",
+    "sha256": "98bcbfe0e6687f237c0c7913e7c39c625129a8e4cf6d1f358235f1ed5cc0e9ef"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1d",
+   "side": "low",
+   "price": 96150.0,
+   "candle_open_utc": "2024-11-30T00:00+00:00",
+   "candle_close_utc": "2024-12-01T00:00+00:00",
+   "candle_ohlcv": [
+    97516.2,
+    97522.1,
+    96150.0,
+    96475.1,
+    93074.218
+   ],
+   "life_start_utc": "2024-12-01T00:00+00:00",
+   "life_end_utc": "2024-12-02T00:00+00:00"
+  },
+  "sweep_index": 401,
+  "pattern_start_index": 401,
+  "reclaim_index": 401,
+  "entry_index": 402,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2024-12-01T01:45+00:00",
+   "close_utc": "2024-12-01T02:00+00:00",
+   "open": 96511.3,
+   "high": 96601.0,
+   "low": 96095.2,
+   "close": 96164.9,
+   "volume": 2175.036
+  },
+  "reclaim_candle": {
+   "open_utc": "2024-12-01T01:45+00:00",
+   "close_utc": "2024-12-01T02:00+00:00",
+   "open": 96511.3,
+   "high": 96601.0,
+   "low": 96095.2,
+   "close": 96164.9,
+   "volume": 2175.036
+  },
+  "entry_candle_open": {
+   "open_utc": "2024-12-01T02:00+00:00",
+   "open": 96164.8
+  },
+  "pattern_extreme": 96095.2,
+  "sweep_depth_pct": 0.057,
+  "volume_ratio": 2.6,
+  "pre_sweep": {
+   "scan_start_utc": "2024-12-01T00:00+00:00",
+   "bars_before_sweep_in_level_life": 7,
+   "extreme_before_sweep": 96205.2,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2024-12-01T00:45+00:00",
+     "close_utc": "2024-12-01T01:00+00:00",
+     "open": 96346.2,
+     "high": 96510.0,
+     "low": 96335.9,
+     "close": 96403.2,
+     "volume": 1510.056
+    },
+    {
+     "open_utc": "2024-12-01T01:00+00:00",
+     "close_utc": "2024-12-01T01:15+00:00",
+     "open": 96403.2,
+     "high": 96480.0,
+     "low": 96205.2,
+     "close": 96323.4,
+     "volume": 1723.387
+    },
+    {
+     "open_utc": "2024-12-01T01:15+00:00",
+     "close_utc": "2024-12-01T01:30+00:00",
+     "open": 96323.4,
+     "high": 96538.4,
+     "low": 96228.0,
+     "close": 96510.2,
+     "volume": 1099.075
+    },
+    {
+     "open_utc": "2024-12-01T01:30+00:00",
+     "close_utc": "2024-12-01T01:45+00:00",
+     "open": 96510.1,
+     "high": 96586.8,
+     "low": 96450.0,
+     "close": 96511.2,
+     "volume": 812.031
+    }
+   ]
+  },
+  "atr14_at_reclaim": 208.0878923232386,
+  "atr_input": {
+   "first_bar_utc": "2024-11-26T21:30+00:00",
+   "last_bar_utc": "2024-12-01T01:45+00:00",
+   "bars": 402
+  },
+  "stop": 95422.5,
+  "stop_buffer": 672.6664,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 742.3000000000029,
+  "tp1": 96907.1,
+  "target_levels": [
+   98713.3,
+   97522.1,
+   99660.0
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 97250.0,
+    "candle_open_utc": "2024-11-27T00:00+00:00",
+    "candle_close_utc": "2024-11-28T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 96627.6,
+    "candle_open_utc": "2024-11-28T00:00+00:00",
+    "candle_close_utc": "2024-11-29T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 98713.3,
+    "candle_open_utc": "2024-11-29T00:00+00:00",
+    "candle_close_utc": "2024-11-30T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 97522.1,
+    "candle_open_utc": "2024-11-30T00:00+00:00",
+    "candle_close_utc": "2024-12-01T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 99660.0,
+    "candle_open_utc": "2024-11-18T00:00+00:00",
+    "candle_close_utc": "2024-11-25T00:00+00:00",
+    "untaken_at_entry": true
+   }
+  ],
+  "ladder": [
+   [
+    96907.1,
+    0.15
+   ],
+   [
+    97522.1,
+    0.5
+   ],
+   [
+    98713.3,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 208.08789232325918,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-win-04": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-win-04.json",
+  "slice_sha256": "7c52f23515f8318c1837e6c439e502a11377ec03162745cf18d81c4ab9de4b88",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2025-05.zip",
+    "sha256": "303a174c2d15248fe00342ac2b01bec41bb4e11c4a5d26d480e2a382808bc020"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2025-04.zip",
+    "sha256": "7ecc8db32272da5151d96da48014ab657c492b49468fcd2e13186efc54d54815"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2025-05.zip",
+    "sha256": "4881cc91121ea7faabeaf1d46807044dfa0af6fdef5c8d512bebbe047456b4f6"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1d",
+   "side": "low",
+   "price": 103555.0,
+   "candle_open_utc": "2025-05-30T00:00+00:00",
+   "candle_close_utc": "2025-05-31T00:00+00:00",
+   "candle_ohlcv": [
+    105539.9,
+    106266.0,
+    103555.0,
+    103950.0,
+    219701.302
+   ],
+   "life_start_utc": "2025-05-31T00:00+00:00",
+   "life_end_utc": "2025-06-01T00:00+00:00"
+  },
+  "sweep_index": 401,
+  "pattern_start_index": 401,
+  "reclaim_index": 401,
+  "entry_index": 402,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2025-05-31T00:15+00:00",
+   "close_utc": "2025-05-31T00:30+00:00",
+   "open": 103940.6,
+   "high": 103984.3,
+   "low": 103501.0,
+   "close": 103760.5,
+   "volume": 3372.851
+  },
+  "reclaim_candle": {
+   "open_utc": "2025-05-31T00:15+00:00",
+   "close_utc": "2025-05-31T00:30+00:00",
+   "open": 103940.6,
+   "high": 103984.3,
+   "low": 103501.0,
+   "close": 103760.5,
+   "volume": 3372.851
+  },
+  "entry_candle_open": {
+   "open_utc": "2025-05-31T00:30+00:00",
+   "open": 103760.4
+  },
+  "pattern_extreme": 103501.0,
+  "sweep_depth_pct": 0.052,
+  "volume_ratio": 2.22,
+  "pre_sweep": {
+   "scan_start_utc": "2025-05-31T00:00+00:00",
+   "bars_before_sweep_in_level_life": 1,
+   "extreme_before_sweep": 103875.8,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2025-05-30T23:15+00:00",
+     "close_utc": "2025-05-30T23:30+00:00",
+     "open": 103981.2,
+     "high": 104171.2,
+     "low": 103605.6,
+     "close": 103805.3,
+     "volume": 2967.367
+    },
+    {
+     "open_utc": "2025-05-30T23:30+00:00",
+     "close_utc": "2025-05-30T23:45+00:00",
+     "open": 103805.4,
+     "high": 103883.2,
+     "low": 103555.0,
+     "close": 103756.1,
+     "volume": 2731.237
+    },
+    {
+     "open_utc": "2025-05-30T23:45+00:00",
+     "close_utc": "2025-05-31T00:00+00:00",
+     "open": 103756.2,
+     "high": 104100.0,
+     "low": 103756.2,
+     "close": 103950.0,
+     "volume": 1734.009
+    },
+    {
+     "open_utc": "2025-05-31T00:00+00:00",
+     "close_utc": "2025-05-31T00:15+00:00",
+     "open": 103949.9,
+     "high": 104140.9,
+     "low": 103875.8,
+     "close": 103940.6,
+     "volume": 2240.671
+    }
+   ]
+  },
+  "atr14_at_reclaim": 354.88374758942916,
+  "atr_input": {
+   "first_bar_utc": "2025-05-26T20:00+00:00",
+   "last_bar_utc": "2025-05-31T00:15+00:00",
+   "bars": 402
+  },
+  "stop": 102776.40000000001,
+  "stop_buffer": 724.5070000000001,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 983.9999999999854,
+  "tp1": 104744.40000000001,
+  "target_levels": [
+   110700.0,
+   109252.6,
+   108860.0,
+   106266.0,
+   111959.5
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 110400.0,
+    "candle_open_utc": "2025-05-26T00:00+00:00",
+    "candle_close_utc": "2025-05-27T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 108616.6,
+    "candle_open_utc": "2025-05-26T00:00+00:00",
+    "candle_close_utc": "2025-05-27T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 110700.0,
+    "candle_open_utc": "2025-05-27T00:00+00:00",
+    "candle_close_utc": "2025-05-28T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 107438.0,
+    "candle_open_utc": "2025-05-27T00:00+00:00",
+    "candle_close_utc": "2025-05-28T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 109252.6,
+    "candle_open_utc": "2025-05-28T00:00+00:00",
+    "candle_close_utc": "2025-05-29T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 106723.9,
+    "candle_open_utc": "2025-05-28T00:00+00:00",
+    "candle_close_utc": "2025-05-29T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 108860.0,
+    "candle_open_utc": "2025-05-29T00:00+00:00",
+    "candle_close_utc": "2025-05-30T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1d",
+    "side": "low",
+    "price": 105054.2,
+    "candle_open_utc": "2025-05-29T00:00+00:00",
+    "candle_close_utc": "2025-05-30T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 106266.0,
+    "candle_open_utc": "2025-05-30T00:00+00:00",
+    "candle_close_utc": "2025-05-31T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 105000.1,
+    "candle_open_utc": "2025-05-05T00:00+00:00",
+    "candle_close_utc": "2025-05-12T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 106629.8,
+    "candle_open_utc": "2025-05-12T00:00+00:00",
+    "candle_close_utc": "2025-05-19T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 111959.5,
+    "candle_open_utc": "2025-05-19T00:00+00:00",
+    "candle_close_utc": "2025-05-26T00:00+00:00",
+    "untaken_at_entry": true
+   }
+  ],
+  "ladder": [
+   [
+    104744.40000000001,
+    0.15
+   ],
+   [
+    106266.0,
+    0.5
+   ],
+   [
+    108860.0,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 354.88374758942706,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ },
+ "sfp-r1-win-05": {
+  "slice": "evaluation/datasets/klines_cache/slices/sfp-r1-win-05.json",
+  "slice_sha256": "bce5bbfc768ab823819e3a70c68d6fd6e03af0ef824d0cc013f3838bea4060ed",
+  "sources": [
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2025-10.zip",
+    "sha256": "14f11249137327f5ecadfaceab1eea9ba87f819298af645998fc9bd2cde02b77"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2025-09.zip",
+    "sha256": "a4f711e5efb64e87c66d945db3440d2161a6d68eeaee026732c085bf77c9784b"
+   },
+   {
+    "url": "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1d/BTCUSDT-1d-2025-10.zip",
+    "sha256": "f3db8b3c74aa33a09f5a7af1521652039e031cdd52e2d9dae542911cb6ce8e68"
+   }
+  ],
+  "signal_found": true,
+  "level": {
+   "tf": "1d",
+   "side": "low",
+   "price": 107400.0,
+   "candle_open_utc": "2025-10-21T00:00+00:00",
+   "candle_close_utc": "2025-10-22T00:00+00:00",
+   "candle_ohlcv": [
+    110469.9,
+    113940.0,
+    107400.0,
+    108253.7,
+    241127.426
+   ],
+   "life_start_utc": "2025-10-22T00:00+00:00",
+   "life_end_utc": "2025-10-23T00:00+00:00"
+  },
+  "sweep_index": 401,
+  "pattern_start_index": 401,
+  "reclaim_index": 401,
+  "entry_index": 402,
+  "reclaim": "same",
+  "merged_levels_same_reclaim": [],
+  "sweep_candle": {
+   "open_utc": "2025-10-22T11:00+00:00",
+   "close_utc": "2025-10-22T11:15+00:00",
+   "open": 107613.5,
+   "high": 107967.1,
+   "low": 106360.3,
+   "close": 107929.4,
+   "volume": 11400.396
+  },
+  "reclaim_candle": {
+   "open_utc": "2025-10-22T11:00+00:00",
+   "close_utc": "2025-10-22T11:15+00:00",
+   "open": 107613.5,
+   "high": 107967.1,
+   "low": 106360.3,
+   "close": 107929.4,
+   "volume": 11400.396
+  },
+  "entry_candle_open": {
+   "open_utc": "2025-10-22T11:15+00:00",
+   "open": 107929.5
+  },
+  "pattern_extreme": 106360.3,
+  "sweep_depth_pct": 0.968,
+  "volume_ratio": 10.81,
+  "pre_sweep": {
+   "scan_start_utc": "2025-10-22T00:00+00:00",
+   "bars_before_sweep_in_level_life": 44,
+   "extreme_before_sweep": 107558.1,
+   "first_sweep_of_level": true,
+   "last_bars": [
+    {
+     "open_utc": "2025-10-22T10:00+00:00",
+     "close_utc": "2025-10-22T10:15+00:00",
+     "open": 107907.9,
+     "high": 108055.5,
+     "low": 107791.8,
+     "close": 107909.2,
+     "volume": 874.528
+    },
+    {
+     "open_utc": "2025-10-22T10:15+00:00",
+     "close_utc": "2025-10-22T10:30+00:00",
+     "open": 107909.2,
+     "high": 108079.0,
+     "low": 107781.0,
+     "close": 107884.8,
+     "volume": 858.782
+    },
+    {
+     "open_utc": "2025-10-22T10:30+00:00",
+     "close_utc": "2025-10-22T10:45+00:00",
+     "open": 107884.8,
+     "high": 107939.0,
+     "low": 107760.0,
+     "close": 107787.4,
+     "volume": 454.332
+    },
+    {
+     "open_utc": "2025-10-22T10:45+00:00",
+     "close_utc": "2025-10-22T11:00+00:00",
+     "open": 107787.3,
+     "high": 107787.4,
+     "low": 107588.0,
+     "close": 107613.5,
+     "volume": 1023.365
+    }
+   ]
+  },
+  "atr14_at_reclaim": 388.0218043404967,
+  "atr_input": {
+   "first_bar_utc": "2025-10-18T06:45+00:00",
+   "last_bar_utc": "2025-10-22T11:00+00:00",
+   "bars": 402
+  },
+  "stop": 105615.70000000001,
+  "stop_buffer": 744.5221,
+  "stop_buffer_binding": "0.7% of extreme",
+  "risk_per_unit": 2313.7999999999884,
+  "tp1": 110243.3,
+  "target_levels": [
+   113940.0,
+   126208.5,
+   115912.0
+  ],
+  "target_candidates": [
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 109199.8,
+    "candle_open_utc": "2025-10-17T00:00+00:00",
+    "candle_close_utc": "2025-10-18T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 109399.9,
+    "candle_open_utc": "2025-10-19T00:00+00:00",
+    "candle_close_utc": "2025-10-20T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 111650.0,
+    "candle_open_utc": "2025-10-20T00:00+00:00",
+    "candle_close_utc": "2025-10-21T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1d",
+    "side": "high",
+    "price": 113940.0,
+    "candle_open_utc": "2025-10-21T00:00+00:00",
+    "candle_close_utc": "2025-10-22T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 117875.2,
+    "candle_open_utc": "2025-09-15T00:00+00:00",
+    "candle_close_utc": "2025-09-22T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 114338.5,
+    "candle_open_utc": "2025-09-15T00:00+00:00",
+    "candle_close_utc": "2025-09-22T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 115344.6,
+    "candle_open_utc": "2025-09-22T00:00+00:00",
+    "candle_close_utc": "2025-09-29T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 108566.0,
+    "candle_open_utc": "2025-09-22T00:00+00:00",
+    "candle_close_utc": "2025-09-29T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 125877.3,
+    "candle_open_utc": "2025-09-29T00:00+00:00",
+    "candle_close_utc": "2025-10-06T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "low",
+    "price": 111501.0,
+    "candle_open_utc": "2025-09-29T00:00+00:00",
+    "candle_close_utc": "2025-10-06T00:00+00:00",
+    "untaken_at_entry": false
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 126208.5,
+    "candle_open_utc": "2025-10-06T00:00+00:00",
+    "candle_close_utc": "2025-10-13T00:00+00:00",
+    "untaken_at_entry": true
+   },
+   {
+    "tf": "1w",
+    "side": "high",
+    "price": 115912.0,
+    "candle_open_utc": "2025-10-13T00:00+00:00",
+    "candle_close_utc": "2025-10-20T00:00+00:00",
+    "untaken_at_entry": true
+   }
+  ],
+  "ladder": [
+   [
+    110243.3,
+    0.15
+   ],
+   [
+    113940.0,
+    0.5
+   ],
+   [
+    115912.0,
+    0.2
+   ]
+  ],
+  "live_check": null,
+  "atr14_full_history": 388.0218043404858,
+  "atr_full_history_first_bar_utc": "2023-09-01T00:00+00:00",
+  "targets_15m_exact": true
+ }
+}

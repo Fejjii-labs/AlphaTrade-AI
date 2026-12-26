@@ -9,7 +9,7 @@ and exits 1 on a regression or a stale/missing replay entry. No provider, no net
 --live: call the real judge model (Settings.judge_model). Opt-in only: needs --live AND
         DECISION_JUDGE_LIVE=1 in the environment, a non-mock provider mode,
         OPENAI_API_KEY, and --max-items. Billed. Never call the real model in tests or CI.
---record: write the verdicts of --reference/--live into the replay cache.
+--record: write verdicts and live item failures into the replay cache.
 --update-baseline: rewrite the baseline from the current replay metrics (a deliberate change).
         The pinned risk-fail item ids are kept (new ones are added, none are dropped).
 
@@ -33,6 +33,7 @@ from pydantic import ValidationError  # noqa: E402
 from app.decision_judge.gate import (  # noqa: E402
     GoldenSet,
     ReplayCache,
+    StaleReplayError,
     Tolerance,
     baseline_from,
     compute_metrics,
@@ -70,10 +71,12 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _grade(golden: GoldenSet, args: argparse.Namespace) -> dict[str, JudgeVerdict]:
+def _grade(
+    golden: GoldenSet, args: argparse.Namespace
+) -> tuple[dict[str, JudgeVerdict], dict[str, str]]:
     items = golden.items
     if args.reference:
-        return {item.id: reference_verdict(item.record) for item in items}
+        return {item.id: reference_verdict(item.record) for item in items}, {}
     if os.environ.get(LIVE_ENV) != "1" or not args.max_items or args.max_items < 1:
         raise SystemExit(f"--live needs {LIVE_ENV}=1 and --max-items N (N >= 1).")
     from app.core.config import Settings
@@ -97,29 +100,49 @@ def _grade(golden: GoldenSet, args: argparse.Namespace) -> dict[str, JudgeVerdic
     selected = items[: args.max_items]
     print(f"Live judge: {len(selected)} item(s) with model {settings.judge_model}.", flush=True)
     verdicts = {}
+    failures = {}
     for item in selected:
         try:
             verdicts[item.id] = judge.judge(item.record, correlation_id=f"judge:{item.id}")
-        except (JudgeOutputError, JudgeUnavailableError) as exc:
-            print(f"FAIL live judge for {item.id}: {type(exc).__name__}.", file=sys.stderr)
-            raise SystemExit(1) from None
-    return verdicts
+        except JudgeUnavailableError as exc:
+            failures[item.id] = str(exc)  # Router failure category, never provider text.
+        except JudgeOutputError:
+            failures[item.id] = "invalid_output"
+        if item.id in failures:
+            print(f"FAIL live judge for {item.id}: {failures[item.id]}.", file=sys.stderr)
+    return verdicts, failures
 
 
-def _record(golden: GoldenSet, path: Path, verdicts: dict[str, JudgeVerdict]) -> None:
-    existing = load_replay(path).entries if path.exists() else {}
-    entries = dict(existing)
+def _record(
+    golden: GoldenSet,
+    path: Path,
+    verdicts: dict[str, JudgeVerdict],
+    failures: dict[str, str],
+) -> None:
+    existing = load_replay(path) if path.exists() else None
+    entries = dict(existing.entries) if existing else {}
+    recorded_failures = dict(existing.failures) if existing else {}
     for item in golden.items:
         if item.id in verdicts:
             entries[item.id] = replay_entry(item, verdicts[item.id])
+            recorded_failures.pop(item.id, None)
+        elif item.id in failures:
+            entries.pop(item.id, None)
+            recorded_failures[item.id] = failures[item.id]
     note = (
         "Recorded judge verdicts. provenance.producer 'reference' = offline reference grader "
         "(rules, not a model); 'model' = a live judge call with its prompt version and SHA-256."
     )
     write_json(
-        path, ReplayCache(schema_version="decision-judge-replay/v1", note=note, entries=entries)
+        path,
+        ReplayCache(
+            schema_version="decision-judge-replay/v1",
+            note=note,
+            entries=entries,
+            failures=recorded_failures,
+        ),
     )
-    print(f"Recorded {len(verdicts)} verdict(s) to {path}.")
+    print(f"Recorded {len(verdicts)} verdict(s) and {len(failures)} item failure(s) to {path}.")
 
 
 def _print_verdicts(verdicts: dict[str, JudgeVerdict]) -> None:
@@ -141,7 +164,11 @@ def main() -> int:
     args = _parser().parse_args()
     try:
         return _run(args)
-    except (OSError, ValueError) as exc:  # ValidationError and StaleReplayError are ValueErrors
+    except StaleReplayError as exc:
+        print(f"FAIL {exc}")
+        print("\nDecision judge gate (replay): FAIL")
+        return 1
+    except (OSError, ValueError) as exc:  # ValidationError is a ValueError.
         print(f"FAIL malformed or unreadable input: {_input_error(exc)}")
         print("\nDecision judge gate (replay): FAIL")
         return 1
@@ -150,11 +177,11 @@ def main() -> int:
 def _run(args: argparse.Namespace) -> int:
     golden = load_golden_set(args.golden)
     if args.reference or args.live:
-        verdicts = _grade(golden, args)
+        verdicts, failures = _grade(golden, args)
         _print_verdicts(verdicts)
         if args.record:
-            _record(golden, args.replay, verdicts)
-        return 0
+            _record(golden, args.replay, verdicts, failures)
+        return int(bool(failures))
     if args.update_baseline:
         metrics = compute_metrics(golden, replay_verdicts(golden, load_replay(args.replay)))
         previous = load_baseline(args.baseline) if args.baseline.exists() else None

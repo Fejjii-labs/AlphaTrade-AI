@@ -188,6 +188,14 @@ class DecisionJudge:
         if result.unavailable or not result.content.strip():
             raise JudgeUnavailableError(result.failure_category.value)
         output = parse_judge_output(result.content)
+        if record.confidence is None or not str(record.confidence).strip():
+            output = output.model_copy(
+                update={
+                    "confidence_justified": CriterionScore(
+                        score=1, passed=False, rationale="No stated confidence."
+                    )
+                }
+            )
         sent_sha = next(
             (row.system_prompt_sha256 for row in reversed(result.attempts) if row.success),
             None,

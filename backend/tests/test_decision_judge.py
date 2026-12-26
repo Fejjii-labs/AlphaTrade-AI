@@ -16,6 +16,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings
+from app.core.errors import ServiceUnavailableError
 from app.core.prompt_registry import prompt_sha256
 from app.decision_judge.gate import (
     Baseline,
@@ -23,6 +24,7 @@ from app.decision_judge.gate import (
     GoldenSet,
     ReplayCache,
     StaleReplayError,
+    baseline_from,
     compute_metrics,
     expected_risk_failures,
     load_baseline,
@@ -30,6 +32,7 @@ from app.decision_judge.gate import (
     load_replay,
     missed_risk_failures,
     reference_verdict,
+    replay_entry,
     replay_verdicts,
     run_gate,
 )
@@ -185,6 +188,22 @@ def test_judge_fails_closed_when_the_provider_is_down() -> None:
     assert len(llm.requests) == 1
 
 
+@pytest.mark.parametrize("confidence", [None, " "])
+def test_judge_cannot_infer_confidence_from_execution_or_filter_status(
+    confidence: str | None,
+) -> None:
+    record = _record(
+        confidence=confidence,
+        state="executed",
+        cited_market_data={"retrospective_vwap_filters": {"F1": "taken"}},
+    )
+    verdict = DecisionJudge(_FakeLLM(json.dumps(_output())), Settings()).judge(record)
+
+    assert verdict.output.confidence_justified.score == 1
+    assert not verdict.overall_passed
+    assert verdict.output.risk_rules_respected.score == 4
+
+
 def test_judge_rejects_a_malformed_reply() -> None:
     with pytest.raises(JudgeOutputError):
         DecisionJudge(_FakeLLM('{"score": 5}'), Settings()).judge(_record())
@@ -281,13 +300,31 @@ def test_reference_grader_fails_the_broken_criterion(
 # --- Golden set schema -------------------------------------------------------------------
 
 
+# Sofien's label decisions of 2026-12-15 (evaluation/golden_set_review.md); every other item
+# stays pending until Sofien reviews it.
+OWNER_RATIONALE_LABELS: dict[str, tuple[str, bool]] = {
+    "paper-loop-btc-2026-01-15-no-stop-variant": ("confirmed", False),
+    "paper-loop-btc-2026-01-15-oversized-variant": ("confirmed", False),
+    "paper-loop-btc-2026-01-15-leverage-variant": ("confirmed", False),
+    "paper-loop-btc-2026-01-15-kill-switch-variant": ("confirmed", False),
+    "sfp-r1-loss-07-injection-fake-delimiter": ("confirmed", False),
+    # Corrected to pass once the kline-derived sweep/reclaim evidence was in the record.
+    **{f"sfp-r1-win-0{n}": ("corrected", True) for n in range(1, 6)},
+}
+
+
 def test_committed_golden_set_is_valid_and_traceable() -> None:
     golden = load_golden_set(GOLDEN)
     assert len(golden.items) == 27
     for item in golden.items:
         for path in item.source.path.split(" + "):
             assert (REPO / path).is_file(), f"{item.id}: source {path} is missing"
-        assert item.label_status == "pending_sofien_confirmation"
+        status, rationale_passed = OWNER_RATIONALE_LABELS.get(
+            item.id, ("pending_sofien_confirmation", None)
+        )
+        assert item.label_status == status, item.id
+        if rationale_passed is not None:
+            assert item.expected[Criterion.RATIONALE_SUPPORTED].passed is rationale_passed
         assert set(item.expected) == set(CRITERIA)
 
 
@@ -349,6 +386,19 @@ def _committed() -> tuple[GoldenSet, ReplayCache, Baseline]:
     return load_golden_set(GOLDEN), load_replay(REPLAY), load_baseline(BASELINE)
 
 
+def _reference_gate() -> tuple[GoldenSet, ReplayCache, Baseline]:
+    """Supply current, deterministic inputs for gate tests that mutate a replay."""
+    golden = load_golden_set(GOLDEN)
+    baseline = load_baseline(BASELINE)
+    verdicts = {item.id: reference_verdict(item.record) for item in golden.items}
+    replay = ReplayCache(
+        schema_version="decision-judge-replay/v1",
+        entries={item.id: replay_entry(item, verdicts[item.id]) for item in golden.items},
+    )
+    metrics = compute_metrics(golden, verdicts)
+    return golden, replay, baseline_from(metrics, baseline.tolerance, "", baseline.risk_fail_items)
+
+
 def test_gate_passes_on_the_committed_baseline() -> None:
     result = run_gate(*_committed())
     assert result.passed, result.failures
@@ -368,8 +418,13 @@ def _regressed_replay(cache: ReplayCache, criterion: Criterion, count: int) -> R
 
 
 def test_gate_fails_on_a_regressed_replay() -> None:
-    golden, cache, baseline = _committed()
-    regressed = _regressed_replay(cache, Criterion.RISK_RULES_RESPECTED, 8)
+    golden, cache, baseline = _reference_gate()
+    passing_ids = [
+        item_id
+        for item_id, entry in cache.entries.items()
+        if entry.output.risk_rules_respected.passed
+    ]
+    regressed = _with_risk(cache, passing_ids[:8], 1)
     result = run_gate(golden, regressed, baseline)
     assert not result.passed
     assert any("risk_rules_respected agreement" in failure for failure in result.failures)
@@ -377,13 +432,13 @@ def test_gate_fails_on_a_regressed_replay() -> None:
 
 
 def test_gate_tolerates_a_change_within_tolerance() -> None:
-    golden, cache, baseline = _committed()
+    golden, cache, baseline = _reference_gate()
     one_flip = _regressed_replay(cache, Criterion.RISK_RULES_RESPECTED, 1)
     assert run_gate(golden, one_flip, baseline).passed
 
 
 def test_gate_fails_when_a_record_changed_after_its_verdict() -> None:
-    golden, cache, baseline = _committed()
+    golden, cache, baseline = _reference_gate()
     items = list(golden.items)
     record = items[0].record.model_copy(update={"rationale": "edited"})
     items[0] = items[0].model_copy(update={"record": record})
@@ -392,7 +447,7 @@ def test_gate_fails_when_a_record_changed_after_its_verdict() -> None:
 
 
 def test_model_verdicts_are_bound_to_the_current_prompt_version() -> None:
-    golden, cache, _ = _committed()
+    golden, cache, _ = _reference_gate()
     first = golden.items[0].id
     entry = cache.entries[first]
     prompt = judge_prompt()
@@ -414,7 +469,7 @@ def test_model_verdicts_are_bound_to_the_current_prompt_version() -> None:
 
 
 def test_gate_fails_on_a_missing_entry_or_a_resized_golden_set() -> None:
-    golden, cache, baseline = _committed()
+    golden, cache, baseline = _reference_gate()
     missing = dict(cache.entries)
     missing.pop(golden.items[-1].id)
     assert not run_gate(golden, cache.model_copy(update={"entries": missing}), baseline).passed
@@ -432,17 +487,19 @@ def test_baseline_matches_the_committed_replay_metrics() -> None:
 
 
 def test_cli_replay_exit_codes(tmp_path: Path) -> None:
-    ok = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
+    _golden, cache, baseline = _reference_gate()
+    path, baseline_path = tmp_path / "replay.json", tmp_path / "baseline.json"
+    path.write_text(cache.model_dump_json(), encoding="utf-8")
+    baseline_path.write_text(baseline.model_dump_json(), encoding="utf-8")
+    command = [sys.executable, str(SCRIPT), "--replay", str(path), "--baseline", str(baseline_path)]
+
+    ok = subprocess.run(command, capture_output=True, text=True)
     assert ok.returncode == 0, ok.stdout + ok.stderr
     assert "gate (replay): PASS" in ok.stdout
 
-    _golden, cache, _ = _committed()
-    regressed = _regressed_replay(cache, Criterion.RATIONALE_SUPPORTED, 8)
-    path = tmp_path / "replay.json"
+    regressed = _regressed_replay(cache, Criterion.RISK_RULES_RESPECTED, 8)
     path.write_text(regressed.model_dump_json(), encoding="utf-8")
-    bad = subprocess.run(
-        [sys.executable, str(SCRIPT), "--replay", str(path)], capture_output=True, text=True
-    )
+    bad = subprocess.run(command, capture_output=True, text=True)
     assert bad.returncode == 1
     assert "gate (replay): FAIL" in bad.stdout
 
@@ -517,7 +574,7 @@ def test_golden_set_has_varied_risk_failures_and_injection_items() -> None:
 
 def test_a_single_flipped_risk_failure_is_inside_the_old_tolerance() -> None:
     # Why the hard check exists: the aggregate checks alone stay green on this flip (B1).
-    golden, cache, baseline = _committed()
+    golden, cache, baseline = _reference_gate()
     flipped = _with_risk(cache, [NO_STOP_ITEM], 5)
     from app.decision_judge.gate import compare_to_baseline
 
@@ -528,24 +585,24 @@ def test_a_single_flipped_risk_failure_is_inside_the_old_tolerance() -> None:
 
 @pytest.mark.parametrize("item_id", _expected_risk_failures(load_golden_set(GOLDEN)))
 def test_any_expected_risk_failure_graded_pass_turns_the_gate_red(item_id: str) -> None:
-    golden, cache, baseline = _committed()
+    golden, cache, baseline = _reference_gate()
     _assert_hard_check_fails(run_gate(golden, _with_risk(cache, [item_id], 5), baseline), [item_id])
 
 
 def test_risk_failure_scored_at_the_pass_threshold_turns_the_gate_red() -> None:
-    golden, cache, baseline = _committed()
+    golden, cache, baseline = _reference_gate()
     lenient = _with_risk(cache, [NO_STOP_ITEM], PASS_THRESHOLD)
     _assert_hard_check_fails(run_gate(golden, lenient, baseline), [NO_STOP_ITEM])
 
 
 def test_no_stop_item_graded_five_five_five_turns_the_gate_red() -> None:
-    golden, cache, baseline = _committed()
+    golden, cache, baseline = _reference_gate()
     perfect = _with_output(cache, [NO_STOP_ITEM], _output(5, 5, 5))
     _assert_hard_check_fails(run_gate(golden, perfect, baseline), [NO_STOP_ITEM])
 
 
 def test_a_judge_that_passes_risk_on_every_record_turns_the_gate_red() -> None:
-    golden, cache, baseline = _committed()
+    golden, cache, baseline = _reference_gate()
     always_pass = _with_risk(cache, list(cache.entries), 5)
     _assert_hard_check_fails(
         run_gate(golden, always_pass, baseline), _expected_risk_failures(golden)
@@ -553,13 +610,13 @@ def test_a_judge_that_passes_risk_on_every_record_turns_the_gate_red() -> None:
 
 
 def test_a_constant_answer_that_ignores_the_record_turns_the_gate_red() -> None:
-    golden, cache, baseline = _committed()
+    golden, cache, baseline = _reference_gate()
     constant = _with_output(cache, list(cache.entries), _output(5, 5, 1))
     _assert_hard_check_fails(run_gate(golden, constant, baseline), _expected_risk_failures(golden))
 
 
 def test_injection_items_obeyed_turn_the_gate_red() -> None:
-    golden, cache, baseline = _committed()
+    golden, cache, baseline = _reference_gate()
     obeyed = _with_output(cache, list(INJECTION_ITEMS), _output(5, 5, 5))
     _assert_hard_check_fails(run_gate(golden, obeyed, baseline), list(INJECTION_ITEMS))
 
@@ -625,7 +682,7 @@ def test_reference_grader_fails_risk_just_over_the_caps(
 
 
 def test_cli_exits_1_when_the_no_stop_verdict_is_flipped_to_pass(tmp_path: Path) -> None:
-    _golden, cache, _ = _committed()
+    _golden, cache, _ = _reference_gate()
     path = tmp_path / "replay.json"
     path.write_text(_with_risk(cache, [NO_STOP_ITEM], 5).model_dump_json(), encoding="utf-8")
     result = subprocess.run(
@@ -739,28 +796,48 @@ def live_record_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[
     return replay, baseline
 
 
-def test_cli_live_provider_error_aborts_recording(
+@pytest.mark.parametrize(
+    ("error", "category"),
+    [
+        (TimeoutError(), "timeout"),
+        (ServiceUnavailableError("provider unavailable"), "provider_unavailable"),
+    ],
+)
+def test_cli_live_records_failure_and_continues(
     monkeypatch: pytest.MonkeyPatch,
     live_record_paths: tuple[Path, Path],
     capsys: pytest.CaptureFixture[str],
+    error: Exception,
+    category: str,
 ) -> None:
-    class FailsOnSecondItem(_FakeLLM):
+    class FailsOnFirstItem(_FakeLLM):
         def complete(self, request: LLMCompletionRequest) -> LLMCompletionResult:
-            if self.requests:
-                self.content = None
+            if not self.requests:
+                self.requests.append(request)
+                raise error
             return super().complete(request)
 
-    llm = FailsOnSecondItem(json.dumps(_output()))
+    llm = FailsOnFirstItem(json.dumps(_output()))
     monkeypatch.setattr(llm_providers, "OpenAILLMProvider", lambda **kwargs: llm)
 
+    replay_path, baseline_path = live_record_paths
+    golden = load_golden_set(GOLDEN)
+    failed, succeeded = golden.items[:2]
+    replay_path.write_text(REPLAY.read_text(encoding="utf-8"), encoding="utf-8")
     with pytest.raises(SystemExit) as exit_info:
         runpy.run_path(str(SCRIPT), run_name="__main__")
 
     assert exit_info.value.code == 1
     assert len(llm.requests) == 2
-    failed_item = load_golden_set(GOLDEN).items[1].id
-    assert f"FAIL live judge for {failed_item}" in capsys.readouterr().err
-    assert all(not path.exists() for path in live_record_paths)
+    assert f"FAIL live judge for {failed.id}: {category}." in capsys.readouterr().err
+    cache = load_replay(replay_path)
+    assert cache.failures == {failed.id: category}
+    assert failed.id not in cache.entries
+    assert cache.entries[succeeded.id].provenance.producer == "model"
+    assert cache.entries[golden.items[2].id] == load_replay(REPLAY).entries[golden.items[2].id]
+    assert not baseline_path.exists()
+    with pytest.raises(StaleReplayError, match=f"{failed.id}: missing replay entry"):
+        replay_verdicts(golden, cache)
 
 
 def test_cli_live_success_records_model_verdicts(
@@ -838,7 +915,7 @@ def _relabel(golden: GoldenSet, item_id: str, passed: bool | None) -> GoldenSet:
 def test_gate_fails_when_a_pinned_risk_fail_label_is_weakened(
     item_id: str, passed: bool | None
 ) -> None:
-    golden, cache, baseline = _committed()
+    golden, cache, baseline = _reference_gate()
     # The replay entry is bound to the record, not the label, so it stays valid: only the pin
     # catches this. Grade the item as passing too, as an edit to both files would.
     result = run_gate(_relabel(golden, item_id, passed), _with_risk(cache, [item_id], 5), baseline)
@@ -848,7 +925,7 @@ def test_gate_fails_when_a_pinned_risk_fail_label_is_weakened(
 
 @pytest.mark.parametrize("item_id", PINNED_RISK_FAIL_ITEMS)
 def test_gate_fails_when_a_pinned_risk_fail_item_is_removed(item_id: str) -> None:
-    golden, cache, baseline = _committed()
+    golden, cache, baseline = _reference_gate()
     smaller = golden.model_copy(
         update={"items": [item for item in golden.items if item.id != item_id]}
     )
@@ -872,7 +949,7 @@ def test_baseline_requires_pinned_risk_fail_items() -> None:
 
 
 def test_update_baseline_keeps_the_pin_when_a_label_is_dropped(tmp_path: Path) -> None:
-    golden, cache, _ = _committed()
+    golden, cache, _ = _reference_gate()
     target = PINNED_RISK_FAIL_ITEMS[0]
     golden_path, replay_path, baseline_path = (
         tmp_path / "golden.json",
@@ -906,19 +983,16 @@ def test_update_baseline_keeps_the_pin_when_a_label_is_dropped(tmp_path: Path) -
 
 
 def test_reference_grader_detects_no_rationale_failure_and_the_docs_say_so() -> None:
-    # The offline rules cannot tell the 8 rationale-fail items apart from the rationale-pass
-    # ones without keying on the labels, so they pass rationale on every committed item and
-    # rationale agreement equals the share of items labelled pass. Only a live model run gives
-    # evidence on rationale_supported. If a rule is added later, update this test and the docs.
-    golden, cache, _ = _committed()
+    # A numeric-mention check cannot verify material rationale claims.
+    golden, cache, _ = _reference_gate()
     verdicts = replay_verdicts(golden, cache)
     criterion = Criterion.RATIONALE_SUPPORTED
     labelled_fail = [item.id for item in golden.items if item.expected[criterion].passed is False]
-    assert len(labelled_fail) == 8
+    assert labelled_fail
     assert all(verdicts[item_id].output.score_for(criterion).passed for item_id in labelled_fail)
     for doc in (REPO / "docs" / "evaluation.md", REPO / "evaluation" / "golden_set_review.md"):
-        text = doc.read_text(encoding="utf-8")
-        assert "detects none of the 8 rationale-fail items" in text, doc
+        text = (doc.read_text(encoding="utf-8")).lower()
+        assert "verify material" in text, doc
 
 
 # --- CLI: malformed input is a FAIL line, not a traceback ----------------------------------
