@@ -1,0 +1,5152 @@
+{
+ "coverage": {
+  "BTCUSDT": {
+   "from": "2023-11-01T00:00:00+00:00",
+   "to": "2026-12-01T00:00:00+00:00",
+   "missing_1m": 0,
+   "funding_points": 3378,
+   "funding_to": "2026-11-30T16:00:00+00:00"
+  },
+  "ETHUSDT": {
+   "from": "2023-11-01T00:00:00+00:00",
+   "to": "2026-12-01T00:00:00+00:00",
+   "missing_1m": 0,
+   "funding_points": 3378,
+   "funding_to": "2026-11-30T16:00:00+00:00"
+  },
+  "ZECUSDT": {
+   "from": "2023-11-01T00:00:00+00:00",
+   "to": "2026-12-01T00:00:00+00:00",
+   "missing_1m": 0,
+   "funding_points": 3378,
+   "funding_to": "2026-11-30T16:00:00+00:00"
+  },
+  "TAOUSDT": {
+   "from": "2024-04-11T14:30:00+00:00",
+   "to": "2026-12-01T00:00:00+00:00",
+   "missing_1m": 0,
+   "funding_points": 5779,
+   "funding_to": "2026-11-30T20:00:00+00:00"
+  },
+  "HYPEUSDT": {
+   "from": "2025-05-30T10:30:00+00:00",
+   "to": "2026-12-01T00:00:00+00:00",
+   "missing_1m": 0,
+   "funding_points": 3296,
+   "funding_to": "2026-11-30T20:00:00+00:00"
+  }
+ },
+ "mid": "2025-05-17T00:00:00+00:00",
+ "dline_signals": 5987,
+ "nested_signals": 3420,
+ "sets": {
+  "nested": {
+   "all": {
+    "trades": 334,
+    "win_rate": 0.4251497005988024,
+    "gross_r": 43.5581035918695,
+    "fees_r": 16.96145580183319,
+    "slippage_r": 11.587760757541018,
+    "funding_r": -0.13030457640236986,
+    "net_r": 15.13919160889766,
+    "expectancy_r": 0.045326920984723525,
+    "sd_r": 1.2918995635909651,
+    "se_r": 0.07068959901147248,
+    "t_stat": 0.6412106111588955,
+    "max_dd_r": 25.37244317820553,
+    "losing_streak": 11,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 55,
+      "net_r": 2.241985212996777,
+      "share": 0.1480914748234714
+     },
+     "ETHUSDT": {
+      "trades": 68,
+      "net_r": -18.830940723690183,
+      "share": -1.2438537809788204
+     },
+     "HYPEUSDT": {
+      "trades": 48,
+      "net_r": 3.3684209542502637,
+      "share": 0.2224967515617256
+     },
+     "TAOUSDT": {
+      "trades": 85,
+      "net_r": 18.978929867913944,
+      "share": 1.2536290152216305
+     },
+     "ZECUSDT": {
+      "trades": 78,
+      "net_r": 9.380796297426878,
+      "share": 0.6196365393719941
+     }
+    }
+   },
+   "in_sample": {
+    "trades": 188,
+    "win_rate": 0.3723404255319149,
+    "gross_r": 3.662575233310304,
+    "fees_r": 9.861342655359303,
+    "slippage_r": 6.8826747495714,
+    "funding_r": 0.15653173279600469,
+    "net_r": -13.237973904416405,
+    "expectancy_r": -0.07041475481072558,
+    "sd_r": 1.2863031185679616,
+    "se_r": 0.09381329672681549,
+    "t_stat": -0.7505839499039618,
+    "max_dd_r": 25.37244317820553,
+    "losing_streak": 11,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 38,
+      "net_r": -0.2631885988094913,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 50,
+      "net_r": -15.903104154856614,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 10,
+      "net_r": 0.47138299454543375,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 49,
+      "net_r": 10.359485100541193,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 41,
+      "net_r": -7.902549245836918,
+      "share": null
+     }
+    }
+   },
+   "oos": {
+    "trades": 146,
+    "win_rate": 0.4931506849315068,
+    "gross_r": 39.89552835855919,
+    "fees_r": 7.100113146473883,
+    "slippage_r": 4.705086007969617,
+    "funding_r": -0.28683630919837455,
+    "net_r": 28.377165513314065,
+    "expectancy_r": 0.19436414735146618,
+    "sd_r": 1.2881727101399318,
+    "se_r": 0.10660993204486788,
+    "t_stat": 1.8231335826165431,
+    "max_dd_r": 12.360424126723151,
+    "losing_streak": 8,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 17,
+      "net_r": 2.5051738118062685,
+      "share": 0.08828132642884594
+     },
+     "ETHUSDT": {
+      "trades": 18,
+      "net_r": -2.927836568833573,
+      "share": -0.10317579349001166
+     },
+     "HYPEUSDT": {
+      "trades": 38,
+      "net_r": 2.89703795970483,
+      "share": 0.10209046278232373
+     },
+     "TAOUSDT": {
+      "trades": 36,
+      "net_r": 8.619444767372745,
+      "share": 0.30374579742041724
+     },
+     "ZECUSDT": {
+      "trades": 37,
+      "net_r": 17.283345543263795,
+      "share": 0.6090582068584248
+     }
+    }
+   },
+   "half1": {
+    "trades": 136,
+    "win_rate": 0.38235294117647056,
+    "gross_r": 7.6134374269346985,
+    "fees_r": 7.198363256044575,
+    "slippage_r": 4.992512559242663,
+    "funding_r": 0.08809470956486823,
+    "net_r": -4.665533097917409,
+    "expectancy_r": -0.0343053904258633,
+    "sd_r": 1.3151058144495558,
+    "se_r": 0.11276939324539278,
+    "t_stat": -0.3042083444681907,
+    "max_dd_r": 19.460728076827774,
+    "losing_streak": 8,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 31,
+      "net_r": 3.361524387401901,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 36,
+      "net_r": -13.509875991433146,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 36,
+      "net_r": 11.230529791411556,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 33,
+      "net_r": -5.747711285297713,
+      "share": null
+     }
+    }
+   },
+   "half2": {
+    "trades": 198,
+    "win_rate": 0.45454545454545453,
+    "gross_r": 35.9446661649348,
+    "fees_r": 9.763092545788611,
+    "slippage_r": 6.595248198298354,
+    "funding_r": -0.2183992859672381,
+    "net_r": 19.80472470681507,
+    "expectancy_r": 0.10002386215563168,
+    "sd_r": 1.276179183317449,
+    "se_r": 0.090694105360466,
+    "t_stat": 1.1028705973567337,
+    "max_dd_r": 19.14205948623142,
+    "losing_streak": 11,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 24,
+      "net_r": -1.119539174405125,
+      "share": -0.05652889353316165
+     },
+     "ETHUSDT": {
+      "trades": 32,
+      "net_r": -5.321064732257039,
+      "share": -0.26867653103130434
+     },
+     "HYPEUSDT": {
+      "trades": 48,
+      "net_r": 3.3684209542502637,
+      "share": 0.17008168526024223
+     },
+     "TAOUSDT": {
+      "trades": 49,
+      "net_r": 7.74840007650238,
+      "share": 0.3912399789044304
+     },
+     "ZECUSDT": {
+      "trades": 45,
+      "net_r": 15.128507582724588,
+      "share": 0.7638837603997932
+     }
+    }
+   },
+   "years": {
+    "2023-11..2024-10": {
+     "trades": 84,
+     "win_rate": 0.39285714285714285,
+     "gross_r": 6.386678512138132,
+     "fees_r": 4.896428402101904,
+     "slippage_r": 3.3928827845265084,
+     "funding_r": 0.06650700167080738,
+     "net_r": -1.9691396761610875,
+     "expectancy_r": -0.023442139001917727,
+     "sd_r": 1.330818329383775,
+     "se_r": 0.14520418406275767,
+     "t_stat": -0.1614425861983837,
+     "max_dd_r": 19.460728076827774,
+     "losing_streak": 6,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 20,
+       "net_r": 3.7260523738540394,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 25,
+       "net_r": -13.349290006813215,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 20,
+       "net_r": 10.925641568795452,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 19,
+       "net_r": -3.2715436119973607,
+       "share": null
+      }
+     }
+    },
+    "2024-11..2025-10": {
+     "trades": 104,
+     "win_rate": 0.3557692307692308,
+     "gross_r": -2.724103278827828,
+     "fees_r": 4.9649142532574,
+     "slippage_r": 3.489791965044892,
+     "funding_r": 0.09002473112519732,
+     "net_r": -11.268834228255317,
+     "expectancy_r": -0.10835417527168573,
+     "sd_r": 1.2543949710078872,
+     "se_r": 0.12300354682542064,
+     "t_stat": -0.8809028525451643,
+     "max_dd_r": 25.37244317820553,
+     "losing_streak": 11,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 18,
+       "net_r": -3.9892409726635316,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 25,
+       "net_r": -2.5538141480434,
+       "share": null
+      },
+      "HYPEUSDT": {
+       "trades": 10,
+       "net_r": 0.47138299454543375,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 29,
+       "net_r": -0.5661564682542615,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 22,
+       "net_r": -4.631005633839558,
+       "share": null
+      }
+     }
+    },
+    "2025-11..2026-11": {
+     "trades": 146,
+     "win_rate": 0.4931506849315068,
+     "gross_r": 39.89552835855919,
+     "fees_r": 7.100113146473883,
+     "slippage_r": 4.705086007969617,
+     "funding_r": -0.28683630919837455,
+     "net_r": 28.377165513314065,
+     "expectancy_r": 0.19436414735146618,
+     "sd_r": 1.2881727101399318,
+     "se_r": 0.10660993204486788,
+     "t_stat": 1.8231335826165431,
+     "max_dd_r": 12.360424126723151,
+     "losing_streak": 8,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 17,
+       "net_r": 2.5051738118062685,
+       "share": 0.08828132642884594
+      },
+      "ETHUSDT": {
+       "trades": 18,
+       "net_r": -2.927836568833573,
+       "share": -0.10317579349001166
+      },
+      "HYPEUSDT": {
+       "trades": 38,
+       "net_r": 2.89703795970483,
+       "share": 0.10209046278232373
+      },
+      "TAOUSDT": {
+       "trades": 36,
+       "net_r": 8.619444767372745,
+       "share": 0.30374579742041724
+      },
+      "ZECUSDT": {
+       "trades": 37,
+       "net_r": 17.283345543263795,
+       "share": 0.6090582068584248
+      }
+     }
+    }
+   },
+   "gate_oos": {
+    "passed": false,
+    "trades": 146,
+    "net_r": 28.377165513314065,
+    "expectancy_r": 0.1943641473514662,
+    "max_drawdown_r": 12.360424126723151,
+    "top_symbol": "ZECUSDT",
+    "top_symbol_share": 0.6090582068584248,
+    "per_symbol_net_r": {
+     "BTCUSDT": 2.5051738118062685,
+     "ETHUSDT": -2.927836568833573,
+     "HYPEUSDT": 2.89703795970483,
+     "TAOUSDT": 8.619444767372745,
+     "ZECUSDT": 17.283345543263795
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": true,
+     "max_drawdown": true,
+     "concentration": false
+    },
+    "failures": [
+     "concentration: ZECUSDT is 60.9% of total net profit > 50%"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "gate_all": {
+    "passed": false,
+    "trades": 334,
+    "net_r": 15.13919160889766,
+    "expectancy_r": 0.04532692098472353,
+    "max_drawdown_r": 25.37244317820553,
+    "top_symbol": "TAOUSDT",
+    "top_symbol_share": 1.2536290152216305,
+    "per_symbol_net_r": {
+     "BTCUSDT": 2.241985212996777,
+     "ETHUSDT": -18.830940723690183,
+     "HYPEUSDT": 3.3684209542502637,
+     "TAOUSDT": 18.978929867913944,
+     "ZECUSDT": 9.380796297426878
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": false,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: +0.045R/trade < +0.15R",
+     "drawdown: 25.37R > 20.00R",
+     "concentration: TAOUSDT is 125.4% of total net profit > 50%"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "slippage_sensitivity": {
+    "0": {
+     "all": 0.08002081546837927,
+     "oos": 0.22659076384440877
+    },
+    "2": {
+     "all": 0.066143257674917,
+     "oos": 0.21370011724723176
+    },
+    "3": {
+     "all": 0.05920447877818584,
+     "oos": 0.20725479394864318
+    },
+    "5": {
+     "all": 0.045326920984723525,
+     "oos": 0.19436414735146618
+    },
+    "10": {
+     "all": 0.01063302650106779,
+     "oos": 0.1621375308585236
+    }
+   }
+  },
+  "dline": {
+   "all": {
+    "trades": 1077,
+    "win_rate": 0.393686165273909,
+    "gross_r": 36.4550899859721,
+    "fees_r": 77.99154880127699,
+    "slippage_r": 58.471923822422646,
+    "funding_r": -1.9084587269823832,
+    "net_r": -98.09992391074515,
+    "expectancy_r": -0.09108628032566865,
+    "sd_r": 1.591215557723463,
+    "se_r": 0.04848653673266364,
+    "t_stat": -1.8785891190349153,
+    "max_dd_r": 110.18076550426377,
+    "losing_streak": 12,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 110,
+      "net_r": -14.174157426645428,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 198,
+      "net_r": -6.274056759982088,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 159,
+      "net_r": -34.18755074985032,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 286,
+      "net_r": -12.2697195657902,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 324,
+      "net_r": -31.19443940847712,
+      "share": null
+     }
+    }
+   },
+   "in_sample": {
+    "trades": 620,
+    "win_rate": 0.3774193548387097,
+    "gross_r": 4.6666994613829225,
+    "fees_r": 45.37100132763366,
+    "slippage_r": 34.1824439315341,
+    "funding_r": -1.8431818444016765,
+    "net_r": -73.04356395338316,
+    "expectancy_r": -0.11781219992481153,
+    "sd_r": 1.6123182959813411,
+    "se_r": 0.06475226098376767,
+    "t_stat": -1.8194299030630778,
+    "max_dd_r": 88.69422836346617,
+    "losing_streak": 12,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 73,
+      "net_r": -11.465558268233687,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 135,
+      "net_r": -12.84487542964828,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 40,
+      "net_r": -18.60845624499721,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 175,
+      "net_r": -8.960442413103545,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 197,
+      "net_r": -21.164231597400445,
+      "share": null
+     }
+    }
+   },
+   "oos": {
+    "trades": 457,
+    "win_rate": 0.41575492341356673,
+    "gross_r": 31.788390524589182,
+    "fees_r": 32.620547473643335,
+    "slippage_r": 24.289479890888543,
+    "funding_r": -0.06527688258070669,
+    "net_r": -25.05635995736199,
+    "expectancy_r": -0.054827921132083166,
+    "sd_r": 1.5631577755899473,
+    "se_r": 0.07312143658881778,
+    "t_stat": -0.749820075888222,
+    "max_dd_r": 41.95167358647214,
+    "losing_streak": 9,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 37,
+      "net_r": -2.7085991584117433,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 63,
+      "net_r": 6.570818669666192,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 119,
+      "net_r": -15.57909450485312,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 111,
+      "net_r": -3.3092771526866542,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 127,
+      "net_r": -10.030207811076668,
+      "share": null
+     }
+    }
+   },
+   "half1": {
+    "trades": 453,
+    "win_rate": 0.37969094922737306,
+    "gross_r": 35.3905508636522,
+    "fees_r": 33.216403036541195,
+    "slippage_r": 24.82336874148774,
+    "funding_r": -1.7631732017869268,
+    "net_r": -20.886047712589804,
+    "expectancy_r": -0.046106065590705965,
+    "sd_r": 1.6986282125191918,
+    "se_r": 0.07980851537671955,
+    "t_stat": -0.5777085988014166,
+    "max_dd_r": 34.62190831619501,
+    "losing_streak": 12,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 62,
+      "net_r": -3.3003874018912427,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 103,
+      "net_r": -2.985566992057353,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 136,
+      "net_r": -2.63337589691161,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 152,
+      "net_r": -11.966717421729598,
+      "share": null
+     }
+    }
+   },
+   "half2": {
+    "trades": 624,
+    "win_rate": 0.40384615384615385,
+    "gross_r": 1.0645391223199023,
+    "fees_r": 44.7751457647358,
+    "slippage_r": 33.648555080934905,
+    "funding_r": -0.1452855251954563,
+    "net_r": -77.21387619815535,
+    "expectancy_r": -0.12374018621499254,
+    "sd_r": 1.5090108567670193,
+    "se_r": 0.060408780641483896,
+    "t_stat": -2.0483807966489183,
+    "max_dd_r": 84.52098660303326,
+    "losing_streak": 11,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 48,
+      "net_r": -10.873770024754188,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 95,
+      "net_r": -3.2884897679247374,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 159,
+      "net_r": -34.18755074985032,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 150,
+      "net_r": -9.636343668878588,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 172,
+      "net_r": -19.227721986747518,
+      "share": null
+     }
+    }
+   },
+   "years": {
+    "2023-11..2024-10": {
+     "trades": 253,
+     "win_rate": 0.3715415019762846,
+     "gross_r": 21.18940703181618,
+     "fees_r": 19.309855094133503,
+     "slippage_r": 14.486413739307356,
+     "funding_r": -1.29549006413267,
+     "net_r": -11.311371737492006,
+     "expectancy_r": -0.04470897919957315,
+     "sd_r": 1.7489571038539158,
+     "se_r": 0.10995599103689367,
+     "t_stat": -0.406607941758916,
+     "max_dd_r": 34.62190831619501,
+     "losing_streak": 12,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 45,
+       "net_r": -5.777493451252002,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 55,
+       "net_r": -6.339915758394068,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 66,
+       "net_r": -6.9225130662079035,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 87,
+       "net_r": 7.728550538361969,
+       "share": null
+      }
+     }
+    },
+    "2024-11..2025-10": {
+     "trades": 367,
+     "win_rate": 0.3814713896457766,
+     "gross_r": -16.52270757043326,
+     "fees_r": 26.061146233500153,
+     "slippage_r": 19.696030192226747,
+     "funding_r": -0.5476917802690066,
+     "net_r": -61.73219221589115,
+     "expectancy_r": -0.16820760821768704,
+     "sd_r": 1.5113590371952104,
+     "se_r": 0.07889229956088523,
+     "t_stat": -2.1321169385850216,
+     "max_dd_r": 76.43911259870004,
+     "losing_streak": 11,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 28,
+       "net_r": -5.688064816981687,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 80,
+       "net_r": -6.504959671254211,
+       "share": null
+      },
+      "HYPEUSDT": {
+       "trades": 40,
+       "net_r": -18.60845624499721,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 109,
+       "net_r": -2.037929346895641,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 110,
+       "net_r": -28.89278213576241,
+       "share": null
+      }
+     }
+    },
+    "2025-11..2026-11": {
+     "trades": 457,
+     "win_rate": 0.41575492341356673,
+     "gross_r": 31.788390524589182,
+     "fees_r": 32.620547473643335,
+     "slippage_r": 24.289479890888543,
+     "funding_r": -0.06527688258070669,
+     "net_r": -25.05635995736199,
+     "expectancy_r": -0.054827921132083166,
+     "sd_r": 1.5631577755899473,
+     "se_r": 0.07312143658881778,
+     "t_stat": -0.749820075888222,
+     "max_dd_r": 41.95167358647214,
+     "losing_streak": 9,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 37,
+       "net_r": -2.7085991584117433,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 63,
+       "net_r": 6.570818669666192,
+       "share": null
+      },
+      "HYPEUSDT": {
+       "trades": 119,
+       "net_r": -15.57909450485312,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 111,
+       "net_r": -3.3092771526866542,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 127,
+       "net_r": -10.030207811076668,
+       "share": null
+      }
+     }
+    }
+   },
+   "gate_oos": {
+    "passed": false,
+    "trades": 457,
+    "net_r": -25.05635995736199,
+    "expectancy_r": -0.05482792113208313,
+    "max_drawdown_r": 41.95167358647214,
+    "top_symbol": "ETHUSDT",
+    "top_symbol_share": null,
+    "per_symbol_net_r": {
+     "BTCUSDT": -2.7085991584117433,
+     "ETHUSDT": 6.570818669666192,
+     "HYPEUSDT": -15.57909450485312,
+     "TAOUSDT": -3.3092771526866542,
+     "ZECUSDT": -10.030207811076668
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": false,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: -0.055R/trade < +0.15R",
+     "drawdown: 41.95R > 20.00R",
+     "concentration: total net profit is not positive"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "gate_all": {
+    "passed": false,
+    "trades": 1077,
+    "net_r": -98.09992391074515,
+    "expectancy_r": -0.09108628032566866,
+    "max_drawdown_r": 110.18076550426377,
+    "top_symbol": "ETHUSDT",
+    "top_symbol_share": null,
+    "per_symbol_net_r": {
+     "BTCUSDT": -14.174157426645428,
+     "ETHUSDT": -6.274056759982088,
+     "HYPEUSDT": -34.18755074985032,
+     "TAOUSDT": -12.2697195657902,
+     "ZECUSDT": -31.19443940847712
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": false,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: -0.091R/trade < +0.15R",
+     "drawdown: 110.18R > 20.00R",
+     "concentration: total net profit is not positive"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "slippage_sensitivity": {
+    "0": {
+     "all": -0.03679480045340993,
+     "oos": -0.0016780745437055824
+    },
+    "2": {
+     "all": -0.058511392402313435,
+     "oos": -0.02293801317905662
+    },
+    "3": {
+     "all": -0.06936968837676516,
+     "oos": -0.03356798249673211
+    },
+    "5": {
+     "all": -0.09108628032566865,
+     "oos": -0.054827921132083166
+    },
+    "10": {
+     "all": -0.14537776019792742,
+     "oos": -0.10797776772046065
+    }
+   }
+  },
+  "sfp": {
+   "all": {
+    "trades": 717,
+    "win_rate": 0.2496513249651325,
+    "gross_r": 32.54169925176152,
+    "fees_r": 39.0399232196266,
+    "slippage_r": 18.319101663764705,
+    "funding_r": -1.947326944131961,
+    "net_r": -22.869998687497826,
+    "expectancy_r": -0.03189679035913227,
+    "sd_r": 1.7929706587171848,
+    "se_r": 0.06695971626686735,
+    "t_stat": -0.47635790796973954,
+    "max_dd_r": 91.91960336189373,
+    "losing_streak": 18,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 175,
+      "net_r": 21.37991747740802,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 151,
+      "net_r": -15.070600927731796,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 89,
+      "net_r": -5.717798328846485,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 132,
+      "net_r": -15.796343201959193,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 170,
+      "net_r": -7.66517370636838,
+      "share": null
+     }
+    }
+   },
+   "in_sample": {
+    "trades": 469,
+    "win_rate": 0.232409381663113,
+    "gross_r": -4.392538689338207,
+    "fees_r": 25.29527649331714,
+    "slippage_r": 11.909701456405445,
+    "funding_r": -1.5459296762185826,
+    "net_r": -40.05158696284221,
+    "expectancy_r": -0.08539784000606014,
+    "sd_r": 1.7570666562763861,
+    "se_r": 0.08113379976287452,
+    "t_stat": -1.052555658130741,
+    "max_dd_r": 91.91960336189373,
+    "losing_streak": 18,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 121,
+      "net_r": 30.330710801125782,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 100,
+      "net_r": -15.997605798773419,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 31,
+      "net_r": -5.992665679905569,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 88,
+      "net_r": -34.10563831331948,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 129,
+      "net_r": -14.286387971969512,
+      "share": null
+     }
+    }
+   },
+   "oos": {
+    "trades": 248,
+    "win_rate": 0.28225806451612906,
+    "gross_r": 36.934237941099724,
+    "fees_r": 13.744646726309464,
+    "slippage_r": 6.409400207359261,
+    "funding_r": -0.40139726791337826,
+    "net_r": 17.181588275344378,
+    "expectancy_r": 0.06928059788445315,
+    "sd_r": 1.8583728949059735,
+    "se_r": 0.11800679683338515,
+    "t_stat": 0.5870898943411798,
+    "max_dd_r": 25.217820672980523,
+    "losing_streak": 11,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 54,
+      "net_r": -8.950793323717768,
+      "share": -0.5209526139421102
+     },
+     "ETHUSDT": {
+      "trades": 51,
+      "net_r": 0.9270048710416285,
+      "share": 0.053953386391634287
+     },
+     "HYPEUSDT": {
+      "trades": 58,
+      "net_r": 0.27486735105908466,
+      "share": 0.0159977847597198
+     },
+     "TAOUSDT": {
+      "trades": 44,
+      "net_r": 18.309295111360296,
+      "share": 1.0656346094402798
+     },
+     "ZECUSDT": {
+      "trades": 41,
+      "net_r": 6.621214265601136,
+      "share": 0.3853668333504764
+     }
+    }
+   },
+   "half1": {
+    "trades": 327,
+    "win_rate": 0.23853211009174313,
+    "gross_r": -11.785218533727953,
+    "fees_r": 17.560468473648186,
+    "slippage_r": 8.173789840851116,
+    "funding_r": -1.011333282808297,
+    "net_r": -36.50814356541895,
+    "expectancy_r": -0.11164569897681634,
+    "sd_r": 1.6975329210227292,
+    "se_r": 0.0938737850344008,
+    "t_stat": -1.1893171127157904,
+    "max_dd_r": 72.96557397696392,
+    "losing_streak": 17,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 98,
+      "net_r": 17.530736837998617,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 74,
+      "net_r": -9.388596900987666,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 59,
+      "net_r": -29.784495367602712,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 96,
+      "net_r": -14.86578813482718,
+      "share": null
+     }
+    }
+   },
+   "half2": {
+    "trades": 390,
+    "win_rate": 0.258974358974359,
+    "gross_r": 44.32691778548947,
+    "fees_r": 21.47945474597842,
+    "slippage_r": 10.145311822913591,
+    "funding_r": -0.9359936613236638,
+    "net_r": 13.638144877921123,
+    "expectancy_r": 0.03496960225107978,
+    "sd_r": 1.8687840627252639,
+    "se_r": 0.09462955944502136,
+    "t_stat": 0.3695420591215655,
+    "max_dd_r": 29.981476063121043,
+    "losing_streak": 18,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 77,
+      "net_r": 3.849180639409398,
+      "share": 0.2822363799376307
+     },
+     "ETHUSDT": {
+      "trades": 77,
+      "net_r": -5.6820040267441225,
+      "share": -0.4166258737977446
+     },
+     "HYPEUSDT": {
+      "trades": 89,
+      "net_r": -5.717798328846485,
+      "share": -0.41925044645207316
+     },
+     "TAOUSDT": {
+      "trades": 73,
+      "net_r": 13.988152165643527,
+      "share": 1.0256638487752856
+     },
+     "ZECUSDT": {
+      "trades": 74,
+      "net_r": 7.200614428458801,
+      "share": 0.5279760915369011
+     }
+    }
+   },
+   "years": {
+    "2023-11..2024-10": {
+     "trades": 208,
+     "win_rate": 0.25961538461538464,
+     "gross_r": 22.030447650966632,
+     "fees_r": 11.560871713831755,
+     "slippage_r": 5.3187851454577615,
+     "funding_r": -0.9984905041234202,
+     "net_r": 6.149281295800541,
+     "expectancy_r": 0.02956385238365645,
+     "sd_r": 1.8317882211554393,
+     "se_r": 0.1270116607147482,
+     "t_stat": 0.2327648675506499,
+     "max_dd_r": 38.67736360528925,
+     "losing_streak": 17,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 64,
+       "net_r": 10.096204093247481,
+       "share": 1.6418510729282083
+      },
+      "ETHUSDT": {
+       "trades": 50,
+       "net_r": -3.7293750461417905,
+       "share": -0.6064733204982264
+      },
+      "TAOUSDT": {
+       "trades": 34,
+       "net_r": -13.0524183570785,
+       "share": -2.122592499710859
+      },
+      "ZECUSDT": {
+       "trades": 60,
+       "net_r": 12.834870605773348,
+       "share": 2.0872147472808766
+      }
+     }
+    },
+    "2024-11..2025-10": {
+     "trades": 261,
+     "win_rate": 0.210727969348659,
+     "gross_r": -26.42298634030484,
+     "fees_r": 13.734404779485384,
+     "slippage_r": 6.590916310947683,
+     "funding_r": -0.5474391720951624,
+     "net_r": -46.20086825864275,
+     "expectancy_r": -0.17701482091434004,
+     "sd_r": 1.6931207916143203,
+     "se_r": 0.10480154599113967,
+     "t_stat": -1.6890478021126287,
+     "max_dd_r": 62.564012352797775,
+     "losing_streak": 18,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 57,
+       "net_r": 20.234506707878303,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 50,
+       "net_r": -12.268230752631627,
+       "share": null
+      },
+      "HYPEUSDT": {
+       "trades": 31,
+       "net_r": -5.992665679905569,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 54,
+       "net_r": -21.053219956240994,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 69,
+       "net_r": -27.121258577742875,
+       "share": null
+      }
+     }
+    },
+    "2025-11..2026-11": {
+     "trades": 248,
+     "win_rate": 0.28225806451612906,
+     "gross_r": 36.934237941099724,
+     "fees_r": 13.744646726309464,
+     "slippage_r": 6.409400207359261,
+     "funding_r": -0.40139726791337826,
+     "net_r": 17.181588275344378,
+     "expectancy_r": 0.06928059788445315,
+     "sd_r": 1.8583728949059735,
+     "se_r": 0.11800679683338515,
+     "t_stat": 0.5870898943411798,
+     "max_dd_r": 25.217820672980523,
+     "losing_streak": 11,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 54,
+       "net_r": -8.950793323717768,
+       "share": -0.5209526139421102
+      },
+      "ETHUSDT": {
+       "trades": 51,
+       "net_r": 0.9270048710416285,
+       "share": 0.053953386391634287
+      },
+      "HYPEUSDT": {
+       "trades": 58,
+       "net_r": 0.27486735105908466,
+       "share": 0.0159977847597198
+      },
+      "TAOUSDT": {
+       "trades": 44,
+       "net_r": 18.309295111360296,
+       "share": 1.0656346094402798
+      },
+      "ZECUSDT": {
+       "trades": 41,
+       "net_r": 6.621214265601136,
+       "share": 0.3853668333504764
+      }
+     }
+    }
+   },
+   "gate_oos": {
+    "passed": false,
+    "trades": 248,
+    "net_r": 17.181588275344378,
+    "expectancy_r": 0.06928059788445314,
+    "max_drawdown_r": 25.217820672980523,
+    "top_symbol": "TAOUSDT",
+    "top_symbol_share": 1.0656346094402798,
+    "per_symbol_net_r": {
+     "BTCUSDT": -8.950793323717768,
+     "ETHUSDT": 0.9270048710416285,
+     "HYPEUSDT": 0.27486735105908466,
+     "TAOUSDT": 18.309295111360296,
+     "ZECUSDT": 6.621214265601136
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": false,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: +0.069R/trade < +0.15R",
+     "drawdown: 25.22R > 20.00R",
+     "concentration: TAOUSDT is 106.6% of total net profit > 50%"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "gate_all": {
+    "passed": false,
+    "trades": 717,
+    "net_r": -22.869998687497826,
+    "expectancy_r": -0.03189679035913225,
+    "max_drawdown_r": 91.91960336189373,
+    "top_symbol": "BTCUSDT",
+    "top_symbol_share": null,
+    "per_symbol_net_r": {
+     "BTCUSDT": 21.37991747740802,
+     "ETHUSDT": -15.070600927731796,
+     "HYPEUSDT": -5.717798328846485,
+     "TAOUSDT": -15.796343201959193,
+     "ZECUSDT": -7.66517370636838
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": false,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: -0.032R/trade < +0.15R",
+     "drawdown: 91.92R > 20.00R",
+     "concentration: total net profit is not positive"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "slippage_sensitivity": {
+    "0": {
+     "all": -0.006347136713714265,
+     "oos": 0.09512495355928889
+    },
+    "2": {
+     "all": -0.016566998171881463,
+     "oos": 0.0847872112893546
+    },
+    "3": {
+     "all": -0.021676928900965075,
+     "oos": 0.07961834015438746
+    },
+    "5": {
+     "all": -0.03189679035913227,
+     "oos": 0.06928059788445315
+    },
+    "10": {
+     "all": -0.05744644400455026,
+     "oos": 0.04343624220961742
+    }
+   },
+   "old": {
+    "trades": 536,
+    "win_rate": 0.2593283582089552,
+    "gross_r": 11.891015678086045,
+    "fees_r": 26.951007059589216,
+    "slippage_r": 12.590594743334961,
+    "funding_r": -3.5857702759067194,
+    "net_r": -24.06481584893141,
+    "expectancy_r": -0.04489704449427502,
+    "sd_r": 1.6803937142832466,
+    "se_r": 0.07258195361573411,
+    "t_stat": -0.618570350585636,
+    "max_dd_r": 85.58142680705652,
+    "losing_streak": 18,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 169,
+      "net_r": -23.599526907295118,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 177,
+      "net_r": -19.92454807690478,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 190,
+      "net_r": 19.459259135268514,
+      "share": null
+     }
+    }
+   },
+   "gate_old": {
+    "passed": false,
+    "trades": 536,
+    "net_r": -24.06481584893141,
+    "expectancy_r": -0.04489704449427502,
+    "max_drawdown_r": 85.58142680705652,
+    "top_symbol": "ZECUSDT",
+    "top_symbol_share": null,
+    "per_symbol_net_r": {
+     "BTCUSDT": -23.599526907295118,
+     "ETHUSDT": -19.92454807690478,
+     "ZECUSDT": 19.459259135268514
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": false,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: -0.045R/trade < +0.15R",
+     "drawdown: 85.58R > 20.00R",
+     "concentration: total net profit is not positive"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   }
+  },
+  "dline_retest": {
+   "all": {
+    "trades": 721,
+    "win_rate": 0.3897364771151179,
+    "gross_r": 47.13671763826622,
+    "fees_r": 54.47128231114163,
+    "slippage_r": 18.36021553888101,
+    "funding_r": -1.3494141206142458,
+    "net_r": -24.34536609114218,
+    "expectancy_r": -0.033766111083414936,
+    "sd_r": 1.7150221963479682,
+    "se_r": 0.06387076425876634,
+    "t_stat": -0.5286630193841856,
+    "max_dd_r": 61.03235423480696,
+    "losing_streak": 12,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 72,
+      "net_r": -11.337581751184707,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 127,
+      "net_r": 28.70686601188914,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 107,
+      "net_r": -17.11517063249658,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 195,
+      "net_r": -5.889356593558912,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 220,
+      "net_r": -18.71012312579112,
+      "share": null
+     }
+    }
+   },
+   "in_sample": {
+    "trades": 417,
+    "win_rate": 0.354916067146283,
+    "gross_r": -9.85985070414346,
+    "fees_r": 32.04201496560327,
+    "slippage_r": 11.071856390359297,
+    "funding_r": -1.3544302032076194,
+    "net_r": -51.619291856898414,
+    "expectancy_r": -0.12378727064004415,
+    "sd_r": 1.66525524192316,
+    "se_r": 0.08154790004533964,
+    "t_stat": -1.5179700589619098,
+    "max_dd_r": 56.02841619193446,
+    "losing_streak": 12,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 47,
+      "net_r": -11.380911994444133,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 84,
+      "net_r": 0.29657378724638517,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 28,
+      "net_r": -12.086584743762707,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 129,
+      "net_r": -7.372716051490206,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 129,
+      "net_r": -21.07565285444776,
+      "share": null
+     }
+    }
+   },
+   "oos": {
+    "trades": 304,
+    "win_rate": 0.4375,
+    "gross_r": 56.99656834240968,
+    "fees_r": 22.42926734553836,
+    "slippage_r": 7.288359148521715,
+    "funding_r": 0.005016082593373543,
+    "net_r": 27.273925765756232,
+    "expectancy_r": 0.08971686107156657,
+    "sd_r": 1.7763786668334742,
+    "se_r": 0.1018823038709029,
+    "t_stat": 0.8805931713641713,
+    "max_dd_r": 16.880166049955605,
+    "losing_streak": 7,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 25,
+      "net_r": 0.04333024325942403,
+      "share": 0.0015887057709098593
+     },
+     "ETHUSDT": {
+      "trades": 43,
+      "net_r": 28.410292224642756,
+      "share": 1.0416649392040689
+     },
+     "HYPEUSDT": {
+      "trades": 79,
+      "net_r": -5.028585888733872,
+      "share": -0.18437338034583606
+     },
+     "TAOUSDT": {
+      "trades": 66,
+      "net_r": 1.4833594579312939,
+      "share": 0.05438745674792902
+     },
+     "ZECUSDT": {
+      "trades": 91,
+      "net_r": 2.3655297286566332,
+      "share": 0.08673227862292833
+     }
+    }
+   },
+   "half1": {
+    "trades": 308,
+    "win_rate": 0.34415584415584416,
+    "gross_r": 3.187572701246494,
+    "fees_r": 23.853012995727422,
+    "slippage_r": 8.219917906998315,
+    "funding_r": -1.296601478833311,
+    "net_r": -27.588756722645932,
+    "expectancy_r": -0.08957388546313615,
+    "sd_r": 1.7257819352823986,
+    "se_r": 0.09833555209420586,
+    "t_stat": -0.9109003158626089,
+    "max_dd_r": 38.631425036899714,
+    "losing_streak": 12,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 42,
+      "net_r": -10.481293115363176,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 68,
+      "net_r": 7.987480403560907,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 98,
+      "net_r": -11.001474145589535,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 100,
+      "net_r": -14.09346986525414,
+      "share": null
+     }
+    }
+   },
+   "half2": {
+    "trades": 413,
+    "win_rate": 0.423728813559322,
+    "gross_r": 43.949144937019724,
+    "fees_r": 30.618269315414206,
+    "slippage_r": 10.140297631882698,
+    "funding_r": -0.052812641780934984,
+    "net_r": 3.243390631503756,
+    "expectancy_r": 0.0078532460811229,
+    "sd_r": 1.7078608320008257,
+    "se_r": 0.08403833757736091,
+    "t_stat": 0.09344837496212545,
+    "max_dd_r": 35.22117818781475,
+    "losing_streak": 8,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 30,
+      "net_r": -0.856288635821534,
+      "share": -0.2640103315043883
+     },
+     "ETHUSDT": {
+      "trades": 59,
+      "net_r": 20.719385608328228,
+      "share": 6.388186919909167
+     },
+     "HYPEUSDT": {
+      "trades": 107,
+      "net_r": -17.11517063249658,
+      "share": -5.276937802759007
+     },
+     "TAOUSDT": {
+      "trades": 97,
+      "net_r": 5.1121175520306235,
+      "share": 1.576164616859751
+     },
+     "ZECUSDT": {
+      "trades": 120,
+      "net_r": -4.616653260536974,
+      "share": -1.42340340250552
+     }
+    }
+   },
+   "years": {
+    "2023-11..2024-10": {
+     "trades": 167,
+     "win_rate": 0.33532934131736525,
+     "gross_r": 1.2171593631154813,
+     "fees_r": 13.646863431843348,
+     "slippage_r": 4.77674943000016,
+     "funding_r": -0.7750210457848672,
+     "net_r": -16.43143245294316,
+     "expectancy_r": -0.09839181109546802,
+     "sd_r": 1.7744756348062174,
+     "se_r": 0.13731304717788118,
+     "t_stat": -0.7165510715671983,
+     "max_dd_r": 33.28121425239964,
+     "losing_streak": 12,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 29,
+       "net_r": -7.278125885131944,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 33,
+       "net_r": 0.3200141440732789,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 44,
+       "net_r": -8.665045160255257,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 61,
+       "net_r": -0.8082755516292455,
+       "share": null
+      }
+     }
+    },
+    "2024-11..2025-10": {
+     "trades": 250,
+     "win_rate": 0.368,
+     "gross_r": -11.077010067258941,
+     "fees_r": 18.395151533759922,
+     "slippage_r": 6.295106960359138,
+     "funding_r": -0.5794091574227521,
+     "net_r": -35.18785940395525,
+     "expectancy_r": -0.14075143761582104,
+     "sd_r": 1.5915499409932912,
+     "se_r": 0.10065845646890774,
+     "t_stat": -1.3983071323897915,
+     "max_dd_r": 39.24710151192932,
+     "losing_streak": 8,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 18,
+       "net_r": -4.102786109312188,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 51,
+       "net_r": -0.02344035682689305,
+       "share": null
+      },
+      "HYPEUSDT": {
+       "trades": 28,
+       "net_r": -12.086584743762707,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 85,
+       "net_r": 1.2923291087650508,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 68,
+       "net_r": -20.26737730281851,
+       "share": null
+      }
+     }
+    },
+    "2025-11..2026-11": {
+     "trades": 304,
+     "win_rate": 0.4375,
+     "gross_r": 56.99656834240968,
+     "fees_r": 22.42926734553836,
+     "slippage_r": 7.288359148521715,
+     "funding_r": 0.005016082593373543,
+     "net_r": 27.273925765756232,
+     "expectancy_r": 0.08971686107156657,
+     "sd_r": 1.7763786668334742,
+     "se_r": 0.1018823038709029,
+     "t_stat": 0.8805931713641713,
+     "max_dd_r": 16.880166049955605,
+     "losing_streak": 7,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 25,
+       "net_r": 0.04333024325942403,
+       "share": 0.0015887057709098593
+      },
+      "ETHUSDT": {
+       "trades": 43,
+       "net_r": 28.410292224642756,
+       "share": 1.0416649392040689
+      },
+      "HYPEUSDT": {
+       "trades": 79,
+       "net_r": -5.028585888733872,
+       "share": -0.18437338034583606
+      },
+      "TAOUSDT": {
+       "trades": 66,
+       "net_r": 1.4833594579312939,
+       "share": 0.05438745674792902
+      },
+      "ZECUSDT": {
+       "trades": 91,
+       "net_r": 2.3655297286566332,
+       "share": 0.08673227862292833
+      }
+     }
+    }
+   },
+   "gate_oos": {
+    "passed": false,
+    "trades": 304,
+    "net_r": 27.273925765756232,
+    "expectancy_r": 0.08971686107156655,
+    "max_drawdown_r": 16.880166049955605,
+    "top_symbol": "ETHUSDT",
+    "top_symbol_share": 1.0416649392040689,
+    "per_symbol_net_r": {
+     "BTCUSDT": 0.04333024325942403,
+     "ETHUSDT": 28.410292224642756,
+     "HYPEUSDT": -5.028585888733872,
+     "TAOUSDT": 1.4833594579312939,
+     "ZECUSDT": 2.3655297286566332
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": true,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: +0.090R/trade < +0.15R",
+     "concentration: ETHUSDT is 104.2% of total net profit > 50%"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "gate_all": {
+    "passed": false,
+    "trades": 721,
+    "net_r": -24.34536609114218,
+    "expectancy_r": -0.03376611108341495,
+    "max_drawdown_r": 61.03235423480696,
+    "top_symbol": "ETHUSDT",
+    "top_symbol_share": null,
+    "per_symbol_net_r": {
+     "BTCUSDT": -11.337581751184707,
+     "ETHUSDT": 28.70686601188914,
+     "HYPEUSDT": -17.11517063249658,
+     "TAOUSDT": -5.889356593558912,
+     "ZECUSDT": -18.71012312579112
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": false,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: -0.034R/trade < +0.15R",
+     "drawdown: 61.03R > 20.00R",
+     "concentration: total net profit is not positive"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "slippage_sensitivity": {
+    "0": {
+     "all": -0.008301179684134753,
+     "oos": 0.1136917266917038
+    },
+    "2": {
+     "all": -0.018487152243846842,
+     "oos": 0.10410178044364889
+    },
+    "3": {
+     "all": -0.02358013852370286,
+     "oos": 0.09930680731962145
+    },
+    "5": {
+     "all": -0.033766111083414936,
+     "oos": 0.08971686107156657
+    },
+    "10": {
+     "all": -0.05923104248269513,
+     "oos": 0.06574199545142934
+    }
+   }
+  },
+  "dline_split_docb": {
+   "all": {
+    "trades": 1069,
+    "win_rate": 0.4031805425631431,
+    "gross_r": 40.85667213889926,
+    "fees_r": 75.2189009392188,
+    "slippage_r": 41.53542334096792,
+    "funding_r": -1.8770882417603698,
+    "net_r": -74.02056389952708,
+    "expectancy_r": -0.06924281000891212,
+    "sd_r": 1.5176902191922463,
+    "se_r": 0.046418839936589906,
+    "t_stat": -1.4916962617657124,
+    "max_dd_r": 90.16307845806286,
+    "losing_streak": 12,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 110,
+      "net_r": -17.1966254593187,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 197,
+      "net_r": 3.234179469882582,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 158,
+      "net_r": -32.42889489188143,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 282,
+      "net_r": -10.77935977209607,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 322,
+      "net_r": -16.849863246113447,
+      "share": null
+     }
+    }
+   },
+   "in_sample": {
+    "trades": 615,
+    "win_rate": 0.383739837398374,
+    "gross_r": -0.007402158439698131,
+    "fees_r": 44.043043866915745,
+    "slippage_r": 24.43427818490564,
+    "funding_r": -1.8089250126271474,
+    "net_r": -66.67579919763394,
+    "expectancy_r": -0.10841593365468931,
+    "sd_r": 1.515979032948366,
+    "se_r": 0.06113017468862567,
+    "t_stat": -1.7735256639935952,
+    "max_dd_r": 79.39203878678455,
+    "losing_streak": 12,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 73,
+      "net_r": -14.082924469437502,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 135,
+      "net_r": -10.539629849307202,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 40,
+      "net_r": -18.312438202372263,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 172,
+      "net_r": -5.8782178293086895,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 195,
+      "net_r": -17.862588847208272,
+      "share": null
+     }
+    }
+   },
+   "oos": {
+    "trades": 454,
+    "win_rate": 0.42951541850220265,
+    "gross_r": 40.86407429733896,
+    "fees_r": 31.17585707230305,
+    "slippage_r": 17.101145156062273,
+    "funding_r": -0.06816322913322233,
+    "net_r": -7.344764701893141,
+    "expectancy_r": -0.0161778958191479,
+    "sd_r": 1.520065486935618,
+    "se_r": 0.0713402081326926,
+    "t_stat": -0.2267710768246857,
+    "max_dd_r": 26.244979911845004,
+    "losing_streak": 9,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 37,
+      "net_r": -3.113700989881194,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 62,
+      "net_r": 13.773809319189782,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 118,
+      "net_r": -14.116456689509157,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 110,
+      "net_r": -4.901141942787379,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 127,
+      "net_r": 1.0127256010948118,
+      "share": null
+     }
+    }
+   },
+   "half1": {
+    "trades": 448,
+    "win_rate": 0.38169642857142855,
+    "gross_r": 25.551142876722135,
+    "fees_r": 32.359838925187574,
+    "slippage_r": 17.766795645698032,
+    "funding_r": -1.7945154880373335,
+    "net_r": -22.78097620612614,
+    "expectancy_r": -0.05085039331724585,
+    "sd_r": 1.5951647570424041,
+    "se_r": 0.07536445084480303,
+    "t_stat": -0.6747265155817477,
+    "max_dd_r": 36.39782400301427,
+    "losing_streak": 12,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 62,
+      "net_r": -7.742773394888219,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 103,
+      "net_r": -2.716093143873347,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 133,
+      "net_r": -2.6806618751767153,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 150,
+      "net_r": -9.641447792187865,
+      "share": null
+     }
+    }
+   },
+   "half2": {
+    "trades": 621,
+    "win_rate": 0.41867954911433175,
+    "gross_r": 15.305529262177126,
+    "fees_r": 42.85906201403122,
+    "slippage_r": 23.76862769526988,
+    "funding_r": -0.08257275372303628,
+    "net_r": -51.239587693400935,
+    "expectancy_r": -0.08251141335491297,
+    "sd_r": 1.4604123846610448,
+    "se_r": 0.058604330261480805,
+    "t_stat": -1.4079405563848872,
+    "max_dd_r": 63.10498614067805,
+    "losing_streak": 10,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 48,
+      "net_r": -9.45385206443048,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 94,
+      "net_r": 5.95027261375593,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 158,
+      "net_r": -32.42889489188143,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 149,
+      "net_r": -8.098697896919358,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 172,
+      "net_r": -7.208415453925613,
+      "share": null
+     }
+    }
+   },
+   "years": {
+    "2023-11..2024-10": {
+     "trades": 249,
+     "win_rate": 0.37349397590361444,
+     "gross_r": 17.60850700487711,
+     "fees_r": 18.615120433652084,
+     "slippage_r": 10.298233276849105,
+     "funding_r": -1.3527484771429565,
+     "net_r": -9.952098228481123,
+     "expectancy_r": -0.03996826597783582,
+     "sd_r": 1.6834822617236633,
+     "se_r": 0.10668635345820815,
+     "t_stat": -0.37463334983599794,
+     "max_dd_r": 36.39782400301427,
+     "losing_streak": 12,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 45,
+       "net_r": -6.647846578841106,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 55,
+       "net_r": -8.930682658251033,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 63,
+       "net_r": -6.3529263245019685,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 86,
+       "net_r": 11.979357333112983,
+       "share": null
+      }
+     }
+    },
+    "2024-11..2025-10": {
+     "trades": 366,
+     "win_rate": 0.3907103825136612,
+     "gross_r": -17.615909163316807,
+     "fees_r": 25.42792343326366,
+     "slippage_r": 14.136044908056535,
+     "funding_r": -0.45617653548419096,
+     "net_r": -56.723700969152816,
+     "expectancy_r": -0.1549827895332044,
+     "sd_r": 1.3910378486435697,
+     "se_r": 0.07271071313265585,
+     "t_stat": -2.1314986864514536,
+     "max_dd_r": 67.63740232981824,
+     "losing_streak": 10,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 28,
+       "net_r": -7.435077890596398,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 80,
+       "net_r": -1.6089471910561706,
+       "share": null
+      },
+      "HYPEUSDT": {
+       "trades": 40,
+       "net_r": -18.312438202372263,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 109,
+       "net_r": 0.47470849519327474,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 109,
+       "net_r": -29.84194618032126,
+       "share": null
+      }
+     }
+    },
+    "2025-11..2026-11": {
+     "trades": 454,
+     "win_rate": 0.42951541850220265,
+     "gross_r": 40.86407429733896,
+     "fees_r": 31.17585707230305,
+     "slippage_r": 17.101145156062273,
+     "funding_r": -0.06816322913322233,
+     "net_r": -7.344764701893141,
+     "expectancy_r": -0.0161778958191479,
+     "sd_r": 1.520065486935618,
+     "se_r": 0.0713402081326926,
+     "t_stat": -0.2267710768246857,
+     "max_dd_r": 26.244979911845004,
+     "losing_streak": 9,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 37,
+       "net_r": -3.113700989881194,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 62,
+       "net_r": 13.773809319189782,
+       "share": null
+      },
+      "HYPEUSDT": {
+       "trades": 118,
+       "net_r": -14.116456689509157,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 110,
+       "net_r": -4.901141942787379,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 127,
+       "net_r": 1.0127256010948118,
+       "share": null
+      }
+     }
+    }
+   },
+   "gate_oos": {
+    "passed": false,
+    "trades": 454,
+    "net_r": -7.344764701893141,
+    "expectancy_r": -0.016177895819147886,
+    "max_drawdown_r": 26.244979911845004,
+    "top_symbol": "ETHUSDT",
+    "top_symbol_share": null,
+    "per_symbol_net_r": {
+     "BTCUSDT": -3.113700989881194,
+     "ETHUSDT": 13.773809319189782,
+     "HYPEUSDT": -14.116456689509157,
+     "TAOUSDT": -4.901141942787379,
+     "ZECUSDT": 1.0127256010948118
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": false,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: -0.016R/trade < +0.15R",
+     "drawdown: 26.24R > 20.00R",
+     "concentration: total net profit is not positive"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "gate_all": {
+    "passed": false,
+    "trades": 1069,
+    "net_r": -74.02056389952708,
+    "expectancy_r": -0.06924281000891214,
+    "max_drawdown_r": 90.16307845806286,
+    "top_symbol": "ETHUSDT",
+    "top_symbol_share": null,
+    "per_symbol_net_r": {
+     "BTCUSDT": -17.1966254593187,
+     "ETHUSDT": 3.234179469882582,
+     "HYPEUSDT": -32.42889489188143,
+     "TAOUSDT": -10.77935977209607,
+     "ZECUSDT": -16.849863246113447
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": false,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: -0.069R/trade < +0.15R",
+     "drawdown: 90.16R > 20.00R",
+     "concentration: total net profit is not positive"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "slippage_sensitivity": {
+    "0": {
+     "all": -0.030388344769466013,
+     "oos": 0.021489824788918817
+    },
+    "2": {
+     "all": -0.04593013086524446,
+     "oos": 0.006422736545692115
+    },
+    "3": {
+     "all": -0.05370102391313368,
+     "oos": -0.001110807575921202
+    },
+    "5": {
+     "all": -0.06924281000891212,
+     "oos": -0.0161778958191479
+    },
+    "10": {
+     "all": -0.10809727524835827,
+     "oos": -0.05384561642721456
+    }
+   }
+  },
+  "dline_playbook": {
+   "all": {
+    "trades": 2328,
+    "win_rate": 0.3582474226804124,
+    "gross_r": 30.027476087229463,
+    "fees_r": 192.69801087498362,
+    "slippage_r": 112.84496002348394,
+    "funding_r": -2.260839566522543,
+    "net_r": -273.25465524471554,
+    "expectancy_r": -0.1173774292288297,
+    "sd_r": 1.431109981553726,
+    "se_r": 0.02966070864220071,
+    "t_stat": -3.9573373193729853,
+    "max_dd_r": 274.4871804579618,
+    "losing_streak": 16,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 274,
+      "net_r": -56.91153753258336,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 444,
+      "net_r": -13.521532694756935,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 335,
+      "net_r": -53.69888379376738,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 606,
+      "net_r": -59.41054065479723,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 669,
+      "net_r": -89.71216056881043,
+      "share": null
+     }
+    }
+   },
+   "in_sample": {
+    "trades": 1359,
+    "win_rate": 0.34216335540838855,
+    "gross_r": -16.327511059308875,
+    "fees_r": 112.97822366881711,
+    "slippage_r": 66.11826874015499,
+    "funding_r": -2.0153606853891746,
+    "net_r": -193.4086427828918,
+    "expectancy_r": -0.14231688210661647,
+    "sd_r": 1.4468988685702526,
+    "se_r": 0.039248986675050675,
+    "t_stat": -3.6260014375627883,
+    "max_dd_r": 194.10417102701416,
+    "losing_streak": 16,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 179,
+      "net_r": -48.945467433740355,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 291,
+      "net_r": -23.81773959530269,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 100,
+      "net_r": -25.66507898094937,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 375,
+      "net_r": -40.223725417908895,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 414,
+      "net_r": -54.756631354990446,
+      "share": null
+     }
+    }
+   },
+   "oos": {
+    "trades": 969,
+    "win_rate": 0.38080495356037153,
+    "gross_r": 46.354987146538335,
+    "fees_r": 79.71978720616652,
+    "slippage_r": 46.72669128332895,
+    "funding_r": -0.2454788811333684,
+    "net_r": -79.84601246182376,
+    "expectancy_r": -0.08240042565719685,
+    "sd_r": 1.408667980099411,
+    "se_r": 0.045252935273119944,
+    "t_stat": -1.8208857648653427,
+    "max_dd_r": 94.56953329364268,
+    "losing_streak": 13,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 95,
+      "net_r": -7.966070098842999,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 153,
+      "net_r": 10.296206900545759,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 235,
+      "net_r": -28.033804812818005,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 231,
+      "net_r": -19.186815236888435,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 255,
+      "net_r": -34.95552921382011,
+      "share": null
+     }
+    }
+   },
+   "half1": {
+    "trades": 990,
+    "win_rate": 0.3373737373737374,
+    "gross_r": 17.965858878028744,
+    "fees_r": 82.60432446318946,
+    "slippage_r": 48.154934357171335,
+    "funding_r": -1.8706975347129553,
+    "net_r": -110.9227024076191,
+    "expectancy_r": -0.11204313374506979,
+    "sd_r": 1.508874074943969,
+    "se_r": 0.047955166078054154,
+    "t_stat": -2.336414257490068,
+    "max_dd_r": 112.62427626336125,
+    "losing_streak": 16,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 154,
+      "net_r": -40.69563328983842,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 230,
+      "net_r": -15.739646138226421,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 284,
+      "net_r": -20.65452511086289,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 322,
+      "net_r": -33.83289786869136,
+      "share": null
+     }
+    }
+   },
+   "half2": {
+    "trades": 1338,
+    "win_rate": 0.37369207772795215,
+    "gross_r": 12.061617209200717,
+    "fees_r": 110.09368641179417,
+    "slippage_r": 64.6900256663126,
+    "funding_r": -0.39014203180958773,
+    "net_r": -162.33195283709645,
+    "expectancy_r": -0.121324329474661,
+    "sd_r": 1.3712962114714362,
+    "se_r": 0.03748894505307879,
+    "t_stat": -3.2362695003255957,
+    "max_dd_r": 171.27158463723183,
+    "losing_streak": 13,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 120,
+      "net_r": -16.215904242744937,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 214,
+      "net_r": 2.2181134434694894,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 335,
+      "net_r": -53.69888379376738,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 322,
+      "net_r": -38.75601554393445,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 347,
+      "net_r": -55.87926270011916,
+      "share": null
+     }
+    }
+   },
+   "years": {
+    "2023-11..2024-10": {
+     "trades": 570,
+     "win_rate": 0.3280701754385965,
+     "gross_r": 12.660127304572452,
+     "fees_r": 48.11592731542476,
+     "slippage_r": 28.362381494710597,
+     "funding_r": -1.6172303662519865,
+     "net_r": -62.200951139310924,
+     "expectancy_r": -0.10912447568300161,
+     "sd_r": 1.5241489233781338,
+     "se_r": 0.06383957333755112,
+     "t_stat": -1.7093547149196473,
+     "max_dd_r": 76.11787065841759,
+     "losing_streak": 16,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 113,
+       "net_r": -36.91494489085425,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 123,
+       "net_r": -6.502440076003006,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 142,
+       "net_r": -11.67035102137587,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 192,
+       "net_r": -7.113215151077821,
+       "share": null
+      }
+     }
+    },
+    "2024-11..2025-10": {
+     "trades": 789,
+     "win_rate": 0.3523447401774398,
+     "gross_r": -28.987638363881327,
+     "fees_r": 64.86229635339234,
+     "slippage_r": 37.75588724544439,
+     "funding_r": -0.398130319137188,
+     "net_r": -131.20769164358086,
+     "expectancy_r": -0.1662961871274789,
+     "sd_r": 1.3889107032036685,
+     "se_r": 0.04944653039551165,
+     "t_stat": -3.3631517883522504,
+     "max_dd_r": 151.48378789592104,
+     "losing_streak": 13,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 66,
+       "net_r": -12.030522542886112,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 168,
+       "net_r": -17.3152995192997,
+       "share": null
+      },
+      "HYPEUSDT": {
+       "trades": 100,
+       "net_r": -25.66507898094937,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 233,
+       "net_r": -28.55337439653303,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 222,
+       "net_r": -47.643416203912665,
+       "share": null
+      }
+     }
+    },
+    "2025-11..2026-11": {
+     "trades": 969,
+     "win_rate": 0.38080495356037153,
+     "gross_r": 46.354987146538335,
+     "fees_r": 79.71978720616652,
+     "slippage_r": 46.72669128332895,
+     "funding_r": -0.2454788811333684,
+     "net_r": -79.84601246182376,
+     "expectancy_r": -0.08240042565719685,
+     "sd_r": 1.408667980099411,
+     "se_r": 0.045252935273119944,
+     "t_stat": -1.8208857648653427,
+     "max_dd_r": 94.56953329364268,
+     "losing_streak": 13,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 95,
+       "net_r": -7.966070098842999,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 153,
+       "net_r": 10.296206900545759,
+       "share": null
+      },
+      "HYPEUSDT": {
+       "trades": 235,
+       "net_r": -28.033804812818005,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 231,
+       "net_r": -19.186815236888435,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 255,
+       "net_r": -34.95552921382011,
+       "share": null
+      }
+     }
+    }
+   },
+   "gate_oos": {
+    "passed": false,
+    "trades": 969,
+    "net_r": -79.84601246182376,
+    "expectancy_r": -0.08240042565719687,
+    "max_drawdown_r": 94.56953329364268,
+    "top_symbol": "ETHUSDT",
+    "top_symbol_share": null,
+    "per_symbol_net_r": {
+     "BTCUSDT": -7.966070098842999,
+     "ETHUSDT": 10.296206900545759,
+     "HYPEUSDT": -28.033804812818005,
+     "TAOUSDT": -19.186815236888435,
+     "ZECUSDT": -34.95552921382011
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": false,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: -0.082R/trade < +0.15R",
+     "drawdown: 94.57R > 20.00R",
+     "concentration: total net profit is not positive"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "gate_all": {
+    "passed": false,
+    "trades": 2328,
+    "net_r": -273.25465524471554,
+    "expectancy_r": -0.1173774292288297,
+    "max_drawdown_r": 274.4871804579618,
+    "top_symbol": "ETHUSDT",
+    "top_symbol_share": null,
+    "per_symbol_net_r": {
+     "BTCUSDT": -56.91153753258336,
+     "ETHUSDT": -13.521532694756935,
+     "HYPEUSDT": -53.69888379376738,
+     "TAOUSDT": -59.41054065479723,
+     "ZECUSDT": -89.71216056881043
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": false,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: -0.117R/trade < +0.15R",
+     "drawdown: 274.49R > 20.00R",
+     "concentration: total net profit is not positive"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "slippage_sensitivity": {
+    "0": {
+     "all": -0.06890450825654278,
+     "oos": -0.034178866025278434
+    },
+    "2": {
+     "all": -0.08829367664545755,
+     "oos": -0.05346748987804581
+    },
+    "3": {
+     "all": -0.09798826083991494,
+     "oos": -0.06311180180442948
+    },
+    "5": {
+     "all": -0.1173774292288297,
+     "oos": -0.08240042565719685
+    },
+    "10": {
+     "all": -0.16585035020111663,
+     "oos": -0.13062198528911528
+    }
+   }
+  },
+  "dline_1h_15_be": {
+   "all": {
+    "trades": 344,
+    "win_rate": 0.42441860465116277,
+    "gross_r": 22.894307374901132,
+    "fees_r": 17.64980466183379,
+    "slippage_r": 13.1979301686729,
+    "funding_r": -0.6474381268983292,
+    "net_r": -7.305989328707227,
+    "expectancy_r": -0.021238341071823322,
+    "sd_r": 1.5949264886387406,
+    "se_r": 0.08599267316276886,
+    "t_stat": -0.2469784958495582,
+    "max_dd_r": 38.59666071822587,
+    "losing_streak": 9,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 25,
+      "net_r": -1.0676298539866733,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 55,
+      "net_r": 25.25739482975401,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 52,
+      "net_r": -13.04261846797562,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 100,
+      "net_r": -8.193575268404894,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 112,
+      "net_r": -10.259560568094054,
+      "share": null
+     }
+    }
+   },
+   "in_sample": {
+    "trades": 199,
+    "win_rate": 0.457286432160804,
+    "gross_r": 30.969866698989797,
+    "fees_r": 9.923249408185775,
+    "slippage_r": 7.357840501572119,
+    "funding_r": -0.6338000590718377,
+    "net_r": 14.322576848303742,
+    "expectancy_r": 0.07197274798142583,
+    "sd_r": 1.6325630859140654,
+    "se_r": 0.115729328759489,
+    "t_stat": 0.6219058621777807,
+    "max_dd_r": 21.378077961265035,
+    "losing_streak": 8,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 20,
+      "net_r": -0.3417931709450075,
+      "share": -0.02386394393725923
+     },
+     "ETHUSDT": {
+      "trades": 37,
+      "net_r": 17.93350650981464,
+      "share": 1.2521145251832635
+     },
+     "HYPEUSDT": {
+      "trades": 11,
+      "net_r": -3.6904832950323874,
+      "share": -0.2576689470142002
+     },
+     "TAOUSDT": {
+      "trades": 68,
+      "net_r": -0.8936305127744024,
+      "share": -0.06239313792756764
+     },
+     "ZECUSDT": {
+      "trades": 63,
+      "net_r": 1.314977317240893,
+      "share": 0.09181150369576331
+     }
+    }
+   },
+   "oos": {
+    "trades": 145,
+    "win_rate": 0.3793103448275862,
+    "gross_r": -8.075559324088664,
+    "fees_r": 7.726555253648016,
+    "slippage_r": 5.84008966710078,
+    "funding_r": -0.013638067826491624,
+    "net_r": -21.628566177010967,
+    "expectancy_r": -0.14916252535869634,
+    "sd_r": 1.5381635465551358,
+    "se_r": 0.12773752981720174,
+    "t_stat": -1.167726709387247,
+    "max_dd_r": 23.954730039937125,
+    "losing_streak": 9,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 5,
+      "net_r": -0.7258366830416658,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 18,
+      "net_r": 7.323888319939372,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 41,
+      "net_r": -9.352135172943234,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 32,
+      "net_r": -7.29994475563049,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 49,
+      "net_r": -11.57453788533495,
+      "share": null
+     }
+    }
+   },
+   "half1": {
+    "trades": 146,
+    "win_rate": 0.4726027397260274,
+    "gross_r": 36.67813953461236,
+    "fees_r": 7.176641620031836,
+    "slippage_r": 5.242117054543701,
+    "funding_r": -0.5377005484537041,
+    "net_r": 24.797081408490534,
+    "expectancy_r": 0.1698430233458255,
+    "sd_r": 1.7197786621639122,
+    "se_r": 0.1423298947899556,
+    "t_stat": 1.193305338955478,
+    "max_dd_r": 14.951234995586297,
+    "losing_streak": 8,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 17,
+      "net_r": 1.786859435052533,
+      "share": 0.0720592639761513
+     },
+     "ETHUSDT": {
+      "trades": 29,
+      "net_r": 20.805100611603297,
+      "share": 0.8390140867335951
+     },
+     "TAOUSDT": {
+      "trades": 55,
+      "net_r": 7.201873054003591,
+      "share": 0.2904322865810194
+     },
+     "ZECUSDT": {
+      "trades": 45,
+      "net_r": -4.9967516921688935,
+      "share": -0.20150563729076612
+     }
+    }
+   },
+   "half2": {
+    "trades": 198,
+    "win_rate": 0.3888888888888889,
+    "gross_r": -13.783832159711231,
+    "fees_r": 10.473163041801955,
+    "slippage_r": 7.955813114129199,
+    "funding_r": -0.10973757844462523,
+    "net_r": -32.10307073719776,
+    "expectancy_r": -0.1621367208949382,
+    "sd_r": 1.484951602098225,
+    "se_r": 0.10553091510691766,
+    "t_stat": -1.5363907413355686,
+    "max_dd_r": 34.4292346001239,
+    "losing_streak": 9,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 8,
+      "net_r": -2.8544892890392064,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 26,
+      "net_r": 4.452294218150716,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 52,
+      "net_r": -13.04261846797562,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 45,
+      "net_r": -15.39544832240848,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 67,
+      "net_r": -5.26280887592516,
+      "share": null
+     }
+    }
+   },
+   "years": {
+    "2023-11..2024-10": {
+     "trades": 77,
+     "win_rate": 0.4675324675324675,
+     "gross_r": 24.18753015159283,
+     "fees_r": 3.9304520944157555,
+     "slippage_r": 2.857086784860872,
+     "funding_r": -0.3058985004871559,
+     "net_r": 17.70588977280336,
+     "expectancy_r": 0.22994662042601757,
+     "sd_r": 1.786365948328455,
+     "se_r": 0.20357529323937854,
+     "t_stat": 1.1295409023708478,
+     "max_dd_r": 14.951234995586297,
+     "losing_streak": 8,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 10,
+       "net_r": -6.861165704587004,
+       "share": -0.3875075352115829
+      },
+      "ETHUSDT": {
+       "trades": 15,
+       "net_r": 12.053568139662197,
+       "share": 0.6807660216080609
+      },
+      "TAOUSDT": {
+       "trades": 29,
+       "net_r": 6.5307690921590975,
+       "share": 0.36884726923978167
+      },
+      "ZECUSDT": {
+       "trades": 23,
+       "net_r": 5.982718245569062,
+       "share": 0.33789424436373994
+      }
+     }
+    },
+    "2024-11..2025-10": {
+     "trades": 122,
+     "win_rate": 0.45081967213114754,
+     "gross_r": 6.782336547396968,
+     "fees_r": 5.99279731377002,
+     "slippage_r": 4.500753716711247,
+     "funding_r": -0.3279015585846818,
+     "net_r": -3.3833129244996174,
+     "expectancy_r": -0.027732073151636193,
+     "sd_r": 1.526795569276941,
+     "se_r": 0.13822957591889964,
+     "t_stat": -0.20062329618884756,
+     "max_dd_r": 21.378077961265035,
+     "losing_streak": 6,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 10,
+       "net_r": 6.519372533641994,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 22,
+       "net_r": 5.879938370152446,
+       "share": null
+      },
+      "HYPEUSDT": {
+       "trades": 11,
+       "net_r": -3.6904832950323874,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 39,
+       "net_r": -7.424399604933503,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 40,
+       "net_r": -4.667740928328168,
+       "share": null
+      }
+     }
+    },
+    "2025-11..2026-11": {
+     "trades": 145,
+     "win_rate": 0.3793103448275862,
+     "gross_r": -8.075559324088664,
+     "fees_r": 7.726555253648016,
+     "slippage_r": 5.84008966710078,
+     "funding_r": -0.013638067826491624,
+     "net_r": -21.628566177010967,
+     "expectancy_r": -0.14916252535869634,
+     "sd_r": 1.5381635465551358,
+     "se_r": 0.12773752981720174,
+     "t_stat": -1.167726709387247,
+     "max_dd_r": 23.954730039937125,
+     "losing_streak": 9,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 5,
+       "net_r": -0.7258366830416658,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 18,
+       "net_r": 7.323888319939372,
+       "share": null
+      },
+      "HYPEUSDT": {
+       "trades": 41,
+       "net_r": -9.352135172943234,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 32,
+       "net_r": -7.29994475563049,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 49,
+       "net_r": -11.57453788533495,
+       "share": null
+      }
+     }
+    }
+   },
+   "gate_oos": {
+    "passed": false,
+    "trades": 145,
+    "net_r": -21.628566177010967,
+    "expectancy_r": -0.1491625253586963,
+    "max_drawdown_r": 23.954730039937125,
+    "top_symbol": "ETHUSDT",
+    "top_symbol_share": null,
+    "per_symbol_net_r": {
+     "BTCUSDT": -0.7258366830416658,
+     "ETHUSDT": 7.323888319939372,
+     "HYPEUSDT": -9.352135172943234,
+     "TAOUSDT": -7.29994475563049,
+     "ZECUSDT": -11.57453788533495
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": false,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: -0.149R/trade < +0.15R",
+     "drawdown: 23.95R > 20.00R",
+     "concentration: total net profit is not positive"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "gate_all": {
+    "passed": false,
+    "trades": 344,
+    "net_r": -7.305989328707227,
+    "expectancy_r": -0.021238341071823333,
+    "max_drawdown_r": 38.59666071822587,
+    "top_symbol": "ETHUSDT",
+    "top_symbol_share": null,
+    "per_symbol_net_r": {
+     "BTCUSDT": -1.0676298539866733,
+     "ETHUSDT": 25.25739482975401,
+     "HYPEUSDT": -13.04261846797562,
+     "TAOUSDT": -8.193575268404894,
+     "ZECUSDT": -10.259560568094054
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": false,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: -0.021R/trade < +0.15R",
+     "drawdown: 38.60R > 20.00R",
+     "concentration: total net profit is not positive"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "slippage_sensitivity": {
+    "0": {
+     "all": 0.017127734999900203,
+     "oos": -0.10888604489593236
+    },
+    "2": {
+     "all": 0.0017813045712108011,
+     "oos": -0.12499663708103792
+    },
+    "3": {
+     "all": -0.005891910643133932,
+     "oos": -0.1330519331735907
+    },
+    "5": {
+     "all": -0.021238341071823322,
+     "oos": -0.14916252535869634
+    },
+    "10": {
+     "all": -0.05960441714354688,
+     "oos": -0.18943900582146037
+    }
+   }
+  },
+  "dline_live": {
+   "all": {
+    "trades": 330,
+    "win_rate": 0.2878787878787879,
+    "gross_r": 53.58089729193158,
+    "fees_r": 16.865732209329643,
+    "slippage_r": 12.214017375402422,
+    "funding_r": -0.6911390310140942,
+    "net_r": 25.192286738213607,
+    "expectancy_r": 0.07634026284307152,
+    "sd_r": 1.8459804988731876,
+    "se_r": 0.1016178820194631,
+    "t_stat": 0.7512483169886369,
+    "max_dd_r": 22.87635639407956,
+    "losing_streak": 12,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 25,
+      "net_r": 0.3438047083393112,
+      "share": 0.013647221147963582
+     },
+     "ETHUSDT": {
+      "trades": 53,
+      "net_r": 25.121652374896907,
+      "share": 0.9971961908797443
+     },
+     "HYPEUSDT": {
+      "trades": 52,
+      "net_r": -20.51863532006591,
+      "share": -0.8144808581009703
+     },
+     "TAOUSDT": {
+      "trades": 93,
+      "net_r": 10.109301013708702,
+      "share": 0.40128556485402866
+     },
+     "ZECUSDT": {
+      "trades": 107,
+      "net_r": 10.136163961334617,
+      "share": 0.4023518812192345
+     }
+    }
+   },
+   "in_sample": {
+    "trades": 189,
+    "win_rate": 0.328042328042328,
+    "gross_r": 51.844276563393024,
+    "fees_r": 9.336997289765268,
+    "slippage_r": 6.654924374696115,
+    "funding_r": -0.7133348435859086,
+    "net_r": 36.56568974251755,
+    "expectancy_r": 0.1934692578969182,
+    "sd_r": 1.8604782606750636,
+    "se_r": 0.13532988029148035,
+    "t_stat": 1.429612273950249,
+    "max_dd_r": 11.974686186790004,
+    "losing_streak": 12,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 20,
+      "net_r": -1.2223388750694846,
+      "share": -0.033428574263927625
+     },
+     "ETHUSDT": {
+      "trades": 35,
+      "net_r": 16.81067210041705,
+      "share": 0.45973895799017506
+     },
+     "HYPEUSDT": {
+      "trades": 11,
+      "net_r": -5.721885578668004,
+      "share": -0.1564823641768955
+     },
+     "TAOUSDT": {
+      "trades": 62,
+      "net_r": 14.646275076009532,
+      "share": 0.4005469383770234
+     },
+     "ZECUSDT": {
+      "trades": 61,
+      "net_r": 12.05296701982846,
+      "share": 0.32962504207362486
+     }
+    }
+   },
+   "oos": {
+    "trades": 141,
+    "win_rate": 0.23404255319148937,
+    "gross_r": 1.7366207285385564,
+    "fees_r": 7.528734919564375,
+    "slippage_r": 5.559093000706308,
+    "funding_r": 0.022195812571814393,
+    "net_r": -11.373403004303938,
+    "expectancy_r": -0.08066243265463784,
+    "sd_r": 1.8211201417989122,
+    "se_r": 0.15336598259088854,
+    "t_stat": -0.5259473534610927,
+    "max_dd_r": 17.903902293421,
+    "losing_streak": 10,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 5,
+      "net_r": 1.566143583408796,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 18,
+      "net_r": 8.310980274479853,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 41,
+      "net_r": -14.796749741397916,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 31,
+      "net_r": -4.536974062300828,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 46,
+      "net_r": -1.9168030584938465,
+      "share": null
+     }
+    }
+   },
+   "half1": {
+    "trades": 138,
+    "win_rate": 0.34782608695652173,
+    "gross_r": 50.185618001877764,
+    "fees_r": 6.721001650256825,
+    "slippage_r": 4.741352363486125,
+    "funding_r": -0.621991862391512,
+    "net_r": 39.34525585052633,
+    "expectancy_r": 0.2851105496414951,
+    "sd_r": 1.9371549926893468,
+    "se_r": 0.16490158386187223,
+    "t_stat": 1.728973991422147,
+    "max_dd_r": 11.974686186790004,
+    "losing_streak": 12,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 17,
+      "net_r": 1.7426087053234043,
+      "share": 0.04429018613943244
+     },
+     "ETHUSDT": {
+      "trades": 27,
+      "net_r": 20.26082465661116,
+      "share": 0.5149496227342522
+     },
+     "TAOUSDT": {
+      "trades": 50,
+      "net_r": 16.617541067222653,
+      "share": 0.4223518365302575
+     },
+     "ZECUSDT": {
+      "trades": 44,
+      "net_r": 0.7242814213691156,
+      "share": 0.018408354596058035
+     }
+    }
+   },
+   "half2": {
+    "trades": 192,
+    "win_rate": 0.24479166666666666,
+    "gross_r": 3.3952792900538116,
+    "fees_r": 10.144730559072817,
+    "slippage_r": 7.472665011916298,
+    "funding_r": -0.06914716862258216,
+    "net_r": -14.15296911231272,
+    "expectancy_r": -0.07371338079329542,
+    "sd_r": 1.7674708096076577,
+    "se_r": 0.1275562184639734,
+    "t_stat": -0.5778893548346671,
+    "max_dd_r": 22.876356394079586,
+    "losing_streak": 11,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 8,
+      "net_r": -1.3988039969840926,
+      "share": null
+     },
+     "ETHUSDT": {
+      "trades": 26,
+      "net_r": 4.860827718285743,
+      "share": null
+     },
+     "HYPEUSDT": {
+      "trades": 52,
+      "net_r": -20.51863532006591,
+      "share": null
+     },
+     "TAOUSDT": {
+      "trades": 43,
+      "net_r": -6.5082400535139495,
+      "share": null
+     },
+     "ZECUSDT": {
+      "trades": 63,
+      "net_r": 9.4118825399655,
+      "share": null
+     }
+    }
+   },
+   "years": {
+    "2023-11..2024-10": {
+     "trades": 73,
+     "win_rate": 0.3287671232876712,
+     "gross_r": 23.94890736795734,
+     "fees_r": 3.759933496675305,
+     "slippage_r": 2.6839936262713984,
+     "funding_r": -0.4538288771044166,
+     "net_r": 17.95880912211505,
+     "expectancy_r": 0.24601108386458972,
+     "sd_r": 1.9403069170957132,
+     "se_r": 0.2270957474894697,
+     "t_stat": 1.0832923407163189,
+     "max_dd_r": 11.974686186790004,
+     "losing_streak": 7,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 10,
+       "net_r": -7.599060224922602,
+       "share": -0.42313831464274976
+      },
+      "ETHUSDT": {
+       "trades": 13,
+       "net_r": 13.568497143165395,
+       "share": 0.7555343481242704
+      },
+      "TAOUSDT": {
+       "trades": 28,
+       "net_r": 6.793720709196553,
+       "share": 0.3782946109066079
+      },
+      "ZECUSDT": {
+       "trades": 22,
+       "net_r": 5.195651494675706,
+       "share": 0.2893093556118716
+      }
+     }
+    },
+    "2024-11..2025-10": {
+     "trades": 116,
+     "win_rate": 0.3275862068965517,
+     "gross_r": 27.895369195435684,
+     "fees_r": 5.5770637930899625,
+     "slippage_r": 3.970930748424717,
+     "funding_r": -0.259505966481492,
+     "net_r": 18.606880620402496,
+     "expectancy_r": 0.16040414327933183,
+     "sd_r": 1.816221644830528,
+     "se_r": 0.16863194627064315,
+     "t_stat": 0.9512085155080506,
+     "max_dd_r": 11.966007040056494,
+     "losing_streak": 12,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 10,
+       "net_r": 6.376721349853117,
+       "share": 0.3427077047434283
+      },
+      "ETHUSDT": {
+       "trades": 22,
+       "net_r": 3.2421749572516543,
+       "share": 0.17424602346814655
+      },
+      "HYPEUSDT": {
+       "trades": 11,
+       "net_r": -5.721885578668004,
+       "share": -0.30751449936180814
+      },
+      "TAOUSDT": {
+       "trades": 34,
+       "net_r": 7.852554366812976,
+       "share": 0.42202422464099804
+      },
+      "ZECUSDT": {
+       "trades": 39,
+       "net_r": 6.857315525152753,
+       "share": 0.3685365465092353
+      }
+     }
+    },
+    "2025-11..2026-11": {
+     "trades": 141,
+     "win_rate": 0.23404255319148937,
+     "gross_r": 1.7366207285385564,
+     "fees_r": 7.528734919564375,
+     "slippage_r": 5.559093000706308,
+     "funding_r": 0.022195812571814393,
+     "net_r": -11.373403004303938,
+     "expectancy_r": -0.08066243265463784,
+     "sd_r": 1.8211201417989122,
+     "se_r": 0.15336598259088854,
+     "t_stat": -0.5259473534610927,
+     "max_dd_r": 17.903902293421,
+     "losing_streak": 10,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 5,
+       "net_r": 1.566143583408796,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 18,
+       "net_r": 8.310980274479853,
+       "share": null
+      },
+      "HYPEUSDT": {
+       "trades": 41,
+       "net_r": -14.796749741397916,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 31,
+       "net_r": -4.536974062300828,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 46,
+       "net_r": -1.9168030584938465,
+       "share": null
+      }
+     }
+    }
+   },
+   "gate_oos": {
+    "passed": false,
+    "trades": 141,
+    "net_r": -11.373403004303938,
+    "expectancy_r": -0.08066243265463786,
+    "max_drawdown_r": 17.903902293421,
+    "top_symbol": "ETHUSDT",
+    "top_symbol_share": null,
+    "per_symbol_net_r": {
+     "BTCUSDT": 1.566143583408796,
+     "ETHUSDT": 8.310980274479853,
+     "HYPEUSDT": -14.796749741397916,
+     "TAOUSDT": -4.536974062300828,
+     "ZECUSDT": -1.9168030584938465
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": true,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: -0.081R/trade < +0.15R",
+     "concentration: total net profit is not positive"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "gate_all": {
+    "passed": false,
+    "trades": 330,
+    "net_r": 25.192286738213607,
+    "expectancy_r": 0.07634026284307154,
+    "max_drawdown_r": 22.87635639407956,
+    "top_symbol": "ETHUSDT",
+    "top_symbol_share": 0.9971961908797443,
+    "per_symbol_net_r": {
+     "BTCUSDT": 0.3438047083393112,
+     "ETHUSDT": 25.121652374896907,
+     "HYPEUSDT": -20.51863532006591,
+     "TAOUSDT": 10.109301013708702,
+     "ZECUSDT": 10.136163961334617
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": false,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: +0.076R/trade < +0.15R",
+     "drawdown: 22.88R > 20.00R",
+     "concentration: ETHUSDT is 99.7% of total net profit > 50%"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "slippage_sensitivity": {
+    "0": {
+     "all": 0.11335243670792737,
+     "oos": -0.04123624116026692
+    },
+    "2": {
+     "all": 0.09854756716198501,
+     "oos": -0.05700671775801528
+    },
+    "3": {
+     "all": 0.09114513238901385,
+     "oos": -0.0648919560568895
+    },
+    "5": {
+     "all": 0.07634026284307152,
+     "oos": -0.08066243265463784
+    },
+    "10": {
+     "all": 0.03932808897821573,
+     "oos": -0.12008862414900877
+    }
+   }
+  },
+  "nested_v1_swings": {
+   "all": {
+    "trades": 275,
+    "win_rate": 0.4581818181818182,
+    "gross_r": 58.23125992844824,
+    "fees_r": 13.90300061687162,
+    "slippage_r": 9.356482166837662,
+    "funding_r": -0.16152638352974827,
+    "net_r": 35.133303528268705,
+    "expectancy_r": 0.12775746737552254,
+    "sd_r": 1.3152711696707808,
+    "se_r": 0.079313835770361,
+    "t_stat": 1.6107841227780408,
+    "max_dd_r": 15.728468681662532,
+    "losing_streak": 9,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 43,
+      "net_r": 1.1308517647071241,
+      "share": 0.03218745893898723
+     },
+     "ETHUSDT": {
+      "trades": 53,
+      "net_r": -2.6296958687573744,
+      "share": -0.07484909202009676
+     },
+     "HYPEUSDT": {
+      "trades": 37,
+      "net_r": 5.348525260784719,
+      "share": 0.15223519349614326
+     },
+     "TAOUSDT": {
+      "trades": 73,
+      "net_r": 20.90724811904619,
+      "share": 0.5950834683742151
+     },
+     "ZECUSDT": {
+      "trades": 69,
+      "net_r": 10.376374252488048,
+      "share": 0.2953429712107512
+     }
+    }
+   },
+   "in_sample": {
+    "trades": 148,
+    "win_rate": 0.41216216216216217,
+    "gross_r": 20.9761542971329,
+    "fees_r": 7.931391527980512,
+    "slippage_r": 5.446151722644059,
+    "funding_r": 0.16226697067134754,
+    "net_r": 7.436344075836981,
+    "expectancy_r": 0.05024556807997962,
+    "sd_r": 1.3588071567516338,
+    "se_r": 0.11169326025662024,
+    "t_stat": 0.44985317793157964,
+    "max_dd_r": 15.728468681662532,
+    "losing_streak": 9,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 28,
+      "net_r": -0.4198418364981802,
+      "share": -0.05645809718008857
+     },
+     "ETHUSDT": {
+      "trades": 37,
+      "net_r": -3.2545853525244284,
+      "share": -0.4376593282039758
+     },
+     "HYPEUSDT": {
+      "trades": 7,
+      "net_r": 2.192829884833616,
+      "share": 0.29488010001565274
+     },
+     "TAOUSDT": {
+      "trades": 42,
+      "net_r": 13.87278266716358,
+      "share": 1.8655380285913088
+     },
+     "ZECUSDT": {
+      "trades": 34,
+      "net_r": -4.954841287137605,
+      "share": -0.6663007032228971
+     }
+    }
+   },
+   "oos": {
+    "trades": 127,
+    "win_rate": 0.5118110236220472,
+    "gross_r": 37.25510563131534,
+    "fees_r": 5.971609088891107,
+    "slippage_r": 3.910330444193602,
+    "funding_r": -0.3237933542010958,
+    "net_r": 27.696959452431724,
+    "expectancy_r": 0.21808629490103726,
+    "sd_r": 1.2619686969357824,
+    "se_r": 0.11198161379053374,
+    "t_stat": 1.9475187713313074,
+    "max_dd_r": 8.367427034862235,
+    "losing_streak": 7,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 15,
+      "net_r": 1.5506936012053043,
+      "share": 0.05598786407831338
+     },
+     "ETHUSDT": {
+      "trades": 16,
+      "net_r": 0.624889483767054,
+      "share": 0.022561663667099396
+     },
+     "HYPEUSDT": {
+      "trades": 30,
+      "net_r": 3.155695375951104,
+      "share": 0.1139365272701095
+     },
+     "TAOUSDT": {
+      "trades": 31,
+      "net_r": 7.034465451882609,
+      "share": 0.2539796999726264
+     },
+     "ZECUSDT": {
+      "trades": 35,
+      "net_r": 15.331215539625653,
+      "share": 0.5535342450118513
+     }
+    }
+   },
+   "half1": {
+    "trades": 105,
+    "win_rate": 0.42857142857142855,
+    "gross_r": 20.836360402613554,
+    "fees_r": 5.7088662314817675,
+    "slippage_r": 3.876345727937041,
+    "funding_r": 0.054048459402062196,
+    "net_r": 11.197099983792684,
+    "expectancy_r": 0.10663904746469223,
+    "sd_r": 1.3978247034769193,
+    "se_r": 0.13641372300923874,
+    "t_stat": 0.7817325494259109,
+    "max_dd_r": 12.05888508461208,
+    "losing_streak": 6,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 23,
+      "net_r": 4.977328182223952,
+      "share": 0.44451940140111446
+     },
+     "ETHUSDT": {
+      "trades": 26,
+      "net_r": -3.355550806211562,
+      "share": -0.2996803467923459
+     },
+     "TAOUSDT": {
+      "trades": 30,
+      "net_r": 12.375325934378692,
+      "share": 1.1052259917560296
+     },
+     "ZECUSDT": {
+      "trades": 26,
+      "net_r": -2.8000033265983992,
+      "share": -0.25006504636479826
+     }
+    }
+   },
+   "half2": {
+    "trades": 170,
+    "win_rate": 0.4764705882352941,
+    "gross_r": 37.39489952583468,
+    "fees_r": 8.194134385389852,
+    "slippage_r": 5.48013643890062,
+    "funding_r": -0.21557484293181048,
+    "net_r": 23.936203544476022,
+    "expectancy_r": 0.14080119732044719,
+    "sd_r": 1.26565997085615,
+    "se_r": 0.09707168854322502,
+    "t_stat": 1.450486742669052,
+    "max_dd_r": 11.052347872678949,
+    "losing_streak": 9,
+    "coins": {
+     "BTCUSDT": {
+      "trades": 20,
+      "net_r": -3.8464764175168282,
+      "share": -0.16069701322390847
+     },
+     "ETHUSDT": {
+      "trades": 27,
+      "net_r": 0.7258549374541867,
+      "share": 0.030324564048157043
+     },
+     "HYPEUSDT": {
+      "trades": 37,
+      "net_r": 5.348525260784719,
+      "share": 0.22344918862536356
+     },
+     "TAOUSDT": {
+      "trades": 43,
+      "net_r": 8.531922184667497,
+      "share": 0.3564442526908778
+     },
+     "ZECUSDT": {
+      "trades": 43,
+      "net_r": 13.176377579086447,
+      "share": 0.55047900785951
+     }
+    }
+   },
+   "years": {
+    "2023-11..2024-10": {
+     "trades": 66,
+     "win_rate": 0.4393939393939394,
+     "gross_r": 15.309645570916109,
+     "fees_r": 3.949552615184511,
+     "slippage_r": 2.6725129160650076,
+     "funding_r": -0.0025098627687438657,
+     "net_r": 8.690089902435334,
+     "expectancy_r": 0.1316680288247778,
+     "sd_r": 1.4458713928606048,
+     "se_r": 0.1779744655115764,
+     "t_stat": 0.7398141550604259,
+     "max_dd_r": 12.05888508461208,
+     "losing_streak": 6,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 16,
+       "net_r": 2.736655906438471,
+       "share": 0.31491686934925067
+      },
+      "ETHUSDT": {
+       "trades": 19,
+       "net_r": -4.153698585332641,
+       "share": -0.47798108327608874
+      },
+      "TAOUSDT": {
+       "trades": 16,
+       "net_r": 10.343649289332696,
+       "share": 1.1902810448985073
+      },
+      "ZECUSDT": {
+       "trades": 15,
+       "net_r": -0.2365167080031917,
+       "share": -0.02721683097166919
+      }
+     }
+    },
+    "2024-11..2025-10": {
+     "trades": 82,
+     "win_rate": 0.3902439024390244,
+     "gross_r": 5.666508726216791,
+     "fees_r": 3.981838912796001,
+     "slippage_r": 2.773638806579051,
+     "funding_r": 0.1647768334400914,
+     "net_r": -1.253745826598353,
+     "expectancy_r": -0.015289583251199418,
+     "sd_r": 1.2897476271781758,
+     "se_r": 0.14242879872069816,
+     "t_stat": -0.10734895883789752,
+     "max_dd_r": 15.728468681662529,
+     "losing_streak": 9,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 12,
+       "net_r": -3.1564977429366508,
+       "share": null
+      },
+      "ETHUSDT": {
+       "trades": 18,
+       "net_r": 0.8991132328082128,
+       "share": null
+      },
+      "HYPEUSDT": {
+       "trades": 7,
+       "net_r": 2.192829884833616,
+       "share": null
+      },
+      "TAOUSDT": {
+       "trades": 26,
+       "net_r": 3.5291333778308838,
+       "share": null
+      },
+      "ZECUSDT": {
+       "trades": 19,
+       "net_r": -4.718324579134413,
+       "share": null
+      }
+     }
+    },
+    "2025-11..2026-11": {
+     "trades": 127,
+     "win_rate": 0.5118110236220472,
+     "gross_r": 37.25510563131534,
+     "fees_r": 5.971609088891107,
+     "slippage_r": 3.910330444193602,
+     "funding_r": -0.3237933542010958,
+     "net_r": 27.696959452431724,
+     "expectancy_r": 0.21808629490103726,
+     "sd_r": 1.2619686969357824,
+     "se_r": 0.11198161379053374,
+     "t_stat": 1.9475187713313074,
+     "max_dd_r": 8.367427034862235,
+     "losing_streak": 7,
+     "coins": {
+      "BTCUSDT": {
+       "trades": 15,
+       "net_r": 1.5506936012053043,
+       "share": 0.05598786407831338
+      },
+      "ETHUSDT": {
+       "trades": 16,
+       "net_r": 0.624889483767054,
+       "share": 0.022561663667099396
+      },
+      "HYPEUSDT": {
+       "trades": 30,
+       "net_r": 3.155695375951104,
+       "share": 0.1139365272701095
+      },
+      "TAOUSDT": {
+       "trades": 31,
+       "net_r": 7.034465451882609,
+       "share": 0.2539796999726264
+      },
+      "ZECUSDT": {
+       "trades": 35,
+       "net_r": 15.331215539625653,
+       "share": 0.5535342450118513
+      }
+     }
+    }
+   },
+   "gate_oos": {
+    "passed": false,
+    "trades": 127,
+    "net_r": 27.696959452431724,
+    "expectancy_r": 0.2180862949010372,
+    "max_drawdown_r": 8.367427034862235,
+    "top_symbol": "ZECUSDT",
+    "top_symbol_share": 0.5535342450118513,
+    "per_symbol_net_r": {
+     "BTCUSDT": 1.5506936012053043,
+     "ETHUSDT": 0.624889483767054,
+     "HYPEUSDT": 3.155695375951104,
+     "TAOUSDT": 7.034465451882609,
+     "ZECUSDT": 15.331215539625653
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": true,
+     "max_drawdown": true,
+     "concentration": false
+    },
+    "failures": [
+     "concentration: ZECUSDT is 55.4% of total net profit > 50%"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "gate_all": {
+    "passed": false,
+    "trades": 275,
+    "net_r": 35.133303528268705,
+    "expectancy_r": 0.12775746737552257,
+    "max_drawdown_r": 15.728468681662532,
+    "top_symbol": "TAOUSDT",
+    "top_symbol_share": 0.5950834683742151,
+    "per_symbol_net_r": {
+     "BTCUSDT": 1.1308517647071241,
+     "ETHUSDT": -2.6296958687573744,
+     "HYPEUSDT": 5.348525260784719,
+     "TAOUSDT": 20.90724811904619,
+     "ZECUSDT": 10.376374252488048
+    },
+    "checks": {
+     "min_trades": true,
+     "expectancy": false,
+     "max_drawdown": true,
+     "concentration": false
+    },
+    "failures": [
+     "expectancy: +0.128R/trade < +0.15R",
+     "concentration: TAOUSDT is 59.5% of total net profit > 50%"
+    ],
+    "criteria": {
+     "min_trades": 50,
+     "min_expectancy_r": 0.15,
+     "max_drawdown_r": 20.0,
+     "max_symbol_profit_share": 0.5
+    }
+   },
+   "slippage_sensitivity": {
+    "0": {
+     "all": 0.1617810388912959,
+     "oos": 0.2488762983986246
+    },
+    "2": {
+     "all": 0.14817161028498657,
+     "oos": 0.2365602969995897
+    },
+    "3": {
+     "all": 0.14136689598183189,
+     "oos": 0.23040229630007217
+    },
+    "5": {
+     "all": 0.12775746737552254,
+     "oos": 0.21808629490103726
+    },
+    "10": {
+     "all": 0.09373389585974926,
+     "oos": 0.18729629140344978
+    }
+   }
+  }
+ },
+ "bootstrap": {
+  "nested": {
+   "50|observed": {
+    "kept": 1.0,
+    "p50": 9.639359847044178,
+    "p90": 17.142226301027424,
+    "p95": 19.867074909838394,
+    "p99": 24.78457896643141,
+    "share_over": {
+     "10": 0.4707,
+     "12": 0.32,
+     "15": 0.1631,
+     "18": 0.0826,
+     "20": 0.0486,
+     "25": 0.0094,
+     "30": 0.0009
+    }
+   },
+   "50|edge015": {
+    "kept": 1.0,
+    "p50": 7.79165528579081,
+    "p90": 13.769017733626562,
+    "p95": 16.108616476096056,
+    "p99": 20.66465773104209,
+    "share_over": {
+     "10": 0.2923,
+     "12": 0.1677,
+     "15": 0.068,
+     "18": 0.0275,
+     "20": 0.0135,
+     "25": 0.0011,
+     "30": 0.0002
+    }
+   },
+   "50|edge015_passing": {
+    "kept": 0.4922,
+    "p50": 6.025085916060695,
+    "p90": 9.260026543442041,
+    "p95": 10.445904643037402,
+    "p99": 12.60593375252897,
+    "share_over": {
+     "10": 0.06359203575782202,
+     "12": 0.016253555465258026,
+     "15": 0.000609508329947176,
+     "18": 0.0,
+     "20": 0.0,
+     "25": 0.0,
+     "30": 0.0
+    }
+   },
+   "50|edge015_iid": {
+    "kept": 1.0,
+    "p50": 6.760223498789486,
+    "p90": 11.775550208012385,
+    "p95": 13.583826419819164,
+    "p99": 17.759002014036785,
+    "share_over": {
+     "10": 0.1864,
+     "12": 0.0912,
+     "15": 0.0301,
+     "18": 0.0089,
+     "20": 0.0035,
+     "25": 0.0005,
+     "30": 0.0
+    }
+   },
+   "50|zero_passing": {
+    "kept": 0.2362,
+    "p50": 6.65872488797968,
+    "p90": 10.208566691321854,
+    "p95": 11.42392918449979,
+    "p99": 13.691244266701398,
+    "share_over": {
+     "10": 0.1143099068585944,
+     "12": 0.03598645215918713,
+     "15": 0.0029635901778154107,
+     "18": 0.0,
+     "20": 0.0,
+     "25": 0.0,
+     "30": 0.0
+    }
+   },
+   "100|observed": {
+    "kept": 1.0,
+    "p50": 13.781728633367056,
+    "p90": 24.266284993833537,
+    "p95": 28.178685129591862,
+    "p99": 35.44418361479216,
+    "share_over": {
+     "10": 0.7726,
+     "12": 0.6259,
+     "15": 0.4269,
+     "18": 0.283,
+     "20": 0.2073,
+     "25": 0.0879,
+     "30": 0.0342
+    }
+   },
+   "100|edge015": {
+    "kept": 1.0,
+    "p50": 10.641037805165666,
+    "p90": 18.3454484237867,
+    "p95": 21.296066290045115,
+    "p99": 27.476901988493175,
+    "share_over": {
+     "10": 0.56,
+     "12": 0.3859,
+     "15": 0.2098,
+     "18": 0.1102,
+     "20": 0.0693,
+     "25": 0.0218,
+     "30": 0.0048
+    }
+   },
+   "100|edge015_passing": {
+    "kept": 0.4962,
+    "p50": 8.594689094245581,
+    "p90": 12.899005501695422,
+    "p95": 14.474712658661304,
+    "p99": 18.182430064072157,
+    "share_over": {
+     "10": 0.3069326884320838,
+     "12": 0.14349052801289802,
+     "15": 0.0380894800483676,
+     "18": 0.01189036678758565,
+     "20": 0.0026199113260781943,
+     "25": 0.00020153164046755341,
+     "30": 0.0
+    }
+   },
+   "100|edge015_iid": {
+    "kept": 1.0,
+    "p50": 9.033430311025468,
+    "p90": 15.1348208065385,
+    "p95": 17.637803341340366,
+    "p99": 22.993439253716016,
+    "share_over": {
+     "10": 0.4016,
+     "12": 0.2401,
+     "15": 0.1062,
+     "18": 0.0443,
+     "20": 0.0267,
+     "25": 0.0052,
+     "30": 0.0007
+    }
+   },
+   "100|zero_passing": {
+    "kept": 0.155,
+    "p50": 9.607081117362407,
+    "p90": 14.152751360437058,
+    "p95": 15.67709780824988,
+    "p99": 18.78067332206295,
+    "share_over": {
+     "10": 0.4561290322580645,
+     "12": 0.23290322580645162,
+     "15": 0.06774193548387097,
+     "18": 0.012903225806451613,
+     "20": 0.005161290322580645,
+     "25": 0.0,
+     "30": 0.0
+    }
+   },
+   "150|observed": {
+    "kept": 1.0,
+    "p50": 16.856839026816274,
+    "p90": 29.278263343957843,
+    "p95": 34.0207923382928,
+    "p99": 43.62029299858511,
+    "share_over": {
+     "10": 0.9051,
+     "12": 0.7927,
+     "15": 0.6049,
+     "18": 0.4398,
+     "20": 0.3463,
+     "25": 0.1815,
+     "30": 0.0907
+    }
+   },
+   "150|edge015": {
+    "kept": 1.0,
+    "p50": 12.536302586136962,
+    "p90": 21.16003512021898,
+    "p95": 24.635948629476367,
+    "p99": 32.56362216930572,
+    "share_over": {
+     "10": 0.7282,
+     "12": 0.5425,
+     "15": 0.3258,
+     "18": 0.1828,
+     "20": 0.1245,
+     "25": 0.0474,
+     "30": 0.0157
+    }
+   },
+   "150|edge015_passing": {
+    "kept": 0.4963,
+    "p50": 10.234516014354885,
+    "p90": 15.25062441393729,
+    "p95": 16.932216229463087,
+    "p99": 21.025321023070997,
+    "share_over": {
+     "10": 0.5345557122708039,
+     "12": 0.2982067298005239,
+     "15": 0.10880515817046141,
+     "18": 0.03344751158573443,
+     "20": 0.015313318557324198,
+     "25": 0.001611928269192021,
+     "30": 0.0
+    }
+   },
+   "150|edge015_iid": {
+    "kept": 1.0,
+    "p50": 10.600693381517356,
+    "p90": 17.51624563853729,
+    "p95": 20.245133757844766,
+    "p99": 25.91575198113857,
+    "share_over": {
+     "10": 0.565,
+     "12": 0.3727,
+     "15": 0.1854,
+     "18": 0.0893,
+     "20": 0.054,
+     "25": 0.0137,
+     "30": 0.0036
+    }
+   },
+   "150|zero_passing": {
+    "kept": 0.1091,
+    "p50": 11.47214535285908,
+    "p90": 16.830311888572695,
+    "p95": 18.759370273266864,
+    "p99": 22.072176555034005,
+    "share_over": {
+     "10": 0.7021081576535289,
+     "12": 0.43538038496791936,
+     "15": 0.18056828597616864,
+     "18": 0.06232813932172319,
+     "20": 0.031164069660861594,
+     "25": 0.002749770852428964,
+     "30": 0.0009165902841429881
+    }
+   },
+   "200|observed": {
+    "kept": 1.0,
+    "p50": 19.345073522048924,
+    "p90": 33.32425992578815,
+    "p95": 38.82365566495453,
+    "p99": 49.27853192586833,
+    "share_over": {
+     "10": 0.9589,
+     "12": 0.8874,
+     "15": 0.7305,
+     "18": 0.5687,
+     "20": 0.4683,
+     "25": 0.2774,
+     "30": 0.1551
+    }
+   },
+   "200|edge015": {
+    "kept": 1.0,
+    "p50": 14.02038196136884,
+    "p90": 23.380852842523684,
+    "p95": 26.937648859548585,
+    "p99": 35.57933703314763,
+    "share_over": {
+     "10": 0.834,
+     "12": 0.665,
+     "15": 0.4337,
+     "18": 0.2576,
+     "20": 0.1799,
+     "25": 0.0746,
+     "30": 0.0275
+    }
+   },
+   "200|edge015_passing": {
+    "kept": 0.4977,
+    "p50": 11.650576026102291,
+    "p90": 17.213095486323002,
+    "p95": 19.008641762332516,
+    "p99": 23.11323128873506,
+    "share_over": {
+     "10": 0.7040385774562989,
+     "12": 0.459915611814346,
+     "15": 0.20052240305404861,
+     "18": 0.07876230661040788,
+     "20": 0.037773759292746636,
+     "25": 0.005625879043600563,
+     "30": 0.00020092425155716296
+    }
+   },
+   "200|edge015_iid": {
+    "kept": 1.0,
+    "p50": 11.747607121236955,
+    "p90": 19.084985472311104,
+    "p95": 22.129062900272004,
+    "p99": 28.698044154643103,
+    "share_over": {
+     "10": 0.6789,
+     "12": 0.4787,
+     "15": 0.2514,
+     "18": 0.1274,
+     "20": 0.0813,
+     "25": 0.0232,
+     "30": 0.0066
+    }
+   },
+   "200|zero_passing": {
+    "kept": 0.0737,
+    "p50": 12.99564209139849,
+    "p90": 18.469083851368378,
+    "p95": 21.05562903062472,
+    "p99": 25.16839871775139,
+    "share_over": {
+     "10": 0.8317503392130258,
+     "12": 0.6051560379918589,
+     "15": 0.3120759837177748,
+     "18": 0.12211668928086838,
+     "20": 0.06512890094979647,
+     "25": 0.012211668928086838,
+     "30": 0.0
+    }
+   }
+  },
+  "dline": {
+   "50|observed": {
+    "kept": 1.0,
+    "p50": 14.006932853928024,
+    "p90": 23.71136804383213,
+    "p95": 26.819353932165527,
+    "p99": 31.696498744121975,
+    "share_over": {
+     "10": 0.7607,
+     "12": 0.6269,
+     "15": 0.4409,
+     "18": 0.2876,
+     "20": 0.2066,
+     "25": 0.077,
+     "30": 0.0192
+    }
+   },
+   "50|edge015": {
+    "kept": 1.0,
+    "p50": 8.558481664116858,
+    "p90": 14.931543616496576,
+    "p95": 17.296901606324305,
+    "p99": 21.326064170252764,
+    "share_over": {
+     "10": 0.3607,
+     "12": 0.2198,
+     "15": 0.0982,
+     "18": 0.0384,
+     "20": 0.0187,
+     "25": 0.0023,
+     "30": 0.0002
+    }
+   },
+   "50|edge015_passing": {
+    "kept": 0.4831,
+    "p50": 6.656442123793651,
+    "p90": 10.255849379674368,
+    "p95": 11.485992999029888,
+    "p99": 13.904465415581937,
+    "share_over": {
+     "10": 0.1130200786586628,
+     "12": 0.03560339474228938,
+     "15": 0.004346926102256262,
+     "18": 0.00020699648105982198,
+     "20": 0.0,
+     "25": 0.0,
+     "30": 0.0
+    }
+   },
+   "50|edge015_iid": {
+    "kept": 1.0,
+    "p50": 8.146172967799169,
+    "p90": 14.007076985788704,
+    "p95": 16.140884235555585,
+    "p99": 20.32692304716109,
+    "share_over": {
+     "10": 0.3129,
+     "12": 0.1839,
+     "15": 0.0729,
+     "18": 0.0256,
+     "20": 0.0116,
+     "25": 0.0013,
+     "30": 0.0003
+    }
+   },
+   "50|zero_passing": {
+    "kept": 0.2494,
+    "p50": 7.564370121377518,
+    "p90": 11.56440623407702,
+    "p95": 12.91367339578253,
+    "p99": 15.726614397944504,
+    "share_over": {
+     "10": 0.20689655172413793,
+     "12": 0.08340016038492382,
+     "15": 0.01483560545308741,
+     "18": 0.0028067361668003207,
+     "20": 0.0008019246190858059,
+     "25": 0.0,
+     "30": 0.0
+    }
+   },
+   "100|observed": {
+    "kept": 1.0,
+    "p50": 21.779717981824977,
+    "p90": 36.84926078763352,
+    "p95": 41.27523138492375,
+    "p99": 49.46635773133119,
+    "share_over": {
+     "10": 0.9636,
+     "12": 0.9089,
+     "15": 0.789,
+     "18": 0.6573,
+     "20": 0.5709,
+     "25": 0.3856,
+     "30": 0.2374
+    }
+   },
+   "100|edge015": {
+    "kept": 1.0,
+    "p50": 11.740302095596046,
+    "p90": 20.136521140711796,
+    "p95": 23.122390143173977,
+    "p99": 29.680062171087126,
+    "share_over": {
+     "10": 0.6553,
+     "12": 0.4774,
+     "15": 0.276,
+     "18": 0.1563,
+     "20": 0.1027,
+     "25": 0.0321,
+     "30": 0.0093
+    }
+   },
+   "100|edge015_passing": {
+    "kept": 0.4867,
+    "p50": 9.368625149522153,
+    "p90": 14.033211021419135,
+    "p95": 15.624917823707795,
+    "p99": 19.13974730503607,
+    "share_over": {
+     "10": 0.41545099650708855,
+     "12": 0.2169714403123074,
+     "15": 0.06636531744401068,
+     "18": 0.01808095335935895,
+     "20": 0.00698582288884323,
+     "25": 0.001027326895418122,
+     "30": 0.0002054653790836244
+    }
+   },
+   "100|edge015_iid": {
+    "kept": 1.0,
+    "p50": 11.153033639252635,
+    "p90": 18.712417714080658,
+    "p95": 21.721647887847794,
+    "p99": 27.76504364168137,
+    "share_over": {
+     "10": 0.6053,
+     "12": 0.4258,
+     "15": 0.2316,
+     "18": 0.1173,
+     "20": 0.0755,
+     "25": 0.0216,
+     "30": 0.0055
+    }
+   },
+   "100|zero_passing": {
+    "kept": 0.1863,
+    "p50": 10.983416534855944,
+    "p90": 16.170115699836746,
+    "p95": 17.973468986930456,
+    "p99": 21.609394533018676,
+    "share_over": {
+     "10": 0.6103059581320451,
+     "12": 0.36822329575952767,
+     "15": 0.15619967793880837,
+     "18": 0.04938271604938271,
+     "20": 0.01825013419216318,
+     "25": 0.001610305958132045,
+     "30": 0.0
+    }
+   },
+   "150|observed": {
+    "kept": 1.0,
+    "p50": 28.859933622743867,
+    "p90": 47.339514870850486,
+    "p95": 53.06987668611548,
+    "p99": 63.991715170051535,
+    "share_over": {
+     "10": 0.9936,
+     "12": 0.9772,
+     "15": 0.9241,
+     "18": 0.8429,
+     "20": 0.7829,
+     "25": 0.6226,
+     "30": 0.4676
+    }
+   },
+   "150|edge015": {
+    "kept": 1.0,
+    "p50": 13.967367116890061,
+    "p90": 23.30648262746258,
+    "p95": 26.828213682132883,
+    "p99": 35.4406627013655,
+    "share_over": {
+     "10": 0.8179,
+     "12": 0.6534,
+     "15": 0.4298,
+     "18": 0.2666,
+     "20": 0.1884,
+     "25": 0.0724,
+     "30": 0.0281
+    }
+   },
+   "150|edge015_passing": {
+    "kept": 0.4833,
+    "p50": 11.376801144892331,
+    "p90": 17.090735711066014,
+    "p95": 19.155254873790796,
+    "p99": 23.39055558446703,
+    "share_over": {
+     "10": 0.6652182909166149,
+     "12": 0.43120215187254296,
+     "15": 0.1893234016139044,
+     "18": 0.07303951996689427,
+     "20": 0.03786468032278088,
+     "25": 0.00558659217877095,
+     "30": 0.0004138216428719222
+    }
+   },
+   "150|edge015_iid": {
+    "kept": 1.0,
+    "p50": 13.163517658145047,
+    "p90": 22.07139039514666,
+    "p95": 25.698243878711903,
+    "p99": 33.18935356683869,
+    "share_over": {
+     "10": 0.7746,
+     "12": 0.597,
+     "15": 0.3609,
+     "18": 0.2107,
+     "20": 0.1445,
+     "25": 0.0562,
+     "30": 0.0196
+    }
+   },
+   "150|zero_passing": {
+    "kept": 0.1344,
+    "p50": 13.199297908422473,
+    "p90": 19.07881883686377,
+    "p95": 21.514871509040443,
+    "p99": 26.37896902880636,
+    "share_over": {
+     "10": 0.8415178571428571,
+     "12": 0.6257440476190477,
+     "15": 0.32663690476190477,
+     "18": 0.14434523809523808,
+     "20": 0.078125,
+     "25": 0.018601190476190476,
+     "30": 0.002232142857142857
+    }
+   },
+   "200|observed": {
+    "kept": 1.0,
+    "p50": 35.103302767494,
+    "p90": 57.00944623717136,
+    "p95": 63.36383411592822,
+    "p99": 76.2832858753328,
+    "share_over": {
+     "10": 0.9994,
+     "12": 0.9931,
+     "15": 0.9727,
+     "18": 0.9285,
+     "20": 0.8875,
+     "25": 0.7728,
+     "30": 0.6393
+    }
+   },
+   "200|edge015": {
+    "kept": 1.0,
+    "p50": 15.626039126987955,
+    "p90": 25.92812358115924,
+    "p95": 29.716036607624616,
+    "p99": 38.52378194863915,
+    "share_over": {
+     "10": 0.9052,
+     "12": 0.7706,
+     "15": 0.5461,
+     "18": 0.3618,
+     "20": 0.2652,
+     "25": 0.1184,
+     "30": 0.048
+    }
+   },
+   "200|edge015_passing": {
+    "kept": 0.4943,
+    "p50": 12.958175952509817,
+    "p90": 19.400902654073242,
+    "p95": 21.56359728287175,
+    "p99": 26.469048182915145,
+    "share_over": {
+     "10": 0.8217681569896824,
+     "12": 0.605098118551487,
+     "15": 0.3204531660934655,
+     "18": 0.15112279991907748,
+     "20": 0.08375480477442848,
+     "25": 0.016993728504956503,
+     "30": 0.003439206959336435
+    }
+   },
+   "200|edge015_iid": {
+    "kept": 1.0,
+    "p50": 14.680972015279114,
+    "p90": 24.297906403225916,
+    "p95": 27.978015557925985,
+    "p99": 36.75186290472589,
+    "share_over": {
+     "10": 0.8664,
+     "12": 0.7172,
+     "15": 0.4754,
+     "18": 0.2918,
+     "20": 0.2097,
+     "25": 0.0876,
+     "30": 0.0354
+    }
+   },
+   "200|zero_passing": {
+    "kept": 0.098,
+    "p50": 14.890800037848487,
+    "p90": 21.74640603146598,
+    "p95": 24.704038909641305,
+    "p99": 30.030187338435322,
+    "share_over": {
+     "10": 0.9224489795918367,
+     "12": 0.786734693877551,
+     "15": 0.4846938775510204,
+     "18": 0.27040816326530615,
+     "20": 0.15918367346938775,
+     "25": 0.04285714285714286,
+     "30": 0.01020408163265306
+    }
+   }
+  },
+  "sfp": {
+   "50|observed": {
+    "kept": 1.0,
+    "p50": 13.290169907504168,
+    "p90": 22.577010791932793,
+    "p95": 25.627990322513803,
+    "p99": 31.368192481845483,
+    "share_over": {
+     "10": 0.7368,
+     "12": 0.5918,
+     "15": 0.3913,
+     "18": 0.2406,
+     "20": 0.1676,
+     "25": 0.0586,
+     "30": 0.0159
+    }
+   },
+   "50|edge015": {
+    "kept": 1.0,
+    "p50": 9.304303134886467,
+    "p90": 16.047581005910875,
+    "p95": 18.609758281533225,
+    "p99": 23.4906652133067,
+    "share_over": {
+     "10": 0.4306,
+     "12": 0.277,
+     "15": 0.1321,
+     "18": 0.0607,
+     "20": 0.032,
+     "25": 0.0057,
+     "30": 0.0004
+    }
+   },
+   "50|edge015_passing": {
+    "kept": 0.4898,
+    "p50": 7.4492364640162485,
+    "p90": 11.120356784440297,
+    "p95": 12.516306414190922,
+    "p99": 15.14287483368234,
+    "share_over": {
+     "10": 0.16864026133115556,
+     "12": 0.06472029399755003,
+     "15": 0.011024908125765618,
+     "18": 0.0014291547570436914,
+     "20": 0.0,
+     "25": 0.0,
+     "30": 0.0
+    }
+   },
+   "50|edge015_iid": {
+    "kept": 1.0,
+    "p50": 9.385106378662712,
+    "p90": 16.331521291211526,
+    "p95": 18.809783467004113,
+    "p99": 23.8013528354379,
+    "share_over": {
+     "10": 0.4374,
+     "12": 0.2857,
+     "15": 0.1413,
+     "18": 0.0619,
+     "20": 0.0354,
+     "25": 0.0058,
+     "30": 0.0009
+    }
+   },
+   "50|zero_passing": {
+    "kept": 0.2668,
+    "p50": 8.526853765556602,
+    "p90": 12.7214964611045,
+    "p95": 14.20511138792469,
+    "p99": 17.60325035830984,
+    "share_over": {
+     "10": 0.308095952023988,
+     "12": 0.13530734632683658,
+     "15": 0.03335832083958021,
+     "18": 0.0074962518740629685,
+     "20": 0.0018740629685157421,
+     "25": 0.0,
+     "30": 0.0
+    }
+   },
+   "100|observed": {
+    "kept": 1.0,
+    "p50": 19.809960099639156,
+    "p90": 34.05950780026314,
+    "p95": 38.27421849762213,
+    "p99": 46.08702228149038,
+    "share_over": {
+     "10": 0.9498,
+     "12": 0.88,
+     "15": 0.7326,
+     "18": 0.5838,
+     "20": 0.4911,
+     "25": 0.302,
+     "30": 0.1732
+    }
+   },
+   "100|edge015": {
+    "kept": 1.0,
+    "p50": 12.772430139278761,
+    "p90": 21.910629499583905,
+    "p95": 25.292051843517246,
+    "p99": 31.390482583252624,
+    "share_over": {
+     "10": 0.7347,
+     "12": 0.5593,
+     "15": 0.3529,
+     "18": 0.2137,
+     "20": 0.1444,
+     "25": 0.0534,
+     "30": 0.0162
+    }
+   },
+   "100|edge015_passing": {
+    "kept": 0.4914,
+    "p50": 10.243972924007846,
+    "p90": 15.330075970201012,
+    "p95": 17.197723201152176,
+    "p99": 21.061423794553118,
+    "share_over": {
+     "10": 0.5347985347985348,
+     "12": 0.3066748066748067,
+     "15": 0.11273911273911275,
+     "18": 0.03886853886853887,
+     "20": 0.016687016687016686,
+     "25": 0.001221001221001221,
+     "30": 0.0002035002035002035
+    }
+   },
+   "100|edge015_iid": {
+    "kept": 1.0,
+    "p50": 12.933596812858159,
+    "p90": 22.21897101895671,
+    "p95": 25.525403734374,
+    "p99": 32.36285470265755,
+    "share_over": {
+     "10": 0.7455,
+     "12": 0.5774,
+     "15": 0.361,
+     "18": 0.2172,
+     "20": 0.1504,
+     "25": 0.0562,
+     "30": 0.0186
+    }
+   },
+   "100|zero_passing": {
+    "kept": 0.1994,
+    "p50": 11.992167707723429,
+    "p90": 17.53755734510088,
+    "p95": 19.256575785929083,
+    "p99": 22.982613737259932,
+    "share_over": {
+     "10": 0.7387161484453361,
+     "12": 0.4989969909729188,
+     "15": 0.22367101303911735,
+     "18": 0.08324974924774323,
+     "20": 0.040621865596790374,
+     "25": 0.004513540621865597,
+     "30": 0.0005015045135406219
+    }
+   },
+   "150|observed": {
+    "kept": 1.0,
+    "p50": 25.085216023260514,
+    "p90": 42.43551944610816,
+    "p95": 48.26117934885067,
+    "p99": 59.69616365888386,
+    "share_over": {
+     "10": 0.9914,
+     "12": 0.9679,
+     "15": 0.887,
+     "18": 0.7754,
+     "20": 0.698,
+     "25": 0.5035,
+     "30": 0.3393
+    }
+   },
+   "150|edge015": {
+    "kept": 1.0,
+    "p50": 15.086796764961921,
+    "p90": 25.393232731053512,
+    "p95": 29.217215536721103,
+    "p99": 37.425779678498614,
+    "share_over": {
+     "10": 0.8772,
+     "12": 0.7359,
+     "15": 0.5061,
+     "18": 0.3297,
+     "20": 0.2409,
+     "25": 0.1086,
+     "30": 0.042
+    }
+   },
+   "150|edge015_passing": {
+    "kept": 0.4953,
+    "p50": 12.446684509983982,
+    "p90": 18.304908133791887,
+    "p95": 20.56216493714577,
+    "p99": 25.49889165224317,
+    "share_over": {
+     "10": 0.7702402584292348,
+     "12": 0.5509792045225116,
+     "15": 0.25802543912780135,
+     "18": 0.10841913991520291,
+     "20": 0.06036745406824147,
+     "25": 0.012113870381586917,
+     "30": 0.001413284877851807
+    }
+   },
+   "150|edge015_iid": {
+    "kept": 1.0,
+    "p50": 15.462745339139516,
+    "p90": 25.70381636274631,
+    "p95": 29.840129041137168,
+    "p99": 38.475888273697926,
+    "share_over": {
+     "10": 0.8883,
+     "12": 0.7506,
+     "15": 0.5315,
+     "18": 0.3544,
+     "20": 0.2619,
+     "25": 0.1125,
+     "30": 0.0483
+    }
+   },
+   "150|zero_passing": {
+    "kept": 0.1458,
+    "p50": 14.437798844433278,
+    "p90": 21.343580945689933,
+    "p95": 23.49473153670045,
+    "p99": 29.354939262010866,
+    "share_over": {
+     "10": 0.9170096021947873,
+     "12": 0.7441700960219478,
+     "15": 0.44787379972565156,
+     "18": 0.2215363511659808,
+     "20": 0.13854595336076816,
+     "25": 0.03566529492455418,
+     "30": 0.00823045267489712
+    }
+   },
+   "200|observed": {
+    "kept": 1.0,
+    "p50": 29.73920883697251,
+    "p90": 50.45386370257015,
+    "p95": 56.65882524879469,
+    "p99": 68.17301320041258,
+    "share_over": {
+     "10": 0.9983,
+     "12": 0.9896,
+     "15": 0.9491,
+     "18": 0.8737,
+     "20": 0.816,
+     "25": 0.6536,
+     "30": 0.4919
+    }
+   },
+   "200|edge015": {
+    "kept": 1.0,
+    "p50": 17.000996939980617,
+    "p90": 28.312176432685995,
+    "p95": 31.96129674506876,
+    "p99": 41.37533468020331,
+    "share_over": {
+     "10": 0.94,
+     "12": 0.8416,
+     "15": 0.6328,
+     "18": 0.4396,
+     "20": 0.3351,
+     "25": 0.1669,
+     "30": 0.0737
+    }
+   },
+   "200|edge015_passing": {
+    "kept": 0.4912,
+    "p50": 13.96536255448002,
+    "p90": 20.522414425039024,
+    "p95": 23.085259585662705,
+    "p99": 28.308966222113728,
+    "share_over": {
+     "10": 0.884771986970684,
+     "12": 0.7131514657980456,
+     "15": 0.40655537459283386,
+     "18": 0.20419381107491857,
+     "20": 0.11787459283387622,
+     "25": 0.030741042345276873,
+     "30": 0.0061074918566775245
+    }
+   },
+   "200|edge015_iid": {
+    "kept": 1.0,
+    "p50": 17.30734948549624,
+    "p90": 28.603620101785136,
+    "p95": 33.292699168991334,
+    "p99": 42.71368505566393,
+    "share_over": {
+     "10": 0.9533,
+     "12": 0.8524,
+     "15": 0.6493,
+     "18": 0.4617,
+     "20": 0.355,
+     "25": 0.1736,
+     "30": 0.0828
+    }
+   },
+   "200|zero_passing": {
+    "kept": 0.1135,
+    "p50": 16.276539879563057,
+    "p90": 23.832572691027337,
+    "p95": 26.730148720011588,
+    "p99": 31.36961235121484,
+    "share_over": {
+     "10": 0.9718061674008811,
+     "12": 0.8704845814977974,
+     "15": 0.6035242290748899,
+     "18": 0.35506607929515416,
+     "20": 0.23876651982378855,
+     "25": 0.07753303964757709,
+     "30": 0.01762114537444934
+    }
+   }
+  },
+  "dline_live": {
+   "50|observed": {
+    "kept": 1.0,
+    "p50": 11.234039676532422,
+    "p90": 19.30362520870697,
+    "p95": 22.108532437577264,
+    "p99": 28.011557560254946,
+    "share_over": {
+     "10": 0.6018,
+     "12": 0.4374,
+     "15": 0.252,
+     "18": 0.1373,
+     "20": 0.0832,
+     "25": 0.0227,
+     "30": 0.0055
+    }
+   },
+   "50|edge015": {
+    "kept": 1.0,
+    "p50": 9.85835401117564,
+    "p90": 16.871539145231022,
+    "p95": 19.380227122002466,
+    "p99": 25.11347392023317,
+    "share_over": {
+     "10": 0.4868,
+     "12": 0.3158,
+     "15": 0.16,
+     "18": 0.0747,
+     "20": 0.0427,
+     "25": 0.0102,
+     "30": 0.0015
+    }
+   },
+   "50|edge015_passing": {
+    "kept": 0.4883,
+    "p50": 7.739542508271177,
+    "p90": 11.546662113201743,
+    "p95": 12.912317743479429,
+    "p99": 16.006797335015555,
+    "share_over": {
+     "10": 0.21441736637313127,
+     "12": 0.07823059594511571,
+     "15": 0.018840876510342004,
+     "18": 0.0030718820397296746,
+     "20": 0.00020479213598197828,
+     "25": 0.0,
+     "30": 0.0
+    }
+   },
+   "50|edge015_iid": {
+    "kept": 1.0,
+    "p50": 10.041025186646797,
+    "p90": 17.26641919551986,
+    "p95": 19.780045392030434,
+    "p99": 25.210429347002684,
+    "share_over": {
+     "10": 0.5035,
+     "12": 0.3389,
+     "15": 0.1736,
+     "18": 0.0827,
+     "20": 0.0483,
+     "25": 0.0111,
+     "30": 0.0012
+    }
+   },
+   "50|zero_passing": {
+    "kept": 0.2732,
+    "p50": 8.789891117331997,
+    "p90": 13.090027593719594,
+    "p95": 14.299974182472939,
+    "p99": 16.991883632478164,
+    "share_over": {
+     "10": 0.3356515373352855,
+     "12": 0.15775988286969253,
+     "15": 0.03184480234260615,
+     "18": 0.006222547584187409,
+     "20": 0.0018301610541727673,
+     "25": 0.0,
+     "30": 0.0
+    }
+   },
+   "100|observed": {
+    "kept": 1.0,
+    "p50": 15.882742253100277,
+    "p90": 27.161123277755074,
+    "p95": 31.179897394294596,
+    "p99": 40.01229944323355,
+    "share_over": {
+     "10": 0.8774,
+     "12": 0.7501,
+     "15": 0.5536,
+     "18": 0.3883,
+     "20": 0.2947,
+     "25": 0.141,
+     "30": 0.0633
+    }
+   },
+   "100|edge015": {
+    "kept": 1.0,
+    "p50": 13.521149182481814,
+    "p90": 22.848116665737212,
+    "p95": 26.37459390809891,
+    "p99": 34.11197341100262,
+    "share_over": {
+     "10": 0.7805,
+     "12": 0.6153,
+     "15": 0.3979,
+     "18": 0.2348,
+     "20": 0.1665,
+     "25": 0.0646,
+     "30": 0.0219
+    }
+   },
+   "100|edge015_passing": {
+    "kept": 0.4935,
+    "p50": 10.865506628860029,
+    "p90": 16.29290946689984,
+    "p95": 18.077475964269773,
+    "p99": 21.864570230975982,
+    "share_over": {
+     "10": 0.6042553191489362,
+     "12": 0.3738601823708207,
+     "15": 0.1523809523809524,
+     "18": 0.05167173252279635,
+     "20": 0.02370820668693009,
+     "25": 0.00182370820668693,
+     "30": 0.00020263424518743666
+    }
+   },
+   "100|edge015_iid": {
+    "kept": 1.0,
+    "p50": 13.75360445456122,
+    "p90": 23.688566941754836,
+    "p95": 27.18351550065722,
+    "p99": 35.05761483875671,
+    "share_over": {
+     "10": 0.7986,
+     "12": 0.6332,
+     "15": 0.4165,
+     "18": 0.2608,
+     "20": 0.1836,
+     "25": 0.077,
+     "30": 0.0275
+    }
+   },
+   "100|zero_passing": {
+    "kept": 0.1973,
+    "p50": 12.239118582412068,
+    "p90": 18.379687455249446,
+    "p95": 20.35893234656896,
+    "p99": 24.306000653095374,
+    "share_over": {
+     "10": 0.7617840851495185,
+     "12": 0.5271160669031931,
+     "15": 0.25291434363912824,
+     "18": 0.11099847947288394,
+     "20": 0.05879371515458692,
+     "25": 0.008109477952356817,
+     "30": 0.0005068423720223011
+    }
+   },
+   "150|observed": {
+    "kept": 1.0,
+    "p50": 19.100757691189912,
+    "p90": 32.96113340463205,
+    "p95": 37.94717098116824,
+    "p99": 47.77259007559152,
+    "share_over": {
+     "10": 0.9658,
+     "12": 0.8918,
+     "15": 0.7318,
+     "18": 0.5619,
+     "20": 0.4547,
+     "25": 0.2621,
+     "30": 0.1438
+    }
+   },
+   "150|edge015": {
+    "kept": 1.0,
+    "p50": 15.971880282754121,
+    "p90": 26.825766174017584,
+    "p95": 30.98015866810664,
+    "p99": 39.18270340804204,
+    "share_over": {
+     "10": 0.9072,
+     "12": 0.7811,
+     "15": 0.5637,
+     "18": 0.3729,
+     "20": 0.2808,
+     "25": 0.1315,
+     "30": 0.0586
+    }
+   },
+   "150|edge015_passing": {
+    "kept": 0.4985,
+    "p50": 13.071821347507589,
+    "p90": 19.202257652066926,
+    "p95": 21.538106804398804,
+    "p99": 25.898015147115732,
+    "share_over": {
+     "10": 0.8254764292878636,
+     "12": 0.6180541624874624,
+     "15": 0.32958876629889666,
+     "18": 0.1432296890672016,
+     "20": 0.080641925777332,
+     "25": 0.013841524573721163,
+     "30": 0.0018054162487462387
+    }
+   },
+   "150|edge015_iid": {
+    "kept": 1.0,
+    "p50": 16.23668766994276,
+    "p90": 27.367147805383,
+    "p95": 31.769536162515966,
+    "p99": 41.11851456693211,
+    "share_over": {
+     "10": 0.9195,
+     "12": 0.7966,
+     "15": 0.5814,
+     "18": 0.4013,
+     "20": 0.3023,
+     "25": 0.1452,
+     "30": 0.0661
+    }
+   },
+   "150|zero_passing": {
+    "kept": 0.1527,
+    "p50": 14.966428314234712,
+    "p90": 21.83601335977677,
+    "p95": 24.39066101886328,
+    "p99": 29.750781798800553,
+    "share_over": {
+     "10": 0.9345121152586772,
+     "12": 0.785199738048461,
+     "15": 0.49705304518664045,
+     "18": 0.2593320235756385,
+     "20": 0.16371971185330714,
+     "25": 0.042567125081859856,
+     "30": 0.0091683038637852
+    }
+   },
+   "200|observed": {
+    "kept": 1.0,
+    "p50": 21.81158092671317,
+    "p90": 37.10652006763752,
+    "p95": 42.71099966101809,
+    "p99": 55.234312065178045,
+    "share_over": {
+     "10": 0.9901,
+     "12": 0.9541,
+     "15": 0.8404,
+     "18": 0.6911,
+     "20": 0.5861,
+     "25": 0.3713,
+     "30": 0.2244
+    }
+   },
+   "200|edge015": {
+    "kept": 1.0,
+    "p50": 17.802401687099422,
+    "p90": 29.608274437724294,
+    "p95": 34.00776937190738,
+    "p99": 44.27622540472436,
+    "share_over": {
+     "10": 0.9615,
+     "12": 0.8766,
+     "15": 0.6878,
+     "18": 0.488,
+     "20": 0.3816,
+     "25": 0.1977,
+     "30": 0.0935
+    }
+   },
+   "200|edge015_passing": {
+    "kept": 0.4973,
+    "p50": 14.84794945539743,
+    "p90": 21.900359577790237,
+    "p95": 24.449282412964315,
+    "p99": 29.66123530644516,
+    "share_over": {
+     "10": 0.9247938869897446,
+     "12": 0.7715664588779408,
+     "15": 0.4858234466117032,
+     "18": 0.2545747033983511,
+     "20": 0.15966217574904484,
+     "25": 0.04242911723305852,
+     "30": 0.009249949728534084
+    }
+   },
+   "200|edge015_iid": {
+    "kept": 1.0,
+    "p50": 18.267298309697523,
+    "p90": 30.819972447292603,
+    "p95": 35.8860545223617,
+    "p99": 46.88633494504312,
+    "share_over": {
+     "10": 0.9684,
+     "12": 0.8867,
+     "15": 0.7026,
+     "18": 0.5153,
+     "20": 0.4108,
+     "25": 0.2216,
+     "30": 0.1129
+    }
+   },
+   "200|zero_passing": {
+    "kept": 0.1182,
+    "p50": 17.1189650739948,
+    "p90": 25.43857917139556,
+    "p95": 28.21134849624257,
+    "p99": 33.93473307214563,
+    "share_over": {
+     "10": 0.9805414551607445,
+     "12": 0.9137055837563451,
+     "15": 0.6717428087986463,
+     "18": 0.4365482233502538,
+     "20": 0.30287648054145516,
+     "25": 0.11505922165820642,
+     "30": 0.031302876480541454
+    }
+   }
+  }
+ }
+}
