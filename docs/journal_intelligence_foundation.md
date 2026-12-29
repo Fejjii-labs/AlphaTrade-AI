@@ -363,7 +363,7 @@ Semantics (deterministic, conservative — see AT-ADR-018):
    `UserStrategyVersion.structured_rules`; lesson candidate generation from
    violated rule checks.
 2. **Backtesting integration slice (delivered — AT-034).** Deterministic backtest v2
-   (`ENGINE_VERSION=at034-2.0.0`) with frozen `config_snapshot`/`config_hash`,
+   (`ENGINE_VERSION=at034-2.0.1`) with frozen `config_snapshot`/`config_hash`,
    immutable `backtest_datasets`, walk-forward holdout/rolling splits, long+short
    structured-rule entries, bulk journal-from-backtest (`source=backtest`,
    dedup via `external_ref`), `GET /journal/comparison` three-cohort analytics,

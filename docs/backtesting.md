@@ -1,6 +1,6 @@
 # Backtesting v2 (AT-034)
 
-Deterministic **backtest engine v2** (`ENGINE_VERSION=at034-2.0.0`) replays stored historical OHLCV candles as a pure function of frozen configuration, immutable dataset snapshots, and structured strategy rules. Historical simulation only — **not** a profit guarantee. **Real trading remains disabled** (`enable_real_trading=false`, `execution_mode=paper`). Backtest output is **record-only** and **never feeds execution, risk, or position-sizing decisions**.
+Deterministic **backtest engine v2** (`ENGINE_VERSION=at034-2.0.1`) replays stored historical OHLCV candles as a pure function of frozen configuration, immutable dataset snapshots, and structured strategy rules. Historical simulation only — **not** a profit guarantee. **Real trading remains disabled** (`enable_real_trading=false`, `execution_mode=paper`). Backtest output is **record-only** and **never feeds execution, risk, or position-sizing decisions**.
 
 See also: [journal_intelligence_foundation.md](journal_intelligence_foundation.md) (journal bulk import from backtests) · [strategy_library.md](strategy_library.md) · [paper_validation.md](paper_validation.md) · [research_validation.md](research_validation.md) (AT-035 advisory promotion into paper queue)
 
@@ -192,3 +192,8 @@ Thresholds are configurable via the `backtest_tier*` settings.
 ## Disclaimer
 
 Backtest results are historical simulations for research and journaling. They do not guarantee future performance. AlphaTrade-AI does not execute live orders from backtest output. Passing a backtest or evidence tier does not authorize real trading.
+
+## Engine version history
+
+- `at034-2.0.1` (29 Dec 2026): slippage is counted once per side. Fills are already moved by `slippage_bps`, so net PnL is gross minus fees minus funding.
+- `at034-2.0.0`: net PnL also subtracted slippage a second time. Treat stored runs with this engine version as understating net results by about one round trip of slippage (e.g. the 15 Jul 2026 run is +0.051 low) and keep them out of comparisons with 2.0.1 runs.

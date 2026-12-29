@@ -51,7 +51,8 @@ from app.services.strategy_promotion import evaluate_promotion
 from app.services.strategy_rule_adapter import ParsedStrategyRules
 from app.services.structured_rule_resolver import resolve_backtest_rules
 
-ENGINE_VERSION = "at034-2.0.0"
+# 2.0.1: slippage counted once per side (runs on 2.0.0 double-counted it).
+ENGINE_VERSION = "at034-2.0.1"
 _CANCEL_CHECK_EVERY = 2000
 _MIN_SEGMENT_BARS = 25 + 10  # WARMUP_BARS + 10
 _ZERO = Decimal("0")
@@ -821,9 +822,12 @@ class BacktestEngineService:
         total_fees = trade.entry_fees + exit_fees
         total_slip = trade.entry_slippage + slip * trade.size
         funding = trade.funding_cost
-        # Legacy v2 subtracts the reported cost as well as slipping fills.
-        # Replay opts out: its gross PnL already includes both slipped fills.
-        net = gross - total_fees - (total_slip if deduct_slippage_cost else _ZERO) - funding
+        # Slippage is applied once per side through the adverse entry and exit
+        # fills, so it is already inside ``gross``. ``total_slip`` is reported as
+        # ``slippage_cost`` for transparency only and must not be deducted again
+        # (it used to be, which charged slippage twice). ``deduct_slippage_cost``
+        # is kept for caller compatibility and no longer changes the result.
+        net = gross - total_fees - funding
 
         mfe_price = trade.mfe_price if trade.mfe_price is not None else trade.entry_price
         mae_price = trade.mae_price if trade.mae_price is not None else trade.entry_price
