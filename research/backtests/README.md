@@ -174,3 +174,9 @@ at least 50 trades, net expectancy >= +0.15R/trade, max drawdown (exit order) <=
 It fails closed on an empty result. CLI: `python blind_test_gate.py trades.json`.
 
 Tests: `cd backend && PYTHONPATH=src uv run pytest -q ../research/backtests/tests`
+
+## Cost re-run, 29 Dec 2026 (`cost_rerun*.py`)
+
+Results and commands: `results/2026-12-29-cost-rerun.md`. `cost_rerun_dline.py` runs the docB D-line
+study in chunks; `cost_rerun.py` scores Nested 1h, D-line and SFP V05 with slippage and funding,
+applies the blind gate and bootstraps drawdowns.
