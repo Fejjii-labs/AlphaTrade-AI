@@ -36,6 +36,8 @@ class TradingLimitsOverview(StrictModel):
     grades_gate_entries: bool = False
     # SFP forward test trades at this (smaller) percent; None when SFP is off.
     sfp_risk_percent: Decimal | None = None
+    # D-line half size trades at this (smaller) percent; None when not configured.
+    dline_risk_percent: Decimal | None = None
     # Enforced: a new trade is refused when used + its own risk would pass the budget.
     daily_loss_budget_percent: Decimal | None = None
     # Today's realized losses plus risk reserved by open trades, and the same in

@@ -119,6 +119,10 @@ def build_trading_limits_overview(
     sfp = None
     if settings.governed_demo_sfp_enabled:
         sfp = _plain(min(settings.governed_demo_sfp_risk_percent, budget.risk_per_trade_percent))
+    dline = None
+    dline_setting = getattr(settings, "governed_demo_dline_risk_percent", None)
+    if isinstance(dline_setting, Decimal):
+        dline = _plain(min(dline_setting, budget.risk_per_trade_percent))
     return TradingLimitsOverview(
         risk_model="demo_v2",
         practice_account_linked=True,
@@ -134,6 +138,7 @@ def build_trading_limits_overview(
         grade_risk_overrides={k: _plain(v) for k, v in budget.grade_risk_overrides.items()},
         grades_gate_entries=budget.grades_gate_entries,
         sfp_risk_percent=sfp,
+        dline_risk_percent=dline,
         daily_loss_budget_percent=_plain(budget.budget_percent),
         daily_loss_used=used if equity is not None else None,
         daily_loss_used_percent=(

@@ -143,6 +143,7 @@ OPERATOR: dict[str, str] = {
     "GOVERNED_DEMO_DLINE_MIN_STOP_DISTANCE_PERCENT": (
         "governed_demo_dline_min_stop_distance_percent"
     ),
+    "GOVERNED_DEMO_DLINE_RISK_PERCENT": "governed_demo_dline_risk_percent",
     "GOVERNED_DEMO_NESTED_TIMEFRAMES": "governed_demo_nested_timeframes",
     "GOVERNED_DEMO_PARTIAL_EXITS_ENABLED": "governed_demo_partial_exits_enabled",
     "GOVERNED_DEMO_LADDER_FAMILIES": "governed_demo_ladder_families",

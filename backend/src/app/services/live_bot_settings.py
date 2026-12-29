@@ -170,12 +170,19 @@ def render_live_bot_settings(
     return "\n".join(lines)
 
 
+def _dline_risk_text(settings: Settings) -> str:
+    percent = getattr(settings, "governed_demo_dline_risk_percent", None)
+    if not isinstance(percent, Decimal):
+        return ""
+    return f"; risk {_pct(percent)} of demo equity (never above the normal risk per trade)"
+
+
 def _worker_family_lines(settings: Settings) -> list[str]:
     lines = ["Strategy families (BloFin demo bot):"]
     lines.append(
         f"- D-line: timeframes {_list(settings.governed_demo_dline_timeframes)}; "
         f"minimum stop distance {_pct(settings.governed_demo_dline_min_stop_distance_percent)} "
-        "of entry price"
+        "of entry price" + _dline_risk_text(settings)
     )
     lines.append(
         f"- Nested: timeframes {_list(settings.governed_demo_nested_timeframes)}; "

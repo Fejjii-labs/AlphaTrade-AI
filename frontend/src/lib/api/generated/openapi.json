@@ -58770,6 +58770,18 @@
             ],
             "title": "Day Start Equity"
           },
+          "dline_risk_percent": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dline Risk Percent"
+          },
           "equity": {
             "anyOf": [
               {

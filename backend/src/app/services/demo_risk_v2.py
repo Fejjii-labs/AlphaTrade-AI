@@ -62,6 +62,8 @@ def demo_grade_risk(config: BotRiskSettings, grade: Grade | None) -> Decimal | N
 # result_value is the percent of demo equity the plan was sized at.
 FAMILY_RISK_INPUT = "family_risk_percent"
 SFP_FORWARD_TEST_FORMULA = "sfp-forward-test-risk"
+# Same input name for D-line half size; the formula id tells the families apart.
+DLINE_DEMO_RISK_FORMULA = "dline-demo-risk"
 
 
 def demo_family_risk(normal: Decimal | None, family_percent: Decimal | None) -> Decimal | None:
@@ -81,15 +83,15 @@ def demo_family_risk(normal: Decimal | None, family_percent: Decimal | None) -> 
     return min(normal, family_percent)
 
 
-def family_risk_payload(percent: Decimal) -> dict[str, object]:
-    """Immutable plan input recording the SFP forward-test risk percent."""
+def family_risk_payload(percent: Decimal, *, family: str = "sfp") -> dict[str, object]:
+    """Immutable plan input recording a family's own risk percent (SFP or D-line)."""
 
     return {
         "name": FAMILY_RISK_INPUT,
         "input_value": percent,
         "result_value": percent,
         "unit": "PERCENT",
-        "formula_id": SFP_FORWARD_TEST_FORMULA,
+        "formula_id": DLINE_DEMO_RISK_FORMULA if family == "dline" else SFP_FORWARD_TEST_FORMULA,
         "formula_version": "1",
         "precision": 8,
         "rounding_mode": "ROUND_FLOOR",
@@ -102,6 +104,34 @@ def sfp_risk_note(percent: Decimal) -> str:
 
     text = format(percent.normalize(), "f")
     return f"SFP forward test: risk {text}% of demo equity."
+
+
+def dline_risk_note(percent: Decimal) -> str:
+    """D-line half-size note, e.g. "D-line: risk 0.5% of demo equity." (plan notes, Journal)."""
+
+    text = format(percent.normalize(), "f")
+    return f"D-line: risk {text}% of demo equity."
+
+
+def plan_family_risk_formula(plan: object) -> str | None:
+    """The formula id of the family risk input a plan carries, or None."""
+
+    for item in getattr(plan, "calculation_inputs", ()) or ():
+        if getattr(item, "name", None) == FAMILY_RISK_INPUT:
+            formula = getattr(item, "formula_id", None)
+            return formula if isinstance(formula, str) else None
+    return None
+
+
+def family_risk_note(plan: object) -> str | None:
+    """The family risk note for a plan's Journal trade, or None (normal risk)."""
+
+    percent = plan_family_risk_percent(plan)
+    if percent is None:
+        return None
+    if plan_family_risk_formula(plan) == DLINE_DEMO_RISK_FORMULA:
+        return dline_risk_note(percent)
+    return sfp_risk_note(percent)
 
 
 def plan_family_risk_percent(plan: object) -> Decimal | None:
