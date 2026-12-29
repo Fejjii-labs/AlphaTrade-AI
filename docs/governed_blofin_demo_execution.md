@@ -95,6 +95,14 @@ autonomously on BloFin demo through Render staging. This section replaces the ol
     and in its notes ("SFP forward test: risk 0.25% of demo equity."), the Journal
     trade's notes repeat it, and the "trade opened" page shows "0.25% of equity".
     D-line and Nested keep the normal risk.
+  - **D-line risk (approved by Sofien on 29 Dec 2026, demo only):**
+    `GOVERNED_DEMO_DLINE_RISK_PERCENT` (unset or empty = no change). When set
+    (0 < x <= 5), D-line demo plans are sized at the smaller of the normal risk per
+    trade and this percent, on risk model v2 and on the older sizing paths. The plan
+    records it as the calculation input `family_risk_percent` (formula
+    `dline-demo-risk`), the claim re-checks it, the plan notes add
+    "D-line: risk 0.5% of demo equity.", and the Journal trade's notes repeat it.
+    Nested and SFP are unchanged. Set it on the paper worker only.
   - **Stop rules** (`services/sfp_forward_test.py`, checked before every new SFP
     demo entry): closed bot demo SFP trades opened on or after
     `GOVERNED_DEMO_SFP_FORWARD_TEST_START` are replayed in close order, each in R

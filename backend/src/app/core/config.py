@@ -403,6 +403,11 @@ class Settings(BaseSettings):
     # (services/sfp_forward_test.py). Unset refuses every SFP demo entry
     # (sfp_forward_test_start_missing); changing it restarts the count.
     governed_demo_sfp_forward_test_start: date | None = None
+    # D-line half size on BloFin DEMO (approved by Sofien on 29 Dec 2026, demo only).
+    # Unset: D-line trades at the normal risk per trade (no change). When set, D-line
+    # demo plans are sized at this percent of demo equity, never more than the normal
+    # risk per trade (the smaller of the two applies). Nested and SFP are unchanged.
+    governed_demo_dline_risk_percent: Decimal | None = Field(default=None, gt=0, le=5)
     # Demo data mode (BloFin DEMO only, default off; needs RISK_MODEL_V2_ENABLED and
     # never applies with real trading). Takes every valid setup on every scanned coin:
     # the autonomous single-coin setting and the one-open-demo-position-per-account
@@ -1163,6 +1168,13 @@ class Settings(BaseSettings):
     @field_validator("governed_demo_sfp_forward_test_start", mode="before")
     @classmethod
     def _sfp_forward_test_start_blank_is_unset(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return value
+
+    @field_validator("governed_demo_dline_risk_percent", mode="before")
+    @classmethod
+    def _dline_risk_percent_blank_is_unset(cls, value: object) -> object:
         if value is None or (isinstance(value, str) and not value.strip()):
             return None
         return value

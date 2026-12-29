@@ -281,6 +281,8 @@ services:
         sync: false
       - key: GOVERNED_DEMO_DLINE_MIN_STOP_DISTANCE_PERCENT
         sync: false
+      - key: GOVERNED_DEMO_DLINE_RISK_PERCENT
+        sync: false
       - key: GOVERNED_DEMO_NESTED_TIMEFRAMES
         sync: false
       - key: GOVERNED_DEMO_PARTIAL_EXITS_ENABLED

@@ -34,6 +34,7 @@ _LISTS = (
 _DECIMALS = (
     "governed_demo_dline_min_stop_distance_percent",
     "governed_demo_sfp_risk_percent",
+    "governed_demo_dline_risk_percent",
     "governed_demo_stop_loss_min_percent",
     "governed_demo_stop_loss_max_percent",
     "governed_demo_ladder_tp1_r",
@@ -48,6 +49,9 @@ _BOOLS = (
 )
 _STRINGS = ("governed_demo_nested_min_stage", "governed_demo_nested_ladder_targets")
 _DATE = "governed_demo_sfp_forward_test_start"
+# Optional decimals: published as null when unset. A snapshot from an older worker
+# lacks the key; it reads as unset instead of making the whole snapshot missing.
+_OPTIONAL_DECIMALS = frozenset({"governed_demo_dline_risk_percent"})
 BOT_SETTING_FIELDS = (*_LISTS, *_DECIMALS, *_BOOLS, *_STRINGS, _DATE)
 
 
@@ -60,7 +64,7 @@ def snapshot_payload(settings: Settings) -> str:
         if name in _LISTS:
             values[name] = [str(item) for item in value]
         elif name in _DECIMALS:
-            values[name] = str(value)
+            values[name] = None if value is None else str(value)
         elif name == _DATE:
             values[name] = value.isoformat() if value is not None else None
         else:
@@ -72,12 +76,18 @@ def _decode(values: dict[str, object]) -> dict[str, object] | None:
     out: dict[str, object] = {}
     try:
         for name in BOT_SETTING_FIELDS:
+            if name in _OPTIONAL_DECIMALS and name not in values:
+                out[name] = None
+                continue
             raw = values[name]  # a missing key means a partial snapshot
             if name in _LISTS:
                 if not isinstance(raw, list) or not all(isinstance(i, str) for i in raw):
                     return None
                 out[name] = list(raw)
             elif name in _DECIMALS:
+                if raw is None and name in _OPTIONAL_DECIMALS:
+                    out[name] = None
+                    continue
                 if not isinstance(raw, str):
                     return None
                 out[name] = Decimal(raw)

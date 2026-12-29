@@ -140,6 +140,7 @@ from app.services.demo_risk_v2 import (
     demo_family_risk,
     demo_grade_risk,
     demo_stop_sized_contracts,
+    dline_risk_note,
     enforce_demo_equity_stop,
     family_risk_payload,
     note_demo_equity_read_ok,
@@ -587,8 +588,9 @@ def _demo_calculation_inputs(
     grade: object,
     grade_cap: Decimal | None,
     family_risk: Decimal | None = None,
+    family: str = "sfp",
 ) -> list[dict[str, object]]:
-    """Lot rounding, the grade that sized a profile plan and an SFP family risk."""
+    """Lot rounding, the grade that sized a profile plan and an SFP/D-line family risk."""
 
     from app.services.risk_policy.plan_sizing import profile_sizing_grade_payload
     from app.services.risk_policy.profile import Grade
@@ -609,7 +611,7 @@ def _demo_calculation_inputs(
     if isinstance(grade, Grade) and isinstance(grade_cap, Decimal):
         inputs.append(profile_sizing_grade_payload(grade, grade_cap))
     if family_risk is not None:
-        inputs.append(family_risk_payload(family_risk))
+        inputs.append(family_risk_payload(family_risk, family=family))
     return inputs
 
 
@@ -780,6 +782,12 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
 
         value = getattr(self._settings, "governed_demo_sfp_risk_percent", None)
         return value if isinstance(value, Decimal) else Decimal("0.25")
+
+    def _dline_risk_percent(self) -> Decimal | None:
+        """GOVERNED_DEMO_DLINE_RISK_PERCENT (D-line half size); None = normal risk."""
+
+        value = getattr(self._settings, "governed_demo_dline_risk_percent", None)
+        return value if isinstance(value, Decimal) else None
 
     def _demo_leverage_settings(
         self, session: Session, target: PaperScanTarget
@@ -1410,13 +1418,17 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
         sfp_stop_cap = None
         # SFP forward test: the family's own (smaller) risk percent of demo equity.
         sfp_family_percent = self._sfp_risk_percent() if sfp else None
+        # D-line half size: the family's own (smaller) risk percent, when configured.
+        dline_family_percent = self._dline_risk_percent() if dline else None
+        family_percent = sfp_family_percent if sfp else dline_family_percent
+        family_capped = sfp or dline_family_percent is not None
         family_risk: Decimal | None = None
-        if sfp and active_profile is None and not demo_v2:
+        if family_capped and active_profile is None and not demo_v2:
             # Paper risk is stop-distance cash; fees remain reserved below.
             percent = fixed_risk_percent if fixed_risk_percent is not None else Decimal("1")
             if not percent.is_finite() or not 0 < percent <= 5:
                 return "risk_limits_unverified"
-            family_risk = demo_family_risk(percent, sfp_family_percent)
+            family_risk = demo_family_risk(percent, family_percent)
             if family_risk is None:
                 return "risk_limits_unverified"
             sfp_stop_cap = equity * family_risk / Decimal("100")
@@ -1447,8 +1459,8 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             decision, _ = _grade_for_plan(candidate, assembled)
             profile_grade = decision.grade
             profile_grade_cap = demo_grade_risk(self._demo_risk_config, profile_grade)
-            if sfp:
-                family_risk = demo_family_risk(profile_grade_cap, sfp_family_percent)
+            if family_capped:
+                family_risk = demo_family_risk(profile_grade_cap, family_percent)
                 profile_grade_cap = family_risk
             if profile_grade_cap is None:
                 return "demo_risk_grade_blocked"
@@ -1510,13 +1522,13 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
             grade, atr = _grade_for_plan(candidate, assembled)
             from app.services.risk_policy.liquidation import MaintenanceTier
 
-            if sfp:
+            if family_capped:
                 # A grade the profile refuses stays refused by the sizer (no override).
                 normal = fixed_risk_percent
                 if normal is None and grade.grade is not None and grade.tradable:
                     normal = active_profile.profile.risk_percent(grade.grade)
                 if normal is not None:
-                    family_risk = demo_family_risk(normal, sfp_family_percent)
+                    family_risk = demo_family_risk(normal, family_percent)
                     if family_risk is None:
                         return "risk_limits_unverified"
                     fixed_risk_percent = family_risk
@@ -1716,6 +1728,7 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                     grade=profile_grade,
                     grade_cap=profile_grade_cap,
                     family_risk=family_risk,
+                    family="dline" if dline else "sfp",
                 )
                 + (
                     []
@@ -1769,7 +1782,15 @@ class GovernedBloFinDemoLoop(AutomatedPaperLoop):
                 return "setup_not_confirmed"
             values["presentation_metadata"]["notes"] = dline_notes(signal, dline_spec, demo=True)
         if family_risk is not None:
-            values["presentation_metadata"]["notes"] = sfp_risk_note(family_risk)
+            if dline:
+                # Keep the D-line setup notes and add the half-size risk note.
+                existing = values["presentation_metadata"].get("notes")
+                note = dline_risk_note(family_risk)
+                values["presentation_metadata"]["notes"] = (
+                    f"{existing}; {note}"[:1000] if existing else note
+                )
+            else:
+                values["presentation_metadata"]["notes"] = sfp_risk_note(family_risk)
         revised = TradePlanRevisionCreate.model_validate(values)
         try:
             planned_reward_risk(revised)
