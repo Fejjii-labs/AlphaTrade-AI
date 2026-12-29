@@ -51,7 +51,8 @@ from app.services.strategy_promotion import evaluate_promotion
 from app.services.strategy_rule_adapter import ParsedStrategyRules
 from app.services.structured_rule_resolver import resolve_backtest_rules
 
-ENGINE_VERSION = "at034-2.0.0"
+# 2.0.1: slippage counted once per side (runs on 2.0.0 double-counted it).
+ENGINE_VERSION = "at034-2.0.1"
 _CANCEL_CHECK_EVERY = 2000
 _MIN_SEGMENT_BARS = 25 + 10  # WARMUP_BARS + 10
 _ZERO = Decimal("0")
